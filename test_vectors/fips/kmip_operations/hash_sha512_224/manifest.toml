@@ -1,0 +1,10 @@
+name = "SHA-512/224 Hash"
+description = "Computes the SHA-512/224 hash of \"abc\" and checks the FIPS 180-4 known answer (#1851)"
+
+[[steps]]
+operation = "Hash"
+request = "step1_hash.json"
+assert_success = true
+
+[steps.assert_fields]
+Data = "4634270F707B6A54DAAE7530460842E20E37ED265CEEE9A43E8924AA"

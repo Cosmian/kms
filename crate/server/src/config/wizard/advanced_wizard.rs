@@ -287,11 +287,21 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         .prompt_err()?;
     let json_spec_names: bool = Confirm::with_theme(&theme)
         .with_prompt(
-            "Use KMIP Profiles 2.1 tag and enumeration names in /kmip JSON responses? (clients up to 5.31 cannot decode them)",
+            "Use KMIP Profiles 2.1 tag and enumeration names in /kmip JSON responses? (turn off only for clients up to 5.31 that post JSON to /kmip)",
         )
-        .default(false)
+        .default(true)
         .interact()
         .prompt_err()?;
+    let certify_default_ca_uid: String = Input::with_theme(&theme)
+        .with_prompt(
+            "Default CA certificate UID for Certify of a PKCS#10 request without issuer (leave \
+             blank for none)",
+        )
+        .allow_empty(true)
+        .interact_text()
+        .prompt_err()?;
+    let certify_default_ca_uid =
+        Some(certify_default_ca_uid.trim().to_owned()).filter(|s| !s.is_empty());
     let kmip_policy = KmipPolicyConfig {
         policy_id: if policy_idx == 0 {
             None
@@ -302,6 +312,7 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         },
         allowlists: KmipPolicyConfig::unrestricted_allowlists(),
         json_spec_names,
+        certify_default_ca_uid,
     };
 
     // ── Google CSE ────────────────────────────────────────────────────────────

@@ -436,6 +436,13 @@ hostname = "0.0.0.0"
 # Disabled by default: enabling it only makes sense when the configured issuer(s) are a SPIFFE-aware JWKS source (e.g. a SPIRE OIDC Discovery Provider).
 # jwt_svid_auth = false
 
+# Accept JWTs with no `email` claim from the configured `--jwt-auth-provider` issuers, identified by their `sub` claim (e.g. Kubernetes projected service account tokens, whose `sub` is `system:serviceaccount:<namespace>:<name>`).
+#
+# A token that validates successfully (signature, issuer, audience, expiry) and has no `email` claim is authenticated as its `sub`, suffixed `#<issuer>` for every provider but the first one. A verified `email` still takes priority, and SPIFFE subjects keep the JWT-SVID path when `--jwt-svid-auth` is also set. The token MUST carry a non-empty `aud` claim and a non-blank `sub`.
+#
+# The flag is global: it applies to every `--jwt-auth-provider`, so enable it only when every provider's `sub` values can be trusted as KMS user ids. Every provider MUST specify an audience (`issuer,jwks_uri,audience`), since a token minted for another service could otherwise be replayed against the KMS, and a distinct issuer, since subjects are only unique per issuer; otherwise the server refuses to start.
+# jwt_subject_auth = false
+
 [workspace]
 # The root folder where the KMS will store its data A relative path is taken relative to the user's HOME directory
 # root_data_path = "./cosmian-kms"
@@ -544,10 +551,10 @@ aws_xks_enable = false
 # Name tags and enumerations in `POST /kmip` JSON responses with the KMIP Profiles 2.1
 # §5.5.1.1 normalized names (e.g. `PKCS_12FriendlyName`, `PKCS1V1_5`, `SHA_256`) and send
 # extension values (0x80000000-0x8FFFFFFF) as hex (e.g. `0x80000001`).
-# Off by default for one release: Rust clients up to 5.31 (e.g. the PKCS#11 provider)
-# post JSON to `/kmip` and cannot decode these names. The default flips in a later release.
+# On by default since 5.32. Set it to `false` for Rust clients up to 5.31 (e.g. the PKCS#11
+# provider) that post JSON to `/kmip` and cannot decode these names.
 # `/kmip/2_1` and binary TTLV responses are not affected.
-json_spec_names = false
+json_spec_names = true
 
 [kmip.allowlists]
 

@@ -16,7 +16,8 @@
 # Provides:
 #   pkcs11_tls_find_provider                          — path of the pkcs11-provider OpenSSL module
 #   pkcs11_tls_start_kms <work_dir>                   — start a plain-HTTP KMS from test_data fixtures
-#   pkcs11_tls_provision_key_cert <label> <outdir>    — RSA-2048 key pair + self-signed server cert
+#   pkcs11_tls_provision_key_cert <label> <outdir> [rsa|ec-p256]
+#                                                     — key pair (default RSA-2048) + self-signed server cert
 #   pkcs11_tls_write_openssl_conf <outfile>           — OpenSSL 3 config loading pkcs11-provider
 #   pkcs11_tls_check_handshake <port> <ca> <body> <tls-version> <peer-sig-regex> [<sigalgs>]
 #                                                     — verified handshake signed by the KMS
@@ -109,27 +110,40 @@ _pkcs11_tls_write_key_uri_pem() {
   rm -f "${asn1}" "${der}"
 }
 
-# Create an RSA-2048 key pair and a self-signed TLS server certificate (CN=localhost, SAN
-# DNS:localhost + IP:127.0.0.1, 30 days; see PKCS11_TLS_CERT_* above) in the running KMS, both tagged <label>, then write to <outdir>:
+# Create a key pair (<key-type>: rsa = RSA-2048, the default; ec-p256 = EC P-256) and a self-signed
+# TLS server certificate (CN=localhost, SAN DNS:localhost + IP:127.0.0.1, 30 days; see
+# PKCS11_TLS_CERT_* above) in the running KMS, both tagged <label>, then write to <outdir>:
 #   <label>.crt      — the certificate, PEM (public data; servers read their certificate from a file)
 #   <label>.key.pem  — the pkcs11 URI of the private key, PEM-wrapped; it contains NO key material
 # Requires: CKMS_CONF pointing at the KMS (pkcs11_tls_start_kms), ckms from get_ckms_bin.
 # Sets: PKCS11_TLS_KEY_ID (private key id = PKCS#11 CKA_ID), PKCS11_TLS_CERT_ID.
-# Usage: pkcs11_tls_provision_key_cert <label> <outdir>
+# Usage: pkcs11_tls_provision_key_cert <label> <outdir> [<key-type>]
 pkcs11_tls_provision_key_cert() {
-  local label="$1" outdir="$2" ckms_bin key_json public_key_id cert_json extensions
+  local label="$1" outdir="$2" key_type="${3:-rsa}" ckms_bin key_json public_key_id cert_json extensions
+  local create_args key_usage
   ckms_bin="$(get_ckms_bin)"
   mkdir -p "${outdir}"
 
-  key_json="$(COSMIAN_KMS_CLI_FORMAT=json "${ckms_bin}" rsa keys create --size_in_bits 2048 --tag "${label}")"
+  case "${key_type}" in
+    rsa)
+      create_args=(rsa keys create --size_in_bits 2048)
+      key_usage=digitalSignature,keyEncipherment
+      ;;
+    ec-p256)
+      create_args=(ec keys create --curve nist-p256)
+      key_usage=digitalSignature # keyEncipherment is forbidden on an EC certificate (RFC 8813 section 3)
+      ;;
+    *) print_error "pkcs11_tls_provision_key_cert: unknown key type '${key_type}' (rsa | ec-p256)" ;;
+  esac
+  key_json="$(COSMIAN_KMS_CLI_FORMAT=json "${ckms_bin}" "${create_args[@]}" --tag "${label}")"
   PKCS11_TLS_KEY_ID="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["private_key_unique_identifier"])' "${key_json}")"
   public_key_id="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["public_key_unique_identifier"])' "${key_json}")"
 
   # No issuer: the server self-signs with the private key linked to the public key. The extension
   # paragraph is named v3_ca because that is the section name `ckms certificates certify` reads.
   extensions="${outdir}/${label}.ext"
-  printf '[ v3_ca ]\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=%s\nsubjectAltName=%s\n' \
-    "${PKCS11_TLS_CERT_EKU:-serverAuth}" "${PKCS11_TLS_CERT_SAN:-DNS:localhost,IP:127.0.0.1}" >"${extensions}"
+  printf '[ v3_ca ]\nbasicConstraints=CA:FALSE\nkeyUsage=%s\nextendedKeyUsage=%s\nsubjectAltName=%s\n' \
+    "${key_usage}" "${PKCS11_TLS_CERT_EKU:-serverAuth}" "${PKCS11_TLS_CERT_SAN:-DNS:localhost,IP:127.0.0.1}" >"${extensions}"
   cert_json="$(COSMIAN_KMS_CLI_FORMAT=json "${ckms_bin}" certificates certify \
     --public-key-id-to-certify "${public_key_id}" \
     --subject-name "CN=${PKCS11_TLS_CERT_CN:-localhost},O=Cosmian" \

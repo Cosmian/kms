@@ -21,8 +21,8 @@ fn get_always_sensitive(cli_conf_path: &str, key_id: &str) -> CosmianResult<Opti
 
 /// Return the boolean attribute `tag` reported by `ckms attributes get`.
 fn get_bool_attribute(cli_conf_path: &str, key_id: &str, tag: Tag) -> CosmianResult<Option<bool>> {
-    let output_file = NamedTempFile::new()?;
-    let output_path = output_file.path().to_string_lossy().to_string();
+    let output_file = NamedTempFile::new()?.into_temp_path();
+    let output_path = output_file.to_string_lossy().to_string();
 
     let mut cmd = ckms_bin();
     cmd.env(CKMS_CONF_ENV, cli_conf_path);
@@ -42,7 +42,7 @@ fn get_bool_attribute(cli_conf_path: &str, key_id: &str, tag: Tag) -> CosmianRes
         ));
     }
 
-    let contents = std::fs::read_to_string(output_file.path())?;
+    let contents = std::fs::read_to_string(&output_file)?;
     let json: serde_json::Value = serde_json::from_str(&contents)?;
     Ok(json
         .get(tag.to_string())

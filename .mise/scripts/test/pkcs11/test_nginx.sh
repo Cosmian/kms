@@ -5,17 +5,22 @@
 #
 #   curl --TLS--> nginx --OpenSSL 3--> pkcs11-provider --PKCS#11--> libcosmian_pkcs11 --KMIP Sign--> KMS
 #
-#   1. A KMS (test_data fixtures) creates an RSA-2048 key pair and a self-signed server certificate.
-#   2. nginx is configured with the certificate file and, as `ssl_certificate_key`, a PEM file that
-#      contains only a `pkcs11:` URI (pkcs11_tls_provision_key_cert). No private key is on disk.
+#   1. A KMS (test_data fixtures) creates an RSA-2048 key pair, an EC P-256 key pair and a
+#      self-signed server certificate for each.
+#   2. nginx serves one TLS port per key, configured with the certificate file and, as
+#      `ssl_certificate_key`, a PEM file that contains only a `pkcs11:` URI
+#      (pkcs11_tls_provision_key_cert). No private key is on disk. pkcs11-provider loads the EC key
+#      only because libcosmian_pkcs11 serves CKA_EC_POINT on EC private keys (#1833).
 #   3. Verified handshakes (curl + openssl s_client, pkcs11_tls_check_handshake), each served by
 #      KMIP `Sign` operations in the KMS log:
 #        - TLS 1.2: openssl s_client restricted to RSA+SHA256 gets a PKCS#1 v1.5 signature
 #          (CKM_SHA256_RSA_PKCS); curl is not restricted;
-#        - TLS 1.3: RSA-PSS signature through CKM_SHA256_RSA_PKCS_PSS (#1584).
+#        - TLS 1.3: RSA-PSS signature through CKM_SHA256_RSA_PKCS_PSS (#1584);
+#        - EC port, TLS 1.2 and TLS 1.3: ECDSA P-256 signature (ecdsa_secp256r1_sha256) through
+#          CKM_ECDSA_SHA256 (#1833).
 #      The pkcs11-provider log must show no sign fallback (OpenSSL hashing, then a bare mechanism).
-#   4. After the KMS is stopped, new TLS 1.2 and TLS 1.3 handshakes fail: nginx cannot sign without
-#      the KMS.
+#   4. After the KMS is stopped, new TLS 1.2 and TLS 1.3 handshakes fail on both ports: nginx cannot
+#      sign without the KMS.
 #
 # Constraint of the current provider stack, reflected in the nginx configuration below:
 #   - `master_process off`: libcosmian_pkcs11 owns a Tokio runtime and a KMS client created before
@@ -95,20 +100,26 @@ trap cleanup EXIT INT TERM
 # ── KMS, key pair and certificate ────────────────────────────────────────────
 pkcs11_tls_start_kms "${WORK_DIR}"
 pkcs11_tls_provision_key_cert nginx-tls "${PKI_DIR}"
-echo "KMS private key id (PKCS#11 CKA_ID): ${PKCS11_TLS_KEY_ID}"
+echo "KMS RSA private key id (PKCS#11 CKA_ID): ${PKCS11_TLS_KEY_ID}"
+openssl asn1parse -in "${PKI_DIR}/nginx-tls.key.pem" | grep -q "pkcs11:id=${PKCS11_TLS_KEY_ID};type=private"
+pkcs11_tls_provision_key_cert nginx-tls-ec "${PKI_DIR}" ec-p256
+echo "KMS EC P-256 private key id (PKCS#11 CKA_ID): ${PKCS11_TLS_KEY_ID}"
+openssl asn1parse -in "${PKI_DIR}/nginx-tls-ec.key.pem" | grep -q "pkcs11:id=${PKCS11_TLS_KEY_ID};type=private"
 
-# No private key material is on disk: the key file is a PKCS#11 URI.
+# No private key material is on disk: the key files are PKCS#11 URIs.
 if grep -rq "PRIVATE KEY" "${PKI_DIR}"; then
   echo "ERROR: a private key was written to ${PKI_DIR}" >&2
   exit 1
 fi
-openssl asn1parse -in "${PKI_DIR}/nginx-tls.key.pem" | grep -q "pkcs11:id=${PKCS11_TLS_KEY_ID};type=private"
 
 # ── nginx, with pkcs11-provider activated for this process only ──────────────
 OPENSSL_CONF_FILE="${WORK_DIR}/openssl-pkcs11.cnf"
 pkcs11_tls_write_openssl_conf "${OPENSSL_CONF_FILE}"
 
 NGINX_PORT="$(kms_pick_free_port)"
+NGINX_EC_PORT="$(kms_pick_free_port)"
+# Nothing is bound yet, so the second pick may return the first port.
+while [ "${NGINX_EC_PORT}" = "${NGINX_PORT}" ]; do NGINX_EC_PORT="$(kms_pick_free_port)"; done
 NGINX_PREFIX="${WORK_DIR}/nginx"
 NGINX_CONF_FILE="${NGINX_PREFIX}/nginx-tls.cfg"
 BODY="hello from nginx, TLS key held by the KMS"
@@ -133,6 +144,15 @@ http {
     ssl_protocols TLSv1.2 TLSv1.3;
     location / { return 200 "${BODY}\n"; }
   }
+  # Separate port: with both certificates in one server block, the unrestricted TLS 1.3 RSA check
+  # above would negotiate ECDSA.
+  server {
+    listen 127.0.0.1:${NGINX_EC_PORT} ssl;
+    ssl_certificate ${PKI_DIR}/nginx-tls-ec.crt;
+    ssl_certificate_key ${PKI_DIR}/nginx-tls-ec.key.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    location / { return 200 "${BODY}\n"; }
+  }
 }
 EOF
 
@@ -144,20 +164,29 @@ PKCS11_PROVIDER_DEBUG="file:${NGINX_PREFIX}/provider.log" COSMIAN_PKCS11_LOGGING
   >"${NGINX_PREFIX}/stdout.log" 2>&1 &
 NGINX_PID=$!
 wait_for_port 127.0.0.1 "${NGINX_PORT}" 30
+wait_for_port 127.0.0.1 "${NGINX_EC_PORT}" 30
 
 # ── TLS handshakes served by the KMS ─────────────────────────────────────────
 pkcs11_tls_check_handshake "${NGINX_PORT}" "${PKI_DIR}/nginx-tls.crt" "${BODY}" 1.2 'rsa_pkcs1|RSA$' RSA+SHA256
 pkcs11_tls_check_handshake "${NGINX_PORT}" "${PKI_DIR}/nginx-tls.crt" "${BODY}" 1.3 'rsa_pss|RSA-PSS'
-# RSA-PSS goes through CKM_SHA256_RSA_PKCS_PSS, not the pkcs11-provider sign fallback that fails with
-# "Failure in sigver fallback" (#1584).
+# ECDSA P-256 (#1833); `ECDSA` is how OpenSSL < 3.5 names the signature type.
+for tls_version in 1.2 1.3; do
+  pkcs11_tls_check_handshake "${NGINX_EC_PORT}" "${PKI_DIR}/nginx-tls-ec.crt" "${BODY}" "${tls_version}" \
+    'ecdsa_secp256r1_sha256|ECDSA$' ECDSA+SHA256
+done
+# RSA-PSS and ECDSA go through CKM_SHA256_RSA_PKCS_PSS and CKM_ECDSA_SHA256, not the
+# pkcs11-provider sign fallback: it fails with "Failure in sigver fallback" for RSA-PSS (#1584)
+# and, for ECDSA, leaves the failed C_GetMechanismInfo on the OpenSSL error queue, which makes
+# nginx abort the handshake (#1833).
 if grep -q "Enable fallback for mechanism" "${NGINX_PREFIX}/provider.log"; then
-  echo "ERROR: pkcs11-provider fell back to OpenSSL hashing for an RSA signature" >&2
+  echo "ERROR: pkcs11-provider fell back to OpenSSL hashing for a signature" >&2
   exit 1
 fi
 
 # ── Negative control: without the KMS, nginx cannot complete a handshake ─────
 kms_stop
 pkcs11_tls_check_handshakes_fail "${NGINX_PORT}" "${PKI_DIR}/nginx-tls.crt" nginx
+pkcs11_tls_check_handshakes_fail "${NGINX_EC_PORT}" "${PKI_DIR}/nginx-tls-ec.crt" "nginx (EC key)"
 
 echo "========================================="
 echo "nginx PKCS#11 TLS integration test passed!"

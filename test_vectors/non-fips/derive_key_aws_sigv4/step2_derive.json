@@ -1,0 +1,45 @@
+{
+  "tag": "DeriveKey",
+  "value": [
+    {
+      "tag": "ObjectType",
+      "type": "Enumeration",
+      "value": "SecretData"
+    },
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{base_key_id}}"
+    },
+    {
+      "tag": "DerivationMethod",
+      "type": "Enumeration",
+      "value": "AWS_Signature_Version_4"
+    },
+    {
+      "tag": "DerivationParameters",
+      "value": [
+        {
+          "tag": "DerivationData",
+          "type": "ByteString",
+          "value": "32303132303231352F75732D656173742D312F69616D"
+        }
+      ]
+    },
+    {
+      "tag": "Attributes",
+      "value": [
+        {
+          "tag": "CryptographicLength",
+          "type": "Integer",
+          "value": 256
+        },
+        {
+          "tag": "CryptographicUsageMask",
+          "type": "Integer",
+          "value": 12
+        }
+      ]
+    }
+  ]
+}

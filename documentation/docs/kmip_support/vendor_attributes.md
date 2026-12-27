@@ -70,7 +70,7 @@ Columns:
 
 | Attribute name | Value | Set by | Stored on the object | Client may set | Build | Why a vendor attribute | Details |
 |---|---|---|---|---|---|---|---|
-| `wrapping_key_id` | TextString, wrapping key UID | client (`--wrapping-key-id`); Re-Key, for objects wrapped by the rotated key | no, consumed when the object is wrapped, and by NIST800-108-C Derive Key as the distribution key | yes | all | Create has no field naming the key that wraps the new object. | [Creating and using wrapped keys](../hsm_support/hsm_wrapped_keys.md) |
+| `wrapping_key_id` | TextString, wrapping key UID | client (`--wrapping-key-id`); Re-Key, for objects wrapped by the rotated key | no, consumed when the object is wrapped, and by NIST800-108-C Derive Key as the distribution key (refused when the base key is not an HSM key) | yes | all | Create has no field naming the key that wraps the new object. | [Creating and using wrapped keys](../hsm_support/hsm_wrapped_keys.md) |
 | `aad` | ByteString, AES-GCM additional authenticated data | client library only (`Attributes::add_aad`, `Attributes::remove_aad` in `cosmian_kmip`) | no; the server never reads it | yes | all | KMIP 2.1 key wrapping data has no field for AES-GCM additional data. | — |
 | `x-cosmian-stored-uid` (vendor `cosmian`) | TextString, database row UID | server only | inside the plaintext wrapped by the server key encryption key; removed on unwrap | no | all | The row binding must sit inside the wrapped key block, and KMIP has no attribute for it. | [Database tables](../configuration/database/tables.md) |
 

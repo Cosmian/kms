@@ -18,7 +18,8 @@ use cosmian_kms_client_utils::{
         build_create_covercrypt_master_keypair_request, build_create_covercrypt_usk_request,
     },
     create_utils::{
-        Curve, Nist800108cDerivation, SymmetricAlgorithm, nist800_108c_derive_key_request,
+        Curve, DerivationBlockCipherMode, KeyDerivation, Nist800108cDerivation, SymmetricAlgorithm,
+        derive_key_request, nist800_108c_derive_key_request, parse_derivation_method,
         prepare_sym_key_elements, set_key_pair_validity_dates, set_validity_dates,
     },
     error::UtilsError,
@@ -3369,13 +3370,16 @@ pub fn mac_verify_ttlv_request(
 pub struct DeriveKeyTtlvRequestOptions {
     /// Unique identifier of the base key.
     pub base_key_id: String,
-    /// `PBKDF2`, `HKDF` or `NIST800-108-C`.
+    /// `PBKDF2`, `HKDF`, `NIST800-108-C`, `NIST800-108-F`, `NIST800-108-DPI`, `ENCRYPT` or
+    /// `AWS-SIGV4` (case-insensitive, `_` may replace `-`).
     pub derivation_method: String,
     /// PBKDF2 iteration count.
     #[serde(default, deserialize_with = "lenient_number")]
     pub iteration_count: i32,
-    /// Hashing algorithm, e.g. `SHA256`.
-    pub hashing_algorithm: String,
+    /// Hashing algorithm, e.g. `SHA256` (the default): PBKDF2, HKDF and the HMAC PRF of the
+    /// NIST800-108 methods.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub hashing_algorithm: Option<String>,
     /// Output key algorithm, e.g. `aes`.
     pub symmetric_algorithm: String,
     /// Output key length in bits.
@@ -3384,13 +3388,24 @@ pub struct DeriveKeyTtlvRequestOptions {
     /// Optional unique identifier for the derived key.
     #[serde(default, deserialize_with = "undefined_as_default")]
     pub derived_key_id: Option<String>,
-    /// `NIST800-108-C` only: the operator counter (0 to 4294967295).
+    /// NIST800-108 methods: CMAC-AES as the PRF (AES base key) instead of HMAC.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub cmac: bool,
+    /// `ENCRYPT` only (required): the AES block cipher mode, `cbc` or `ecb`.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub block_cipher_mode: Option<String>,
+    /// The KMIP Derivation Data bytes: the HKDF info (empty when absent), the NIST800-108
+    /// `Label || 0x00 || Context`, the `ENCRYPT` plaintext or the `AWS-SIGV4`
+    /// `Date/Region/Service`.
+    #[serde(default, deserialize_with = "undefined_as_default")]
+    pub derivation_data: Option<Vec<u8>>,
+    /// HSM `NIST800-108-C` only: the operator counter (0 to 4294967295).
     #[serde(default, deserialize_with = "undefined_as_default")]
     pub counter: Option<u32>,
-    /// `NIST800-108-C` only: the label, UTF-8, at most 64 bytes, no NUL byte.
+    /// HSM `NIST800-108-C` only: the label, UTF-8, at most 64 bytes, no NUL byte.
     #[serde(default, deserialize_with = "undefined_as_default")]
     pub label: Option<String>,
-    /// `NIST800-108-C` only: the distribution key that wraps the derived key.
+    /// HSM `NIST800-108-C` only: the distribution key that wraps the derived key.
     #[serde(default, deserialize_with = "undefined_as_default")]
     pub wrapping_key_id: Option<String>,
 }
@@ -3399,21 +3414,21 @@ pub struct DeriveKeyTtlvRequestOptions {
 ///
 /// Derives a new symmetric key from an existing key or secret data object.
 ///
-/// - `salt`: salt bytes (required).
-/// - `initialization_vector`: optional IV bytes.
-/// - `options`: `DeriveKeyTtlvRequestOptions` (`base_key_id`, `derivation_method`
-///   `"PBKDF2"`/`"HKDF"`/`"NIST800-108-C"`, `iteration_count`, `hashing_algorithm`,
-///   `symmetric_algorithm`, `cryptographic_length`, `derived_key_id`, and for NIST800-108-C
-///   `counter`, `label` and `wrapping_key_id`; `salt` and `initialization_vector` are ignored
-///   by that method).
+/// - `salt`: salt bytes, required (may be empty) by PBKDF2 and HKDF, ignored by the other methods.
+/// - `initialization_vector`: optional IV bytes: PBKDF2, `K(0)` of NIST800-108-F (empty or the
+///   PRF output length) and the IV of ENCRYPT in CBC mode (zero when absent).
+/// - `options`: [`DeriveKeyTtlvRequestOptions`].
+///
+/// As in `ckms derive-key`, NIST800-108-C derives inside an HSM (HSM distribution: `counter`
+/// and `wrapping_key_id` required, everything else but the length, algorithm and derived key
+/// id ignored) when the base key id starts with `hsm::` or a `counter`, `label` or
+/// `wrapping_key_id` is given; otherwise the KMS derives in software from the derivation data.
 #[wasm_bindgen]
 pub fn derive_key_ttlv_request(
     salt: &[u8],
     initialization_vector: Option<Vec<u8>>,
     options: JsValue,
 ) -> Result<JsValue, JsValue> {
-    use kmip_0::kmip_types::{CryptographicUsageMask, HashingAlgorithm};
-
     let DeriveKeyTtlvRequestOptions {
         base_key_id,
         derivation_method,
@@ -3422,24 +3437,34 @@ pub fn derive_key_ttlv_request(
         symmetric_algorithm,
         cryptographic_length,
         derived_key_id,
+        cmac,
+        block_cipher_mode,
+        derivation_data,
         counter,
         label,
         wrapping_key_id,
     } = serde_wasm_bindgen::from_value(options)
         .map_err(|e| JsValue::from_str(&format!("Invalid options: {e}")))?;
-    let salt = salt.to_vec();
+    let derivation_data = derivation_data.map(Zeroizing::new);
+    // An empty IV is no IV: ENCRYPT in CBC mode then uses the zero IV.
+    let initialization_vector = initialization_vector.unwrap_or_default();
     let derived_key_id = none_if_empty(derived_key_id);
-    if matches!(
-        derivation_method.to_uppercase().as_str(),
-        "NIST800-108-C" | "NIST800_108C"
-    ) {
+    let label = none_if_empty(label);
+    let wrapping_key_id = none_if_empty(wrapping_key_id);
+    let method = parse_derivation_method(&derivation_method)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let algorithm = SymmetricAlgorithm::from_str(&symmetric_algorithm)
+        .map_err(|e| JsValue::from_str(&format!("Invalid symmetric algorithm: {e}")))?;
+    let hsm_distribution = base_key_id.starts_with("hsm::")
+        || counter.is_some()
+        || label.is_some()
+        || wrapping_key_id.is_some();
+    let request = if method == DerivationMethod::NIST800_108C && hsm_distribution {
         let counter =
             counter.ok_or_else(|| JsValue::from_str("counter is required with NIST800-108-C"))?;
-        let wrapping_key_id = none_if_empty(wrapping_key_id)
+        let wrapping_key_id = wrapping_key_id
             .ok_or_else(|| JsValue::from_str("wrapping_key_id is required with NIST800-108-C"))?;
-        let algorithm = SymmetricAlgorithm::from_str(&symmetric_algorithm)
-            .map_err(|e| JsValue::from_str(&format!("Invalid symmetric algorithm: {e}")))?;
-        let request = nist800_108c_derive_key_request(
+        nist800_108c_derive_key_request(
             get_vendor_id().as_str(),
             &Nist800108cDerivation {
                 base_key_id: &base_key_id,
@@ -3451,74 +3476,39 @@ pub fn derive_key_ttlv_request(
                 derived_key_id: derived_key_id.as_deref(),
             },
         )
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-        return to_wasm_ttlv(&request);
+    } else {
+        let hashing_algorithm = hashing_algorithm.unwrap_or_else(|| "SHA256".to_owned());
+        let hashing_algorithm = MAC_HASHES
+            .iter()
+            .find(|&&(value, _, _)| value.eq_ignore_ascii_case(&hashing_algorithm))
+            .map(|&(_, _, hash)| hash)
+            .ok_or_else(|| {
+                JsValue::from_str(&format!(
+                    "Unsupported hashing algorithm: {hashing_algorithm}"
+                ))
+            })?;
+        let block_cipher_mode = block_cipher_mode
+            .filter(|mode| !mode.is_empty())
+            .map(|mode| DerivationBlockCipherMode::from_str(&mode.to_lowercase()))
+            .transpose()
+            .map_err(|e| JsValue::from_str(&format!("Invalid block cipher mode: {e}")))?;
+        derive_key_request(&KeyDerivation {
+            base_key_id: &base_key_id,
+            method,
+            salt: Some(salt),
+            iteration_count,
+            hashing_algorithm,
+            cmac_prf: cmac,
+            block_cipher_mode,
+            initialization_vector: (!initialization_vector.is_empty())
+                .then_some(initialization_vector.as_slice()),
+            derivation_data: derivation_data.as_deref().map(Vec::as_slice),
+            length_in_bits: cryptographic_length,
+            algorithm,
+            derived_key_id: derived_key_id.as_deref(),
+        })
     }
-    let method = match derivation_method.to_uppercase().as_str() {
-        "PBKDF2" => DerivationMethod::PBKDF2,
-        "HKDF" => DerivationMethod::HKDF,
-        other => {
-            return Err(JsValue::from_str(&format!(
-                "Unsupported derivation method: {other}"
-            )));
-        }
-    };
-
-    let hash_alg = match hashing_algorithm.to_uppercase().as_str() {
-        "SHA256" => HashingAlgorithm::SHA256,
-        "SHA384" => HashingAlgorithm::SHA384,
-        "SHA512" => HashingAlgorithm::SHA512,
-        "SHA3224" => HashingAlgorithm::SHA3224,
-        "SHA3256" => HashingAlgorithm::SHA3256,
-        "SHA3384" => HashingAlgorithm::SHA3384,
-        "SHA3512" => HashingAlgorithm::SHA3512,
-        other => {
-            return Err(JsValue::from_str(&format!(
-                "Unsupported hashing algorithm: {other}"
-            )));
-        }
-    };
-
-    let sym_algo = SymmetricAlgorithm::from_str(&symmetric_algorithm)
-        .map_err(|e| JsValue::from_str(&format!("Invalid symmetric algorithm: {e}")))?;
-    let (length_bits, _, crypto_algorithm) =
-        prepare_sym_key_elements(Some(cryptographic_length), &None, sym_algo)
-            .map_err(|e| JsValue::from_str(&format!("Error building key elements: {e}")))?;
-
-    let derivation_parameters = DerivationParameters {
-        cryptographic_parameters: Some(CryptographicParameters {
-            hashing_algorithm: Some(hash_alg),
-            ..CryptographicParameters::default()
-        }),
-        initialization_vector: initialization_vector.map(Into::into),
-        derivation_data: None,
-        salt: Some(salt.into()),
-        iteration_count: Some(iteration_count),
-    };
-
-    let attributes = Attributes {
-        cryptographic_algorithm: Some(crypto_algorithm),
-        cryptographic_length: Some(
-            i32::try_from(length_bits)
-                .map_err(|e| JsValue::from_str(&format!("Cryptographic length overflow: {e}")))?,
-        ),
-        cryptographic_usage_mask: Some(
-            CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
-        ),
-        key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
-        object_type: Some(ObjectType::SymmetricKey),
-        unique_identifier: derived_key_id.map(UniqueIdentifier::TextString),
-        ..Attributes::default()
-    };
-
-    let request = DeriveKey::new_single_base(
-        ObjectType::SymmetricKey,
-        UniqueIdentifier::TextString(base_key_id),
-        method,
-        derivation_parameters,
-        attributes,
-    );
-
+    .map_err(|e| JsValue::from_str(&e.to_string()))?;
     to_wasm_ttlv(&request)
 }
 

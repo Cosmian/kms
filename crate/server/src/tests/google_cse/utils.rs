@@ -103,6 +103,7 @@ pub(crate) fn local_google_cse_config(rsa: &Rsa<Private>) -> GoogleCseConfig {
             jwks: jwks.clone(),
             jwt_audience: None,
             accept_spiffe_subject: false,
+            accept_any_subject: false,
         }]),
         authorization: HashMap::from([
             (
@@ -113,6 +114,7 @@ pub(crate) fn local_google_cse_config(rsa: &Rsa<Private>) -> GoogleCseConfig {
                     jwks: jwks.clone(),
                     jwt_audience: Some(vec![AUTHZ_AUDIENCE.to_owned()]),
                     accept_spiffe_subject: false,
+                    accept_any_subject: false,
                 }),
             ),
             (
@@ -123,6 +125,7 @@ pub(crate) fn local_google_cse_config(rsa: &Rsa<Private>) -> GoogleCseConfig {
                     jwks: jwks.clone(),
                     jwt_audience: Some(vec![AUTHZ_AUDIENCE.to_owned()]),
                     accept_spiffe_subject: false,
+                    accept_any_subject: false,
                 }),
             ),
             (
@@ -133,6 +136,7 @@ pub(crate) fn local_google_cse_config(rsa: &Rsa<Private>) -> GoogleCseConfig {
                     jwks,
                     jwt_audience: Some(vec![AUTHZ_AUDIENCE.to_owned()]),
                     accept_spiffe_subject: false,
+                    accept_any_subject: false,
                 }),
             ),
         ]),
@@ -409,6 +413,7 @@ pub(crate) async fn google_cse_auth(
         jwks: jwks_manager.clone(),
         jwt_audience: None,
         accept_spiffe_subject: false,
+        accept_any_subject: false,
     };
 
     Ok(GoogleCseConfig {

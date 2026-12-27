@@ -2016,7 +2016,7 @@ sequenceDiagram
 
 ### `test:pkcs11:nginx`
 
-[`test_nginx.sh`](../../scripts/test/pkcs11/test_nginx.sh) starts a plain-HTTP KMS from the `test_data` fixtures `server/auth/none.toml` and `client/default.toml` (only the port, host and `sqlite_path` / `server_url` values change), creates an RSA-2048 key pair and a self-signed `localhost` certificate with `ckms`, and starts nginx with the certificate file and, as `ssl_certificate_key`, a PEM file that holds only a `pkcs11:` URI. The OpenSSL configuration that loads `pkcs11-provider` is passed to the nginx process only. The test asserts that the key directory holds no `PRIVATE KEY`; that `pkcs11_tls_check_handshake` (`curl --cacert` gets nginx's response, `openssl s_client` reports the negotiated version and server signature type, the KMS log shows at least one new KMIP `Sign`) passes for TLS 1.2 (`openssl s_client` restricted to `RSA+SHA256`: RSA PKCS#1 v1.5) and for TLS 1.3 (RSA-PSS through `CKM_SHA256_RSA_PKCS_PSS`, #1584); that the `pkcs11-provider` log holds no `Enable fallback for mechanism` line (the fallback fails with `Failure in sigver fallback`); and that, once the KMS is stopped, new TLS 1.2 and TLS 1.3 handshakes fail (`pkcs11_tls_check_handshakes_fail`). nginx runs with `master_process off`: see the constraints in the script header. The helper functions live in [`.mise/lib/pkcs11_tls.sh`](../../lib/pkcs11_tls.sh) and are shared by the other PKCS#11 TLS tests.
+[`test_nginx.sh`](../../scripts/test/pkcs11/test_nginx.sh) starts a plain-HTTP KMS from the `test_data` fixtures `server/auth/none.toml` and `client/default.toml` (only the port, host and `sqlite_path` / `server_url` values change), creates an RSA-2048 key pair and an EC P-256 key pair, each with a self-signed `localhost` certificate, with `ckms`, and starts nginx with one TLS port per key: the certificate file and, as `ssl_certificate_key`, a PEM file that holds only a `pkcs11:` URI. The OpenSSL configuration that loads `pkcs11-provider` is passed to the nginx process only. The test asserts that the key directory holds no `PRIVATE KEY`; that `pkcs11_tls_check_handshake` (`curl --cacert` gets nginx's response, `openssl s_client` reports the negotiated version and server signature type, the KMS log shows at least one new KMIP `Sign`) passes on the RSA port for TLS 1.2 (`openssl s_client` restricted to `RSA+SHA256`: RSA PKCS#1 v1.5) and for TLS 1.3 (RSA-PSS through `CKM_SHA256_RSA_PKCS_PSS`, #1584); that it passes on the EC port for TLS 1.2 and TLS 1.3 (`openssl s_client` restricted to `ECDSA+SHA256`; `pkcs11-provider` loads the key from the `CKA_EC_POINT` of the private key and signs with `CKM_ECDSA_SHA256`, #1833); that the `pkcs11-provider` log then holds no `Enable fallback for mechanism` line (the fallback fails with `Failure in sigver fallback` for RSA-PSS and makes nginx abort the ECDSA handshake); and that, once the KMS is stopped, new TLS 1.2 and TLS 1.3 handshakes fail on both ports (`pkcs11_tls_check_handshakes_fail`). nginx runs with `master_process off`: see the constraints in the script header. The helper functions live in [`.mise/lib/pkcs11_tls.sh`](../../lib/pkcs11_tls.sh) and are shared by the other PKCS#11 TLS tests.
 
 ```mermaid
 sequenceDiagram
@@ -2027,22 +2027,31 @@ sequenceDiagram
     participant Curl as curl
 
     Test->>KMS: build + start from fixtures
-    Test->>KMS: create RSA-2048 key pair + certificate
-    Test->>Nginx: start with certificate file + pkcs11 URI key file
-    Nginx->>Prov: load key by URI
-    Prov->>KMS: locate key attributes
-    loop TLS 1.2, then TLS 1.3
+    Test->>KMS: create RSA-2048 and EC P-256<br/>key pairs + certificates
+    Test->>Nginx: start, one port per key:<br/>certificate file + pkcs11 URI key file
+    Nginx->>Prov: load keys by URI
+    Prov->>KMS: locate key attributes<br/>(CKA_EC_POINT of the EC key)
+    loop RSA port: TLS 1.2, then TLS 1.3
         Curl->>Nginx: handshake (curl, then openssl s_client,<br/>RSA+SHA256 only in TLS 1.2)
         Nginx->>Prov: sign ServerKeyExchange<br/>or CertificateVerify
-        Prov->>KMS: KMIP Sign (PKCS#1 v1.5<br/>or RSA-PSS over the message)
+        Prov->>KMS: KMIP Sign (PKCS#35;1 v1.5<br/>or RSA-PSS over the message)
         KMS-->>Prov: signature
         Prov-->>Nginx: signature
         Nginx-->>Curl: handshake done + HTTP 200
         Test->>Test: assert version, signature type<br/>and Sign logged by the KMS
     end
+    loop EC port: TLS 1.2, then TLS 1.3
+        Curl->>Nginx: handshake (curl, then openssl s_client,<br/>ECDSA+SHA256 only)
+        Nginx->>Prov: sign ServerKeyExchange<br/>or CertificateVerify
+        Prov->>KMS: KMIP Sign (ECDSA-SHA256<br/>over the message)
+        KMS-->>Prov: signature
+        Prov-->>Nginx: signature
+        Nginx-->>Curl: handshake done + HTTP 200
+        Test->>Test: assert ecdsa_secp256r1_sha256<br/>and Sign logged by the KMS
+    end
     Test->>Test: assert no pkcs11-provider<br/>sign fallback
     Test->>KMS: stop
-    Test->>Curl: new TLS 1.2 and 1.3<br/>handshakes must fail
+    Test->>Curl: new TLS 1.2 and 1.3 handshakes<br/>must fail on both ports
 ```
 
 ### `test:pkcs11:stunnel`
@@ -2304,7 +2313,7 @@ sequenceDiagram
 
 ### `test:pkcs11:conformance`
 
-Non-FIPS only. Independent PKCS#11 v2/v3 conformance suite for `cosmian_pkcs11` ([`test_pkcs11_conformance.sh`](../../scripts/test/pkcs11/test_pkcs11_conformance.sh)) against a plain SQLite KMS: every mechanism the module implements is run against every PKCS#11 function it applies to with `pkcs11-tool`, and a `ctypes` harness ([`pkcs11_raw_abi_check.py`](../../scripts/test/pkcs11/pkcs11_raw_abi_check.py)) covers functions `pkcs11-tool` cannot reach. Each check prints one PASS/FAIL line. The hash-and-sign `CKM_SHA{256,384,512}_RSA_PKCS_PSS` rows (#1584) sign the message itself; ckms cross-verifies their signatures as bare RSASSA-PSS over the message digest.
+Non-FIPS only. Independent PKCS#11 v2/v3 conformance suite for `cosmian_pkcs11` ([`test_pkcs11_conformance.sh`](../../scripts/test/pkcs11/test_pkcs11_conformance.sh)) against a plain SQLite KMS: every mechanism the module implements is run against every PKCS#11 function it applies to with `pkcs11-tool`, and a `ctypes` harness ([`pkcs11_raw_abi_check.py`](../../scripts/test/pkcs11/pkcs11_raw_abi_check.py)) covers functions `pkcs11-tool` cannot reach. Each check prints one PASS/FAIL line. The hash-and-sign `CKM_SHA{256,384,512}_RSA_PKCS_PSS` rows (#1584) and `CKM_ECDSA_SHA{256,384,512}` rows (P-256, #1833) sign the message itself; ckms cross-verifies their signatures as bare RSASSA-PSS or ECDSA over the message digest.
 
 ```mermaid
 sequenceDiagram
@@ -2321,7 +2330,7 @@ sequenceDiagram
 
 ### `test:interop:kmipkit`
 
-Non-FIPS only; needs `git`, `cargo` and `openssl`. Fetches the pinned `garaguv/KMIPKit` commit `960bb2e5` (`main`, the ref the KMIPKit author names for conformance runs in #1674) (skips with exit 77 when the ref cannot be fetched), generates the mTLS PKI with KMIPKit's `verifications/cosmian/certs.sh`, builds and starts the KMS from the fixture [`test_configs/server/test/kmipkit.toml`](../../../test_configs/server/test/kmipkit.toml) (binary KMIP socket and HTTPS on free ports, KMIPKit's PKI, `[kmip] json_spec_names = true` so `/kmip` JSON responses use the KMIP Profiles names), then runs the verification battery `kmipkit-verify` over TTLV/TLS, TTLV/HTTPS and JSON/HTTPS for KMIP 2.0 and 2.1, with the 5.30.0 claims as comparison column. `kmipkit-verify` is linked against this workspace's static non-FIPS OpenSSL (`openssl_non_fips_prefix` in `.mise/lib/openssl.sh`), not the system one: KMIPKit skips the TLS rows its OpenSSL lacks (X25519MLKEM768 needs 3.5), so the result would otherwise differ between hosts. The report is written to `target/kmipkit-report/`.
+Non-FIPS only; needs `git`, `cargo`, `openssl` and `python3`. Fetches the pinned `garaguv/KMIPKit` commit `960bb2e5` (`main`, the ref the KMIPKit author names for conformance runs in #1674) (skips with exit 77 when the ref cannot be fetched), generates the mTLS PKI with KMIPKit's `verifications/cosmian/certs.sh`, builds and starts the KMS from the fixture [`test_configs/server/test/kmipkit.toml`](../../../test_configs/server/test/kmipkit.toml) (binary KMIP socket and HTTPS on free ports, KMIPKit's PKI, `[kmip] json_spec_names = true` so `/kmip` JSON responses use the KMIP Profiles names, `[kmip] certify_default_ca_uid = "kmipkit-default-ca"` so a PKCS#10 request certified without issuer is signed by that CA). Once the KMS is up, `ckms` (client fixture [`test_configs/client/kmipkit.toml`](../../../test_configs/client/kmipkit.toml), KMIPKit's client certificate, so the CA is owned by the KMIPKit identity `kmipkit`) creates an RSA-2048 key pair and self-signs the CA certificate `kmipkit-default-ca`. The task then runs the verification battery `kmipkit-verify` over TTLV/TLS, TTLV/HTTPS and JSON/HTTPS for KMIP 2.0 and 2.1, with the 5.30.0 claims as comparison column. `kmipkit-verify` is linked against this workspace's static non-FIPS OpenSSL (`openssl_non_fips_prefix` in `.mise/lib/openssl.sh`), not the system one: KMIPKit skips the TLS rows its OpenSSL lacks (X25519MLKEM768 needs 3.5), so the result would otherwise differ between hosts. The report is written to `target/kmipkit-report/`.
 
 The battery exits 0 whatever the server supports, so the task is a regression gate: [`compare.sh`](../../scripts/test/kmipkit/compare.sh) reads the "Measured" mark of every row for each of the six configurations (KMIP 2.0 / 2.1 × TTLV/TLS, TTLV/HTTPS, JSON/HTTPS; the report folds the transports of a version into one cell and lists them only when they differ) and compares it with [`expected.tsv`](../../scripts/test/kmipkit/expected.tsv) (`configuration`, `table`, `row`, `expected` ∈ `OK` ✅, `FLEX` 🔧, `N/A`, `FAIL` for ❌ ⚠️ ·). The task fails when an `OK` row is no longer ✅, a `FLEX` row is neither ✅ nor 🔧, or an expected row is missing; a row that got better is printed as `IMPROVED:` and the PR that fixed it flips it in `expected.tsv`. A row that stays `FAIL` because of a documented deviation carries a `# deviation:` comment line above it. `compare.sh --write <report.md>` prints a full `expected.tsv` from a report (baseline refresh after a KMIPKit bump).
 
@@ -2332,6 +2341,7 @@ sequenceDiagram
     participant Kit as kmipkit-verify
     Task->>Task: fetch pinned KMIPKit, run certs.sh
     Task->>KMS: build and start
+    Task->>KMS: ckms create default CA kmipkit-default-ca
     Task->>Kit: cargo run kmipkit-verify
     Kit->>KMS: KMIP 2.0/2.1 over TTLV/TLS, TTLV/HTTPS, JSON/HTTPS
     Task->>Task: compare.sh report vs expected.tsv (fail on regression)

@@ -235,7 +235,8 @@ fi
 run_pkcs11 "${WORK_DIR}/list-mechanisms.log" -M || true
 EXPECTED_MECHANISMS=(
   RSA-PKCS SHA1-RSA-PKCS SHA256-RSA-PKCS SHA384-RSA-PKCS SHA512-RSA-PKCS
-  ECDSA EDDSA RSA-PKCS-PSS SHA256-RSA-PKCS-PSS SHA384-RSA-PKCS-PSS SHA512-RSA-PKCS-PSS
+  ECDSA ECDSA-SHA256 ECDSA-SHA384 ECDSA-SHA512 EDDSA
+  RSA-PKCS-PSS SHA256-RSA-PKCS-PSS SHA384-RSA-PKCS-PSS SHA512-RSA-PKCS-PSS
   AES-KEY-GEN AES-CBC AES-CBC-PAD AES-GCM
 )
 MECHANISM_LIST_OK=true
@@ -386,11 +387,15 @@ sign_function_matrix() {
       esac
     fi
   done
-  # Hash-and-sign PSS: pkcs11-tool takes the hash from the mechanism (no --hash-algorithm).
+  # Hash-and-sign PSS and ECDSA: pkcs11-tool takes the hash from the mechanism (no --hash-algorithm).
   case "${pkcs11_mech}" in
     SHA*-RSA-PKCS-PSS)
       hash_and_sign=true
       digest_algo="sha${pkcs11_mech:3:3}"
+      ;;
+    ECDSA-SHA*)
+      hash_and_sign=true
+      digest_algo="sha${pkcs11_mech:9:3}"
       ;;
   esac
   local sign_input="${data_file}" big_sign_input="${big_file}" digest_file="${WORK_DIR}/${tag}-digest.bin"
@@ -460,8 +465,8 @@ sign_function_matrix() {
   fi
 
   # Cross-verify via ckms (independent, KMIP-side verifier) + tampered-signature rejection.
-  # A hash-and-sign PSS signature (CKM_SHA*_RSA_PKCS_PSS over the message) is the bare RSASSA-PSS
-  # signature of the message digest: ckms verifies it as such, whatever the hash.
+  # A hash-and-sign signature (CKM_SHA*_RSA_PKCS_PSS or CKM_ECDSA_SHA* over the message) is the bare
+  # RSASSA-PSS or ECDSA signature of the message digest: ckms verifies it as such, whatever the hash.
   local verify_input="${data_file}" verify_flag=()
   if [ "${digested}" = "true" ] || [ "${hash_and_sign}" = "true" ]; then
     verify_input="${digest_file}"
@@ -511,6 +516,10 @@ sign_function_matrix "CKM_SHA384_RSA_PKCS_PSS" "${rsa2048_ids[0]}" "${rsa2048_id
 sign_function_matrix "CKM_SHA512_RSA_PKCS_PSS" "${rsa2048_ids[0]}" "${rsa2048_ids[1]}" rsa SHA512-RSA-PKCS-PSS false \
   --mgf MGF1-SHA512
 sign_function_matrix "CKM_ECDSA(P-256)" "${p256_ids[0]}" "${p256_ids[1]}" ec ECDSA true
+# Hash-and-sign ECDSA (#1833): the input is the message, the module sends it to the KMS unhashed.
+sign_function_matrix "CKM_ECDSA_SHA256(P-256)" "${p256_ids[0]}" "${p256_ids[1]}" ec ECDSA-SHA256 false
+sign_function_matrix "CKM_ECDSA_SHA384(P-256)" "${p256_ids[0]}" "${p256_ids[1]}" ec ECDSA-SHA384 false
+sign_function_matrix "CKM_ECDSA_SHA512(P-256)" "${p256_ids[0]}" "${p256_ids[1]}" ec ECDSA-SHA512 false
 sign_function_matrix "CKM_EDDSA(Ed25519)" "${ed25519_ids[0]}" "${ed25519_ids[1]}" ec EDDSA false
 
 print_status "Key/curve-breadth pass: remaining RSA sizes, EC curves, and PSS hash variants..."

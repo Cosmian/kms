@@ -13,7 +13,7 @@ use cosmian_kms_cli_actions::{
             extra::VENDOR_ID_COSMIAN,
             kmip_attributes::Attributes,
             kmip_objects::ObjectType,
-            kmip_operations::{Activate, Create},
+            kmip_operations::{Activate, Create, Get},
             kmip_types::{CryptographicAlgorithm, KeyFormatType},
         },
     },
@@ -86,6 +86,21 @@ pub(crate) fn derive_key(cli_conf_path: &str, action: DeriveKeyAction) -> Cosmia
     }
     if let Some(derived_id) = action.derived_key_id {
         args.extend(vec!["--derived-key-id".to_owned(), derived_id]);
+    }
+    if let Some(data) = action.info {
+        args.extend(vec!["--derivation-data".to_owned(), data]);
+    }
+    if action.cmac {
+        args.push("--cmac".to_owned());
+    }
+    if let Some(mode) = action.block_cipher_mode {
+        args.extend(vec![
+            "--block-cipher-mode".to_owned(),
+            mode.to_possible_value()
+                .expect("possible value")
+                .get_name()
+                .to_owned(),
+        ]);
     }
 
     cmd.arg(SUB_COMMAND).args(args);
@@ -676,5 +691,204 @@ pub(crate) async fn test_import_unwrapping_key_id_replaces_the_wrapping_key() ->
     };
     import(&same_bytes)?;
     import(&other_bytes).expect_err("a key with other bytes must not open the file");
+    Ok(())
+}
+
+// ── NIST SP 800-108 in software, ENCRYPT and AWS Signature V4 (issue #1856) ────────────────
+
+/// The key bytes of a derived key.
+async fn key_bytes(kms_client: &KmsClient, uid: &str) -> CosmianResult<Vec<u8>> {
+    let object = kms_client
+        .get(Get::new(uid.into(), false, None, None))
+        .await
+        .map_err(|e| CosmianError::Default(e.to_string()))?
+        .object;
+    Ok(object.key_block()?.key_bytes()?.to_vec())
+}
+
+/// `-m nist800-108-c` with a database key and no HSM flag derives in software (HMAC with
+/// --digest-algorithm, or CMAC-AES with --cmac); `-m nist800-108-f` too, with an IV; the
+/// derivation data is required, and other data gives another key.
+#[tokio::test]
+pub(crate) async fn test_derive_nist800_108_software() -> CosmianResult<()> {
+    log_init(None);
+    let ctx = start_default_test_kms_server().await;
+    let kms_client = ctx.get_owner_client();
+    let conf = owner_config(ctx);
+    let base_key_id = create_derivable_symmetric_key_with_client(&kms_client, vec![], None).await?;
+    let derive = |method: &str, cmac: bool, iv: Option<&str>, data: Option<&str>| {
+        derive_key(
+            &conf,
+            DeriveKeyAction {
+                key_id: Some(base_key_id.clone()),
+                derivation_method: method.to_owned(),
+                cmac,
+                initialization_vector: iv.map(ToOwned::to_owned),
+                info: data.map(ToOwned::to_owned),
+                ..Default::default()
+            },
+        )
+    };
+    let hmac = derive(
+        "nist800-108-c",
+        false,
+        None,
+        Some("6c6162656c00636f6e74657874"),
+    )?;
+    let cmac = derive(
+        "nist800-108-c",
+        true,
+        None,
+        Some("6c6162656c00636f6e74657874"),
+    )?;
+    let other = derive(
+        "nist800-108-c",
+        true,
+        None,
+        Some("6c6162656c00636f6e7465787f"),
+    )?;
+    let feedback = derive(
+        "nist800-108-f",
+        true,
+        Some("000102030405060708090a0b0c0d0e0f"),
+        Some("6c6162656c00636f6e74657874"),
+    )?;
+    let keys = [
+        key_bytes(&kms_client, &hmac).await?,
+        key_bytes(&kms_client, &cmac).await?,
+        key_bytes(&kms_client, &other).await?,
+        key_bytes(&kms_client, &feedback).await?,
+    ];
+    for (i, key) in keys.iter().enumerate() {
+        assert_eq!(key.len(), 32);
+        assert!(keys[i + 1..].iter().all(|k| k != key), "keys {i} repeats");
+    }
+
+    let err = derive("nist800-108-f", false, None, None).expect_err("no derivation data");
+    assert!(err.to_string().contains("Derivation Data"), "{err}");
+    let err = derive("nist800-108-x", false, None, Some("00")).expect_err("unknown method");
+    assert!(
+        err.to_string().contains("Unsupported derivation method"),
+        "{err}"
+    );
+    Ok(())
+}
+
+/// The methods that are not approved KDFs are refused by a FIPS server.
+#[cfg(not(feature = "non-fips"))]
+#[tokio::test]
+pub(crate) async fn test_derive_non_fips_methods_refused_in_fips() -> CosmianResult<()> {
+    log_init(None);
+    let ctx = start_default_test_kms_server().await;
+    let kms_client = ctx.get_owner_client();
+    let conf = owner_config(ctx);
+    let base_key_id = create_derivable_symmetric_key_with_client(&kms_client, vec![], None).await?;
+    for method in ["nist800-108-dpi", "encrypt", "aws-sigv4"] {
+        let err = run_ckms_expect_error(
+            &conf,
+            &[
+                "derive-key",
+                "--key-id",
+                &base_key_id,
+                "-m",
+                method,
+                "--block-cipher-mode",
+                "ecb",
+                "--derivation-data",
+                "00112233445566778899aabbccddeeff",
+            ],
+        )?;
+        assert!(
+            err.contains("Unsupported derivation method"),
+            "{method}: {err}"
+        );
+    }
+    Ok(())
+}
+
+/// `-m nist800-108-dpi`, `-m encrypt` (AES-ECB of one block, checked against OpenSSL) and
+/// `-m aws-sigv4` (the AWS documentation signing key, from a --password secret).
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+pub(crate) async fn test_derive_dpi_encrypt_aws_sigv4() -> CosmianResult<()> {
+    use cosmian_kms_cli_actions::reexport::cosmian_kms_client::reexport::cosmian_kms_client_utils::create_utils::DerivationBlockCipherMode;
+
+    log_init(None);
+    let ctx = start_default_test_kms_server().await;
+    let kms_client = ctx.get_owner_client();
+    let conf = owner_config(ctx);
+    let base_key_id = create_derivable_symmetric_key_with_client(&kms_client, vec![], None).await?;
+
+    let dpi = derive_key(
+        &conf,
+        DeriveKeyAction {
+            key_id: Some(base_key_id.clone()),
+            derivation_method: "nist800-108-dpi".to_owned(),
+            info: Some("6c6162656c".to_owned()),
+            ..Default::default()
+        },
+    )?;
+    assert_eq!(key_bytes(&kms_client, &dpi).await?.len(), 32);
+
+    let data = "00112233445566778899aabbccddeeff";
+    let encrypt_with_iv = |mode: Option<DerivationBlockCipherMode>, iv: Option<&str>| {
+        derive_key(
+            &conf,
+            DeriveKeyAction {
+                key_id: Some(base_key_id.clone()),
+                derivation_method: "encrypt".to_owned(),
+                block_cipher_mode: mode,
+                initialization_vector: iv.map(ToOwned::to_owned),
+                info: Some(data.to_owned()),
+                cryptographic_length: 128,
+                ..Default::default()
+            },
+        )
+    };
+    let encrypt = |mode| encrypt_with_iv(mode, None);
+    let derived = encrypt(Some(DerivationBlockCipherMode::Ecb))?;
+    let base = key_bytes(&kms_client, &base_key_id).await?;
+    let expected = openssl::symm::encrypt(
+        openssl::symm::Cipher::aes_256_ecb(),
+        &base,
+        None,
+        &hex::decode(data)?,
+    )
+    .map_err(|e| CosmianError::Default(e.to_string()))?;
+    assert_eq!(key_bytes(&kms_client, &derived).await?, expected[..16]);
+    let err = encrypt(None).expect_err("ENCRYPT without block cipher mode");
+    assert!(err.to_string().contains("block cipher mode"), "{err}");
+
+    // CBC with an IV: the first block of OpenSSL's (padded) AES-256-CBC output.
+    let iv = "000102030405060708090a0b0c0d0e0f";
+    let derived = encrypt_with_iv(Some(DerivationBlockCipherMode::Cbc), Some(iv))?;
+    let expected = openssl::symm::encrypt(
+        openssl::symm::Cipher::aes_256_cbc(),
+        &base,
+        Some(&hex::decode(iv)?),
+        &hex::decode(data)?,
+    )
+    .map_err(|e| CosmianError::Default(e.to_string()))?;
+    assert_eq!(key_bytes(&kms_client, &derived).await?, expected[..16]);
+    let err = encrypt_with_iv(
+        Some(DerivationBlockCipherMode::Cbc),
+        Some("000102030405060708090a0b0c0d0e"),
+    )
+    .expect_err("ENCRYPT CBC with a 15-byte IV");
+    assert!(err.to_string().contains("16-byte IV"), "{err}");
+
+    let aws = derive_key(
+        &conf,
+        DeriveKeyAction {
+            password: Some("wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY".to_owned()),
+            derivation_method: "aws-sigv4".to_owned(),
+            info: Some(hex::encode("20120215/us-east-1/iam")),
+            ..Default::default()
+        },
+    )?;
+    assert_eq!(
+        hex::encode(key_bytes(&kms_client, &aws).await?),
+        "f4780e2d9f65fa895f9c67b32ce1baf0b0d8a43505a000a1a9e090d414db404d"
+    );
     Ok(())
 }

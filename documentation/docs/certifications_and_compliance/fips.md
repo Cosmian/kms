@@ -8,12 +8,12 @@ When compiled in FIPS mode, the Eviden KMS uses only cryptographic primitives th
 with the standards of the National Institute of Standards and Technology (NIST) and uses
 implementations of an NIST FIPS 140-3 compliant cryptographic module: the OpenSSL FIPS provider.
 
-The OpenSSL FIPS provider is certified under
-
-- [#4779](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/4794)
-  when used un Ubuntu 22.04
-- [#4776](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/4746)
-  when used on Red Hat Enterprise Linux 9 (RHEL 9)
+The FIPS build loads the OpenSSL FIPS Provider 3.5.9, validated by the NIST CMVP under certificate
+[#5586](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5586)
+(FIPS 140-3, overall security level 1, software module). A KMIP `Query` with the `Query Validations`
+function returns this certificate in its Validation Information; a non-FIPS build returns none.
+The answer is fixed at build time: a dynamic package redirected to another FIPS provider through
+`OPENSSL_MODULES` ([Custom OpenSSL Build](../configuration/openssl_override.md)) still reports #5586.
 
 Eviden
 produces [pre-built Debian based Linux packages](https://package.cosmian.com/kms/5.31.0/deb/)
@@ -42,8 +42,11 @@ Beyond the choice of algorithms, the FIPS build enforces these rules:
   [`gcm_invocations` table](../configuration/database/tables.md#gcm_invocations) and refuses `Encrypt`, `MAC` and
   wrapping with that key once the cap is reached; rekey to continue.
 - **Parameter bounds the FIPS provider does not check.** An HMAC is not generated with a key under 112 bits
-  (SP 800-131A r2); an HKDF `DeriveKey` needs a base key of at least 14 bytes (112 bits); a PBKDF2 `DeriveKey` needs
-  a salt of at least 16 bytes, at least 1,000 iterations and a derived key of at least 14 bytes (SP 800-132).
+  (SP 800-131A r2); an HKDF or software NIST SP 800-108 (`NIST800-108-C`, `NIST800-108-F`, through the FIPS
+  provider's `KBKDF`) `DeriveKey` needs a base key of at least 14 bytes (112 bits); a PBKDF2 `DeriveKey` needs a salt
+  of at least 16 bytes, at least 1,000 iterations and a derived key of at least 14 bytes (SP 800-132).
+- **`DeriveKey` methods outside FIPS mode.** `NIST800-108-DPI` (not a FIPS provider service), `ENCRYPT`,
+  `AWS Signature Version 4`, `HASH`, `HMAC` and `Asymmetric Key` are refused with `Feature_Not_Supported`.
 - **Pedantic provider configuration.** `fipsmodule.cnf` is generated with `openssl fipsinstall -pedantic` (Security
   Policy #5586 approved mode): the module also refuses HMAC/KDF keys under 112 bits on verification, an RSA-PSS salt
   longer than the digest on signing and verification (a signature made with the maximum salt by another
