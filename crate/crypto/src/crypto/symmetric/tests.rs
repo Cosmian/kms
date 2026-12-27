@@ -1152,6 +1152,29 @@ fn test_aes_xts_official_vectors() {
     );
 }
 
+/// Every CBC cipher refuses an IV shorter than its block (OpenSSL would assert) and accepts a
+/// full one.
+#[cfg(feature = "non-fips")]
+#[test]
+fn test_cbc_short_iv_refused() {
+    for (cipher, key_len) in [
+        (SymCipher::Aes128Cbc, 16),
+        (SymCipher::Camellia256Cbc, 32),
+        (SymCipher::Aria192Cbc, 24),
+        (SymCipher::Sm4Cbc, 16),
+    ] {
+        let key = vec![7_u8; key_len];
+        for iv_len in [0, 15] {
+            let result = encrypt(cipher, &key, &vec![0; iv_len], &[], b"data", None);
+            assert!(
+                matches!(&result, Err(crate::CryptoError::InvalidSize(m)) if m.contains("16-byte IV")),
+                "{cipher:?} with a {iv_len}-byte IV: {result:?}"
+            );
+        }
+        encrypt(cipher, &key, &[0; 16], &[], b"data", None).unwrap();
+    }
+}
+
 #[cfg(feature = "non-fips")]
 #[test]
 fn test_chacha20_official_vectors() {
