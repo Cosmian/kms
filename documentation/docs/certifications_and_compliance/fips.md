@@ -8,12 +8,12 @@ When compiled in FIPS mode, the Eviden KMS uses only cryptographic primitives th
 with the standards of the National Institute of Standards and Technology (NIST) and uses
 implementations of an NIST FIPS 140-3 compliant cryptographic module: the OpenSSL FIPS provider.
 
-The OpenSSL FIPS provider is certified under
-
-- [#4779](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/4794)
-  when used un Ubuntu 22.04
-- [#4776](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/4746)
-  when used on Red Hat Enterprise Linux 9 (RHEL 9)
+The FIPS build loads the OpenSSL FIPS Provider 3.5.9, validated by the NIST CMVP under certificate
+[#5586](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5586)
+(FIPS 140-3, overall security level 1, software module). A KMIP `Query` with the `Query Validations`
+function returns this certificate in its Validation Information; a non-FIPS build returns none.
+The answer is fixed at build time: a dynamic package redirected to another FIPS provider through
+`OPENSSL_MODULES` ([Custom OpenSSL Build](../configuration/openssl_override.md)) still reports #5586.
 
 Eviden
 produces [pre-built Debian based Linux packages](https://package.cosmian.com/kms/5.31.0/deb/)

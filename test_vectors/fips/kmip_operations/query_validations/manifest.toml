@@ -1,0 +1,17 @@
+name = "Query Validations (FIPS)"
+description = "A FIPS build returns the NIST CMVP certificate #5586 of the OpenSSL FIPS Provider 3.5.9 (FIPS 140-3, level 1, software) in Validation Information (#1853)"
+fips_only = true
+wire_format = "binary"
+kmip_version = [2, 1]
+
+[[steps]]
+operation = "Query"
+request = "step1_query.json"
+assert_success = true
+
+[steps.assert_fields]
+ValidationAuthorityType = "0x00000002"
+ValidationVersionMajor = "3"
+ValidationType = "0x00000003"
+ValidationLevel = "1"
+ValidationCertificateIdentifier = "5586"

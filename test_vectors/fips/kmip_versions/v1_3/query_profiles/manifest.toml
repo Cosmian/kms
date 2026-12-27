@@ -1,0 +1,12 @@
+name = "KMIP 1.3 Query Profiles"
+description = "Query Profiles returns one Profile Information with the vendor profile name KMIP21 (KMIP 1.x defines no profile for a KMIP 2.1 server) (#1853) using KMIP 1.3"
+wire_format = "binary"
+kmip_version = [1, 3]
+
+[[steps]]
+operation = "Query"
+request = "step1_query.json"
+assert_success = true
+
+[steps.assert_fields]
+ProfileName = "0x80000001"
