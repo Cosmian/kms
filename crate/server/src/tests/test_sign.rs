@@ -3,6 +3,17 @@ use std::sync::Arc;
 use cosmian_kms_client_utils::reexport::cosmian_kmip::kmip_2_1::kmip_types::{
     RecommendedCurve, UniqueIdentifier,
 };
+#[cfg(feature = "non-fips")]
+use cosmian_kms_server_database::reexport::cosmian_kmip::{
+    kmip_0::kmip_types::CryptographicUsageMask,
+    kmip_2_1::{
+        kmip_attributes::Attributes,
+        kmip_objects::ObjectType,
+        kmip_operations::{Create, CreateKeyPair},
+        kmip_types::{CryptographicAlgorithm, KeyFormatType},
+    },
+    time_normalize,
+};
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{ErrorReason, HashingAlgorithm, PaddingMethod},
@@ -307,6 +318,13 @@ async fn test_sign_ecdsa_p521() -> KResult<()> {
     test_sign_ec_curve(RecommendedCurve::P521, "p521").await
 }
 
+/// A Brainpool key pair (RFC 5639) signs and verifies on the generic OpenSSL ECDSA path.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_sign_ecdsa_brainpool_p256r1() -> KResult<()> {
+    test_sign_ec_curve(RecommendedCurve::BRAINPOOLP256R1, "brainpool_p256r1").await
+}
+
 /// Creates an RSA-2048 key pair; the private key stores `stored` as its Cryptographic
 /// Parameters. Returns the private key id and the OpenSSL public key.
 async fn rsa_key_pair(
@@ -507,5 +525,329 @@ async fn test_sign_rsa_sha1_refused_in_fips() -> KResult<()> {
         };
         kms.sign(request, &owner).await.unwrap_err();
     }
+    Ok(())
+}
+
+/// Creates a DSA key pair of `bits` with the given private key usage mask. Returns the private
+/// key id, the public key id and the exported SPKI of the public key as an OpenSSL key.
+#[cfg(feature = "non-fips")]
+async fn dsa_key_pair(
+    kms: &KMS,
+    owner: &UserId,
+    bits: i32,
+    private_key_usage_mask: Option<CryptographicUsageMask>,
+) -> KResult<(UniqueIdentifier, UniqueIdentifier, PKey<Public>)> {
+    let request = CreateKeyPair {
+        common_attributes: Some(Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::DSA),
+            cryptographic_length: Some(bits),
+            activation_date: Some(time_normalize()?),
+            ..Attributes::default()
+        }),
+        private_key_attributes: Some(Attributes {
+            cryptographic_usage_mask: private_key_usage_mask,
+            ..Attributes::default()
+        }),
+        ..CreateKeyPair::default()
+    };
+    let response = kms.create_key_pair(request, owner).await?;
+    // Export the public key as SPKI DER
+    let public_key = kms
+        .get(
+            Get {
+                unique_identifier: Some(response.public_key_unique_identifier.clone()),
+                key_format_type: Some(KeyFormatType::PKCS8),
+                ..Get::default()
+            },
+            owner,
+        )
+        .await?
+        .object;
+    let spki = public_key.key_block()?.pkcs_der_bytes()?;
+    Ok((
+        response.private_key_unique_identifier,
+        response.public_key_unique_identifier,
+        PKey::public_key_from_der(&spki)?,
+    ))
+}
+
+/// The `SignatureVerify` result of `signature` over `data` (a digest when `digested`).
+#[cfg(feature = "non-fips")]
+async fn kms_verify(
+    kms: &KMS,
+    owner: &UserId,
+    key_id: &UniqueIdentifier,
+    params: Option<CryptographicParameters>,
+    data: &[u8],
+    digested: bool,
+    signature: Vec<u8>,
+) -> KResult<Option<ValidityIndicator>> {
+    let (data, digested_data) = if digested {
+        (None, Some(data.to_vec()))
+    } else {
+        (Some(data.to_vec()), None)
+    };
+    Ok(kms
+        .signature_verify(
+            SignatureVerify {
+                unique_identifier: Some(key_id.clone()),
+                cryptographic_parameters: params,
+                data,
+                digested_data,
+                signature_data: Some(signature),
+                ..Default::default()
+            },
+            owner,
+        )
+        .await?
+        .validity_indicator)
+}
+
+/// DSA (FIPS 186-4) 2048 and 3072 sign and verify through the KMS for every supported hash and
+/// for Digested Data; the DER signatures verify with plain OpenSSL and the exported SPKI.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_sign_dsa() -> KResult<()> {
+    log_init(None);
+    let kms = test_kms().await?;
+    let owner = UserId::from("test_user_dsa_sign");
+    for bits in [2048, 3072] {
+        let (private_key_id, public_key_id, spki) = dsa_key_pair(&kms, &owner, bits, None).await?;
+        for (params, md) in [
+            (None, MessageDigest::sha256()),
+            (
+                Some(sign_params(None, Some(HashingAlgorithm::SHA224), None)),
+                MessageDigest::sha224(),
+            ),
+            (
+                Some(sign_params(None, Some(HashingAlgorithm::SHA256), None)),
+                MessageDigest::sha256(),
+            ),
+            (
+                Some(sign_params(None, Some(HashingAlgorithm::SHA384), None)),
+                MessageDigest::sha384(),
+            ),
+            (
+                Some(sign_params(None, Some(HashingAlgorithm::SHA512), None)),
+                MessageDigest::sha512(),
+            ),
+            (
+                Some(sign_params(
+                    None,
+                    None,
+                    Some(DigitalSignatureAlgorithm::DSAWithSHA224),
+                )),
+                MessageDigest::sha224(),
+            ),
+            (
+                Some(sign_params(
+                    None,
+                    None,
+                    Some(DigitalSignatureAlgorithm::DSAWithSHA256),
+                )),
+                MessageDigest::sha256(),
+            ),
+        ] {
+            let signature = kms
+                .sign(
+                    Sign {
+                        unique_identifier: Some(private_key_id.clone()),
+                        cryptographic_parameters: params.clone(),
+                        data: Some(TEST_DATA.to_vec().into()),
+                        ..Default::default()
+                    },
+                    &owner,
+                )
+                .await?
+                .signature_data
+                .expect("signature");
+            assert!(
+                Verifier::new(md, &spki)?.verify_oneshot(&signature, TEST_DATA)?,
+                "{bits} {params:?}"
+            );
+            assert_eq!(
+                kms_verify(
+                    &kms,
+                    &owner,
+                    &public_key_id,
+                    params.clone(),
+                    TEST_DATA,
+                    false,
+                    signature.clone()
+                )
+                .await?,
+                Some(ValidityIndicator::Valid)
+            );
+            let mut tampered = signature;
+            let last = tampered.len() - 1;
+            tampered[last] ^= 0x01;
+            assert_eq!(
+                kms_verify(
+                    &kms,
+                    &owner,
+                    &public_key_id,
+                    params.clone(),
+                    TEST_DATA,
+                    false,
+                    tampered
+                )
+                .await?,
+                Some(ValidityIndicator::Invalid)
+            );
+
+            // Digested Data: the given digest is signed as is
+            let digest = openssl::hash::hash(md, TEST_DATA)?.to_vec();
+            let signature = kms
+                .sign(
+                    Sign {
+                        unique_identifier: Some(private_key_id.clone()),
+                        cryptographic_parameters: params.clone(),
+                        digested_data: Some(digest.clone()),
+                        ..Default::default()
+                    },
+                    &owner,
+                )
+                .await?
+                .signature_data
+                .expect("signature");
+            assert!(Verifier::new(md, &spki)?.verify_oneshot(&signature, TEST_DATA)?);
+            assert_eq!(
+                kms_verify(
+                    &kms,
+                    &owner,
+                    &public_key_id,
+                    params,
+                    &digest,
+                    true,
+                    signature
+                )
+                .await?,
+                Some(ValidityIndicator::Valid)
+            );
+        }
+    }
+    Ok(())
+}
+
+/// DSA refuses SHA-1 and a contradictory hash, and a private key without the Sign usage.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_sign_dsa_refusals() -> KResult<()> {
+    log_init(None);
+    let kms = test_kms().await?;
+    let owner = UserId::from("test_user_dsa_sign_refusals");
+    let (private_key_id, _, _) = dsa_key_pair(&kms, &owner, 2048, None).await?;
+    for (params, reason) in [
+        (
+            sign_params(None, Some(HashingAlgorithm::SHA1), None),
+            ErrorReason::Unsupported_Cryptographic_Parameters,
+        ),
+        (
+            sign_params(None, None, Some(DigitalSignatureAlgorithm::DSAWithSHA1)),
+            ErrorReason::Unsupported_Cryptographic_Parameters,
+        ),
+        (
+            sign_params(
+                None,
+                Some(HashingAlgorithm::SHA512),
+                Some(DigitalSignatureAlgorithm::DSAWithSHA256),
+            ),
+            ErrorReason::Bad_Cryptographic_Parameters,
+        ),
+    ] {
+        let error = kms
+            .sign(
+                Sign {
+                    unique_identifier: Some(private_key_id.clone()),
+                    cryptographic_parameters: Some(params.clone()),
+                    data: Some(TEST_DATA.to_vec().into()),
+                    ..Default::default()
+                },
+                &owner,
+            )
+            .await
+            .expect_err("refused DSA signature parameters");
+        assert!(
+            matches!(&error, KmsError::Kmip21Error(r, _) if *r == reason),
+            "{params:?}: {error:?}"
+        );
+    }
+
+    let (verify_only, _, _) =
+        dsa_key_pair(&kms, &owner, 2048, Some(CryptographicUsageMask::Verify)).await?;
+    let error = kms
+        .sign(
+            Sign {
+                unique_identifier: Some(verify_only),
+                data: Some(TEST_DATA.to_vec().into()),
+                ..Default::default()
+            },
+            &owner,
+        )
+        .await
+        .expect_err("a private key without the Sign usage must not sign");
+    assert!(
+        matches!(
+            error,
+            KmsError::Kmip21Error(ErrorReason::Incompatible_Cryptographic_Usage_Mask, _)
+        ),
+        "{error:?}"
+    );
+    Ok(())
+}
+
+/// A Transparent DSA private key of the legacy `Create` path signs; its public component
+/// verifies the signature.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_sign_dsa_transparent_private_key() -> KResult<()> {
+    log_init(None);
+    let kms = test_kms().await?;
+    let owner = UserId::from("test_user_dsa_sign_transparent");
+    let private_key_id = kms
+        .create(
+            Create {
+                object_type: ObjectType::PrivateKey,
+                attributes: Attributes {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::DSA),
+                    cryptographic_length: Some(2048),
+                    cryptographic_usage_mask: Some(
+                        CryptographicUsageMask::Sign | CryptographicUsageMask::Verify,
+                    ),
+                    object_type: Some(ObjectType::PrivateKey),
+                    activation_date: Some(time_normalize()?),
+                    ..Attributes::default()
+                },
+                protection_storage_masks: None,
+            },
+            &owner,
+        )
+        .await?
+        .unique_identifier;
+    let signature = kms
+        .sign(
+            Sign {
+                unique_identifier: Some(private_key_id.clone()),
+                data: Some(TEST_DATA.to_vec().into()),
+                ..Default::default()
+            },
+            &owner,
+        )
+        .await?
+        .signature_data
+        .expect("signature");
+    assert_eq!(
+        kms_verify(
+            &kms,
+            &owner,
+            &private_key_id,
+            None,
+            TEST_DATA,
+            false,
+            signature
+        )
+        .await?,
+        Some(ValidityIndicator::Valid)
+    );
     Ok(())
 }

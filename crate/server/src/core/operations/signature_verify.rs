@@ -1,3 +1,5 @@
+#[cfg(feature = "non-fips")]
+use cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::ffc::dsa_verify;
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{CryptographicUsageMask, ErrorReason, State},
@@ -406,6 +408,14 @@ fn verify_signature(
             is_digested,
         ),
         Id::ED25519 | Id::ED448 => ed_verify(verification_key, data, signature),
+        #[cfg(feature = "non-fips")]
+        Id::DSA => dsa_verify(
+            verification_key,
+            data,
+            signature,
+            crypto_params,
+            is_digested,
+        ),
         _ => {
             return Err(KmsError::Kmip21Error(
                 ErrorReason::Unsupported_Cryptographic_Parameters,

@@ -1066,6 +1066,26 @@ fn encrypt_multi_part(
     })
 }
 
+/// Camellia, ARIA and SM4 keys are bound to their own cipher. Other symmetric keys keep the
+/// historical behavior where the requested algorithm wins; for these, a client default such
+/// as AES-GCM would otherwise silently encrypt with the wrong cipher.
+pub(super) fn ensure_cipher_matches_key(
+    key_algorithm: Option<CryptographicAlgorithm>,
+    requested: CryptographicAlgorithm,
+) -> KResult<()> {
+    match key_algorithm {
+        Some(
+            key @ (CryptographicAlgorithm::Camellia
+            | CryptographicAlgorithm::ARIA
+            | CryptographicAlgorithm::SM4),
+        ) if key != requested => Err(KmsError::Kmip21Error(
+            ErrorReason::Bad_Cryptographic_Parameters,
+            format!("a {key} key cannot be used with the {requested} algorithm"),
+        )),
+        _ => Ok(()),
+    }
+}
+
 fn get_key_and_cipher<'a>(
     request: &Encrypt,
     owm: &'a ObjectWithMetadata,
@@ -1104,6 +1124,10 @@ fn get_key_and_cipher<'a>(
                 .or_else(|| stored_cp.and_then(|cp| cp.cryptographic_algorithm))
                 .or_else(|| key_block.cryptographic_algorithm().copied())
                 .unwrap_or(CryptographicAlgorithm::AES);
+            ensure_cipher_matches_key(
+                key_block.cryptographic_algorithm().copied(),
+                cryptographic_algorithm,
+            )?;
             // Block cipher mode may be only on stored attributes (e.g. ECB). If absent in request, fallback to stored.
             let block_cipher_mode = req_cp
                 .and_then(|cp| cp.block_cipher_mode)
@@ -1279,11 +1303,9 @@ fn kem_encrypt_response(
 
 fn encrypt_with_pkey(
     request: &Encrypt,
-    #[cfg(feature = "non-fips")] server_params: &ServerParams,
-    #[cfg(not(feature = "non-fips"))] _server_params: &ServerParams,
+    server_params: &ServerParams,
     key_id: &str,
-    #[cfg(feature = "non-fips")] key_attributes: &Attributes,
-    #[cfg(not(feature = "non-fips"))] _key_attributes: &Attributes,
+    key_attributes: &Attributes,
     plaintext: &[u8],
     public_key: &PKey<Public>,
     rng: &KmsRng,
@@ -1301,22 +1323,15 @@ fn encrypt_with_pkey(
                 rng,
             )?
         }
-        #[cfg(feature = "non-fips")]
-        Id::EC | Id::X25519 | Id::ED25519 => {
-            enforce_ecies_fixed_suite_for_attributes(
-                server_params,
-                "Encrypt",
-                key_id,
-                key_attributes,
-            )?;
-            ecies_encrypt(rng, public_key, plaintext)?
-        }
-        other => {
-            return Err(KmsError::Kmip21Error(
-                ErrorReason::Unsupported_Cryptographic_Parameters,
-                format!("Encrypt: public key type not supported: {other:?}"),
-            ));
-        }
+        Id::EC | Id::X25519 | Id::ED25519 => encrypt_with_ecies(
+            server_params,
+            key_id,
+            key_attributes,
+            plaintext,
+            public_key,
+            rng,
+        )?,
+        other => return Err(unsupported_public_key_type(other)),
     };
     Ok(EncryptResponse {
         unique_identifier: UniqueIdentifier::TextString(key_id.to_owned()),
@@ -1325,6 +1340,40 @@ fn encrypt_with_pkey(
         correlation_value: request.correlation_value.clone(),
         authenticated_encryption_tag: None,
     })
+}
+
+fn unsupported_public_key_type(id: Id) -> KmsError {
+    KmsError::Kmip21Error(
+        ErrorReason::Unsupported_Cryptographic_Parameters,
+        format!("Encrypt: public key type not supported: {id:?}"),
+    )
+}
+
+/// ECIES encryption, once the key passes the fixed-suite policy.
+#[cfg(feature = "non-fips")]
+fn encrypt_with_ecies(
+    server_params: &ServerParams,
+    key_id: &str,
+    key_attributes: &Attributes,
+    plaintext: &[u8],
+    public_key: &PKey<Public>,
+    rng: &KmsRng,
+) -> KResult<Vec<u8>> {
+    enforce_ecies_fixed_suite_for_attributes(server_params, "Encrypt", key_id, key_attributes)?;
+    Ok(ecies_encrypt(rng, public_key, plaintext)?)
+}
+
+/// ECIES does not exist in a FIPS build.
+#[cfg(not(feature = "non-fips"))]
+fn encrypt_with_ecies(
+    _server_params: &ServerParams,
+    _key_id: &str,
+    _key_attributes: &Attributes,
+    _plaintext: &[u8],
+    public_key: &PKey<Public>,
+    _rng: &KmsRng,
+) -> KResult<Vec<u8>> {
+    Err(unsupported_public_key_type(public_key.id()))
 }
 
 fn encrypt_with_rsa(

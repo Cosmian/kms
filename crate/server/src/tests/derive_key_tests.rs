@@ -31,7 +31,7 @@ use cosmian_kms_server_database::reexport::{
         kmip_2_1::{
             kmip_data_structures::KeyBlock,
             kmip_objects::{PublicKey, SecretData},
-            kmip_operations::{Activate, Decrypt, Destroy, Encrypt, Import, Revoke},
+            kmip_operations::{Activate, CreateKeyPair, Decrypt, Destroy, Encrypt, Import, Revoke},
             kmip_types::{CryptographicDomainParameters, LinkType, RecommendedCurve},
             requests::{EcKeyUsage, create_ec_key_pair_request},
         },
@@ -2002,6 +2002,55 @@ async fn test_derive_key_rejects_out_of_range_length() -> KResult<()> {
     Ok(())
 }
 
+/// A derived Camellia, ARIA or SM4 key takes the same lengths as on `Create`.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_derive_key_non_fips_symmetric_lengths() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from("test_user");
+    let base = kms
+        .create(create_base_symmetric_key_request(), &owner)
+        .await?
+        .unique_identifier;
+    let derive = |algorithm, bits| {
+        let mut request = bounded_derive_request(
+            base.clone(),
+            ObjectType::SymmetricKey,
+            DerivationMethod::HKDF,
+            None,
+            bits,
+        );
+        request.attributes.cryptographic_algorithm = Some(algorithm);
+        request
+    };
+
+    for (algorithm, bits) in [
+        (CryptographicAlgorithm::SM4, 128),
+        (CryptographicAlgorithm::Camellia, 192),
+        (CryptographicAlgorithm::ARIA, 256),
+    ] {
+        kms.derive_key(derive(algorithm, bits), &owner).await?;
+    }
+    for (algorithm, bits) in [
+        (CryptographicAlgorithm::SM4, 256),
+        (CryptographicAlgorithm::Camellia, 512),
+        (CryptographicAlgorithm::ARIA, 64),
+    ] {
+        let res = kms.derive_key(derive(algorithm, bits), &owner).await;
+        assert!(
+            matches!(
+                res,
+                Err(KmsError::Kmip21Error(
+                    ErrorReason::Invalid_Attribute_Value,
+                    _
+                ))
+            ),
+            "{algorithm} {bits} bits: {res:?}"
+        );
+    }
+    Ok(())
+}
+
 /// The PBKDF2 cap bounds iterations × output blocks, not only the iteration count.
 #[tokio::test]
 async fn test_derive_key_pbkdf2_total_work_is_capped() -> KResult<()> {
@@ -2029,5 +2078,159 @@ async fn test_derive_key_pbkdf2_total_work_is_capped() -> KResult<()> {
         matches!(&res, Err(KmsError::InvalidRequest(m)) if m.contains("iteration count")),
         "{res:?}"
     );
+    Ok(())
+}
+
+/// Creates a DH key pair on the RFC 3526 group of `bits` with the given private key usage
+/// mask (the public key keeps its `KeyAgreement` default). Returns (private, public) ids.
+#[cfg(feature = "non-fips")]
+async fn dh_key_pair(
+    kms: &Arc<KMS>,
+    owner: &UserId,
+    bits: i32,
+    private_key_usage_mask: CryptographicUsageMask,
+) -> KResult<(String, String)> {
+    let response = kms
+        .create_key_pair(
+            CreateKeyPair {
+                common_attributes: Some(Attributes {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::DH),
+                    cryptographic_length: Some(bits),
+                    activation_date: Some(time_normalize()?),
+                    ..Attributes::default()
+                }),
+                private_key_attributes: Some(Attributes {
+                    cryptographic_usage_mask: Some(private_key_usage_mask),
+                    ..Attributes::default()
+                }),
+                ..CreateKeyPair::default()
+            },
+            owner,
+        )
+        .await?;
+    Ok((
+        response.private_key_unique_identifier.to_string(),
+        response.public_key_unique_identifier.to_string(),
+    ))
+}
+
+#[cfg(feature = "non-fips")]
+fn dh_derive_request(private_uid: &str, peer_uid: &str, length: Option<i32>) -> DeriveKey {
+    DeriveKey::new_asymmetric(
+        UniqueIdentifier::TextString(private_uid.to_owned()),
+        UniqueIdentifier::TextString(peer_uid.to_owned()),
+        DerivationParameters::default(),
+        Attributes {
+            cryptographic_length: length,
+            object_type: Some(ObjectType::SecretData),
+            ..Attributes::default()
+        },
+    )
+}
+
+#[cfg(feature = "non-fips")]
+const DH_PRIVATE_MASK: CryptographicUsageMask =
+    CryptographicUsageMask::DeriveKey.union(CryptographicUsageMask::KeyAgreement);
+
+/// Two DH 2048 parties derive the same 256-byte shared secret, stored as a non-extractable
+/// `SecretData` of 2048 bits; an explicit matching length is accepted.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_derive_key_dh_two_parties_agree() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from("dh-owner");
+    let (alice_private, alice_public) = dh_key_pair(&kms, &owner, 2048, DH_PRIVATE_MASK).await?;
+    let (bob_private, bob_public) = dh_key_pair(&kms, &owner, 2048, DH_PRIVATE_MASK).await?;
+
+    let alice_secret = kms
+        .derive_key(dh_derive_request(&alice_private, &bob_public, None), &owner)
+        .await?
+        .unique_identifier
+        .to_string();
+    let bob_secret = kms
+        .derive_key(
+            dh_derive_request(&bob_private, &alice_public, Some(2048)),
+            &owner,
+        )
+        .await?
+        .unique_identifier
+        .to_string();
+    let z = secret_bytes(&kms, &alice_secret).await?;
+    assert_eq!(z.len(), 256);
+    assert_eq!(z, secret_bytes(&kms, &bob_secret).await?);
+
+    let derived = kms
+        .database
+        .retrieve_object(&alice_secret)
+        .await?
+        .expect("derived secret must exist");
+    let attributes = derived.attributes();
+    assert_eq!(attributes.object_type, Some(ObjectType::SecretData));
+    assert_eq!(attributes.cryptographic_length, Some(2048));
+    assert_eq!(attributes.extractable, Some(false));
+    let base_links = attributes.get_links(LinkType::DerivationBaseObjectLink);
+    assert_eq!(
+        base_links
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        [alice_private, bob_public]
+    );
+    Ok(())
+}
+
+/// DH derivation refuses a wrong length, a peer on another group, an X25519 peer, a private
+/// key without `DeriveKey`, and creates no object.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_derive_key_dh_refusals() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from("dh-refusals-owner");
+    let (alice_private, _) = dh_key_pair(&kms, &owner, 2048, DH_PRIVATE_MASK).await?;
+    let (_, bob_public) = dh_key_pair(&kms, &owner, 2048, DH_PRIVATE_MASK).await?;
+    let (_, other_group_public) = dh_key_pair(&kms, &owner, 3072, DH_PRIVATE_MASK).await?;
+    let x25519_public = import_public_x25519_key(
+        &kms,
+        &owner,
+        "dh-x25519-public",
+        "dh-x25519-private",
+        &hex::decode("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f")
+            .expect("bob public"),
+        Some(RecommendedCurve::CURVE25519),
+        CryptographicUsageMask::KeyAgreement,
+    )
+    .await?;
+    let (key_agreement_only, _) =
+        dh_key_pair(&kms, &owner, 2048, CryptographicUsageMask::KeyAgreement).await?;
+
+    for (request, expected) in [
+        (
+            dh_derive_request(&alice_private, &bob_public, Some(256)),
+            "requires a 2048-bit output",
+        ),
+        (
+            dh_derive_request(&alice_private, &other_group_public, None),
+            "not on the Diffie-Hellman group",
+        ),
+        (
+            dh_derive_request(&alice_private, &x25519_public, None),
+            "peer public key material is not a Diffie-Hellman key",
+        ),
+        (
+            dh_derive_request(&bob_public, &alice_private, None),
+            "first identifier must reference a private key",
+        ),
+        (
+            dh_derive_request(&key_agreement_only, &bob_public, None),
+            "must allow DeriveKey and KeyAgreement",
+        ),
+    ] {
+        let mut request = request;
+        request.attributes.unique_identifier =
+            Some(UniqueIdentifier::TextString("dh-refused".to_owned()));
+        let error = kms.derive_key(request, &owner).await.expect_err(expected);
+        assert!(error.to_string().contains(expected), "{expected}: {error}");
+        assert!(kms.database.retrieve_object("dh-refused").await?.is_none());
+    }
     Ok(())
 }

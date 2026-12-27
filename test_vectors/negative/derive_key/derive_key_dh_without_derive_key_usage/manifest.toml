@@ -1,0 +1,18 @@
+name = "Negative: DH DeriveKey Without DeriveKey Usage"
+description = "A DH private key created with its default KeyAgreement usage mask cannot derive: Asymmetric_Key derivation requires DeriveKey and KeyAgreement on the private key, as for X25519"
+non_fips = true
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_dh_keypair_default_masks.json"
+assert_success = true
+
+[steps.capture]
+private_key_id = "PrivateKeyUniqueIdentifier"
+public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "DeriveKey"
+request = "step2_derive.json"
+assert_success = false
+assert_error_reason = "Incompatible_Cryptographic_Usage_Mask"
