@@ -5,7 +5,6 @@
 //! 1. Verify the attribute is not set initially.
 //! 2. Set the attribute.
 
-#![allow(clippy::unwrap_in_result)]
 //! 3. Verify the attribute is set correctly.
 //! 4. Remove the attribute.
 //! 5. Verify the attribute is removed.
@@ -14,33 +13,42 @@
 //! verify the state of attributes.
 //!
 //! # Constants
-//! - `USER`: A constant string representing the user identifier.
+//! - `&UserId::from(USER)`: A constant string representing the user identifier.
 //!
 //! # Functions
 //! - `get_attributes`: Asynchronously retrieves attributes from the KMIP server.
 //! - `set_attribute`: Asynchronously sets an attribute on the KMIP server.
 //! - `test_set_attribute_server`: The main test function that initializes the server and runs all attribute tests.
-//! - `set_activation_date_and_remove_it`: Tests setting and removing the activation date attribute.
+//! - `set_activation_date_whose_deletion_is_refused`: Tests that the activation date can be set but not deleted.
+//! - `server_managed_attributes_are_rejected`: Tests that server-managed attributes (including the protection storage mask) are refused.
 //! - `set_link_attribute_and_remove_it`: Tests setting and removing link attributes.
-//! - `set_cryptographic_algorithm_and_remove_it`: Tests setting and removing the cryptographic algorithm attribute.
-//! - `set_cryptographic_length_and_remove_it`: Tests setting and removing the cryptographic length attribute.
+//! - `set_cryptographic_algorithm_is_rejected_as_read_only`: Tests that setting or deleting the cryptographic algorithm is refused.
+//! - `set_cryptographic_length_is_rejected_as_read_only`: Tests that setting or deleting the cryptographic length is refused.
+//! - `server_managed_attributes_are_rejected`: Tests that Add/Set/Modify/DeleteAttribute refuse every read-only attribute with the KMIP result reason of each operation and leave the object unchanged.
 
 use std::{collections::HashSet, sync::Arc};
 
 use cosmian_kms_server_database::reexport::{
-    cosmian_kmip::kmip_2_1::{
-        extra::tagging::VENDOR_ID_COSMIAN,
-        kmip_attributes::{Attribute, Attributes},
-        kmip_operations::{DeleteAttribute, GetAttributes, GetAttributesResponse, SetAttribute},
-        kmip_types::{
-            AttributeReference, CryptographicAlgorithm, Link, LinkType, LinkedObjectIdentifier,
-            Tag, UniqueIdentifier,
+    cosmian_kmip::{
+        kmip_0::kmip_types::{ErrorReason, HashingAlgorithm},
+        kmip_2_1::{
+            extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+            kmip_attributes::{Attribute, Attributes},
+            kmip_objects::ObjectType,
+            kmip_operations::{
+                AddAttribute, DeleteAttribute, GetAttributes, GetAttributesResponse,
+                ModifyAttribute, SetAttribute,
+            },
+            kmip_types::{
+                AttributeReference, CryptographicAlgorithm, CryptographicDomainParameters, Digest,
+                DigitalSignatureAlgorithm, KeyFormatType, Link, LinkType, LinkedObjectIdentifier,
+                NistKeyType, ProtectionStorageMasks, RecommendedCurve, Tag, UniqueIdentifier,
+            },
+            requests::{create_symmetric_key_kmip_object, symmetric_key_create_request},
         },
-        requests::create_symmetric_key_kmip_object,
     },
-    cosmian_kms_crypto::reexport::cosmian_crypto_core::{
-        CsRng,
-        reexport::rand_core::{RngCore, SeedableRng},
+    cosmian_kms_crypto::{
+        crypto::KmsRng, reexport::cosmian_crypto_core::reexport::rand_core::RngCore,
     },
 };
 use cosmian_logger::log_init;
@@ -48,7 +56,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
-    config::ServerParams, core::KMS, result::KResult, tests::test_utils::https_clap_config,
+    core::KMS, error::KmsError, middlewares::UserId, result::KResult, tests::test_utils::test_kms,
 };
 
 const USER: &str = "eyJhbGciOiJSUzI1Ni";
@@ -59,7 +67,7 @@ async fn get_attributes(kms: &Arc<KMS>, uid: &str, tag: Tag) -> KResult<GetAttri
             unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
             attribute_reference: Some(vec![AttributeReference::Standard(tag)]),
         },
-        USER,
+        &UserId::from(USER),
     )
     .await
 }
@@ -70,14 +78,105 @@ async fn set_attribute(kms: &Arc<KMS>, uid: &str, attribute: Attribute) -> KResu
             unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
             new_attribute: attribute,
         },
-        USER,
+        &UserId::from(USER),
     )
     .await?;
     Ok(())
 }
 
 async fn delete_attribute(kms: &Arc<KMS>, delete_request: DeleteAttribute) -> KResult<()> {
-    kms.delete_attribute(delete_request, USER).await?;
+    kms.delete_attribute(delete_request, &UserId::from(USER))
+        .await?;
+    Ok(())
+}
+
+/// KMIP 2.1 §4.34: NIST Key Type is set by the client at Create or Register only (issue #1686:
+/// an Add on an existing object could be lost to a concurrent attribute edit). Add, Set, Modify
+/// and Delete are refused with a read-only, not "server-managed", message.
+#[tokio::test]
+async fn test_set_attribute_nist_key_type_creation_only() -> KResult<()> {
+    log_init(None);
+    let kms = test_kms().await?;
+    let user = UserId::from(USER);
+    let mut create = symmetric_key_create_request(
+        VENDOR_ID_COSMIAN,
+        None,
+        256,
+        CryptographicAlgorithm::AES,
+        EMPTY_TAGS,
+        false,
+        None,
+    )?;
+    create.attributes.nist_key_type = Some(NistKeyType::SymmetricDataEncryptionKey);
+    let uid = kms.create(create, &user).await?.unique_identifier;
+    let uid_str = uid.to_string();
+    assert_eq!(
+        get_attributes(&kms, &uid_str, Tag::NISTKeyType)
+            .await?
+            .attributes
+            .nist_key_type,
+        Some(NistKeyType::SymmetricDataEncryptionKey)
+    );
+    let nist_key_type = Attribute::NistKeyType(NistKeyType::SymmetricDataEncryptionKey);
+
+    let refusals = [
+        (
+            kms.add_attribute(
+                AddAttribute {
+                    unique_identifier: uid.clone(),
+                    new_attribute: nist_key_type.clone(),
+                },
+                &user,
+            )
+            .await
+            .err(),
+            ErrorReason::Read_Only_Attribute,
+            "added",
+        ),
+        (
+            set_attribute(&kms, &uid_str, nist_key_type.clone())
+                .await
+                .err(),
+            ErrorReason::Read_Only_Attribute,
+            "set",
+        ),
+        (
+            kms.modify_attribute(
+                ModifyAttribute {
+                    current_attribute: None,
+                    unique_identifier: Some(uid.clone()),
+                    new_attribute: nist_key_type.clone(),
+                },
+                &user,
+            )
+            .await
+            .err(),
+            ErrorReason::Attribute_Read_Only,
+            "modified",
+        ),
+        (
+            delete_attribute(
+                &kms,
+                DeleteAttribute {
+                    unique_identifier: Some(uid.clone()),
+                    current_attribute: Some(nist_key_type.clone()),
+                    attribute_references: None,
+                },
+            )
+            .await
+            .err(),
+            ErrorReason::Attribute_Read_Only,
+            "deleted",
+        ),
+    ];
+    for (error, expected, verb) in refusals {
+        let message =
+            format!("DENIED: this attribute is read-only and cannot be {verb} by a client");
+        assert!(
+            matches!(&error, Some(KmsError::Kmip21Error(reason, m)) if *reason == expected && *m == message),
+            "{verb}: {error:?}"
+        );
+    }
     Ok(())
 }
 
@@ -85,10 +184,9 @@ async fn delete_attribute(kms: &Arc<KMS>, delete_request: DeleteAttribute) -> KR
 pub(crate) async fn test_set_attribute_server() -> KResult<()> {
     log_init(option_env!("RUST_LOG"));
 
-    let clap_config = https_clap_config();
-    let kms = Arc::new(KMS::instantiate(Arc::new(ServerParams::try_from(clap_config)?)).await?);
+    let kms = test_kms().await?;
 
-    let mut rng = CsRng::from_entropy();
+    let mut rng = KmsRng::new().seeded_csrng()?;
 
     // Create key
     let mut symmetric_key = vec![0; 32];
@@ -106,39 +204,39 @@ pub(crate) async fn test_set_attribute_server() -> KResult<()> {
     kms.database
         .create(
             Some(uid.clone()),
-            USER,
+            &UserId::from(USER),
             &sym_key_object,
             sym_key_object.attributes()?,
             &HashSet::new(),
         )
         .await?;
 
+    let initial_date = get_attributes(&kms, &uid, Tag::InitialDate).await?;
+    let error = set_attribute(
+        &kms,
+        &uid,
+        Attribute::InitialDate(OffsetDateTime::UNIX_EPOCH),
+    )
+    .await
+    .expect_err("setting InitialDate must fail as read-only");
+    assert!(matches!(
+        error,
+        KmsError::Kmip21Error(ErrorReason::Read_Only_Attribute, _)
+    ));
+    assert_eq!(
+        get_attributes(&kms, &uid, Tag::InitialDate)
+            .await?
+            .attributes
+            .initial_date,
+        initial_date.attributes.initial_date
+    );
+
     // Start tests
     //
-    let timestamp = 42;
-    let offset_datetime = OffsetDateTime::from_unix_timestamp(timestamp).unwrap();
-    set_activation_date_and_remove_it(
-        &kms,
-        &uid,
-        DeleteAttribute {
-            unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
-            current_attribute: Some(Attribute::ActivationDate(offset_datetime)),
-            attribute_references: None,
-        },
-    )
-    .await?;
-    set_activation_date_and_remove_it(
-        &kms,
-        &uid,
-        DeleteAttribute {
-            unique_identifier: Some(UniqueIdentifier::TextString(uid.clone())),
-            current_attribute: None,
-            attribute_references: Some(vec![AttributeReference::Standard(Tag::ActivationDate)]),
-        },
-    )
-    .await?;
-    set_cryptographic_algorithm_and_remove_it(&kms, &uid).await?;
-    set_cryptographic_length_and_remove_it(&kms, &uid).await?;
+    set_activation_date_whose_deletion_is_refused(&kms, &uid).await?;
+    set_cryptographic_algorithm_is_rejected_as_read_only(&kms, &uid).await?;
+    set_cryptographic_length_is_rejected_as_read_only(&kms, &uid).await?;
+    server_managed_attributes_are_rejected(&kms, &uid).await?;
     set_link_attribute_and_remove_it(&kms, &uid, Tag::LinkType, LinkType::CertificateLink).await?;
     set_link_attribute_and_remove_it(&kms, &uid, Tag::LinkType, LinkType::PKCS12CertificateLink)
         .await?;
@@ -148,31 +246,51 @@ pub(crate) async fn test_set_attribute_server() -> KResult<()> {
     Ok(())
 }
 
-async fn set_activation_date_and_remove_it(
-    kms: &Arc<KMS>,
-    uid: &str,
-    delete_request: DeleteAttribute,
-) -> KResult<()> {
+/// KMIP 2.1 §4.1: the Activation Date may be set on a Pre-Active object, but is not
+/// deletable by the client.
+async fn set_activation_date_whose_deletion_is_refused(kms: &Arc<KMS>, uid: &str) -> KResult<()> {
     // Check no activation date is set
     let get_response = get_attributes(kms, uid, Tag::ActivationDate).await?;
     assert!(get_response.attributes.activation_date.is_none());
 
     // Set activation date
-    let timestamp = 42;
-    let offset_datetime = OffsetDateTime::from_unix_timestamp(timestamp).unwrap();
-
+    let offset_datetime = OffsetDateTime::from_unix_timestamp(42).unwrap();
     set_attribute(kms, uid, Attribute::ActivationDate(offset_datetime)).await?;
-    // and check if it is set correctly
     let get_response = get_attributes(kms, uid, Tag::ActivationDate).await?;
     assert_eq!(
         get_response.attributes.activation_date,
         Some(offset_datetime)
     );
-    // Remove activation date
-    delete_attribute(kms, delete_request).await?;
-    // and check if it is removed
+
+    // Neither by value nor by reference can it be deleted
+    for delete_request in [
+        DeleteAttribute {
+            unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
+            current_attribute: Some(Attribute::ActivationDate(offset_datetime)),
+            attribute_references: None,
+        },
+        DeleteAttribute {
+            unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
+            current_attribute: None,
+            attribute_references: Some(vec![AttributeReference::Standard(Tag::ActivationDate)]),
+        },
+    ] {
+        let error = delete_attribute(kms, delete_request)
+            .await
+            .expect_err("deleting ActivationDate must fail");
+        assert!(
+            matches!(
+                error,
+                KmsError::Kmip21Error(ErrorReason::Attribute_Read_Only, _)
+            ),
+            "{error}"
+        );
+    }
     let get_response = get_attributes(kms, uid, Tag::ActivationDate).await?;
-    assert!(get_response.attributes.activation_date.is_none());
+    assert_eq!(
+        get_response.attributes.activation_date,
+        Some(offset_datetime)
+    );
 
     Ok(())
 }
@@ -202,7 +320,7 @@ async fn set_link_attribute_and_remove_it(
             attribute_references: Some(vec![AttributeReference::Standard(tag)]),
             ..DeleteAttribute::default()
         },
-        USER,
+        &UserId::from(USER),
     )
     .await?;
 
@@ -212,30 +330,31 @@ async fn set_link_attribute_and_remove_it(
     Ok(())
 }
 
-async fn set_cryptographic_algorithm_and_remove_it(kms: &Arc<KMS>, uid: &str) -> KResult<()> {
-    // Check no cryptographic algorithm is set
+/// KMIP 2.1 §4.13: Cryptographic Algorithm is read-only; changing or stripping it would let
+/// a key escape the algorithm policy.
+async fn set_cryptographic_algorithm_is_rejected_as_read_only(
+    kms: &Arc<KMS>,
+    uid: &str,
+) -> KResult<()> {
     let get_response = get_attributes(kms, uid, Tag::CryptographicAlgorithm).await?;
-
     assert_eq!(
         get_response.attributes.cryptographic_algorithm,
         Some(CryptographicAlgorithm::AES)
     );
 
-    set_attribute(
+    let error = set_attribute(
         kms,
         uid,
-        Attribute::CryptographicAlgorithm(CryptographicAlgorithm::AES),
+        Attribute::CryptographicAlgorithm(CryptographicAlgorithm::ChaCha20),
     )
-    .await?;
+    .await
+    .expect_err("setting CryptographicAlgorithm must fail as read-only");
+    assert!(matches!(
+        error,
+        KmsError::Kmip21Error(ErrorReason::Read_Only_Attribute, _)
+    ));
 
-    let get_response = get_attributes(kms, uid, Tag::CryptographicAlgorithm).await?;
-    assert_eq!(
-        get_response.attributes.cryptographic_algorithm,
-        Some(CryptographicAlgorithm::AES)
-    );
-
-    delete_attribute(
-        kms,
+    for delete_request in [
         DeleteAttribute {
             unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
             current_attribute: Some(Attribute::CryptographicAlgorithm(
@@ -243,26 +362,52 @@ async fn set_cryptographic_algorithm_and_remove_it(kms: &Arc<KMS>, uid: &str) ->
             )),
             attribute_references: None,
         },
-    )
-    .await?;
+        DeleteAttribute {
+            unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
+            current_attribute: None,
+            attribute_references: Some(vec![AttributeReference::Standard(
+                Tag::CryptographicAlgorithm,
+            )]),
+        },
+    ] {
+        let error = delete_attribute(kms, delete_request)
+            .await
+            .expect_err("deleting CryptographicAlgorithm must fail as read-only");
+        assert!(matches!(
+            error,
+            KmsError::Kmip21Error(ErrorReason::Attribute_Read_Only, _)
+        ));
+    }
 
     let get_response = get_attributes(kms, uid, Tag::CryptographicAlgorithm).await?;
-    assert!(get_response.attributes.cryptographic_algorithm.is_none());
+    assert_eq!(
+        get_response.attributes.cryptographic_algorithm,
+        Some(CryptographicAlgorithm::AES)
+    );
 
     Ok(())
 }
 
-async fn set_cryptographic_length_and_remove_it(kms: &Arc<KMS>, uid: &str) -> KResult<()> {
-    // Check no cryptographic length is set
+async fn set_cryptographic_length_is_rejected_as_read_only(
+    kms: &Arc<KMS>,
+    uid: &str,
+) -> KResult<()> {
+    // The creation request carries a 256-bit length
     let get_response = get_attributes(kms, uid, Tag::CryptographicLength).await?;
     assert_eq!(get_response.attributes.cryptographic_length, Some(256));
 
-    set_attribute(kms, uid, Attribute::CryptographicLength(256)).await?;
+    let error = set_attribute(kms, uid, Attribute::CryptographicLength(64))
+        .await
+        .expect_err("setting CryptographicLength must fail as read-only");
+    assert!(matches!(
+        error,
+        KmsError::Kmip21Error(ErrorReason::Read_Only_Attribute, _)
+    ));
 
     let get_response = get_attributes(kms, uid, Tag::CryptographicLength).await?;
     assert_eq!(get_response.attributes.cryptographic_length, Some(256));
 
-    delete_attribute(
+    let err = delete_attribute(
         kms,
         DeleteAttribute {
             unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
@@ -270,10 +415,113 @@ async fn set_cryptographic_length_and_remove_it(kms: &Arc<KMS>, uid: &str) -> KR
             attribute_references: None,
         },
     )
-    .await?;
+    .await
+    .expect_err("deleting CryptographicLength must fail as read-only");
+    assert!(matches!(
+        err,
+        KmsError::Kmip21Error(ErrorReason::Attribute_Read_Only, _)
+    ));
 
     let get_response = get_attributes(kms, uid, Tag::CryptographicLength).await?;
-    assert!(get_response.attributes.cryptographic_length.is_none());
+    assert_eq!(get_response.attributes.cryptographic_length, Some(256));
+    Ok(())
+}
 
+/// Every read-only attribute is refused by all four attribute edits, whether or not the object
+/// already holds a value: Add/Set with `Read_Only_Attribute` (KMIP 2.1 §6.1.2.1, §6.1.51.1),
+/// Modify/Delete with `Attribute_Read_Only` (§6.1.34.1, §6.1.13.1).
+async fn server_managed_attributes_are_rejected(kms: &Arc<KMS>, uid: &str) -> KResult<()> {
+    let request = GetAttributes {
+        unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
+        attribute_reference: None,
+    };
+    let before = kms
+        .get_attributes(request.clone(), &UserId::from(USER))
+        .await?
+        .attributes;
+    let user = UserId::from(USER);
+    let object = UniqueIdentifier::TextString(uid.to_owned());
+    for attribute in [
+        Attribute::UniqueIdentifier(UniqueIdentifier::TextString("forged".to_owned())),
+        Attribute::ObjectType(ObjectType::Certificate),
+        Attribute::CryptographicAlgorithm(CryptographicAlgorithm::AES),
+        Attribute::CryptographicDomainParameters(CryptographicDomainParameters {
+            qlength: None,
+            recommended_curve: Some(RecommendedCurve::P256),
+        }),
+        Attribute::CryptographicLength(64),
+        Attribute::CertificateLength(64),
+        Attribute::KeyFormatType(KeyFormatType::Raw),
+        Attribute::DigitalSignatureAlgorithm(DigitalSignatureAlgorithm::ECDSAWithSHA256),
+        Attribute::Digest(Digest {
+            hashing_algorithm: HashingAlgorithm::SHA256,
+            digest_value: Some(vec![0; 32]),
+            key_format_type: None,
+        }),
+        Attribute::DestroyDate(OffsetDateTime::UNIX_EPOCH),
+        Attribute::X509CertificateSubject("CN=forged".to_owned()),
+        Attribute::InitialDate(OffsetDateTime::UNIX_EPOCH),
+        Attribute::LastChangeDate(OffsetDateTime::UNIX_EPOCH),
+        Attribute::OriginalCreationDate(OffsetDateTime::UNIX_EPOCH),
+        Attribute::ProtectionStorageMask(ProtectionStorageMasks::Software),
+        Attribute::Fresh(true),
+    ] {
+        let results = [
+            (
+                kms.add_attribute(
+                    AddAttribute {
+                        unique_identifier: object.clone(),
+                        new_attribute: attribute.clone(),
+                    },
+                    &user,
+                )
+                .await
+                .err(),
+                ErrorReason::Read_Only_Attribute,
+            ),
+            (
+                set_attribute(kms, uid, attribute.clone()).await.err(),
+                ErrorReason::Read_Only_Attribute,
+            ),
+            (
+                kms.modify_attribute(
+                    ModifyAttribute {
+                        current_attribute: None,
+                        unique_identifier: Some(object.clone()),
+                        new_attribute: attribute.clone(),
+                    },
+                    &user,
+                )
+                .await
+                .err(),
+                ErrorReason::Attribute_Read_Only,
+            ),
+            (
+                delete_attribute(
+                    kms,
+                    DeleteAttribute {
+                        unique_identifier: Some(object.clone()),
+                        current_attribute: Some(attribute.clone()),
+                        attribute_references: None,
+                    },
+                )
+                .await
+                .err(),
+                ErrorReason::Attribute_Read_Only,
+            ),
+        ];
+        for (error, expected) in results {
+            assert!(
+                matches!(&error, Some(KmsError::Kmip21Error(reason, _)) if *reason == expected),
+                "{attribute}: {error:?}"
+            );
+        }
+    }
+    let after = kms
+        .get_attributes(request, &UserId::from(USER))
+        .await?
+        .attributes;
+    assert!(after.protection_storage_masks.is_none());
+    assert_eq!(after, before);
     Ok(())
 }

@@ -1,0 +1,25 @@
+{
+  "tag": "Sign",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{private_key_id}}"
+    },
+    {
+      "tag": "CryptographicParameters",
+      "value": [
+        {
+          "tag": "PaddingMethod",
+          "type": "Enumeration",
+          "value": "PKCS1v15"
+        }
+      ]
+    },
+    {
+      "tag": "Data",
+      "type": "ByteString",
+      "value": "746865206D65737361676520626F746820656E6473207369676E"
+    }
+  ]
+}

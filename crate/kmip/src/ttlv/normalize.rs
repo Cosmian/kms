@@ -9,16 +9,25 @@ use crate::ttlv::{
 // Collapse an Adjacently tagged structure with a tag and a content into a single TTLV element.
 // See kmip_ttlv_serializer.rs for the documentation example of _t/_c collapse.
 pub(crate) fn collapse_adjacently_tagged_structure(ttlv: &mut TTLV) {
-    if let TTLValue::Structure(items) = &mut ttlv.value {
-        if items.len() == 2 {
-            if let Some(v) = items
-                .iter()
-                .find(|i| i.tag == "_c")
-                .map(|c| c.value.clone())
-            {
-                ttlv.value = v;
+    if let TTLValue::Structure(items) = &mut ttlv.value
+        && items.len() == 2
+        && let Some(v) = items
+            .iter()
+            .find(|i| i.tag == "_c")
+            .map(|c| c.value.clone())
+    {
+        // `Vec<u8>` goes through `serialize_seq`: an empty byte string is then an empty Structure,
+        // and dropping `_t` would lose that it was bytes (non-empty ones are collapsed back from
+        // their run of integers by `normalize_ttlv`, an empty run has nothing to collapse).
+        let is_byte_string = items.iter().any(|i| {
+            i.tag == "_t" && matches!(&i.value, TTLValue::Enumeration(e) if e.name == "ByteString")
+        });
+        ttlv.value = match v {
+            TTLValue::Structure(children) if is_byte_string && children.is_empty() => {
+                TTLValue::ByteString(Vec::new())
             }
-        }
+            v => v,
+        };
     }
 }
 
@@ -67,21 +76,26 @@ pub(crate) fn normalize_ttlv(ttlv: &mut TTLV) {
                 if items_mut.iter().any(|c| c.tag == "_t")
                     && items_mut.iter().any(|c| c.tag == "_c")
                 {
-                    let mut content_children: Vec<TTLV> = items_mut
+                    let type_tag = items_mut
                         .iter()
-                        .filter(|c| c.tag == "_c")
-                        .cloned()
-                        .collect();
-                    if !content_children.is_empty() {
-                        let type_tag = items_mut
-                            .iter()
-                            .find(|c| c.tag == "_t")
-                            .and_then(|t| match &t.value {
-                                TTLValue::Enumeration(e) => Some(e.name.clone()),
-                                _ => None,
-                            })
-                            .unwrap_or_else(|| ttlv.tag.clone());
+                        .find(|c| c.tag == "_t")
+                        .and_then(|t| match &t.value {
+                            TTLValue::Enumeration(e) => Some(e.name.clone()),
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| ttlv.tag.clone());
 
+                    let mut content_children: Vec<TTLV> = Vec::new();
+                    let mut i = 0;
+                    while i < items_mut.len() {
+                        if items_mut.get(i).is_some_and(|c| c.tag == "_c") {
+                            content_children.push(items_mut.remove(i));
+                        } else {
+                            i += 1;
+                        }
+                    }
+
+                    if !content_children.is_empty() {
                         for ch in &mut content_children {
                             ch.tag.clone_from(&type_tag);
                             if let TTLValue::Structure(ref mut grandkids) = ch.value {
@@ -109,16 +123,16 @@ pub(crate) fn normalize_ttlv(ttlv: &mut TTLV) {
                 }
 
                 // 2) Interval as single Integer child
-                if pending_replacement.is_none() && ttlv.tag == "Interval" && items_mut.len() == 1 {
-                    if let Some(TTLV {
+                if pending_replacement.is_none()
+                    && ttlv.tag == "Interval"
+                    && items_mut.len() == 1
+                    && let Some(TTLV {
                         value: TTLValue::Integer(v),
                         ..
                     }) = items_mut.first()
-                    {
-                        if let Ok(u) = u32::try_from(*v) {
-                            pending_replacement = Some(TTLValue::Interval(u));
-                        }
-                    }
+                    && let Ok(u) = u32::try_from(*v)
+                {
+                    pending_replacement = Some(TTLValue::Interval(u));
                 }
 
                 // 2b) AttributeValue unwrap
@@ -126,37 +140,40 @@ pub(crate) fn normalize_ttlv(ttlv: &mut TTLV) {
                     && ttlv.tag == "AttributeValue"
                     && !items_mut.is_empty()
                 {
+                    const TYPE_TAGS: &[&str] = &[
+                        "TextString",
+                        "Integer",
+                        "LongInteger",
+                        "BigInteger",
+                        "ByteString",
+                        "Boolean",
+                        "DateTime",
+                        "Interval",
+                        "DateTimeExtended",
+                    ];
                     if items_mut.len() == 1 {
-                        if let Some(first) = items_mut.first() {
+                        // Only unwrap a single-child AttributeValue if the child
+                        // has a primitive type-indicator tag. Structured values
+                        // (e.g. RevocationReason with a single RevocationReasonCode
+                        // child) must keep their structural wrapper so the
+                        // deserializer can reconstruct the original type.
+                        if let Some(first) = items_mut.first()
+                            && TYPE_TAGS.contains(&&*first.tag)
+                        {
                             pending_replacement = Some(first.value.clone());
                         }
-                    } else {
-                        const TYPE_TAGS: &[&str] = &[
-                            "TextString",
-                            "Integer",
-                            "LongInteger",
-                            "BigInteger",
-                            "ByteString",
-                            "Boolean",
-                            "DateTime",
-                            "Interval",
-                            "DateTimeExtended",
-                        ];
-                        if let Some(idx) = items_mut
-                            .iter()
-                            .position(|c| TYPE_TAGS.contains(&c.tag.as_str()))
-                        {
-                            if let Some(el) = items_mut.get(idx) {
-                                pending_replacement = Some(el.value.clone());
-                            }
-                        }
+                    } else if let Some(idx) =
+                        items_mut.iter().position(|c| TYPE_TAGS.contains(&&*c.tag))
+                        && let Some(el) = items_mut.get(idx)
+                    {
+                        pending_replacement = Some(el.value.clone());
                     }
                 }
 
                 // 2c) Aggressive nested unwrap for known byte-vector tags
                 if pending_replacement.is_none()
                     && !items_mut.is_empty()
-                    && BYTE_LIKE_TAGS.contains(&ttlv.tag.as_str())
+                    && BYTE_LIKE_TAGS.contains(&&*ttlv.tag)
                     && items_mut.len() == 1
                 {
                     let Some(child) = items_mut.first() else {
@@ -171,13 +188,13 @@ pub(crate) fn normalize_ttlv(ttlv: &mut TTLV) {
 
                 // 3) ByteString collapse for whitelisted tags from runs of Integer(0..255)
                 if pending_replacement.is_none() && !items_mut.is_empty() {
-                    let first_tag = items_mut.first().map(|c| c.tag.as_str());
-                    let all_same_tag = items_mut.iter().all(|c| Some(c.tag.as_str()) == first_tag);
+                    let first_tag = items_mut.first().map(|c| &*c.tag);
+                    let all_same_tag = items_mut.iter().all(|c| Some(&*c.tag) == first_tag);
                     let all_bytes = items_mut
                         .iter()
                         .all(|c| matches!(c.value, TTLValue::Integer(0..=255)));
                     if all_same_tag && all_bytes {
-                        let child_tag = items_mut.first().map_or("", |c| c.tag.as_str());
+                        let child_tag = items_mut.first().map_or("", |c| &*c.tag);
                         let collapse_as_bytestring = (BYTE_LIKE_TAGS.contains(&child_tag)
                             && child_tag == ttlv.tag)
                             || (ttlv.tag == "AttributeValue" && child_tag == "_c");
@@ -203,7 +220,7 @@ pub(crate) fn normalize_ttlv(ttlv: &mut TTLV) {
                     let mut map = HashMap::new();
                     for el in items_mut.iter() {
                         if let TTLValue::Integer(v) = el.value {
-                            map.insert(el.tag.as_str(), v);
+                            map.insert(&*el.tag, v);
                         }
                     }
                     if map.contains_key("Year")
@@ -214,8 +231,7 @@ pub(crate) fn normalize_ttlv(ttlv: &mut TTLV) {
                         && map.contains_key("OffsetSign")
                         && map.contains_key("OffsetHour")
                         && map.contains_key("OffsetMinute")
-                    {
-                        if let (
+                        && let (
                             Some(year),
                             Some(day),
                             Some(hour),
@@ -233,47 +249,40 @@ pub(crate) fn normalize_ttlv(ttlv: &mut TTLV) {
                             map.get("OffsetSign"),
                             map.get("OffsetHour"),
                             map.get("OffsetMinute"),
+                        )
+                        && *day > 0
+                        && *day <= 366
+                        && *hour >= 0
+                        && *hour < 24
+                        && *minute >= 0
+                        && *minute < 60
+                        && *second >= 0
+                        && *second < 61
+                        && let Ok(jan1) =
+                            time::Date::from_calendar_date(*year, time::Month::January, 1)
+                        && let Some(date) =
+                            jan1.checked_add(time::Duration::days(i64::from(*day - 1)))
+                    {
+                        let mut oh = *offset_hour;
+                        let mut om = *offset_minute;
+                        if *offset_sign < 0 {
+                            oh = -oh;
+                            om = -om;
+                        }
+                        if let (Ok(offset), Ok(tm)) = (
+                            time::UtcOffset::from_hms(
+                                i8::try_from(oh).unwrap_or(0),
+                                i8::try_from(om).unwrap_or(0),
+                                0,
+                            ),
+                            time::Time::from_hms(
+                                u8::try_from(*hour).unwrap_or(0),
+                                u8::try_from(*minute).unwrap_or(0),
+                                u8::try_from(*second).unwrap_or(0),
+                            ),
                         ) {
-                            if *day > 0
-                                && *day <= 366
-                                && *hour >= 0
-                                && *hour < 24
-                                && *minute >= 0
-                                && *minute < 60
-                                && *second >= 0
-                                && *second < 61
-                            {
-                                if let Ok(jan1) =
-                                    time::Date::from_calendar_date(*year, time::Month::January, 1)
-                                {
-                                    if let Some(date) =
-                                        jan1.checked_add(time::Duration::days(i64::from(*day - 1)))
-                                    {
-                                        let mut oh = *offset_hour;
-                                        let mut om = *offset_minute;
-                                        if *offset_sign < 0 {
-                                            oh = -oh;
-                                            om = -om;
-                                        }
-                                        if let (Ok(offset), Ok(tm)) = (
-                                            time::UtcOffset::from_hms(
-                                                i8::try_from(oh).unwrap_or(0),
-                                                i8::try_from(om).unwrap_or(0),
-                                                0,
-                                            ),
-                                            time::Time::from_hms(
-                                                u8::try_from(*hour).unwrap_or(0),
-                                                u8::try_from(*minute).unwrap_or(0),
-                                                u8::try_from(*second).unwrap_or(0),
-                                            ),
-                                        ) {
-                                            pending_replacement = Some(TTLValue::DateTime(
-                                                date.with_time(tm).assume_offset(offset),
-                                            ));
-                                        }
-                                    }
-                                }
-                            }
+                            pending_replacement =
+                                Some(TTLValue::DateTime(date.with_time(tm).assume_offset(offset)));
                         }
                     }
                 }
@@ -368,42 +377,37 @@ pub(crate) fn normalize_ttlv(ttlv: &mut TTLV) {
                                     }
                                 }
                                 let day = remaining;
-                                if (1..=31).contains(&day) {
-                                    if let Ok(month_enum) =
+                                if (1..=31).contains(&day)
+                                    && let Ok(month_enum) =
                                         time::Month::try_from(u8::try_from(month).unwrap_or(1))
-                                    {
-                                        if let Ok(date) = time::Date::from_calendar_date(
-                                            year,
-                                            month_enum,
-                                            u8::try_from(day).unwrap_or(1),
-                                        ) {
-                                            let frac_ns: u32 =
-                                                u32::try_from(fractional_or_reserved.max(0))
-                                                    .unwrap_or(0)
-                                                    .min(999_999_999);
-                                            if let Ok(time_) = time::Time::from_hms_nano(
-                                                u8::try_from(hour).unwrap_or(0),
-                                                u8::try_from(minute).unwrap_or(0),
-                                                u8::try_from(second).unwrap_or(0),
-                                                frac_ns,
-                                            ) {
-                                                let off_s = off_s_or_res;
-                                                let total_offset = if off_s.abs() <= 59 {
-                                                    off_h * 3600 + off_m * 60 + off_s
-                                                } else {
-                                                    off_h * 3600 + off_m * 60
-                                                };
-                                                if let Ok(offset) =
-                                                    time::UtcOffset::from_whole_seconds(
-                                                        total_offset,
-                                                    )
-                                                {
-                                                    pending_replacement = Some(TTLValue::DateTime(
-                                                        date.with_time(time_).assume_offset(offset),
-                                                    ));
-                                                    break;
-                                                }
-                                            }
+                                    && let Ok(date) = time::Date::from_calendar_date(
+                                        year,
+                                        month_enum,
+                                        u8::try_from(day).unwrap_or(1),
+                                    )
+                                {
+                                    let frac_ns: u32 = u32::try_from(fractional_or_reserved.max(0))
+                                        .unwrap_or(0)
+                                        .min(999_999_999);
+                                    if let Ok(time_) = time::Time::from_hms_nano(
+                                        u8::try_from(hour).unwrap_or(0),
+                                        u8::try_from(minute).unwrap_or(0),
+                                        u8::try_from(second).unwrap_or(0),
+                                        frac_ns,
+                                    ) {
+                                        let off_s = off_s_or_res;
+                                        let total_offset = if off_s.abs() <= 59 {
+                                            off_h * 3600 + off_m * 60 + off_s
+                                        } else {
+                                            off_h * 3600 + off_m * 60
+                                        };
+                                        if let Ok(offset) =
+                                            time::UtcOffset::from_whole_seconds(total_offset)
+                                        {
+                                            pending_replacement = Some(TTLValue::DateTime(
+                                                date.with_time(time_).assume_offset(offset),
+                                            ));
+                                            break;
                                         }
                                     }
                                 }
@@ -421,21 +425,20 @@ pub(crate) fn normalize_ttlv(ttlv: &mut TTLV) {
                 }
 
                 // DateTimeExtended under DateTime parent
-                if pending_replacement.is_none() && ttlv.tag == "DateTime" && items_mut.len() == 1 {
-                    if let Some(child) = items_mut.first() {
-                        if child.tag == "DateTime" {
-                            match child.value {
-                                TTLValue::LongInteger(v) => {
-                                    pending_replacement =
-                                        Some(TTLValue::DateTimeExtended(i128::from(v)));
-                                }
-                                TTLValue::Integer(v) => {
-                                    pending_replacement =
-                                        Some(TTLValue::DateTimeExtended(i128::from(v)));
-                                }
-                                _ => {}
-                            }
+                if pending_replacement.is_none()
+                    && ttlv.tag == "DateTime"
+                    && items_mut.len() == 1
+                    && let Some(child) = items_mut.first()
+                    && child.tag == "DateTime"
+                {
+                    match child.value {
+                        TTLValue::LongInteger(v) => {
+                            pending_replacement = Some(TTLValue::DateTimeExtended(i128::from(v)));
                         }
+                        TTLValue::Integer(v) => {
+                            pending_replacement = Some(TTLValue::DateTimeExtended(i128::from(v)));
+                        }
+                        _ => {}
                     }
                 }
 
@@ -510,48 +513,46 @@ pub(crate) fn normalize_ttlv(ttlv: &mut TTLV) {
                         if let Some(inner) = items_mut.iter().find_map(|e| match &e.value {
                             TTLValue::Structure(inner) => Some(inner),
                             _ => None,
-                        }) {
-                            if !inner.is_empty()
-                                && inner.iter().all(|e| {
-                                    e.tag == parent_tag
-                                        && matches!(
-                                            e.value,
-                                            TTLValue::Integer(_) | TTLValue::LongInteger(_)
-                                        )
-                                })
-                            {
-                                let mut digits: Vec<u32> = Vec::with_capacity(inner.len());
-                                for e in inner {
-                                    match e.value {
-                                        TTLValue::Integer(v) => {
-                                            if let Ok(u) = u32::try_from(v) {
-                                                digits.push(u);
-                                            } else {
-                                                return None;
-                                            }
-                                        }
-                                        TTLValue::LongInteger(v) => {
-                                            if let Ok(u) = u32::try_from(v) {
-                                                digits.push(u);
-                                            } else {
-                                                return None;
-                                            }
-                                        }
-                                        _ => {
+                        }) && !inner.is_empty()
+                            && inner.iter().all(|e| {
+                                e.tag == parent_tag
+                                    && matches!(
+                                        e.value,
+                                        TTLValue::Integer(_) | TTLValue::LongInteger(_)
+                                    )
+                            })
+                        {
+                            let mut digits: Vec<u32> = Vec::with_capacity(inner.len());
+                            for e in inner {
+                                match e.value {
+                                    TTLValue::Integer(v) => {
+                                        if let Ok(u) = u32::try_from(v) {
+                                            digits.push(u);
+                                        } else {
                                             return None;
                                         }
                                     }
+                                    TTLValue::LongInteger(v) => {
+                                        if let Ok(u) = u32::try_from(v) {
+                                            digits.push(u);
+                                        } else {
+                                            return None;
+                                        }
+                                    }
+                                    _ => {
+                                        return None;
+                                    }
                                 }
-                                let sign = match sign_val.cmp(&0) {
-                                    std::cmp::Ordering::Less => -1,
-                                    std::cmp::Ordering::Equal => 0,
-                                    std::cmp::Ordering::Greater => 1,
-                                };
-                                if let Ok(kbi) =
-                                    kmip_big_int::KmipBigInt::from_u32_digits(sign, &digits)
-                                {
-                                    return Some(TTLValue::BigInteger(kbi));
-                                }
+                            }
+                            let sign = match sign_val.cmp(&0) {
+                                std::cmp::Ordering::Less => -1,
+                                std::cmp::Ordering::Equal => 0,
+                                std::cmp::Ordering::Greater => 1,
+                            };
+                            if let Ok(kbi) =
+                                kmip_big_int::KmipBigInt::from_u32_digits(sign, &digits)
+                            {
+                                return Some(TTLValue::BigInteger(kbi));
                             }
                         }
                         None
@@ -565,153 +566,136 @@ pub(crate) fn normalize_ttlv(ttlv: &mut TTLV) {
                             if let (Some(sign_el), Some(inner_el)) = (
                                 items_mut.iter().find(|e| e.tag == "Sign"),
                                 items_mut.iter().find(|e| e.tag == "BigInteger"),
-                            ) {
-                                if let (TTLValue::Integer(sign_val), TTLValue::Structure(inner)) =
-                                    (&sign_el.value, &inner_el.value)
+                            ) && let (TTLValue::Integer(sign_val), TTLValue::Structure(inner)) =
+                                (&sign_el.value, &inner_el.value)
+                            {
+                                if !inner.is_empty()
+                                    && inner.iter().all(|e| {
+                                        e.tag == "BigInteger"
+                                            && matches!(
+                                                e.value,
+                                                TTLValue::Integer(_) | TTLValue::LongInteger(_)
+                                            )
+                                    })
                                 {
-                                    if !inner.is_empty()
-                                        && inner.iter().all(|e| {
-                                            e.tag == "BigInteger"
-                                                && matches!(
-                                                    e.value,
-                                                    TTLValue::Integer(_) | TTLValue::LongInteger(_)
-                                                )
-                                        })
-                                    {
-                                        let mut digits: Vec<u32> = Vec::with_capacity(inner.len());
-                                        let mut all_ok = true;
-                                        for e in inner {
-                                            match e.value {
-                                                TTLValue::Integer(v) => {
-                                                    if let Ok(u) = u32::try_from(v) {
-                                                        digits.push(u);
-                                                    } else {
-                                                        all_ok = false;
-                                                        break;
-                                                    }
+                                    let mut digits: Vec<u32> = Vec::with_capacity(inner.len());
+                                    let mut all_ok = true;
+                                    for e in inner {
+                                        match e.value {
+                                            TTLValue::Integer(v) => {
+                                                if let Ok(u) = u32::try_from(v) {
+                                                    digits.push(u);
+                                                } else {
+                                                    all_ok = false;
+                                                    break;
                                                 }
-                                                TTLValue::LongInteger(v) => {
-                                                    if let Ok(u) = u32::try_from(v) {
-                                                        digits.push(u);
-                                                    } else {
-                                                        all_ok = false;
-                                                        break;
-                                                    }
+                                            }
+                                            TTLValue::LongInteger(v) => {
+                                                if let Ok(u) = u32::try_from(v) {
+                                                    digits.push(u);
+                                                } else {
+                                                    all_ok = false;
+                                                    break;
                                                 }
-                                                _ => {}
                                             }
-                                        }
-                                        if all_ok {
-                                            let sign = match sign_val.cmp(&0) {
-                                                std::cmp::Ordering::Less => -1,
-                                                std::cmp::Ordering::Equal => 0,
-                                                std::cmp::Ordering::Greater => 1,
-                                            };
-                                            if let Ok(kbi) =
-                                                kmip_big_int::KmipBigInt::from_u32_digits(
-                                                    sign, &digits,
-                                                )
-                                            {
-                                                pending_replacement =
-                                                    Some(TTLValue::BigInteger(kbi));
-                                            }
-                                        }
-                                    } else if inner.len() == 1 {
-                                        if let Some(single) = inner.first() {
-                                            if let TTLValue::BigInteger(ref kbi_inner) =
-                                                single.value
-                                            {
-                                                let mut big =
-                                                    num_bigint_dig::BigInt::from(kbi_inner.clone());
-                                                big = match sign_val.cmp(&0) {
-                                                    std::cmp::Ordering::Less => -big,
-                                                    std::cmp::Ordering::Equal => {
-                                                        num_bigint_dig::BigInt::from(0)
-                                                    }
-                                                    std::cmp::Ordering::Greater => big,
-                                                };
-                                                pending_replacement = Some(TTLValue::BigInteger(
-                                                    super::KmipBigInt::from(big),
-                                                ));
-                                            }
+                                            _ => {}
                                         }
                                     }
+                                    if all_ok {
+                                        let sign = match sign_val.cmp(&0) {
+                                            std::cmp::Ordering::Less => -1,
+                                            std::cmp::Ordering::Equal => 0,
+                                            std::cmp::Ordering::Greater => 1,
+                                        };
+                                        if let Ok(kbi) =
+                                            kmip_big_int::KmipBigInt::from_u32_digits(sign, &digits)
+                                        {
+                                            pending_replacement = Some(TTLValue::BigInteger(kbi));
+                                        }
+                                    }
+                                } else if inner.len() == 1
+                                    && let Some(single) = inner.first()
+                                    && let TTLValue::BigInteger(ref kbi_inner) = single.value
+                                {
+                                    let mut big = num_bigint_dig::BigInt::from(kbi_inner.clone());
+                                    big = match sign_val.cmp(&0) {
+                                        std::cmp::Ordering::Less => -big,
+                                        std::cmp::Ordering::Equal => {
+                                            num_bigint_dig::BigInt::from(0)
+                                        }
+                                        std::cmp::Ordering::Greater => big,
+                                    };
+                                    pending_replacement =
+                                        Some(TTLValue::BigInteger(super::KmipBigInt::from(big)));
                                 }
                             }
-                            if pending_replacement.is_none() {
-                                if let Some(sign_idx) = items_mut
+                            if pending_replacement.is_none()
+                                && let Some(sign_idx) = items_mut
                                     .iter()
                                     .position(|e| matches!(e.value, TTLValue::Integer(_)))
+                            {
+                                let sign_val = match items_mut.get(sign_idx) {
+                                    Some(TTLV {
+                                        value: TTLValue::Integer(v),
+                                        ..
+                                    }) => *v,
+                                    _ => 1,
+                                };
+                                if let Some(kbi_inner) =
+                                    items_mut.iter().find_map(|e| match &e.value {
+                                        TTLValue::BigInteger(bi) => Some(bi.clone()),
+                                        _ => None,
+                                    })
                                 {
-                                    let sign_val = match items_mut.get(sign_idx) {
-                                        Some(TTLV {
-                                            value: TTLValue::Integer(v),
-                                            ..
-                                        }) => *v,
-                                        _ => 1,
+                                    let big_mag = num_bigint_dig::BigInt::from(kbi_inner).abs();
+                                    let new_big = match sign_val.cmp(&0) {
+                                        std::cmp::Ordering::Less => -big_mag,
+                                        std::cmp::Ordering::Equal => {
+                                            num_bigint_dig::BigInt::from(0)
+                                        }
+                                        std::cmp::Ordering::Greater => big_mag,
                                     };
-                                    if let Some(kbi_inner) =
-                                        items_mut.iter().find_map(|e| match &e.value {
-                                            TTLValue::BigInteger(bi) => Some(bi.clone()),
-                                            _ => None,
-                                        })
-                                    {
-                                        let big_mag = num_bigint_dig::BigInt::from(kbi_inner).abs();
-                                        let new_big = match sign_val.cmp(&0) {
-                                            std::cmp::Ordering::Less => -big_mag,
-                                            std::cmp::Ordering::Equal => {
-                                                num_bigint_dig::BigInt::from(0)
-                                            }
-                                            std::cmp::Ordering::Greater => big_mag,
-                                        };
-                                        pending_replacement = Some(TTLValue::BigInteger(
-                                            super::KmipBigInt::from(new_big),
-                                        ));
-                                    } else if let Some(inner) =
-                                        items_mut.iter().find_map(|e| match &e.value {
-                                            TTLValue::Structure(inner) => Some(inner),
-                                            _ => None,
-                                        })
-                                    {
-                                        if !inner.is_empty()
-                                            && inner.iter().all(|e| {
-                                                matches!(
-                                                    e.value,
-                                                    TTLValue::Integer(_) | TTLValue::LongInteger(_)
-                                                )
-                                            })
-                                        {
-                                            let mut digits: Vec<u32> =
-                                                Vec::with_capacity(inner.len());
-                                            for e in inner {
-                                                match e.value {
-                                                    TTLValue::Integer(v) => {
-                                                        if let Ok(u) = u32::try_from(v) {
-                                                            digits.push(u);
-                                                        }
-                                                    }
-                                                    TTLValue::LongInteger(v) => {
-                                                        if let Ok(u) = u32::try_from(v) {
-                                                            digits.push(u);
-                                                        }
-                                                    }
-                                                    _ => {}
+                                    pending_replacement = Some(TTLValue::BigInteger(
+                                        super::KmipBigInt::from(new_big),
+                                    ));
+                                } else if let Some(inner) =
+                                    items_mut.iter().find_map(|e| match &e.value {
+                                        TTLValue::Structure(inner) => Some(inner),
+                                        _ => None,
+                                    })
+                                    && !inner.is_empty()
+                                    && inner.iter().all(|e| {
+                                        matches!(
+                                            e.value,
+                                            TTLValue::Integer(_) | TTLValue::LongInteger(_)
+                                        )
+                                    })
+                                {
+                                    let mut digits: Vec<u32> = Vec::with_capacity(inner.len());
+                                    for e in inner {
+                                        match e.value {
+                                            TTLValue::Integer(v) => {
+                                                if let Ok(u) = u32::try_from(v) {
+                                                    digits.push(u);
                                                 }
                                             }
-                                            let sign = match sign_val.cmp(&0) {
-                                                std::cmp::Ordering::Less => -1,
-                                                std::cmp::Ordering::Equal => 0,
-                                                std::cmp::Ordering::Greater => 1,
-                                            };
-                                            if let Ok(kbi) =
-                                                kmip_big_int::KmipBigInt::from_u32_digits(
-                                                    sign, &digits,
-                                                )
-                                            {
-                                                pending_replacement =
-                                                    Some(TTLValue::BigInteger(kbi));
+                                            TTLValue::LongInteger(v) => {
+                                                if let Ok(u) = u32::try_from(v) {
+                                                    digits.push(u);
+                                                }
                                             }
+                                            _ => {}
                                         }
+                                    }
+                                    let sign = match sign_val.cmp(&0) {
+                                        std::cmp::Ordering::Less => -1,
+                                        std::cmp::Ordering::Equal => 0,
+                                        std::cmp::Ordering::Greater => 1,
+                                    };
+                                    if let Ok(kbi) =
+                                        kmip_big_int::KmipBigInt::from_u32_digits(sign, &digits)
+                                    {
+                                        pending_replacement = Some(TTLValue::BigInteger(kbi));
                                     }
                                 }
                             }
@@ -736,16 +720,14 @@ pub(crate) fn normalize_ttlv(ttlv: &mut TTLV) {
                             "X",
                             "D",
                         ];
-                        if BIGINT_FIELD_TAGS.contains(&ttlv.tag.as_str()) {
-                            if let Some(val) = try_collapse_digits_run(ttlv.tag.as_str(), 1) {
+                        if BIGINT_FIELD_TAGS.contains(&&*ttlv.tag) {
+                            if let Some(val) = try_collapse_digits_run(&ttlv.tag, 1) {
                                 pending_replacement = Some(val);
                             }
-                            if pending_replacement.is_none() {
-                                if let Some(val) =
-                                    try_collapse_sign_and_child_big(ttlv.tag.as_str())
-                                {
-                                    pending_replacement = Some(val);
-                                }
+                            if pending_replacement.is_none()
+                                && let Some(val) = try_collapse_sign_and_child_big(&ttlv.tag)
+                            {
+                                pending_replacement = Some(val);
                             }
                         }
                     }
@@ -753,9 +735,9 @@ pub(crate) fn normalize_ttlv(ttlv: &mut TTLV) {
                     // Tests and unambiguous generic collapse
                     if pending_replacement.is_none() {
                         const TEST_BIGINT_TAGS: &[&str] = &["BigIntNeg", "BigIntPos", "TheBigUint"];
-                        if TEST_BIGINT_TAGS.contains(&ttlv.tag.as_str()) {
+                        if TEST_BIGINT_TAGS.contains(&&*ttlv.tag) {
                             let sign = if ttlv.tag == "BigIntNeg" { -1 } else { 1 };
-                            if let Some(val) = try_collapse_digits_run(ttlv.tag.as_str(), sign) {
+                            if let Some(val) = try_collapse_digits_run(&ttlv.tag, sign) {
                                 pending_replacement = Some(val);
                             }
                         }
@@ -763,10 +745,10 @@ pub(crate) fn normalize_ttlv(ttlv: &mut TTLV) {
 
                     if pending_replacement.is_none() {
                         const TEST_BIGINT_TAGS: &[&str] = &["BigIntNeg", "BigIntPos"];
-                        if TEST_BIGINT_TAGS.contains(&ttlv.tag.as_str()) {
-                            if let Some(val) = try_collapse_sign_and_child_big(ttlv.tag.as_str()) {
-                                pending_replacement = Some(val);
-                            }
+                        if TEST_BIGINT_TAGS.contains(&&*ttlv.tag)
+                            && let Some(val) = try_collapse_sign_and_child_big(&ttlv.tag)
+                        {
+                            pending_replacement = Some(val);
                         }
                     }
 
@@ -783,10 +765,10 @@ pub(crate) fn normalize_ttlv(ttlv: &mut TTLV) {
                                 TTLValue::Integer(v) => !(0..=255).contains(&v),
                                 _ => false,
                             });
-                            if any_long || any_non_byte {
-                                if let Some(val) = try_collapse_digits_run(ttlv.tag.as_str(), 1) {
-                                    pending_replacement = Some(val);
-                                }
+                            if (any_long || any_non_byte)
+                                && let Some(val) = try_collapse_digits_run(&ttlv.tag, 1)
+                            {
+                                pending_replacement = Some(val);
                             }
                         }
                     }
@@ -818,7 +800,7 @@ pub(crate) fn normalize_ttlv(ttlv: &mut TTLV) {
                         let Some(current_tag) = items_mut.get(i).map(|e| e.tag.clone()) else {
                             break;
                         };
-                        let tag_matches = BIGINT_FIELD_TAGS.contains(&current_tag.as_str());
+                        let tag_matches = BIGINT_FIELD_TAGS.contains(&&*current_tag);
                         if tag_matches {
                             let mut sign_opt: Option<i32> = None;
                             let mut mag_opt: Option<kmip_big_int::KmipBigInt> = None;
@@ -930,7 +912,7 @@ pub(crate) fn normalize_ttlv(ttlv: &mut TTLV) {
                                     mag = super::KmipBigInt::from(new_big);
                                 }
                                 let new_child = TTLV {
-                                    tag: current_tag.clone(),
+                                    tag: current_tag,
                                     value: TTLValue::BigInteger(mag),
                                 };
                                 for _ in i..=last_same_tag_index {
@@ -948,47 +930,46 @@ pub(crate) fn normalize_ttlv(ttlv: &mut TTLV) {
                     let Some(child) = items_mut.first() else {
                         return;
                     };
-                    if BYTE_LIKE_TAGS.contains(&ttlv.tag.as_str()) {
-                        if let Some(bytes) = bytes_from(child) {
-                            pending_replacement = Some(TTLValue::ByteString(bytes));
-                        }
+                    if BYTE_LIKE_TAGS.contains(&&*ttlv.tag)
+                        && let Some(bytes) = bytes_from(child)
+                    {
+                        pending_replacement = Some(TTLValue::ByteString(bytes));
                     }
                     if pending_replacement.is_none()
-                        && BYTE_LIKE_TAGS.contains(&ttlv.tag.as_str())
+                        && BYTE_LIKE_TAGS.contains(&&*ttlv.tag)
                         && child.tag == ttlv.tag
+                        && let Some(bytes) = bytes_from(child)
                     {
-                        if let Some(bytes) = bytes_from(child) {
-                            pending_replacement = Some(TTLValue::ByteString(bytes));
-                        }
+                        pending_replacement = Some(TTLValue::ByteString(bytes));
                     }
-                    let is_type_wrapper = (ttlv.tag == child.tag || ttlv.tag == "AttributeValue")
-                        && ttlv.tag != "[ARRAY]";
+                    let is_type_wrapper = ttlv.tag == child.tag && ttlv.tag != "[ARRAY]";
                     if pending_replacement.is_none() && is_type_wrapper {
-                        if ttlv.tag == child.tag && ttlv.tag == "ByteString" {
-                            if let TTLValue::Structure(ref inner) = child.value {
-                                let mut as_bytes: Option<Vec<u8>> =
-                                    Some(Vec::with_capacity(inner.len()));
-                                for e in inner {
-                                    match e.value {
-                                        TTLValue::Integer(v) if (0..=255).contains(&v) => {
-                                            if let Some(ref mut b) = as_bytes {
-                                                if let Ok(x) = u8::try_from(v) {
-                                                    b.push(x);
-                                                } else {
-                                                    as_bytes = None;
-                                                    break;
-                                                }
+                        if ttlv.tag == child.tag
+                            && ttlv.tag == "ByteString"
+                            && let TTLValue::Structure(ref inner) = child.value
+                        {
+                            let mut as_bytes: Option<Vec<u8>> =
+                                Some(Vec::with_capacity(inner.len()));
+                            for e in inner {
+                                match e.value {
+                                    TTLValue::Integer(v) if (0..=255).contains(&v) => {
+                                        if let Some(ref mut b) = as_bytes {
+                                            if let Ok(x) = u8::try_from(v) {
+                                                b.push(x);
+                                            } else {
+                                                as_bytes = None;
+                                                break;
                                             }
                                         }
-                                        _ => {
-                                            as_bytes = None;
-                                            break;
-                                        }
+                                    }
+                                    _ => {
+                                        as_bytes = None;
+                                        break;
                                     }
                                 }
-                                if let Some(bytes) = as_bytes {
-                                    pending_replacement = Some(TTLValue::ByteString(bytes));
-                                }
+                            }
+                            if let Some(bytes) = as_bytes {
+                                pending_replacement = Some(TTLValue::ByteString(bytes));
                             }
                         }
                         if pending_replacement.is_none() {
@@ -999,7 +980,7 @@ pub(crate) fn normalize_ttlv(ttlv: &mut TTLV) {
 
                 if pending_replacement.is_none()
                     && !items_mut.is_empty()
-                    && BYTE_LIKE_TAGS.contains(&ttlv.tag.as_str())
+                    && BYTE_LIKE_TAGS.contains(&&*ttlv.tag)
                 {
                     let mut out: Vec<u8> = Vec::new();
                     let mut all_byte_like = true;
@@ -1023,36 +1004,34 @@ pub(crate) fn normalize_ttlv(ttlv: &mut TTLV) {
             }
         }
         TTLValue::Integer(_) => {
-            if ttlv.tag == "Interval" {
-                if let TTLValue::Integer(v) = ttlv.value {
-                    if let Ok(u) = u32::try_from(v) {
-                        ttlv.value = TTLValue::Interval(u);
-                    }
-                }
+            if ttlv.tag == "Interval"
+                && let TTLValue::Integer(v) = ttlv.value
+                && let Ok(u) = u32::try_from(v)
+            {
+                ttlv.value = TTLValue::Interval(u);
             }
-            if ttlv.tag == "DateTime" {
-                if let TTLValue::Integer(v) = ttlv.value {
-                    ttlv.value = TTLValue::DateTimeExtended(i128::from(v));
-                }
+            if ttlv.tag == "DateTime"
+                && let TTLValue::Integer(v) = ttlv.value
+            {
+                ttlv.value = TTLValue::DateTimeExtended(i128::from(v));
             }
         }
         TTLValue::LongInteger(_) => {
-            if ttlv.tag == "DateTimeExtended" {
-                if let TTLValue::LongInteger(v) = ttlv.value {
-                    ttlv.value = TTLValue::DateTimeExtended(i128::from(v));
-                }
+            if ttlv.tag == "DateTimeExtended"
+                && let TTLValue::LongInteger(v) = ttlv.value
+            {
+                ttlv.value = TTLValue::DateTimeExtended(i128::from(v));
             }
-            if ttlv.tag == "DateTime" {
-                if let TTLValue::LongInteger(v) = ttlv.value {
-                    ttlv.value = TTLValue::DateTimeExtended(i128::from(v));
-                }
+            if ttlv.tag == "DateTime"
+                && let TTLValue::LongInteger(v) = ttlv.value
+            {
+                ttlv.value = TTLValue::DateTimeExtended(i128::from(v));
             }
         }
         _ => {}
     }
 }
 
-#[allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 #[cfg(test)]
 mod tests {
     use time::{Date, Duration, Month, Time, UtcOffset};
@@ -1062,7 +1041,7 @@ mod tests {
 
     fn tv(tag: &str, value: TTLValue) -> TTLV {
         TTLV {
-            tag: tag.to_owned(),
+            tag: tag.to_owned().into(),
             value,
         }
     }
@@ -1433,5 +1412,37 @@ mod tests {
         );
         normalize_ttlv(&mut root);
         assert_eq!(root.value, TTLValue::ByteString(vec![1, 2, 3, 4]));
+    }
+
+    #[test]
+    fn revocation_reason_roundtrip() {
+        use crate::{
+            kmip_0::kmip_types::{RevocationReason, RevocationReasonCode},
+            kmip_1_4::kmip_attributes::Attribute,
+            ttlv::{from_ttlv, to_ttlv},
+        };
+
+        let rr = RevocationReason {
+            revocation_reason_code: RevocationReasonCode::KeyCompromise,
+            revocation_message: None,
+        };
+
+        // Test 1: Direct roundtrip of RevocationReason
+        let ttlv = to_ttlv(&rr).unwrap();
+        let json = serde_json::to_string(&ttlv).unwrap();
+        let ttlv2: TTLV = serde_json::from_str(&json).unwrap();
+        let rr2: RevocationReason = from_ttlv(&ttlv2).unwrap();
+        assert_eq!(
+            rr2.revocation_reason_code,
+            RevocationReasonCode::KeyCompromise
+        );
+
+        // Test 2: Roundtrip as KMIP 1.4 Attribute (which wraps in AttributeValue)
+        let attr = Attribute::RevocationReason(rr.clone());
+        let ttlv = to_ttlv(&attr).unwrap();
+        let json = serde_json::to_string_pretty(&ttlv).unwrap();
+        let ttlv2: TTLV = serde_json::from_str(&json).unwrap();
+        let attr2: Attribute = from_ttlv(&ttlv2).unwrap();
+        assert_eq!(attr2, Attribute::RevocationReason(rr));
     }
 }

@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="336" viewBox="0 0 820 336" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">KMS audit events reach a SIEM by file tailing or by CEF export</title>
+  <desc id="d">The KMS audit trail is stored in a JSONL file or in PostgreSQL. In the file-tailing model a SIEM agent tails audit.jsonl and forwards JSON or syslog events to the SIEM. In the CEF export model ckms audit export reads either backend and sends CEF to a syslog listener over TCP or UDP.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="12" y="16" width="184" height="296" rx="14" fill="#e6f3f5" stroke="#2b8a94"/>
+    <text class="zl" x="24" y="36" fill="#2b8a94">KMS AUDIT TRAIL</text>
+    <rect class="zone" x="256" y="16" width="552" height="132" rx="14" fill="#ffffff" stroke="#8c959f"/>
+    <text class="zl" x="268" y="36" fill="#8c959f">MODEL 1: FILE TAILING (CONTINUOUS)</text>
+    <rect class="zone" x="256" y="180" width="552" height="132" rx="14" fill="#ffffff" stroke="#8c959f"/>
+    <text class="zl" x="268" y="200" fill="#8c959f">MODEL 2: CEF EXPORT (AD HOC OR SCRIPTED)</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M184 96L270 96" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M184 126L218 126Q226 126 226 134L226 238Q226 246 234 246L270 246" marker-end="url(#ah)"/>
+    <path class="edge" d="M184 276L270 276" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M480 96L590 96" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M480 260L590 260" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="24" y="52" width="160" height="88" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="94" y="67" width="20" height="20"/>
+    <text class="t" x="104" y="105" text-anchor="middle">audit.jsonl</text>
+    <text class="s" x="104" y="121" text-anchor="middle">file backend</text>
+    <rect x="24" y="212" width="160" height="88" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-db" x="94" y="227" width="20" height="20"/>
+    <text class="t" x="104" y="265" text-anchor="middle">PostgreSQL</text>
+    <text class="s" x="104" y="281" text-anchor="middle">kms_audit_events</text>
+    <rect x="270" y="52" width="210" height="88" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="365" y="51" width="20" height="20"/>
+    <text class="t" x="375" y="89" text-anchor="middle">SIEM agent</text>
+    <text class="s" x="375" y="105" text-anchor="middle">Filebeat, Fluent Bit,</text>
+    <text class="s" x="375" y="121" text-anchor="middle">Splunk Universal Forwarder,</text>
+    <text class="s" x="375" y="137" text-anchor="middle">rsyslog imfile</text>
+    <rect x="590" y="52" width="206" height="88" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-server" x="683" y="59" width="20" height="20"/>
+    <text class="t" x="693" y="97" text-anchor="middle">SIEM</text>
+    <text class="s" x="693" y="113" text-anchor="middle">Splunk, Datadog,</text>
+    <text class="s" x="693" y="129" text-anchor="middle">Elasticsearch / OpenSearch</text>
+    <rect x="270" y="216" width="210" height="88" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-terminal" x="365" y="223" width="20" height="20"/>
+    <text class="t" x="375" y="261" text-anchor="middle">ckms audit export</text>
+    <text class="s" x="375" y="277" text-anchor="middle">--format cef</text>
+    <text class="s" x="375" y="293" text-anchor="middle">on demand or via cron</text>
+    <rect x="590" y="216" width="206" height="88" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-server" x="683" y="223" width="20" height="20"/>
+    <text class="t" x="693" y="261" text-anchor="middle">Syslog listener</text>
+    <text class="s" x="693" y="277" text-anchor="middle">rsyslog, ArcSight,</text>
+    <text class="s" x="693" y="293" text-anchor="middle">Splunk, nc listener</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="202" y="85" width="50" height="22" rx="9"/>
+    <text class="lbl" x="227" y="100" text-anchor="middle" fill="#1a1a1a">tails</text>
+    <rect class="pill" x="511" y="85" width="48" height="22" rx="9"/>
+    <text class="lbl" x="535" y="100" text-anchor="middle" fill="#1a1a1a">JSON</text>
+    <rect class="pill" x="492" y="241" width="85" height="38" rx="9"/>
+    <text class="lbl" x="535" y="256" text-anchor="middle" fill="#1a1a1a">CEF over</text>
+    <text class="lbl" x="535" y="272" text-anchor="middle" fill="#1a1a1a">TCP or UDP</text>
+  </g>
+</svg>

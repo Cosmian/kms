@@ -1,7 +1,3 @@
-#![allow(clippy::unwrap_in_result)]
-
-use std::sync::Arc;
-
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::{
@@ -10,7 +6,8 @@ use cosmian_kms_server_database::reexport::{
                 ResponseMessageBatchItemVersioned,
             },
             kmip_types::{
-                CryptographicUsageMask, ErrorReason, ProtocolVersion, ResultStatusEnumeration,
+                BatchErrorContinuationOption, CryptographicUsageMask, ErrorReason, ProtocolVersion,
+                ResultStatusEnumeration,
             },
         },
         kmip_2_1::{
@@ -24,7 +21,8 @@ use cosmian_kms_server_database::reexport::{
                 RecommendedCurve, UniqueIdentifier,
             },
             requests::{
-                create_ec_key_pair_request, get_ec_private_key_request, get_ec_public_key_request,
+                EcKeyUsage, create_ec_key_pair_request, get_ec_private_key_request,
+                get_ec_public_key_request,
             },
         },
     },
@@ -36,19 +34,16 @@ use cosmian_kms_server_database::reexport::{
 use uuid::Uuid;
 
 use crate::{
-    config::ServerParams,
-    core::KMS,
     error::KmsError,
+    middlewares::UserId,
     result::{KResult, KResultHelper},
-    tests::test_utils::https_clap_config,
+    tests::test_utils::test_kms,
 };
 
 #[tokio::test]
 async fn test_curve_25519() -> KResult<()> {
-    let clap_config = https_clap_config();
-
-    let kms = Arc::new(KMS::instantiate(Arc::new(ServerParams::try_from(clap_config)?)).await?);
-    let owner = Uuid::new_v4().to_string();
+    let kms = test_kms().await?;
+    let owner = UserId::from(Uuid::new_v4().to_string());
 
     // request key pair creation
     let request = create_ec_key_pair_request(
@@ -56,10 +51,11 @@ async fn test_curve_25519() -> KResult<()> {
         Some(UniqueIdentifier::TextString("ec_sk_uid".to_owned())),
         EMPTY_TAGS,
         RecommendedCurve::CURVE25519,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )?;
-    let response = kms.create_key_pair(request, &owner, None).await?;
+    let response = kms.create_key_pair(request, &owner).await?;
     // check that the private and public keys exist
     // check secret key
     let sk_response = kms
@@ -193,7 +189,7 @@ async fn test_curve_25519() -> KResult<()> {
         },
         object: pk.clone(),
     };
-    let new_uid = kms.import(request, &owner, None).await?.unique_identifier;
+    let new_uid = kms.import(request, &owner).await?.unique_identifier;
     // update
     let request = Import {
         unique_identifier: new_uid.clone(),
@@ -206,17 +202,15 @@ async fn test_curve_25519() -> KResult<()> {
         },
         object: pk,
     };
-    let update_response = kms.import(request, &owner, None).await?;
+    let update_response = kms.import(request, &owner).await?;
     assert_eq!(new_uid, update_response.unique_identifier);
     Ok(())
 }
 
 #[tokio::test]
 async fn test_curve_25519_multiple() -> KResult<()> {
-    let clap_config = https_clap_config();
-
-    let kms = Arc::new(KMS::instantiate(Arc::new(ServerParams::try_from(clap_config)?)).await?);
-    let owner = Uuid::new_v4().to_string();
+    let kms = test_kms().await?;
+    let owner = UserId::from(Uuid::new_v4().to_string());
 
     let request = RequestMessage {
         request_header: RequestMessageHeader {
@@ -229,18 +223,19 @@ async fn test_curve_25519_multiple() -> KResult<()> {
             ..Default::default()
         },
         batch_item: vec![
-            RequestMessageBatchItemVersioned::V21(RequestMessageBatchItem::new(
+            RequestMessageBatchItemVersioned::V21(Box::new(RequestMessageBatchItem::new(
                 Operation::CreateKeyPair(Box::new(create_ec_key_pair_request(
                     VENDOR_ID_COSMIAN,
                     None,
                     EMPTY_TAGS,
                     RecommendedCurve::CURVE25519,
+                    EcKeyUsage::SignAndKeyAgreement,
                     false,
                     None,
                 )?)),
-            )),
-            RequestMessageBatchItemVersioned::V21(RequestMessageBatchItem::new(Operation::Locate(
-                Box::default(),
+            ))),
+            RequestMessageBatchItemVersioned::V21(Box::new(RequestMessageBatchItem::new(
+                Operation::Locate(Box::default()),
             ))),
         ],
     };
@@ -255,50 +250,55 @@ async fn test_curve_25519_multiple() -> KResult<()> {
                 protocol_version_minor: 1,
             },
             maximum_response_size: Some(9999),
+            batch_error_continuation_option: Some(BatchErrorContinuationOption::Continue),
             batch_count: 4,
             ..Default::default()
         },
         batch_item: vec![
-            RequestMessageBatchItemVersioned::V21(RequestMessageBatchItem::new(
+            RequestMessageBatchItemVersioned::V21(Box::new(RequestMessageBatchItem::new(
                 Operation::CreateKeyPair(Box::new(create_ec_key_pair_request(
                     VENDOR_ID_COSMIAN,
                     None,
                     EMPTY_TAGS,
                     RecommendedCurve::CURVE25519,
+                    EcKeyUsage::SignAndKeyAgreement,
                     false,
                     None,
                 )?)),
-            )),
-            RequestMessageBatchItemVersioned::V21(RequestMessageBatchItem::new(
+            ))),
+            RequestMessageBatchItemVersioned::V21(Box::new(RequestMessageBatchItem::new(
                 Operation::CreateKeyPair(Box::new(create_ec_key_pair_request(
                     VENDOR_ID_COSMIAN,
                     None,
                     EMPTY_TAGS,
                     RecommendedCurve::CURVEED25519,
+                    EcKeyUsage::SignAndKeyAgreement,
                     false,
                     None,
                 )?)),
-            )),
-            RequestMessageBatchItemVersioned::V21(RequestMessageBatchItem::new(
+            ))),
+            RequestMessageBatchItemVersioned::V21(Box::new(RequestMessageBatchItem::new(
                 Operation::CreateKeyPair(Box::new(create_ec_key_pair_request(
                     VENDOR_ID_COSMIAN,
                     None,
                     EMPTY_TAGS,
                     RecommendedCurve::SECT113R1,
+                    EcKeyUsage::SignAndKeyAgreement,
                     false,
                     None,
                 )?)),
-            )),
-            RequestMessageBatchItemVersioned::V21(RequestMessageBatchItem::new(
+            ))),
+            RequestMessageBatchItemVersioned::V21(Box::new(RequestMessageBatchItem::new(
                 Operation::CreateKeyPair(Box::new(create_ec_key_pair_request(
                     VENDOR_ID_COSMIAN,
                     None,
                     EMPTY_TAGS,
                     RecommendedCurve::CURVEED25519,
+                    EcKeyUsage::SignAndKeyAgreement,
                     false,
                     None,
                 )?)),
-            )),
+            ))),
         ],
     };
 
@@ -343,7 +343,7 @@ async fn test_curve_25519_multiple() -> KResult<()> {
     );
     assert_eq!(
         batch_item.result_reason,
-        Some(ErrorReason::Operation_Not_Supported)
+        Some(ErrorReason::Feature_Not_Supported)
     );
     assert_eq!(
         batch_item.result_message,

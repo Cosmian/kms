@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="392" viewBox="0 0 820 392" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Branding files on disk are served by the KMS and applied by the Web UI</title>
+  <desc id="d">The operator edits branding.json and the theme assets in the UI dist directory. The KMS serves them under /ui and the browser fetches branding.json with cache busting. During a deb or rpm upgrade the maintainer scripts back up the UI dist content to /var/lib/cosmian/ui/ and restore it.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="12" y="120" width="120" height="88" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="560" y="120" width="160" height="88" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="560" y="288" width="160" height="88" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="196" y="288" width="280" height="88" rx="10"/>
+    </clipPath>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="196" y="16" width="280" height="228" rx="14" fill="#e6f3f5" stroke="#2b8a94"/>
+    <text class="zl" x="208" y="36" fill="#2b8a94">UI DIST DIRECTORY</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M132 164L196 164" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M476 164L560 164" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M640 288L640 208" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M262 244L262 288" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 288L410 244" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="120" width="120" height="88" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="120" width="120" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-user" x="62" y="135" width="20" height="20"/>
+    <text class="t" x="72" y="173" text-anchor="middle">Operator</text>
+    <text class="s" x="72" y="189" text-anchor="middle">edits files</text>
+    <rect x="212" y="52" width="248" height="76" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="326" y="61" width="20" height="20"/>
+    <text class="t" x="336" y="99" text-anchor="middle">branding.json</text>
+    <text class="s" x="336" y="115" text-anchor="middle">/usr/local/cosmian/ui/dist/</text>
+    <rect x="212" y="144" width="248" height="84" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="326" y="149" width="20" height="20"/>
+    <text class="t" x="336" y="187" text-anchor="middle">themes/&lt;theme&gt;/</text>
+    <text class="s" x="336" y="203" text-anchor="middle">logos, favicon,</text>
+    <text class="s" x="336" y="219" text-anchor="middle">login background</text>
+    <rect x="560" y="120" width="160" height="88" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="560" y="120" width="160" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="630" y="135" width="20" height="20"/>
+    <text class="t" x="640" y="173" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="640" y="189" text-anchor="middle">serves /ui</text>
+    <rect x="560" y="288" width="160" height="88" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="560" y="288" width="160" height="4" fill="#1565c0" clip-path="url(#c3)"/>
+    <use href="#i-app" x="630" y="303" width="20" height="20"/>
+    <text class="t" x="640" y="341" text-anchor="middle">Web browser</text>
+    <text class="s" x="640" y="357" text-anchor="middle">KMS Web UI</text>
+    <rect x="196" y="288" width="280" height="88" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="196" y="288" width="280" height="4" fill="#2b8a94" clip-path="url(#c4)"/>
+    <use href="#i-doc" x="326" y="295" width="20" height="20"/>
+    <text class="t" x="336" y="333" text-anchor="middle">/var/lib/cosmian/ui/</text>
+    <text class="s" x="336" y="349" text-anchor="middle">copy kept during a</text>
+    <text class="s" x="336" y="365" text-anchor="middle">deb or rpm upgrade</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="139" y="153" width="50" height="22" rx="9"/>
+    <text class="lbl" x="164" y="168" text-anchor="middle" fill="#1a1a1a">edits</text>
+    <rect class="pill" x="489" y="145" width="57" height="38" rx="9"/>
+    <text class="lbl" x="518" y="160" text-anchor="middle" fill="#1a1a1a">served</text>
+    <text class="lbl" x="518" y="176" text-anchor="middle" fill="#1a1a1a">at /ui</text>
+    <rect class="pill" x="560" y="229" width="161" height="38" rx="9"/>
+    <text class="lbl" x="640" y="244" text-anchor="middle" fill="#1a1a1a">GET /ui/branding.json</text>
+    <text class="lbl" x="640" y="260" text-anchor="middle" fill="#1a1a1a">(cache busting)</text>
+    <rect class="pill" x="230" y="255" width="64" height="22" rx="9"/>
+    <text class="lbl" x="262" y="270" text-anchor="middle" fill="#1a1a1a">back up</text>
+    <rect class="pill" x="378" y="255" width="64" height="22" rx="9"/>
+    <text class="lbl" x="410" y="270" text-anchor="middle" fill="#1a1a1a">restore</text>
+  </g>
+</svg>

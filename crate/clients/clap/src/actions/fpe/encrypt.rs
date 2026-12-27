@@ -1,5 +1,3 @@
-use std::fs;
-
 use clap::Parser;
 use cosmian_kms_client::{
     KmsClient,
@@ -7,6 +5,7 @@ use cosmian_kms_client::{
         kmip_types::{CryptographicAlgorithm, CryptographicParameters},
         requests::encrypt_request,
     },
+    write_bytes_to_file,
 };
 
 use super::{FpeArgs, write_output_bytes};
@@ -49,8 +48,7 @@ impl EncryptAction {
                 .output_file
                 .clone()
                 .unwrap_or_else(|| input_file.with_extension("enc"));
-            fs::write(&output_path, &ciphertext)
-                .with_context(|| "failed to write the encrypted file")?;
+            write_bytes_to_file(&ciphertext, &output_path)?;
             console::Stdout::new(&format!(
                 "The encrypted file is available at {}",
                 output_path.display()

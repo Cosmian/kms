@@ -1,0 +1,165 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="828" viewBox="0 0 820 828" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">An HSM key encryption key encrypts and decrypts each key</title>
+  <desc id="d">With an HSM AES key as key encryption key, the KMS sends the key to the HSM to wrap it at creation and stores the wrapped key in its database. At first use it fetches the wrapped key, has the HSM decrypt it, caches the key bytes and encrypts. The key bytes cross the KMS-HSM channel in clear in both directions.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .phase{stroke:#8c959f;stroke-dasharray:6 4;stroke-width:1.2}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="52" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="247" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="434.5" y="16" width="145" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="637" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="702" y1="68" x2="702" y2="816"/>
+    <line class="life" x1="507" y1="68" x2="507" y2="816"/>
+    <line class="life" x1="312" y1="68" x2="312" y2="816"/>
+    <line class="life" x1="117" y1="68" x2="117" y2="816"/>
+    <line class="phase" x1="16" y1="104" x2="804" y2="104"/>
+    <rect class="pill" x="16" y="93" width="200.4" height="22" rx="11"/>
+    <line class="phase" x1="16" y1="372" x2="804" y2="372"/>
+    <rect class="pill" x="16" y="361" width="266" height="22" rx="11"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M117 152H312" marker-end="url(#ah)"/>
+    <path class="edge" d="M312 204H702" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M702 248H312" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M312 292H507" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M312 336H117" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M117 420H312" marker-end="url(#ah)"/>
+    <path class="edge" d="M312 464H507" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M507 508H312" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M312 560H702" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M702 612H312" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M312 664H348Q356 664 356 672V680Q356 688 348 688H312" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M312 732H117" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="52" y="16" width="130" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="52" y="16" width="130" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="88.8" y="34" width="20" height="20"/>
+    <rect x="247" y="16" width="130" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="247" y="16" width="130" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="261" y="34" width="20" height="20"/>
+    <rect x="434.5" y="16" width="145" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="434.5" y="16" width="145" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <use href="#i-db" x="448.4" y="34" width="20" height="20"/>
+    <rect x="637" y="16" width="130" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="637" y="16" width="130" height="4" fill="#37474f" clip-path="url(#c4)"/>
+    <use href="#i-hsm" x="677.6" y="34" width="20" height="20"/>
+    <rect x="40" y="756" width="740" height="44" rx="6" class="note" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="t" x="130" y="47" text-anchor="middle">ckms</text>
+    <text class="t" x="325" y="47" text-anchor="middle">Eviden KMS</text>
+    <text class="t" x="520" y="47" text-anchor="middle">KMS database</text>
+    <text class="t" x="715" y="47" text-anchor="middle">HSM</text>
+    <text class="zl" x="26" y="108">WRAP: A KEY IS CREATED</text>
+    <text class="lbl" x="214.5" y="144" text-anchor="middle">Create a key</text>
+    <circle cx="95" cy="152" r="10" fill="#f14611"/>
+    <text class="num" x="95" y="156" text-anchor="middle">1</text>
+    <text class="lbl" x="507" y="180" text-anchor="middle">Encrypt the key with the KEK</text>
+    <text class="lbl" x="507" y="196" text-anchor="middle">(AES-GCM, AES-KW or AES-KWP)</text>
+    <circle cx="290" cy="204" r="10" fill="#f14611"/>
+    <text class="num" x="290" y="208" text-anchor="middle">2</text>
+    <text class="lbl" x="507" y="240" text-anchor="middle">Wrapped key</text>
+    <circle cx="724" cy="248" r="10" fill="#f14611"/>
+    <text class="num" x="724" y="252" text-anchor="middle">3</text>
+    <text class="lbl" x="409.5" y="284" text-anchor="middle">Store the wrapped key</text>
+    <circle cx="290" cy="292" r="10" fill="#f14611"/>
+    <text class="num" x="290" y="296" text-anchor="middle">4</text>
+    <text class="lbl" x="214.5" y="328" text-anchor="middle">Key id</text>
+    <circle cx="334" cy="336" r="10" fill="#f14611"/>
+    <text class="num" x="334" y="340" text-anchor="middle">5</text>
+    <text class="zl" x="26" y="376">UNWRAP: FIRST USE, THEN CACHED</text>
+    <text class="lbl" x="214.5" y="412" text-anchor="middle">Encrypt with the key id</text>
+    <circle cx="95" cy="420" r="10" fill="#f14611"/>
+    <text class="num" x="95" y="424" text-anchor="middle">6</text>
+    <text class="lbl" x="409.5" y="456" text-anchor="middle">Fetch the wrapped key</text>
+    <circle cx="290" cy="464" r="10" fill="#f14611"/>
+    <text class="num" x="290" y="468" text-anchor="middle">7</text>
+    <text class="lbl" x="409.5" y="500" text-anchor="middle">Wrapped key</text>
+    <circle cx="529" cy="508" r="10" fill="#f14611"/>
+    <text class="num" x="529" y="512" text-anchor="middle">8</text>
+    <text class="lbl" x="507" y="536" text-anchor="middle">Decrypt the wrapped key</text>
+    <text class="lbl" x="507" y="552" text-anchor="middle">with the KEK</text>
+    <circle cx="290" cy="560" r="10" fill="#f14611"/>
+    <text class="num" x="290" y="564" text-anchor="middle">9</text>
+    <text class="lbl" x="507" y="588" text-anchor="middle">The key bytes</text>
+    <text class="lbl" x="507" y="604" text-anchor="middle">(in clear on this channel)</text>
+    <circle cx="724" cy="612" r="10" fill="#f14611"/>
+    <text class="num" x="724" y="616" text-anchor="middle">10</text>
+    <text class="lbl" x="368" y="672">Cache the key,</text>
+    <text class="lbl" x="368" y="688">then encrypt</text>
+    <circle cx="290" cy="664" r="10" fill="#f14611"/>
+    <text class="num" x="290" y="668" text-anchor="middle">11</text>
+    <text class="lbl" x="214.5" y="724" text-anchor="middle">Ciphertext</text>
+    <circle cx="334" cy="732" r="10" fill="#f14611"/>
+    <text class="num" x="334" y="736" text-anchor="middle">12</text>
+    <text class="s" x="410" y="775" text-anchor="middle">An HSM RSA key encryption key with rsa-oaep works the same way for objects</text>
+    <text class="s" x="410" y="791" text-anchor="middle">that fit one RSA-OAEP block; larger ones use rsa-aes-key-wrap.</text>
+  </g>
+</svg>

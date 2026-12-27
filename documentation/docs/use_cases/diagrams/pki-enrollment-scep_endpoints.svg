@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="648" viewBox="0 0 820 648" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">SCEP endpoints and the enrollment pipeline inside the KMS</title>
+  <desc id="d">A device or MDM calls the SCEP endpoints of the KMS: GetCACaps, GetCACert and PKIOperation, the last one carrying a pkiMessage (CMS). GetCACert reads the RSA CA certificate and private key identified by scep_ca_uid. A PKIOperation request is decrypted with the CA key and its signature verified, authenticated (challenge password for PKCSReq, current certificate for RenewalReq), checked against scep_template, then signed as enrollment-service with certify on the CA only. The signature uses the CA key, the issued certificate is stored and owned by the CA owner, and a CertRep is returned to the device.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="16" y="224" width="120" height="64" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="252" y="212" width="176" height="88" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="452" y="504" width="176" height="72" rx="10"/>
+    </clipPath>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="236" y="16" width="408" height="584" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="248" y="36" fill="#f14611">EVIDEN KMS (HTTP OR HTTPS LISTENER)</text>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M136 256L142 256Q148 256 148 248L148 88Q148 80 156 80L252 80" marker-end="url(#ah)"/>
+    <path class="edge" d="M136 256L142 256Q148 256 148 248L148 168Q148 160 156 160L252 160" marker-end="url(#ah)"/>
+    <path class="edge" d="M136 256L252 256" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M428 160L692 160Q700 160 700 168L700 296" marker-end="url(#ah)"/>
+    <path class="edge" d="M428 256L452 256" marker-end="url(#ah)"/>
+    <path class="edge" d="M540 288L540 312" marker-end="url(#ah)"/>
+    <path class="edge" d="M540 400L540 424" marker-end="url(#ah)"/>
+    <path class="edge" d="M540 480L540 504" marker-end="url(#ah)"/>
+    <path class="edge" d="M452 540L428 540" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M628 540L762 540Q770 540 770 532L770 408" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M540 576L540 616Q540 624 532 624L84 624Q76 624 76 616L76 288" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="224" width="120" height="64" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16" y="224" width="120" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <text class="t" x="76" y="255" text-anchor="middle">Device or MDM</text>
+    <text class="s" x="76" y="271" text-anchor="middle">key pair and CSR</text>
+    <rect x="252" y="52" width="176" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="340" y="77" text-anchor="middle">GET /scep</text>
+    <text class="s" x="340" y="93" text-anchor="middle">?operation=GetCACaps</text>
+    <rect x="252" y="132" width="176" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="340" y="157" text-anchor="middle">GET /scep</text>
+    <text class="s" x="340" y="173" text-anchor="middle">?operation=GetCACert</text>
+    <rect x="252" y="212" width="176" height="88" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="252" y="212" width="176" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <text class="t" x="340" y="239" text-anchor="middle">POST /scep</text>
+    <text class="s" x="340" y="255" text-anchor="middle">?operation=PKIOperation</text>
+    <text class="s" x="340" y="271" text-anchor="middle">GET /scep?operation=</text>
+    <text class="s" x="340" y="287" text-anchor="middle">PKIOperation&amp;message=...</text>
+    <rect x="452" y="224" width="176" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="540" y="245" text-anchor="middle">Decrypt the request</text>
+    <text class="t" x="540" y="261" text-anchor="middle">with the CA key,</text>
+    <text class="t" x="540" y="277" text-anchor="middle">verify its signature</text>
+    <rect x="452" y="312" width="176" height="88" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="540" y="337" text-anchor="middle">PKCSReq:</text>
+    <text class="t" x="540" y="353" text-anchor="middle">challenge password</text>
+    <text class="t" x="540" y="369" text-anchor="middle">RenewalReq:</text>
+    <text class="t" x="540" y="385" text-anchor="middle">current certificate</text>
+    <rect x="452" y="424" width="176" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="540" y="449" text-anchor="middle">Template checks</text>
+    <text class="s" x="540" y="465" text-anchor="middle">scep_template</text>
+    <rect x="452" y="504" width="176" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="452" y="504" width="176" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <text class="t" x="540" y="531" text-anchor="middle">Signs as</text>
+    <text class="t" x="540" y="547" text-anchor="middle">enrollment-service</text>
+    <text class="s" x="540" y="563" text-anchor="middle">certify on the CA only</text>
+    <rect x="252" y="504" width="176" height="72" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-db" x="254" y="530" width="20" height="20"/>
+    <text class="t" x="282" y="537">Issued certificates</text>
+    <text class="s" x="282" y="553">owned by the CA owner</text>
+    <rect x="668" y="296" width="140" height="112" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="728" y="307" width="20" height="20"/>
+    <text class="t" x="738" y="344" text-anchor="middle">RSA CA</text>
+    <text class="t" x="738" y="360" text-anchor="middle">certificate and</text>
+    <text class="t" x="738" y="376" text-anchor="middle">private key</text>
+    <text class="s" x="738" y="392" text-anchor="middle">scep_ca_uid</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="150" y="237" width="85" height="38" rx="9"/>
+    <text class="lbl" x="192" y="253" text-anchor="middle" fill="#1a1a1a">pkiMessage</text>
+    <text class="lbl" x="192" y="269" text-anchor="middle" fill="#1a1a1a">(CMS)</text>
+    <rect class="pill" x="675" y="217" width="50" height="22" rx="9"/>
+    <text class="lbl" x="700" y="233" text-anchor="middle" fill="#1a1a1a">reads</text>
+    <rect class="pill" x="728" y="463" width="85" height="22" rx="9"/>
+    <text class="lbl" x="770" y="479" text-anchor="middle" fill="#1a1a1a">signs with</text>
+    <rect class="pill" x="268" y="613" width="64" height="22" rx="9"/>
+    <text class="lbl" x="300" y="629" text-anchor="middle" fill="#1a1a1a">CertRep</text>
+  </g>
+</svg>

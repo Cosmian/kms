@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+#MISE description="Port the branch's test_data vectors/ and configs/ changes to test_vectors/ and test_configs/, then take develop's test_data pointer"
+# Exit codes: 0 migrated (or nothing to do); 1 conflicts left with markers, unstaged; 2 the branch changed
+# test_data outside vectors/ and configs/ (nothing written). Works on a clean tree or during a conflicted
+# `git merge origin/develop` or `git rebase origin/develop`. MIGRATE_BASE_REF overrides the base (default origin/develop).
+set -euo pipefail
+source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
+
+print_header "Migrating test_data vectors/ and configs/ changes"
+
+ROOT="$(get_repo_root)"
+cd "$ROOT"
+BASE_REF="${MIGRATE_BASE_REF:-origin/develop}"
+
+rewrite_paths() { perl -pi -e 's#test_data/vectors#test_vectors#g; s#test_data/configs#test_configs#g' "$@"; }
+
+# ── 1. Pointers: develop's (D) and the branch's (P: "ours" during a merge, "theirs" during a rebase) ──
+D="$(git rev-parse "$BASE_REF:test_data")"
+BRANCH_REF=HEAD STAGE=2
+if git rev-parse -q --verify REBASE_HEAD >/dev/null; then BRANCH_REF=REBASE_HEAD STAGE=3; fi
+P="$(git ls-files -u -- test_data | awk -v s="$STAGE" '$3 == s { print $2 }')"
+[ -n "$P" ] || P="$(git rev-parse "$BRANCH_REF:test_data")"
+if [ "$P" = "$D" ]; then
+  print_info "test_data already at develop's pointer: nothing to migrate"
+  exit 0
+fi
+
+# ── 2. Both commits must exist in the submodule ──
+for c in "$P" "$D"; do
+  if ! git -C test_data cat-file -e "$c^{commit}" 2>/dev/null; then
+    # by SHA first: GitHub serves commits reachable from refs/pull/* even after the branch is deleted
+    git -C test_data fetch -q origin "$c" 2>/dev/null || git -C test_data fetch -q origin
+    git -C test_data cat-file -e "$c^{commit}" 2>/dev/null || print_error "test_data commit $c not found on origin"
+  fi
+done
+
+# ── 3. The branch's test_data changes since the fork point, mapped to the new directories ──
+F="$(git -C test_data merge-base "$P" "$D")"
+STATUS=() SRC=() DST=() OTHER=()
+while IFS= read -r -d '' st && IFS= read -r -d '' src; do
+  case "$st:$src" in
+    [AMD]:vectors/*) dst="test_vectors/${src#vectors/}" ;;
+    [AMD]:configs/*) dst="test_configs/${src#configs/}" ;;
+    *)
+      OTHER+=("$st $src")
+      continue
+      ;;
+  esac
+  STATUS+=("$st") SRC+=("$src") DST+=("$dst")
+done < <(git -C test_data diff -z --name-status --no-renames "$F" "$P")
+
+if [ ${#OTHER[@]} -gt 0 ]; then
+  printf '  %s\n' "${OTHER[@]}" >&2
+  echo -e "${RED}[ERROR]${NC} port these test_data changes to a test_data PR from develop, then rerun" >&2
+  exit 2
+fi
+
+# ── 4. Apply each change ──
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+: >"$tmp/empty"
+added=0 merged=0 deleted=0
+WRITTEN=() CONFLICTS=()
+
+# merge3 <dst> <base file>: 3-way merge of the branch's version ($tmp/ours) and develop's file into <dst>.
+merge3() {
+  local rc=0
+  git merge-file -p -L PR -L base -L develop "$tmp/ours" "$2" "$1" >"$tmp/merged" || rc=$?
+  [ "$rc" -le 127 ] || print_error "git merge-file failed on $1"
+  cat "$tmp/merged" >"$1" # keeps the file mode
+  if [ "$rc" -eq 0 ]; then WRITTEN+=("$1"); else CONFLICTS+=("$1"); fi
+}
+
+for i in "${!STATUS[@]}"; do
+  st="${STATUS[$i]}" src="${SRC[$i]}" dst="${DST[$i]}"
+  case "$st" in
+    A | M)
+      git -C test_data cat-file blob "$P:$src" >"$tmp/ours"
+      rewrite_paths "$tmp/ours"
+      ;;
+  esac
+  case "$st" in
+    A)
+      if [ ! -e "$dst" ]; then
+        mkdir -p "$(dirname "$dst")"
+        cp "$tmp/ours" "$dst"
+        [ "$(git -C test_data ls-tree "$P" -- "$src" | cut -c1-6)" != 100755 ] || chmod +x "$dst"
+        WRITTEN+=("$dst")
+        added=$((added + 1))
+      elif ! cmp -s "$tmp/ours" "$dst"; then
+        merge3 "$dst" "$tmp/empty" # added on both sides with different content
+      fi
+      ;;
+    M)
+      if [ ! -e "$dst" ]; then
+        CONFLICTS+=("$dst (modified by the branch, deleted on develop)")
+        continue
+      fi
+      git -C test_data cat-file blob "$F:$src" >"$tmp/base"
+      rewrite_paths "$tmp/base"
+      merge3 "$dst" "$tmp/base"
+      merged=$((merged + 1))
+      ;;
+    D)
+      git rm -q --ignore-unmatch -- "$dst"
+      deleted=$((deleted + 1))
+      ;;
+  esac
+done
+
+# ── 5. Rewrite old paths in the files the branch changed outside test_data ──
+fork="$(git merge-base "$BRANCH_REF" "$BASE_REF")"
+while IFS= read -r -d '' f; do
+  [ -f "$f" ] && [ -z "$(git ls-files -u -- "$f")" ] && grep -qIE 'test_data/(vectors|configs)' "$f" || continue
+  rewrite_paths "$f"
+  WRITTEN+=("$f")
+done < <(git diff -z --name-only "$fork" "$BRANCH_REF" -- . ':!test_data')
+
+# ── 6. Stage, 7. take develop's pointer (resolves the gitlink conflict) ──
+[ ${#WRITTEN[@]} -eq 0 ] || git add -- "${WRITTEN[@]}"
+git -C test_data checkout -q "$D"
+git add test_data
+
+# ── 8. Result ──
+print_info "test_data → ${D}: ${added} added, ${merged} merged, ${deleted} deleted"
+while IFS= read -r -d '' f; do
+  [ -f "$f" ] && grep -qIE 'test_data/(vectors|configs)' "$f" || continue
+  print_warning "$f is still conflicted: after resolving it, rewrite test_data/vectors → test_vectors and test_data/configs → test_configs"
+done < <(git diff -z --name-only --diff-filter=U)
+if [ ${#CONFLICTS[@]} -gt 0 ]; then
+  printf '  %s\n' "${CONFLICTS[@]}" >&2
+  print_error "resolve the conflicts above (left unstaged), then git add them"
+fi
+print_success "test_data changes migrated to test_vectors/ and test_configs/"

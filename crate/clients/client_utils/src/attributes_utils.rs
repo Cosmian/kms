@@ -10,7 +10,7 @@ use cosmian_kmip::kmip_2_1::{
 };
 use serde_json::Value;
 use strum::{EnumIter, EnumString, IntoEnumIterator};
-use time::{OffsetDateTime, format_description::parse};
+use time::OffsetDateTime;
 
 use crate::{
     error::UtilsError,
@@ -95,6 +95,18 @@ fn add_if_not_empty(tag: Tag, new_value: &str, results: &mut HashMap<String, Val
     }
 }
 
+/// Insert a serializable value into the results map if it is `Some`.
+macro_rules! insert_if_some {
+    ($results:expr, $key:expr, $opt:expr) => {
+        if let Some(v) = $opt {
+            $results.insert(
+                $key.to_string(),
+                serde_json::to_value(v).unwrap_or_default(),
+            );
+        }
+    };
+}
+
 pub fn parse_selected_attributes(
     vendor_id: &str,
     attributes: &Attributes,
@@ -114,7 +126,15 @@ pub fn parse_selected_attributes(
                 if let Some(v) = attributes.activation_date.as_ref() {
                     results.insert(
                         tag.to_string(),
-                        serde_json::to_value(v.unix_timestamp()).unwrap_or_default(),
+                        serde_json::to_value(v.unix_timestamp() * 1000_i64).unwrap_or_default(),
+                    );
+                }
+            }
+            Tag::DeactivationDate => {
+                if let Some(v) = attributes.deactivation_date.as_ref() {
+                    results.insert(
+                        tag.to_string(),
+                        serde_json::to_value(v.unix_timestamp() * 1000_i64).unwrap_or_default(),
                     );
                 }
             }
@@ -291,13 +311,13 @@ pub fn parse_selected_attributes(
                 );
             }
             Tag::Name => {
-                if let Some(names) = attributes.name.as_ref() {
-                    if !names.is_empty() {
-                        results.insert(
-                            tag.to_string(),
-                            serde_json::to_value(names).unwrap_or_default(),
-                        );
-                    }
+                if let Some(names) = attributes.name.as_ref()
+                    && !names.is_empty()
+                {
+                    results.insert(
+                        tag.to_string(),
+                        serde_json::to_value(names).unwrap_or_default(),
+                    );
                 }
             }
             Tag::VendorExtension => {
@@ -320,6 +340,46 @@ pub fn parse_selected_attributes(
                         );
                     }
                 }
+            }
+            Tag::AlwaysSensitive => {
+                // Server-managed attribute (KMIP 2.1 §4.3); read-only, display only.
+                if let Some(v) = attributes.always_sensitive.as_ref() {
+                    results.insert(tag.to_string(), serde_json::to_value(v).unwrap_or_default());
+                }
+            }
+            Tag::Sensitive => {
+                if let Some(v) = attributes.sensitive.as_ref() {
+                    results.insert(tag.to_string(), serde_json::to_value(v).unwrap_or_default());
+                }
+            }
+            Tag::RotateDate => {
+                if let Some(v) = attributes.rotate_date.as_ref() {
+                    results.insert(
+                        tag.to_string(),
+                        serde_json::to_value(v.unix_timestamp() * 1000_i64).unwrap_or_default(),
+                    );
+                }
+            }
+            Tag::RotateAutomatic => {
+                insert_if_some!(results, tag, attributes.rotate_automatic.as_ref());
+            }
+            Tag::State => {
+                insert_if_some!(results, tag, attributes.state.as_ref());
+            }
+            Tag::RotateGeneration => {
+                insert_if_some!(results, tag, attributes.rotate_generation.as_ref());
+            }
+            Tag::RotateInterval => {
+                insert_if_some!(results, tag, attributes.rotate_interval.as_ref());
+            }
+            Tag::RotateLatest => {
+                insert_if_some!(results, tag, attributes.rotate_latest.as_ref());
+            }
+            Tag::RotateName => {
+                insert_if_some!(results, tag, attributes.rotate_name.as_ref());
+            }
+            Tag::RotateOffset => {
+                insert_if_some!(results, tag, attributes.rotate_offset.as_ref());
             }
             _x => {}
         }
@@ -346,19 +406,38 @@ pub fn parse_selected_attributes(
     Ok(results)
 }
 
-pub fn parse_selected_attributes_flatten(
-    attributes: &Attributes,
-    selected_attributes: &[&str],
-) -> Result<HashMap<String, Value>, UtilsError> {
-    /// Insert a serializable value into the results map if it is `Some`.
-    macro_rules! insert_if_some {
-        ($results:expr, $key:expr, $opt:expr) => {
-            if let Some(v) = $opt {
-                $results.insert($key.to_owned(), serde_json::to_value(v).unwrap_or_default());
-            }
-        };
-    }
+/// Attribute key names recognised by [`parse_selected_attributes_flatten`].
+///
+/// This is the canonical list used by the WASM layer to enrich KMIP Locate
+/// results.  Add an entry here whenever a new match arm is added to
+/// `parse_selected_attributes_flatten` and the attribute should be surfaced in
+/// the UI.
+pub const LOCATE_ENRICH_ATTRIBUTE_KEYS: &[&str] = &[
+    "object_type",
+    "state",
+    "tags",
+    "user_tags",
+    "cryptographic_algorithm",
+    "cryptographic_length",
+    "key_format_type",
+    "public_key_id",
+    "private_key_id",
+    "certificate_id",
+    "initial_date",
+    "activation_date",
+    "original_creation_date",
+    "rotate_date",
+    "rotate_name",
+    "rotate_interval",
+    "rotate_offset",
+    "rotate_generation",
+];
 
+pub fn parse_selected_attributes_flatten(
+    vendor_id: &str,
+    attributes: &Attributes,
+    selected_attributes: Vec<String>,
+) -> Result<HashMap<String, Value>, UtilsError> {
     let mut results: HashMap<String, Value> = HashMap::new();
     if selected_attributes.is_empty() {
         let values = serde_json::to_value(attributes)?;
@@ -371,16 +450,71 @@ pub fn parse_selected_attributes_flatten(
         }
         return Ok(results);
     }
-    for &selected_attribute_name in selected_attributes {
+    for name in selected_attributes {
+        let selected_attribute_name = name.as_str();
         match selected_attribute_name {
             "activation_date" => {
                 if let Some(v) = attributes.activation_date.as_ref() {
                     results.insert(
                         selected_attribute_name.to_owned(),
-                        serde_json::to_value(v.unix_timestamp()).unwrap_or_default(),
+                        serde_json::to_value(v.unix_timestamp() * 1000_i64).unwrap_or_default(),
                     );
                 }
             }
+            "initial_date" => {
+                if let Some(v) = attributes.initial_date.as_ref() {
+                    results.insert(
+                        selected_attribute_name.to_owned(),
+                        serde_json::to_value(v.unix_timestamp() * 1000_i64).unwrap_or_default(),
+                    );
+                }
+            }
+            "original_creation_date" => {
+                if let Some(v) = attributes.original_creation_date.as_ref() {
+                    results.insert(
+                        selected_attribute_name.to_owned(),
+                        serde_json::to_value(v.unix_timestamp() * 1000_i64).unwrap_or_default(),
+                    );
+                }
+            }
+            "rotate_automatic" => insert_if_some!(
+                results,
+                selected_attribute_name,
+                attributes.rotate_automatic.as_ref()
+            ),
+            "rotate_date" => {
+                if let Some(v) = attributes.rotate_date.as_ref() {
+                    results.insert(
+                        selected_attribute_name.to_owned(),
+                        serde_json::to_value(v.unix_timestamp() * 1000_i64).unwrap_or_default(),
+                    );
+                }
+            }
+            "rotate_generation" => insert_if_some!(
+                results,
+                selected_attribute_name,
+                attributes.rotate_generation.as_ref()
+            ),
+            "rotate_interval" => insert_if_some!(
+                results,
+                selected_attribute_name,
+                attributes.rotate_interval.as_ref()
+            ),
+            "rotate_latest" => insert_if_some!(
+                results,
+                selected_attribute_name,
+                attributes.rotate_latest.as_ref()
+            ),
+            "rotate_name" => insert_if_some!(
+                results,
+                selected_attribute_name,
+                attributes.rotate_name.as_ref()
+            ),
+            "rotate_offset" => insert_if_some!(
+                results,
+                selected_attribute_name,
+                attributes.rotate_offset.as_ref()
+            ),
             "cryptographic_algorithm" => insert_if_some!(
                 results,
                 selected_attribute_name,
@@ -407,6 +541,15 @@ pub fn parse_selected_attributes_flatten(
                 attributes.object_type.as_ref()
             ),
             "state" => insert_if_some!(results, selected_attribute_name, attributes.state.as_ref()),
+            "tags" | "user_tags" => {
+                let tags = attributes.get_tags(vendor_id);
+                if !tags.is_empty() {
+                    results.insert(
+                        selected_attribute_name.to_owned(),
+                        serde_json::to_value(tags).unwrap_or_default(),
+                    );
+                }
+            }
             "vendor_attributes" => insert_if_some!(
                 results,
                 selected_attribute_name,
@@ -449,10 +592,62 @@ pub fn parse_selected_attributes_flatten(
                 selected_attribute_name,
                 attributes.get_link(LinkType::ChildLink).as_ref()
             ),
+            "deactivation_date" => {
+                if let Some(v) = attributes.deactivation_date.as_ref() {
+                    results.insert(
+                        selected_attribute_name.to_owned(),
+                        serde_json::to_value(v.unix_timestamp() * 1000_i64).unwrap_or_default(),
+                    );
+                }
+            }
+            "description" => insert_if_some!(
+                results,
+                selected_attribute_name,
+                attributes.description.as_ref()
+            ),
+            "comment" => insert_if_some!(
+                results,
+                selected_attribute_name,
+                attributes.comment.as_ref()
+            ),
+            "contact_information" => insert_if_some!(
+                results,
+                selected_attribute_name,
+                attributes.contact_information.as_ref()
+            ),
+            "object_group" => insert_if_some!(
+                results,
+                selected_attribute_name,
+                attributes.object_group.as_ref()
+            ),
+            "sensitive" => insert_if_some!(
+                results,
+                selected_attribute_name,
+                attributes.sensitive.as_ref()
+            ),
+            "always_sensitive" => insert_if_some!(
+                results,
+                selected_attribute_name,
+                attributes.always_sensitive.as_ref()
+            ),
+            "extractable" => insert_if_some!(
+                results,
+                selected_attribute_name,
+                attributes.extractable.as_ref()
+            ),
             _x => {}
         }
     }
     Ok(results)
+}
+
+/// Parse a Unix timestamp in seconds, the format the CLI and the Web UI both send.
+fn unix_seconds_to_date(value: &str) -> Result<OffsetDateTime, UtilsError> {
+    let secs = value
+        .trim()
+        .parse::<i64>()
+        .map_err(|e| UtilsError::Default(format!("invalid Unix timestamp '{value}': {e}")))?;
+    OffsetDateTime::from_unix_timestamp(secs).map_err(|e| UtilsError::Default(e.to_string()))
 }
 
 pub fn build_selected_attribute(
@@ -460,13 +655,7 @@ pub fn build_selected_attribute(
     attribute_value: String,
 ) -> Result<Attribute, UtilsError> {
     let attribute = match attribute_name {
-        "activation_date" => {
-            let format = parse("[year]-[month]-[day]T[hour]:[minute]:[second]Z")
-                .map_err(|e| UtilsError::Default(e.to_string()))?;
-            let activation_date = OffsetDateTime::parse(&attribute_value, &format)
-                .map_err(|e| UtilsError::Default(e.to_string()))?;
-            Attribute::ActivationDate(activation_date)
-        }
+        "activation_date" => Attribute::ActivationDate(unix_seconds_to_date(&attribute_value)?),
         "cryptographic_algorithm" => {
             let cryptographic_algorithm =
                 CryptographicAlgorithm::from_str(attribute_value.as_str())
@@ -480,10 +669,15 @@ pub fn build_selected_attribute(
             Attribute::CryptographicLength(cryptographic_length)
         }
         "key_usage" => {
-            let key_usage = attribute_value
-                .parse::<KeyUsage>()
-                .map_err(|e| UtilsError::Default(e.to_string()))?;
-            let Some(cryptographic_usage_mask) = build_usage_mask_from_key_usage(&[key_usage])
+            let key_usages = attribute_value
+                .split(',')
+                .map(|s| {
+                    s.trim()
+                        .parse::<KeyUsage>()
+                        .map_err(|e| UtilsError::Default(e.to_string()))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let Some(cryptographic_usage_mask) = build_usage_mask_from_key_usage(&key_usages)
             else {
                 return Err(UtilsError::Default(
                     "Error building cryptographic usage mask".to_owned(),
@@ -523,6 +717,42 @@ pub fn build_selected_attribute(
             name_value: attribute_value,
             name_type: NameType::UninterpretedTextString,
         }),
+        "rotate_interval" => {
+            let v = attribute_value
+                .parse::<i64>()
+                .map_err(|e| UtilsError::Default(e.to_string()))?;
+            Attribute::RotateInterval(v)
+        }
+        "rotate_name" => Attribute::RotateName(attribute_value.into()),
+        "rotate_offset" => {
+            let v = attribute_value
+                .parse::<i64>()
+                .map_err(|e| UtilsError::Default(e.to_string()))?;
+            Attribute::RotateOffset(v)
+        }
+        "rotate_automatic" => {
+            let v = attribute_value
+                .parse::<bool>()
+                .map_err(|e| UtilsError::Default(e.to_string()))?;
+            Attribute::RotateAutomatic(v)
+        }
+        "deactivation_date" => Attribute::DeactivationDate(unix_seconds_to_date(&attribute_value)?),
+        "description" => Attribute::Description(attribute_value),
+        "comment" => Attribute::Comment(attribute_value),
+        "contact_information" => Attribute::ContactInformation(attribute_value),
+        "object_group" => Attribute::ObjectGroup(attribute_value),
+        "sensitive" => {
+            let v = attribute_value
+                .parse::<bool>()
+                .map_err(|e| UtilsError::Default(e.to_string()))?;
+            Attribute::Sensitive(v)
+        }
+        "extractable" => {
+            let v = attribute_value
+                .parse::<bool>()
+                .map_err(|e| UtilsError::Default(e.to_string()))?;
+            Attribute::Extractable(v)
+        }
 
         _ => {
             return Err(UtilsError::Default(format!(
@@ -534,7 +764,6 @@ pub fn build_selected_attribute(
 }
 
 #[cfg(test)]
-#[expect(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 mod tests {
     use super::*;
     use crate::reexport::cosmian_kmip::kmip_2_1::{
@@ -637,5 +866,20 @@ mod tests {
             result.contains_key("Tag"),
             "Tag field should still be present"
         );
+    }
+}
+
+#[cfg(test)]
+mod date_tests {
+    use super::*;
+
+    #[test]
+    fn dates_are_unix_seconds() {
+        for name in ["activation_date", "deactivation_date"] {
+            build_selected_attribute(name, "1893456000".to_owned())
+                .expect("Unix seconds must parse");
+            build_selected_attribute(name, "2030-01-01T00:00:00Z".to_owned())
+                .expect_err("ISO strings are not accepted");
+        }
     }
 }

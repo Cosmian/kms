@@ -1,23 +1,3 @@
-#![allow(
-    unsafe_code,
-    dead_code,
-    unreachable_pub,
-    clippy::module_name_repetitions,
-    clippy::similar_names,
-    clippy::cargo_common_metadata,
-    clippy::multiple_crate_versions,
-    clippy::redundant_pub_crate,
-    // Windows HRESULT constants use `u32 as i32` casts by convention
-    clippy::as_conversions,
-    clippy::cast_possible_wrap,
-    // CNG blob parsing requires direct slice indexing
-    clippy::indexing_slicing,
-    clippy::missing_asserts_for_indexing,
-    // Windows API names (NCrypt, BCRYPT_, …) in doc comments
-    clippy::doc_markdown,
-    // Many small helpers could technically be const fn
-    clippy::missing_const_for_fn,
-)]
 //! # Cosmian KMS CNG Key Storage Provider (KSP)
 //!
 //! A Windows CNG Key Storage Provider DLL that stores private keys inside
@@ -43,13 +23,26 @@
 //! ckms cng register --dll "$env:LOCALAPPDATA\Cosmian KMS CLI\cosmian_cng.dll"
 //! ```
 
-use std::path::PathBuf;
 #[cfg(windows)]
-use std::ptr::addr_of_mut;
+use std::{path::PathBuf, ptr::addr_of_mut};
 
 pub mod backend;
+#[cfg_attr(
+    all(not(windows), not(test)),
+    expect(
+        dead_code,
+        reason = "only the Windows-only `provider` module uses every item"
+    )
+)]
 mod blob;
 pub mod error;
+#[cfg_attr(
+    not(windows),
+    expect(
+        dead_code,
+        reason = "only the Windows-only `provider` module uses every item"
+    )
+)]
 mod key;
 #[cfg(windows)]
 mod provider;
@@ -79,7 +72,7 @@ pub fn unregister_ksp() -> Result<(), String> {
 
 #[cfg(not(windows))]
 #[must_use]
-pub fn is_ksp_registered() -> bool {
+pub const fn is_ksp_registered() -> bool {
     false
 }
 
@@ -92,17 +85,20 @@ pub fn is_ksp_registered() -> bool {
 ///
 /// Returns `None` if every approach fails.
 #[cfg(windows)]
+#[expect(unsafe_code, reason = "Win32 module-handle FFI")]
 pub(crate) fn dll_directory() -> Option<PathBuf> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt};
 
-    unsafe extern "system" {
-        fn GetModuleHandleExW(dw_flags: u32, lp_module_name: *const u16, phm: *mut usize) -> i32;
-        fn GetModuleFileNameW(h_module: usize, lp_filename: *mut u16, n_size: u32) -> u32;
-    }
+    use windows_sys::Win32::{
+        Foundation::HMODULE,
+        System::LibraryLoader::{
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            GetModuleFileNameW, GetModuleHandleExW,
+        },
+    };
 
-    // GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS (0x4) |
-    // GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT (0x2)
-    const FLAGS: u32 = 0x0000_0004 | 0x0000_0002;
+    const FLAGS: u32 =
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
     const BUF_CAP: u32 = 32_768;
 
     // Use a `#[used]` static anchor so the linker keeps it inside this DLL.
@@ -110,7 +106,7 @@ pub(crate) fn dll_directory() -> Option<PathBuf> {
     static DLL_ANCHOR: u16 = 0;
     let addr = &raw const DLL_ANCHOR;
 
-    let mut h_module: usize = 0;
+    let mut h_module: HMODULE = std::ptr::null_mut();
     if unsafe { GetModuleHandleExW(FLAGS, addr, addr_of_mut!(h_module)) } != 0 {
         let mut buf = vec![0_u16; 32_768_usize];
         let len = unsafe { GetModuleFileNameW(h_module, buf.as_mut_ptr(), BUF_CAP) };
@@ -135,13 +131,9 @@ pub(crate) fn dll_directory() -> Option<PathBuf> {
     None
 }
 
-#[cfg(not(windows))]
-pub(crate) fn dll_directory() -> Option<PathBuf> {
-    None
-}
-
 // ─── Logging initialisation ───────────────────────────────────────────────────
 
+#[cfg(windows)]
 fn initialize_logging(log_home: Option<String>) {
     use cosmian_logger::reexport::tracing_subscriber::{EnvFilter, fmt};
 
@@ -191,6 +183,7 @@ fn initialize_logging(log_home: Option<String>) {
 /// the happy path.  The function is marked `unsafe` because it accepts raw
 /// pointers and is callable from uncontrolled C code.
 #[cfg(windows)]
+#[expect(unsafe_code, reason = "CNG-mandated unsafe C ABI DLL export")]
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn GetKeyStorageInterface(
     _psz_provider_name: *const u16,
@@ -215,12 +208,17 @@ pub unsafe extern "system" fn GetKeyStorageInterface(
 
 /// Stub for non-Windows builds so the crate compiles cross-platform in CI.
 #[cfg(not(windows))]
+#[expect(unsafe_code, reason = "CNG-mandated unsafe C ABI DLL export")]
 #[unsafe(no_mangle)]
 /// # Safety
 /// This is a C ABI entry point called by Windows CNG.
-pub unsafe extern "C" fn GetKeyStorageInterface() -> i32 {
+pub const unsafe extern "C" fn GetKeyStorageInterface() -> i32 {
     crate::error::NTE_NOT_SUPPORTED
 }
 
-#[cfg(all(test, feature = "non-fips"))]
+#[cfg(test)]
+#[cfg(feature = "non-fips")]
 mod tests;
+
+#[cfg(test)]
+mod lint_cleanup_characterization_tests;

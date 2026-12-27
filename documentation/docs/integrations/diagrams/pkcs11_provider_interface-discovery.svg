@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="452" viewBox="0 0 820 452" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Cryptoki v3.0 interface discovery on libcosmian_pkcs11</title>
+  <desc id="d">A Cryptoki v3.0 application calls C_GetInterfaceList and gets a count of 1, then C_GetInterface and gets the single PKCS 11 interface. Calling C_LoginUser, which the library does not implement, returns CKR_FUNCTION_NOT_SUPPORTED.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="91" y="16" width="198" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="529" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="190" y1="68" x2="190" y2="436"/>
+    <line class="life" x1="620" y1="68" x2="620" y2="436"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M190 112H615" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M615 156H195" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M190 200H615" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M615 260H195" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M190 304H615" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M615 348H195" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="160" y="372" width="490" height="44" rx="6" class="note" stroke-width="1.2"/>
+    <rect x="91" y="16" width="198" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="91" y="16" width="198" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="104" y="31" width="20" height="20"/>
+    <text class="t" x="130" y="47">PKCS#11 application</text>
+    <rect x="529" y="16" width="183" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="529" y="16" width="183" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-key" x="542" y="31" width="20" height="20"/>
+    <text class="t" x="568" y="47">libcosmian_pkcs11</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="405" y="104" text-anchor="middle">C_GetInterfaceList(NULL, &amp;count)</text>
+    <circle cx="168" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="168" y="116" text-anchor="middle">1</text>
+    <text class="lbl" x="405" y="148" text-anchor="middle">count = 1</text>
+    <circle cx="637" cy="156" r="10" fill="#f14611"/>
+    <text class="num" x="637" y="160" text-anchor="middle">2</text>
+    <text class="lbl" x="405" y="192" text-anchor="middle">C_GetInterface(NULL, NULL, &amp;pInterface, 0)</text>
+    <circle cx="168" cy="200" r="10" fill="#f14611"/>
+    <text class="num" x="168" y="204" text-anchor="middle">3</text>
+    <text class="lbl" x="405" y="236" text-anchor="middle">"PKCS 11" interface: v2.x function pointers</text>
+    <text class="lbl" x="405" y="252" text-anchor="middle">and the v3.0-only entry points</text>
+    <circle cx="637" cy="260" r="10" fill="#f14611"/>
+    <text class="num" x="637" y="264" text-anchor="middle">4</text>
+    <text class="lbl" x="405" y="296" text-anchor="middle">C_LoginUser (not natively implemented)</text>
+    <circle cx="168" cy="304" r="10" fill="#f14611"/>
+    <text class="num" x="168" y="308" text-anchor="middle">5</text>
+    <text class="lbl" x="405" y="340" text-anchor="middle">CKR_FUNCTION_NOT_SUPPORTED</text>
+    <circle cx="637" cy="348" r="10" fill="#f14611"/>
+    <text class="num" x="637" y="352" text-anchor="middle">6</text>
+    <text class="s" x="405" y="394" text-anchor="middle">Other name, major version other than 3 or non-zero flags:</text>
+    <text class="s" x="405" y="410" text-anchor="middle">CKR_ARGUMENTS_BAD</text>
+  </g>
+</svg>

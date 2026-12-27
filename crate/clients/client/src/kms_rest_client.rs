@@ -1,20 +1,23 @@
 // re-export the kmip module as kmip
+use std::io::Write as _;
+
 use cosmian_kms_client_utils::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_operations::{DiscoverVersions, DiscoverVersionsResponse},
         kmip_2_1::kmip_operations::{
             Activate, ActivateResponse, AddAttribute, AddAttributeResponse, Certify,
             CertifyResponse, Check, CheckResponse, Create, CreateKeyPair, CreateKeyPairResponse,
-            CreateResponse, Decrypt, DecryptResponse, DeleteAttribute, DeleteAttributeResponse,
-            DeriveKey, DeriveKeyResponse, Destroy, DestroyResponse, Encrypt, EncryptResponse,
-            Export, ExportResponse, Get, GetAttributeList, GetAttributeListResponse, GetAttributes,
-            GetAttributesResponse, GetResponse, Hash, HashResponse, Import, ImportResponse, Locate,
-            LocateResponse, MAC, MACResponse, MACVerify, MACVerifyResponse, ModifyAttribute,
-            ModifyAttributeResponse, Query, QueryResponse, RNGRetrieve, RNGRetrieveResponse,
-            RNGSeed, RNGSeedResponse, ReKey, ReKeyKeyPair, ReKeyKeyPairResponse, ReKeyResponse,
-            Register, RegisterResponse, Revoke, RevokeResponse, SetAttribute, SetAttributeResponse,
-            Sign, SignResponse, SignatureVerify, SignatureVerifyResponse, StatusResponse, Validate,
-            ValidateResponse,
+            CreateResponse, CreateSplitKey, CreateSplitKeyResponse, Decrypt, DecryptResponse,
+            DeleteAttribute, DeleteAttributeResponse, DeriveKey, DeriveKeyResponse, Destroy,
+            DestroyResponse, Encrypt, EncryptResponse, Export, ExportResponse, Get,
+            GetAttributeList, GetAttributeListResponse, GetAttributes, GetAttributesResponse,
+            GetResponse, Hash, HashResponse, Import, ImportResponse, JoinSplitKey,
+            JoinSplitKeyResponse, Locate, LocateResponse, MAC, MACResponse, MACVerify,
+            MACVerifyResponse, ModifyAttribute, ModifyAttributeResponse, Query, QueryResponse,
+            RNGRetrieve, RNGRetrieveResponse, RNGSeed, RNGSeedResponse, ReKey, ReKeyKeyPair,
+            ReKeyKeyPairResponse, ReKeyResponse, Register, RegisterResponse, Revoke,
+            RevokeResponse, SetAttribute, SetAttributeResponse, Sign, SignResponse,
+            SignatureVerify, SignatureVerifyResponse, StatusResponse, Validate, ValidateResponse,
         },
     },
     cosmian_kms_access::access::{
@@ -25,18 +28,130 @@ use cosmian_kms_client_utils::reexport::{
 use cosmian_logger::{info, trace};
 use serde::Serialize;
 
+#[cfg(feature = "non-fips")]
+use crate::cosmian_kmip::kmip_2_1::{
+    kmip_data_structures::DerivationParameters, kmip_types::UniqueIdentifier,
+};
 use crate::{
     KmsClientConfig,
     cosmian_kmip::{
-        kmip_0::kmip_messages::{RequestMessage, ResponseMessage},
-        ttlv::{TTLV, from_ttlv, to_ttlv},
+        kmip_0::{
+            kmip_messages::{
+                RequestMessage, RequestMessageBatchItemVersioned, RequestMessageHeader,
+                ResponseMessage, ResponseMessageBatchItemVersioned,
+            },
+            kmip_types::{ProtocolVersion, ResultStatusEnumeration},
+        },
+        kmip_2_1::{
+            kmip_messages::RequestMessageBatchItem, kmip_operations::Operation,
+            kmip_types::OperationEnumeration,
+        },
+        ttlv::{KmipFlavor, TTLV, from_ttlv, to_ttlv},
     },
     error::{KmsClientError, result::KmsClientResultHelper},
-    http_client::{
-        HttpClient,
-        reexport::reqwest::{Response, StatusCode},
-    },
+    http_client::HttpClient,
 };
+
+/// Filters and page of `GET /v1/inventory/cbom`; unset fields are not sent.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct CbomRequest {
+    /// Only objects owned by this user.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// Comma-separated tags the objects must all carry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tags: Option<String>,
+    /// Only objects in this KMIP state.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// Number of assets to skip.
+    pub offset: usize,
+    /// Page size; the server default and maximum apply when `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+const CBOM_PROPERTY_PREFIX: &str = "cosmian:cbom-";
+
+fn cbom_property<'a>(page: &'a serde_json::Value, name: &str) -> Option<&'a str> {
+    page.pointer("/metadata/properties")?
+        .as_array()?
+        .iter()
+        .find(|p| p.get("name").and_then(serde_json::Value::as_str) == Some(name))
+        .and_then(|p| p.get("value")?.as_str())
+}
+
+/// Offset of the next page, when the server reports one.
+fn next_cbom_offset(page: &serde_json::Value) -> Option<usize> {
+    cbom_property(page, "cosmian:cbom-next-offset")?
+        .parse()
+        .ok()
+}
+
+/// Append the components of `page` to `merged` (algorithms are shared between pages) and
+/// recompute the `cosmian:cbom-*` counters over the merged assets.
+fn merge_cbom_page(merged: &mut serde_json::Value, mut page: serde_json::Value) {
+    let next = cbom_property(&page, "cosmian:cbom-next-offset").map(str::to_owned);
+    let Some(components) = merged
+        .get_mut("components")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    let bom_ref = |c: &serde_json::Value| c.get("bom-ref")?.as_str().map(str::to_owned);
+    let mut seen: std::collections::HashSet<String> =
+        components.iter().filter_map(bom_ref).collect();
+    let new_components = match page.get_mut("components").map(serde_json::Value::take) {
+        Some(serde_json::Value::Array(components)) => components,
+        _ => Vec::new(),
+    }
+    .into_iter()
+    .filter(|c| bom_ref(c).is_some_and(|bom_ref| seen.insert(bom_ref)))
+    .collect::<Vec<_>>();
+    components.extend(new_components);
+    let assets = components
+        .iter()
+        .filter(|c| {
+            c.pointer("/cryptoProperties/assetType")
+                .and_then(serde_json::Value::as_str)
+                != Some("algorithm")
+        })
+        .collect::<Vec<_>>();
+    let count = |safety: &str| {
+        assets
+            .iter()
+            .filter(|c| {
+                c.get("properties")
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|properties| {
+                        properties.iter().any(|p| {
+                            p.get("name").and_then(serde_json::Value::as_str)
+                                == Some("cosmian:quantum-safety")
+                                && p.get("value").and_then(serde_json::Value::as_str)
+                                    == Some(safety)
+                        })
+                    })
+            })
+            .count()
+    };
+    let mut properties = vec![serde_json::json!({
+        "name": "cosmian:cbom-assets",
+        "value": assets.len().to_string(),
+    })];
+    for safety in ["vulnerable", "at-risk", "safe", "unknown"] {
+        properties.push(serde_json::json!({
+            "name": format!("{CBOM_PROPERTY_PREFIX}{safety}"),
+            "value": count(safety).to_string(),
+        }));
+    }
+    // keep the cursor of the last page so the caller's loop sees the end
+    if let Some(next) = next {
+        properties.push(serde_json::json!({ "name": "cosmian:cbom-next-offset", "value": next }));
+    }
+    if let Some(slot) = merged.pointer_mut("/metadata/properties") {
+        *slot = serde_json::Value::Array(properties);
+    }
+}
 
 /// A struct implementing some of the 50+ operations a KMIP client should implement:
 /// <https://www.oasis-open.org/committees/tc_home.php?wg_abbrev=kmip>
@@ -47,7 +162,6 @@ pub struct KmsClient {
     pub config: KmsClientConfig,
 }
 
-#[expect(clippy::missing_errors_doc)]
 impl KmsClient {
     /// Initialize a KMS REST client.
     ///
@@ -170,6 +284,30 @@ impl KmsClient {
             .await
     }
 
+    /// Split a Managed Cryptographic Object into multiple split-key shares.
+    ///
+    /// The key is split using XOR-based split knowledge (all shares required).
+    /// The returned share UIDs can be distributed to custodians for split-knowledge ceremonies.
+    pub async fn create_split_key(
+        &self,
+        request: CreateSplitKey,
+    ) -> Result<CreateSplitKeyResponse, KmsClientError> {
+        self.post_ttlv_2_1::<CreateSplitKey, CreateSplitKeyResponse>(&request)
+            .await
+    }
+
+    /// Reconstruct a Managed Cryptographic Object from split-key shares.
+    ///
+    /// Joins the specified shares back into the original key using XOR.
+    /// All shares must be provided (threshold must equal `total_parts`).
+    pub async fn join_split_key(
+        &self,
+        request: JoinSplitKey,
+    ) -> Result<JoinSplitKeyResponse, KmsClientError> {
+        self.post_ttlv_2_1::<JoinSplitKey, JoinSplitKeyResponse>(&request)
+            .await
+    }
+
     /// This operation requests the server to perform a decryption operation on
     /// the provided data using a Managed Cryptographic Object as the key
     /// for the decryption operation.
@@ -203,6 +341,28 @@ impl KmsClient {
     ) -> Result<DeriveKeyResponse, KmsClientError> {
         self.post_ttlv_2_1::<DeriveKey, DeriveKeyResponse>(&request)
             .await
+    }
+
+    /// Derive a non-exportable X25519 shared secret from a private key and a peer public key.
+    #[cfg(feature = "non-fips")]
+    pub async fn derive_x25519_secret(
+        &self,
+        private_key_uid: impl Into<String>,
+        peer_public_key_uid: impl Into<String>,
+        cryptographic_length: i32,
+    ) -> Result<String, KmsClientError> {
+        let request = DeriveKey::new_asymmetric(
+            UniqueIdentifier::TextString(private_key_uid.into()),
+            UniqueIdentifier::TextString(peer_public_key_uid.into()),
+            DerivationParameters::default(),
+            crate::kmip_2_1::kmip_attributes::Attributes {
+                object_type: Some(crate::kmip_2_1::kmip_objects::ObjectType::SecretData),
+                cryptographic_length: Some(cryptographic_length),
+                ..Default::default()
+            },
+        );
+        let response = self.derive_key(request).await?;
+        Ok(response.unique_identifier.to_string())
     }
 
     /// This operation is used to indicate to the server that the key material
@@ -562,6 +722,61 @@ impl KmsClient {
         self.post_ttlv_2_1::<Sign, SignResponse>(&request).await
     }
 
+    /// Signs through the KMIP 2.1 binary-TTLV message endpoint.
+    pub async fn sign_bytes(&self, request: Sign) -> Result<SignResponse, KmsClientError> {
+        let request = RequestMessage {
+            request_header: RequestMessageHeader {
+                protocol_version: ProtocolVersion {
+                    protocol_version_major: 2,
+                    protocol_version_minor: 1,
+                },
+                batch_count: 1,
+                ..Default::default()
+            },
+            batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
+                RequestMessageBatchItem::new(Operation::Sign(request)),
+            ))],
+        };
+        let response = self.post_message_bytes(&request).await?;
+        if response.batch_item.len() != 1 {
+            return Err(KmsClientError::ResponseFailed(format!(
+                "Sign response contains {} batch items, expected exactly one",
+                response.batch_item.len()
+            )));
+        }
+        let item = response.batch_item.into_iter().next().ok_or_else(|| {
+            KmsClientError::ResponseFailed("Sign response has no batch item".to_owned())
+        })?;
+        let ResponseMessageBatchItemVersioned::V21(item) = item else {
+            return Err(KmsClientError::ResponseFailed(
+                "Sign response is not KMIP 2.1".to_owned(),
+            ));
+        };
+        if item.result_status != ResultStatusEnumeration::Success {
+            return Err(KmsClientError::ResponseFailed(format!(
+                "Sign failed with status {}: {} {}",
+                item.result_status,
+                item.result_reason.unwrap_or_default(),
+                item.result_message.unwrap_or_default()
+            )));
+        }
+        if item.operation != Some(OperationEnumeration::Sign) {
+            return Err(KmsClientError::ResponseFailed(format!(
+                "Sign response contains unexpected operation {:?}",
+                item.operation
+            )));
+        }
+        match item.response_payload {
+            Some(Operation::SignResponse(response)) => Ok(response),
+            Some(_) => Err(KmsClientError::ResponseFailed(
+                "Sign response contains an unexpected operation payload".to_owned(),
+            )),
+            None => Err(KmsClientError::ResponseFailed(
+                "Sign response has no payload".to_owned(),
+            )),
+        }
+    }
+
     /// This operation requests the server to perform a signature verify operation on the provided data using a Managed Cryptographic Object as the key for the signature verification operation.
     ///
     /// The request contains information about the cryptographic parameters (digital signature algorithm or cryptographic algorithm and hash algorithm) and the signature to be verified and MAY contain the data that was passed to the signing operation (for those algorithms which need the original data to verify a signature).
@@ -623,7 +838,6 @@ impl KmsClient {
         &self,
         request: RequestMessage,
     ) -> Result<ResponseMessage, KmsClientError> {
-        // This uses the /kmip endpoint, which is the default endpoint for the KMS server
         self.post_message(&request).await
     }
 
@@ -656,6 +870,31 @@ impl KmsClient {
         self.get_no_ttlv("/access/owned", None::<&()>).await
     }
 
+    /// Fetch one page of the cryptographic inventory (`GET /v1/inventory/cbom`).
+    pub async fn cbom_page(
+        &self,
+        request: &CbomRequest,
+    ) -> Result<serde_json::Value, KmsClientError> {
+        self.get_no_ttlv("/v1/inventory/cbom", Some(request)).await
+    }
+
+    /// Fetch the whole cryptographic inventory as a single `CycloneDX` CBOM, following the
+    /// server pagination (`cosmian:cbom-next-offset`) and merging the pages.
+    pub async fn cbom(&self, request: &CbomRequest) -> Result<serde_json::Value, KmsClientError> {
+        let mut request = request.clone();
+        let mut merged = self.cbom_page(&request).await?;
+        while let Some(next) = next_cbom_offset(&merged) {
+            // a cursor that does not advance would loop forever
+            if next <= request.offset {
+                break;
+            }
+            request.offset = next;
+            let page = self.cbom_page(&request).await?;
+            merge_cbom_page(&mut merged, page);
+        }
+        Ok(merged)
+    }
+
     /// This operation requests the server to list all the object for
     /// which access rights have been obtained for the current user.
     pub async fn list_access_rights_obtained(
@@ -664,9 +903,100 @@ impl KmsClient {
         self.get_no_ttlv("/access/obtained", None::<&()>).await
     }
 
+    /// Disable (`disabled == true`) or enable (reversible kill-switch) one object by unique
+    /// identifier, or every object carrying all the given tags. Returns the identifiers written.
+    pub async fn set_keys_disabled(
+        &self,
+        disabled: bool,
+        unique_identifier: Option<&str>,
+        tags: Option<&[String]>,
+    ) -> Result<Vec<String>, KmsClientError> {
+        #[derive(Serialize)]
+        struct KeyDisableRequest<'a> {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            unique_identifier: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            tags: Option<&'a [String]>,
+        }
+        #[derive(serde::Deserialize)]
+        struct KeyDisableResponse {
+            unique_identifiers: Vec<String>,
+        }
+        let endpoint = if disabled {
+            "/keys/disable"
+        } else {
+            "/keys/enable"
+        };
+        let response: KeyDisableResponse = self
+            .post_no_ttlv(
+                endpoint,
+                Some(&KeyDisableRequest {
+                    unique_identifier,
+                    tags,
+                }),
+            )
+            .await?;
+        Ok(response.unique_identifiers)
+    }
+
+    /// Return the Crypto Officer role configuration and ceremony activation status.
+    pub async fn crypto_officer_status(&self) -> Result<serde_json::Value, KmsClientError> {
+        self.get_no_ttlv("/access/crypto_officer/status", None::<&()>)
+            .await
+    }
+
+    /// Disable an active Crypto Officer ceremony.
+    ///
+    /// Requires the caller to be an active Crypto Officer.
+    pub async fn crypto_officer_disable(
+        &self,
+        target_user: Option<&str>,
+    ) -> Result<SuccessResponse, KmsClientError> {
+        // Send `{}` or `{"target_user": "..."}` — the server's `Json<DisableCryptoOfficerRequest>`
+        // extractor requires a valid JSON body; an empty body triggers a 400.
+        #[derive(serde::Serialize)]
+        struct DisableRequest<'a> {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            target_user: Option<&'a str>,
+        }
+        self.post_no_ttlv(
+            "/access/crypto_officer/disable",
+            Some(&DisableRequest { target_user }),
+        )
+        .await
+    }
+
+    /// Activate the Crypto Officer role via a split-key ceremony.
+    ///
+    /// Sends all n share UIDs to the server. The server reconstructs the ceremony
+    /// secret in RAM (XOR n-of-n), verifies dual-control constraints, activates the
+    /// CO role, then zeroizes the secret — the secret is never stored as a KMS object.
+    ///
+    /// Requires the caller to be listed in `crypto_officer_users`.
+    pub async fn crypto_officer_activate(
+        &self,
+        share_ids: &[String],
+    ) -> Result<SuccessResponse, KmsClientError> {
+        #[derive(serde::Serialize)]
+        struct CeremonyActivateRequest<'a> {
+            share_ids: &'a [String],
+        }
+        self.post_no_ttlv(
+            "/access/crypto_officer/ceremony/activate",
+            Some(&CeremonyActivateRequest { share_ids }),
+        )
+        .await
+    }
+
     /// This operation requests the version of the server
     pub async fn version(&self) -> Result<String, KmsClientError> {
         self.get_no_ttlv("/version", None::<&()>).await
+    }
+
+    /// Download the support bundle (`.tar.gz`, secrets removed, identities pseudonymized).
+    /// Requires an active Crypto Officer.
+    pub async fn support_bundle(&self) -> Result<Vec<u8>, KmsClientError> {
+        self.get_bytes("/support/bundle", None::<&()>).await
     }
 
     /// This operation requests `google_cse` status of the server
@@ -700,24 +1030,81 @@ impl KmsClient {
         R: serde::de::DeserializeOwned + Sized + 'static,
         O: Serialize + Sync,
     {
+        let response = self.get_response(endpoint, data).await?;
+        if response.status.is_success() {
+            return Ok(response.json::<R>()?);
+        }
+        Err(process_error_response(endpoint, response.status, &response))
+    }
+
+    /// Like [`Self::get_no_ttlv`], but `404 Not Found` yields `None`: Vault answers an empty KV
+    /// `LIST` with 404.
+    pub async fn get_no_ttlv_or_not_found<R, O>(
+        &self,
+        endpoint: &str,
+        data: Option<&O>,
+    ) -> Result<Option<R>, KmsClientError>
+    where
+        R: serde::de::DeserializeOwned + Sized + 'static,
+        O: Serialize + Sync,
+    {
+        let response = self.get_response(endpoint, data).await?;
+        if response.status == http::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if response.status.is_success() {
+            return Ok(Some(response.json::<R>()?));
+        }
+        Err(process_error_response(endpoint, response.status, &response))
+    }
+
+    /// Perform a GET request and return the raw response bytes.
+    ///
+    /// Useful for endpoints that return non-JSON content (e.g. DER/PEM encoded data).
+    pub async fn get_bytes<O>(
+        &self,
+        endpoint: &str,
+        data: Option<&O>,
+    ) -> Result<Vec<u8>, KmsClientError>
+    where
+        O: Serialize + Sync,
+    {
+        let response = self.get_response(endpoint, data).await?;
+        if response.status.is_success() {
+            return Ok(response.bytes().to_vec());
+        }
+        Err(process_error_response(endpoint, response.status, &response))
+    }
+
+    /// POST a DER RFC 3161 `TimeStampReq` to the time-stamping authority endpoint (`/tsp`) and
+    /// return the DER `TimeStampResp`.
+    pub async fn timestamp(&self, request_der: Vec<u8>) -> Result<Vec<u8>, KmsClientError> {
+        let server_url = format!("{}/tsp", self.client.server_url);
+        let response = self
+            .client
+            .post_bytes(&server_url, request_der, "application/timestamp-query")
+            .await?;
+        if response.status.is_success() {
+            return Ok(response.bytes().to_vec());
+        }
+        Err(process_error_response("/tsp", response.status, &response))
+    }
+
+    /// Send a GET request to `endpoint`, with `data` as query parameters.
+    async fn get_response<O>(
+        &self,
+        endpoint: &str,
+        data: Option<&O>,
+    ) -> Result<crate::http_client::HttpResponse, KmsClientError>
+    where
+        O: Serialize + Sync,
+    {
         let server_url = format!("{}{endpoint}", self.client.server_url);
         info!("GET {server_url}");
-        let response = match data {
-            Some(d) => self.client.client.get(server_url).query(d).send().await?,
-            None => self.client.client.get(server_url).send().await?,
-        };
-
-        let status_code = response.status();
-        if status_code.is_success() {
-            return Ok(response.json::<R>().await?);
-        }
-
-        // process error
-        let p = handle_error(endpoint, response).await?;
-        if status_code == StatusCode::UNAUTHORIZED {
-            return Err(KmsClientError::Unauthorized(p));
-        }
-        Err(KmsClientError::RequestFailed(p))
+        Ok(match data {
+            Some(d) => self.client.get_with_query(&server_url, d).await?,
+            None => self.client.get(&server_url).await?,
+        })
     }
 
     pub async fn delete_no_ttlv<O, R>(&self, endpoint: &str, data: &O) -> Result<R, KmsClientError>
@@ -726,27 +1113,48 @@ impl KmsClient {
         R: serde::de::DeserializeOwned + Sized + 'static,
     {
         let server_url = format!("{}{endpoint}", self.client.server_url);
-        let response = self
-            .client
-            .client
-            .delete(server_url)
-            .json(data)
-            .send()
-            .await?;
+        let response = self.client.delete_json(&server_url, data).await?;
 
-        let status_code = response.status();
+        let status_code = response.status;
         if status_code.is_success() {
-            return Ok(response.json::<R>().await?);
+            return Ok(response.json::<R>()?);
         }
 
-        // process error
-        let p = handle_error(endpoint, response).await?;
-        if status_code == StatusCode::UNAUTHORIZED {
-            return Err(KmsClientError::Unauthorized(p));
-        }
-        Err(KmsClientError::RequestFailed(p))
+        Err(process_error_response(endpoint, status_code, &response))
     }
 
+    /// Perform a DELETE request whose success response carries no body (e.g. `204 No Content`).
+    pub async fn delete_no_content(&self, endpoint: &str) -> Result<(), KmsClientError> {
+        let server_url = format!("{}{endpoint}", self.client.server_url);
+        let response = self.client.delete_json(&server_url, &()).await?;
+
+        let status_code = response.status;
+        if status_code.is_success() {
+            return Ok(());
+        }
+
+        Err(process_error_response(endpoint, status_code, &response))
+    }
+
+    /// PUT `data` as JSON; the success response carries no body (e.g. `204 No Content`).
+    /// The request body is never logged.
+    pub async fn put_no_content<O>(&self, endpoint: &str, data: &O) -> Result<(), KmsClientError>
+    where
+        O: Serialize + Sync,
+    {
+        let server_url = format!("{}{endpoint}", self.client.server_url);
+        let response = self.client.put_json(&server_url, data).await?;
+
+        let status_code = response.status;
+        if status_code.is_success() {
+            return Ok(());
+        }
+
+        Err(process_error_response(endpoint, status_code, &response))
+    }
+
+    /// POST `data` as JSON. Request and response bodies may carry secrets (e.g. KV values),
+    /// so they are never logged.
     pub async fn post_no_ttlv<O, R>(
         &self,
         endpoint: &str,
@@ -754,150 +1162,194 @@ impl KmsClient {
     ) -> Result<R, KmsClientError>
     where
         O: Serialize + Sync,
-        R: serde::de::DeserializeOwned + Sized + Serialize + 'static,
+        R: serde::de::DeserializeOwned + Sized + 'static,
     {
         let server_url = format!("{}{endpoint}", self.client.server_url);
         let response = match data {
-            Some(d) => {
-                trace!(
-                    "==>\n{}",
-                    serde_json::to_string_pretty(&d).unwrap_or_else(|_| "[N/A]".to_owned())
-                );
-                self.client.client.post(server_url).json(d).send().await?
-            }
-            None => self.client.client.post(server_url).send().await?,
+            Some(d) => self.client.post_json(&server_url, d).await?,
+            None => self.client.post_empty(&server_url).await?,
         };
 
-        let status_code = response.status();
+        let status_code = response.status;
         if status_code.is_success() {
-            let response = response.json::<R>().await?;
-            trace!(
-                "<==\n{}",
-                serde_json::to_string_pretty(&response).unwrap_or_else(|_| "[N/A]".to_owned())
-            );
-            return Ok(response);
+            return Ok(response.json::<R>()?);
         }
 
-        // process error
-        let p = handle_error(endpoint, response).await?;
-        if status_code == StatusCode::UNAUTHORIZED {
-            return Err(KmsClientError::Unauthorized(p));
-        }
-        Err(KmsClientError::RequestFailed(p))
+        Err(process_error_response(endpoint, status_code, &response))
     }
 
-    #[expect(clippy::print_stdout)]
+    /// Shared TTLV request/response logic for KMIP endpoints.
+    ///
+    /// Serialises `request` to TTLV, POSTs it to `endpoint`, deserialises the TTLV
+    /// response, and routes errors through [`process_error_response`].
+    async fn send_ttlv_request<O, R>(
+        &self,
+        endpoint: &str,
+        request: &O,
+    ) -> Result<R, KmsClientError>
+    where
+        O: Serialize + Sync,
+        R: serde::de::DeserializeOwned + Sized + 'static,
+    {
+        let server_url = format!("{}{endpoint}", self.client.server_url);
+        let ttlv = to_ttlv(request)?;
+        if self.print_json {
+            writeln!(
+                std::io::stdout().lock(),
+                "\nKMIP Request ==>\n{}",
+                serde_json::to_string_pretty(&ttlv).unwrap_or_else(|_| "[N/A]".to_owned())
+            )
+            .map_err(|e| KmsClientError::UnexpectedError(format!("cannot write to stdout: {e}")))?;
+        }
+        trace!(
+            "==>\n{}",
+            serde_json::to_string_pretty(&ttlv).unwrap_or_else(|_| "[N/A]".to_owned())
+        );
+
+        let response = self.client.post_json(&server_url, &ttlv).await?;
+        let status_code = response.status;
+        if status_code.is_success() {
+            let ttlv = response.json::<TTLV>()?;
+            if self.print_json {
+                writeln!(
+                    std::io::stdout().lock(),
+                    "\nKMIP Response <==\n{}\n",
+                    serde_json::to_string_pretty(&ttlv).unwrap_or_else(|_| "[N/A]".to_owned())
+                )
+                .map_err(|e| {
+                    KmsClientError::UnexpectedError(format!("cannot write to stdout: {e}"))
+                })?;
+            }
+            trace!(
+                "<==\n{}",
+                serde_json::to_string_pretty(&ttlv).unwrap_or_else(|_| "[N/A]".to_owned())
+            );
+            return from_ttlv(&ttlv).map_err(|e| KmsClientError::ResponseFailed(e.to_string()));
+        }
+
+        Err(process_error_response(endpoint, status_code, &response))
+    }
+
     pub async fn post_ttlv_2_1<O, R>(&self, kmip_request: &O) -> Result<R, KmsClientError>
     where
         O: Serialize + Sync,
         R: serde::de::DeserializeOwned + Sized + 'static,
     {
-        let endpoint = "/kmip/2_1";
-        let server_url = format!("{}{endpoint}", self.client.server_url);
-        let mut request = self.client.client.post(&server_url);
-        let ttlv = to_ttlv(kmip_request)?;
-        if self.print_json {
-            println!(
-                "\nKMIP Request ==>\n{}",
-                serde_json::to_string_pretty(&ttlv).unwrap_or_else(|_| "[N/A]".to_owned())
-            );
-        }
-        trace!(
-            "==>\n{}",
-            serde_json::to_string_pretty(&ttlv).unwrap_or_else(|_| "[N/A]".to_owned())
-        );
-        request = request.json(&ttlv);
-
-        let response = request.send().await?;
-        let status_code = response.status();
-        if status_code.is_success() {
-            let ttlv = response.json::<TTLV>().await?;
-            if self.print_json {
-                println!(
-                    "\nKMIP Response <==\n{}\n",
-                    serde_json::to_string_pretty(&ttlv).unwrap_or_else(|_| "[N/A]".to_owned())
-                );
-            }
-            trace!(
-                "<==\n{}",
-                serde_json::to_string_pretty(&ttlv).unwrap_or_else(|_| "[N/A]".to_owned())
-            );
-            return from_ttlv(ttlv).map_err(|e| KmsClientError::ResponseFailed(e.to_string()));
-        }
-
-        // process error
-        let p = handle_error(endpoint, response).await?;
-        if status_code == StatusCode::UNAUTHORIZED {
-            return Err(KmsClientError::Unauthorized(p));
-        }
-        Err(KmsClientError::RequestFailed(p))
+        self.send_ttlv_request("/kmip/2_1", kmip_request).await
     }
 
-    #[expect(clippy::print_stdout)]
+    /// Posts `request_message` as JSON TTLV to `/kmip/2_1`, whose responses keep the server's
+    /// enumeration names on every server since 5.0. `/kmip` JSON responses may use the KMIP
+    /// Profiles 2.1 names instead (`[kmip] json_spec_names`), which this client does not
+    /// decode.
     pub async fn post_message(
         &self,
         request_message: &RequestMessage,
     ) -> Result<ResponseMessage, KmsClientError> {
-        let endpoint = "/kmip";
-        let server_url = format!("{}{endpoint}", self.client.server_url);
-        let mut request = self.client.client.post(&server_url);
-        let ttlv = to_ttlv(request_message)?;
-        if self.print_json {
-            println!(
-                "\nKMIP Request ==>\n{}",
-                serde_json::to_string_pretty(&ttlv).unwrap_or_else(|_| "[N/A]".to_owned())
-            );
-        }
-        trace!(
-            "==>\n{}",
-            serde_json::to_string_pretty(&ttlv).unwrap_or_else(|_| "[N/A]".to_owned())
-        );
-        request = request.json(&ttlv);
+        self.send_ttlv_request("/kmip/2_1", request_message).await
+    }
 
-        let response = request.send().await?;
-        let status_code = response.status();
-        if status_code.is_success() {
-            let ttlv = response.json::<TTLV>().await?;
-            if self.print_json {
-                println!(
-                    "\nKMIP Response <==\n{}\n",
-                    serde_json::to_string_pretty(&ttlv).unwrap_or_else(|_| "[N/A]".to_owned())
-                );
-            }
-            trace!(
-                "<==\n{}",
-                serde_json::to_string_pretty(&ttlv).unwrap_or_else(|_| "[N/A]".to_owned())
-            );
-            return from_ttlv(ttlv).map_err(|e| KmsClientError::ResponseFailed(e.to_string()));
+    /// Sends a KMIP 2.x [`RequestMessage`] as binary TTLV to the `/kmip`
+    /// octet-stream endpoint and fully deserializes the response message.
+    pub async fn post_message_bytes(
+        &self,
+        request_message: &RequestMessage,
+    ) -> Result<ResponseMessage, KmsClientError> {
+        let server_url = format!("{}/kmip", self.client.server_url);
+        let request_ttlv = to_ttlv(request_message)?;
+        let request_bytes = request_ttlv.to_bytes(KmipFlavor::Kmip2)?;
+        let response = self
+            .client
+            .post_bytes(&server_url, request_bytes, "application/octet-stream")
+            .await?;
+        if !response.status.is_success() {
+            return Err(process_error_response("/kmip", response.status, &response));
         }
+        let response_ttlv = TTLV::from_bytes(response.bytes(), KmipFlavor::Kmip2)?;
+        from_ttlv(&response_ttlv).map_err(|error| KmsClientError::ResponseFailed(error.to_string()))
+    }
+}
 
-        // process error
-        let p = handle_error(endpoint, response).await?;
-        if status_code == StatusCode::UNAUTHORIZED {
-            return Err(KmsClientError::Unauthorized(p));
-        }
-        Err(KmsClientError::RequestFailed(p))
+/// Convert an error HTTP response into the appropriate `KmsClientError` variant.
+///
+/// Returns [`KmsClientError::Unauthorized`] for 401, otherwise [`KmsClientError::RequestFailed`].
+fn process_error_response(
+    endpoint: &str,
+    status_code: http::StatusCode,
+    response: &crate::http_client::HttpResponse,
+) -> KmsClientError {
+    let p = handle_error(endpoint, status_code, response);
+    if status_code == http::StatusCode::UNAUTHORIZED {
+        KmsClientError::Unauthorized(p)
+    } else {
+        KmsClientError::RequestFailed(p)
     }
 }
 
 /// Some errors are returned by the Middleware without going through our own error manager.
 /// In that case, we make the error clearer here for the client.
-async fn handle_error(endpoint: &str, response: Response) -> Result<String, KmsClientError> {
-    trace!("Error response received on {endpoint}: Response: {response:?}");
-    let status = response.status();
-    let text = response.text().await?;
+fn handle_error(
+    endpoint: &str,
+    status: http::StatusCode,
+    response: &crate::http_client::HttpResponse,
+) -> String {
+    let text = response.text().unwrap_or_default();
 
-    Ok(format!(
+    format!(
         "{}: {}",
         endpoint,
         if text.is_empty() {
             match status {
-                StatusCode::NOT_FOUND => "KMS server endpoint does not exist".to_owned(),
-                StatusCode::UNAUTHORIZED => "Bad authorization token".to_owned(),
-                _ => format!("{status} {text}"),
+                http::StatusCode::NOT_FOUND => "KMS server endpoint does not exist".to_owned(),
+                http::StatusCode::UNAUTHORIZED => "Bad authorization token".to_owned(),
+                _ => status.to_string(),
             }
         } else {
             text
         }
-    ))
+    )
+}
+
+#[cfg(test)]
+mod cbom_tests {
+    use serde_json::{Value, json};
+
+    use super::{merge_cbom_page, next_cbom_offset};
+
+    fn asset(id: &str, safety: &str) -> Value {
+        json!({"bom-ref": id, "cryptoProperties": {"assetType": "certificate"},
+               "properties": [{"name": "cosmian:quantum-safety", "value": safety}]})
+    }
+
+    fn page(next: Option<&str>, components: &[Value]) -> Value {
+        let properties: Vec<Value> = next
+            .into_iter()
+            .map(|n| json!({"name": "cosmian:cbom-next-offset", "value": n}))
+            .collect();
+        json!({"metadata": {"properties": properties}, "components": components})
+    }
+
+    #[test]
+    fn pages_are_merged_without_duplicate_algorithms() {
+        let alg =
+            json!({"bom-ref": "alg-rsa-2048", "cryptoProperties": {"assetType": "algorithm"}});
+        let mut merged = page(Some("2"), &[alg.clone(), asset("a", "vulnerable")]);
+        assert_eq!(next_cbom_offset(&merged), Some(2));
+        merge_cbom_page(&mut merged, page(None, &[alg, asset("b", "safe")]));
+        assert_eq!(merged["components"].as_array().map(Vec::len), Some(3));
+        assert_eq!(next_cbom_offset(&merged), None);
+        let props = merged["metadata"]["properties"].to_string();
+        assert!(
+            props.contains("\"cosmian:cbom-assets\",\"value\":\"2\""),
+            "{props}"
+        );
+        assert!(
+            props.contains("\"cosmian:cbom-vulnerable\",\"value\":\"1\""),
+            "{props}"
+        );
+        assert!(
+            props.contains("\"cosmian:cbom-safe\",\"value\":\"1\""),
+            "{props}"
+        );
+    }
 }

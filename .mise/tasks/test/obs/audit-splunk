@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+#MISE description="Ingest a KMS JSONL audit file into an ephemeral Splunk container and verify compatibility"
+#USAGE flag "-v --variant <variant>" env="VARIANT" help="FIPS variant" default="non-fips" {
+#USAGE   choices "fips" "non-fips"
+#USAGE }
+#USAGE flag "-f --file <file>" env="AUDIT_FILE" help="Path to the KMS JSONL audit file (auto-generated if omitted)"
+set -euo pipefail
+source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
+source "${MISE_CONFIG_ROOT}/.mise/lib/audit_compat.sh"
+has_env_vars SPLUNK_PASSWORD || skip_test "env SPLUNK_PASSWORD not set"
+if [ "${CI:-}" != true ]; then
+  docker_ready || skip_test "Docker is not running"
+fi
+
+print_header "Splunk audit JSONL compatibility test"
+
+audit_compat_require_common_cmds "Splunk"
+
+REPO_ROOT="$(get_repo_root)"
+if [ -n "${usage_file:-}" ]; then
+  AUDIT_FILE="${usage_file}"
+else
+  AUDIT_FILE="$(mktemp -t kms-audit-live-splunk-XXXXXX.jsonl)"
+  print_status "No --file specified: generating live KMS audit fixture at ${AUDIT_FILE}..."
+  mise run test:obs:audit-fixture --output "${AUDIT_FILE}"
+fi
+SPLUNK_HOST=127.0.0.1
+COMPOSE_PROJECT="kms-audit-splunk-$$"
+audit_compat_compose_cleanup_trap "${REPO_ROOT}" "${COMPOSE_PROJECT}" audit-splunk
+HEC_TOKEN="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+
+print_status "Starting ephemeral Splunk service via docker compose (--profile audit-splunk; this can take a few minutes)"
+export SPLUNK_PASSWORD
+audit_compat_compose "${REPO_ROOT}" "${COMPOSE_PROJECT}" audit-splunk up -d --wait splunk
+
+SPLUNK_MGMT_PORT="$(audit_compat_compose "${REPO_ROOT}" "${COMPOSE_PROJECT}" audit-splunk port splunk 8089 | head -n1 | sed 's/.*://')"
+SPLUNK_HEC_PORT="$(audit_compat_compose "${REPO_ROOT}" "${COMPOSE_PROJECT}" audit-splunk port splunk 8088 | head -n1 | sed 's/.*://')"
+[ -n "${SPLUNK_MGMT_PORT}" ] || print_error "Could not resolve published Splunk management port"
+[ -n "${SPLUNK_HEC_PORT}" ] || print_error "Could not resolve published Splunk HEC port"
+
+print_status "Enabling HTTP Event Collector and registering a token (sourcetype=_json)"
+curl -fsSk -u "admin:${SPLUNK_PASSWORD}" \
+  -d "disabled=0" \
+  "https://${SPLUNK_HOST}:${SPLUNK_MGMT_PORT}/servicesNS/nobody/splunk_httpinput/data/inputs/http/http" >/dev/null
+
+curl -fsSk -u "admin:${SPLUNK_PASSWORD}" \
+  -d "name=kms-audit-compat" \
+  -d "token=${HEC_TOKEN}" \
+  -d "index=main" \
+  -d "sourcetype=_json" \
+  -d "disabled=0" \
+  "https://${SPLUNK_HOST}:${SPLUNK_MGMT_PORT}/servicesNS/nobody/splunk_httpinput/data/inputs/http" >/dev/null
+
+PYTHON_BIN=$(audit_compat_python "${REPO_ROOT}")
+
+"${PYTHON_BIN}" "${REPO_ROOT}/.mise/scripts/test/obs/validate_audit_compat.py" \
+  --backend splunk \
+  --file "${AUDIT_FILE}" \
+  --fields-file "${REPO_ROOT}/.mise/scripts/test/obs/fixtures/schemas/kms-audit-fields.json" \
+  --scheme https \
+  --insecure \
+  --host "${SPLUNK_HOST}" \
+  --port "${SPLUNK_HEC_PORT}" \
+  --mgmt-port "${SPLUNK_MGMT_PORT}" \
+  --index main \
+  --username admin \
+  --password "${SPLUNK_PASSWORD}" \
+  --hec-token "${HEC_TOKEN}"
+
+print_success "Splunk audit JSONL compatibility test passed"

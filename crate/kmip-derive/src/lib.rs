@@ -1,6 +1,6 @@
 use proc_macro::TokenStream;
 use quote::quote;
-use syn::{DeriveInput, parse_macro_input};
+use syn::{Data, DeriveInput, parse_macro_input};
 
 /// Serialize a KMIP enum variant with both the variant name and value.
 ///
@@ -103,18 +103,23 @@ pub fn kmip_deserialize_derive(input: TokenStream) -> TokenStream {
                         formatter.write_str(concat!("a ", stringify!(#name), " variant as a u32 or string"))
                     }
 
-                    // Handle u32 deserialization using strum::FromRepr
+                    // Handle u32 deserialization using strum::FromRepr.
+                    // The "Unknown enumeration value" text is
+                    // `cosmian_kmip::ttlv::UNKNOWN_ENUMERATION`: servers map it to the
+                    // `Unknown Enumeration` result reason.
                     fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E>
                     where
                         E: serde::de::Error,
                     {
-                        let value = value as u32;
-                        #name::from_repr(value).ok_or_else(|| {
-                            E::invalid_value(
-                                serde::de::Unexpected::Unsigned(value as u64),
-                                &concat!("valid ", stringify!(#name), " value"),
-                            )
-                        })
+                        u32::try_from(value)
+                            .ok()
+                            .and_then(#name::from_repr)
+                            .ok_or_else(|| {
+                                E::custom(format!(
+                                    concat!("Unknown enumeration value: {:#010x} for ", stringify!(#name)),
+                                    value
+                                ))
+                            })
                     }
                     // Handle string deserialization using std::str::FromStr
                     fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
@@ -123,10 +128,10 @@ pub fn kmip_deserialize_derive(input: TokenStream) -> TokenStream {
                     {
                         use std::str::FromStr;
                         #name::from_str(value).map_err(|_| {
-                            E::invalid_value(
-                                serde::de::Unexpected::Str(value),
-                                &concat!("valid ", stringify!(#name), " name"),
-                            )
+                            E::custom(format!(
+                                concat!("Unknown enumeration value: {:?} for ", stringify!(#name)),
+                                value
+                            ))
                         })
                     }
                     // Handle string deserialization using std::str::FromStr
@@ -168,11 +173,56 @@ pub fn kmip_deserialize_derive(input: TokenStream) -> TokenStream {
 ///    - Common traits: `Copy`, `Clone`, `Debug`, `Eq`, `PartialEq`
 ///    - String conversion: `Display`
 ///    - Strum traits: `EnumString`, `IntoStaticStr`, and `FromRepr` for name/value conversions
+/// 3. Implements `From<Enum> for u32`, mapping each variant to its explicit discriminant
+///    (every variant must declare one).
+/// 4. Adds `Enum::KMIP_NAME_ALIASES`: every `#[strum(to_string/serialize = "...")]` name, with
+///    its variant, so name tables (e.g. `ttlv::enum_lookup`) accept the same spellings as
+///    `FromStr` without repeating them.
 ///
 /// This simplifies the definition of KMIP enums by combining all necessary derives into a single attribute.
 #[proc_macro_attribute]
 pub fn kmip_enum(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let input = parse_macro_input!(item as DeriveInput);
+    let name = &input.ident;
+
+    let Data::Enum(data) = &input.data else {
+        return syn::Error::new_spanned(name, "#[kmip_enum] only applies to enums")
+            .to_compile_error()
+            .into();
+    };
+    let mut arms = Vec::with_capacity(data.variants.len());
+    let mut aliases = Vec::new();
+    for variant in &data.variants {
+        let ident = &variant.ident;
+        let Some((_, discriminant)) = &variant.discriminant else {
+            return syn::Error::new_spanned(
+                ident,
+                format!("#[kmip_enum] variant `{name}::{ident}` needs an explicit discriminant"),
+            )
+            .to_compile_error()
+            .into();
+        };
+        let cfgs: Vec<_> = variant
+            .attrs
+            .iter()
+            .filter(|a| a.path().is_ident("cfg"))
+            .collect();
+        arms.push(quote! { #(#cfgs)* #name::#ident => #discriminant, });
+        for attr in variant.attrs.iter().filter(|a| a.path().is_ident("strum")) {
+            let parsed = attr.parse_nested_meta(|meta| {
+                if meta.path.is_ident("serialize") || meta.path.is_ident("to_string") {
+                    let alias: syn::LitStr = meta.value()?.parse()?;
+                    aliases.push(quote! { #(#cfgs)* (#name::#ident, #alias), });
+                } else if meta.input.peek(syn::Token![=]) {
+                    meta.value()?.parse::<syn::Lit>()?;
+                }
+                Ok(())
+            });
+            if let Err(e) = parsed {
+                return e.to_compile_error().into();
+            }
+        }
+    }
 
     // Create the derives
     let expanded = quote! {
@@ -192,8 +242,22 @@ pub fn kmip_enum(_attr: TokenStream, item: TokenStream) -> TokenStream {
             strum::FromRepr
         )]
         #[repr(u32)]
-        #[allow(non_camel_case_types)]
+        #[allow(non_camel_case_types, reason = "KMIP enum variant names mirror the spec")]
         #input
+
+        impl #name {
+            /// Names given by `#[strum(to_string/serialize)]`, each with its variant; every
+            /// other variant is only known by its identifier.
+            pub const KMIP_NAME_ALIASES: &'static [(Self, &'static str)] = &[#(#aliases)*];
+        }
+
+        impl ::core::convert::From<#name> for u32 {
+            fn from(value: #name) -> Self {
+                match value {
+                    #(#arms)*
+                }
+            }
+        }
     };
 
     TokenStream::from(expanded)

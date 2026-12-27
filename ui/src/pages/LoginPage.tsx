@@ -1,22 +1,51 @@
-import { Alert, Button, Spin } from "antd";
+import { DownOutlined } from "@ant-design/icons";
+import { Alert, Button, Dropdown, Form, Input } from "antd";
 import React, { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/useAuth";
 import { useBranding } from "../contexts/useBranding";
-import { AuthMethod, getNoTTLVRequest } from "../utils/utils";
+import { AuthMethod, getNoTTLVRequest, loginAuthVerifier } from "../utils/utils";
 
 interface LoginProps {
     auth: boolean;
     error?: undefined | string;
-    authMethod?: AuthMethod;
+    /** Configured login methods, ordered by priority (primary first). */
+    authMethods?: AuthMethod[];
+    /** Called when a client-certificate probe succeeds; updates isAuthenticated in App. */
+    onCertAuthenticated?: () => void;
 }
 
-const LoginPage: React.FC<LoginProps> = ({ auth, error, authMethod }) => {
+const LoginPage: React.FC<LoginProps> = ({ auth, error, authMethods, onCertAuthenticated }) => {
+    // Keep only browser-login methods, preserving the server's priority order.
+    const methods = (authMethods ?? []).filter(
+        (m): m is AuthMethod => m === "JWT" || m === "AUTH_VERIFIER_SAML" || m === "AUTH_VERIFIER" || m === "CERT",
+    );
+    const [selectedMethod, setSelectedMethod] = useState<AuthMethod | undefined>(methods[0]);
     const [isLoading, setIsLoading] = useState(false);
     const [certError, setCertError] = useState<string | null>(null);
+    const [authForm] = Form.useForm<{ username?: string; password?: string; totp?: string }>();
+    const [authVerifierTotpRequired, setAuthVerifierTotpRequired] = useState(false);
+    const [authVerifierError, setAuthVerifierError] = useState<string | null>(null);
     const { login, serverUrl } = useAuth();
     const navigate = useNavigate();
     const branding = useBranding();
+    const { t } = useTranslation("layout");
+
+    const methodLabel = (method: AuthMethod) => {
+        switch (method) {
+            case "JWT":
+                return t("login.oidc");
+            case "CERT":
+                return t("login.certificate");
+            case "AUTH_VERIFIER":
+                return t("login.authVerifier");
+            case "AUTH_VERIFIER_SAML":
+                return t("login.saml");
+            default:
+                return method ?? "";
+        }
+    };
 
     const handleLogin = async () => {
         try {
@@ -30,23 +59,74 @@ const LoginPage: React.FC<LoginProps> = ({ auth, error, authMethod }) => {
     };
 
     const handleAccessKms = async () => {
-        if (authMethod === "CERT") {
-            try {
-                setIsLoading(true);
-                setCertError(null);
-                // /version works without a cert; /access/create returns 401 without one
-                await getNoTTLVRequest("/access/create", null, serverUrl);
+        try {
+            setIsLoading(true);
+            setCertError(null);
+            // /version works without a cert; /access/create returns 401 without one
+            await getNoTTLVRequest("/access/create", serverUrl);
+            if (onCertAuthenticated) {
+                // Multi-method: tell App.tsx the user is now authenticated so the
+                // route guard lets them through without a full-page reload.
+                onCertAuthenticated();
+            } else {
                 navigate("/locate");
-            } catch (err) {
-                console.error("Certificate validation failed:", err);
-                setCertError(
-                    "No client certificate was provided or it is invalid. If the problem persists, close all instances of your browser and relaunch with the correct client certificate previously loaded.",
-                );
-            } finally {
-                setIsLoading(false);
             }
+        } catch (err) {
+            console.error("Certificate validation failed:", err);
+            setCertError(t("login.certErrorDescription"));
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
+    const handleSamlLogin = () => {
+        setIsLoading(true);
+        // The KMS redirects to the Auth Verifier SAML login, which returns to /ui/locate.
+        window.location.assign(`${serverUrl}/ui/login_saml`);
+    };
+
+    /**
+     * Act on a method chosen from the primary or secondary control.
+     * One-click methods (JWT and SAML redirects, CERT probe) execute immediately; the
+     * form-based method (AUTH_VERIFIER) is selected so its form is revealed.
+     */
+    const selectMethod = (method: AuthMethod) => {
+        if (method === "JWT") {
+            void handleLogin();
+        } else if (method === "AUTH_VERIFIER_SAML") {
+            handleSamlLogin();
+        } else if (method === "CERT") {
+            void handleAccessKms();
         } else {
-            navigate("/locate");
+            setSelectedMethod("AUTH_VERIFIER");
+        }
+    };
+
+    // Methods offered by the secondary control (everything except the current one).
+    const otherMethods = methods.filter((m) => m !== selectedMethod);
+
+    const handleAuthVerifierLogin = async () => {
+        try {
+            setIsLoading(true);
+            setAuthVerifierError(null);
+            const nextStep = await loginAuthVerifier(
+                serverUrl,
+                authForm.getFieldValue("username") ?? "",
+                authForm.getFieldValue("password") ?? "",
+                authVerifierTotpRequired ? (authForm.getFieldValue("totp") ?? "") : undefined,
+            );
+            if (nextStep === "TotpRequired") {
+                setAuthVerifierTotpRequired(true);
+            } else {
+                // Full page navigation (not react-router) so the app's auth bootstrap
+                // re-runs and picks up the session cookie the server just set.
+                window.location.assign("/ui/locate");
+            }
+        } catch (err) {
+            console.error("Auth Verifier login failed:", err);
+            setAuthVerifierError(err instanceof Error ? err.message : String(err));
+        } finally {
+            setIsLoading(false);
         }
     };
 
@@ -65,27 +145,97 @@ const LoginPage: React.FC<LoginProps> = ({ auth, error, authMethod }) => {
                 <div className="text-center text-7xl font-bold text-white mb-10 z-10">{branding.loginTitle}</div>
                 {branding.loginSubtitle && <div className="text-center text-xl text-white/90 mb-10 z-10">{branding.loginSubtitle}</div>}
                 <div className="space-y-6 text-center w-1/2">
-                    {auth && <p className="text-white">Sign up for free and explore rights delegation for multiple users</p>}
-                    {error && <p className="text-purple-700">{error}</p>}
+                    {auth && <p className="text-white">{t("login.signUp")}</p>}
+                    {error && <p className="text-purple-300">{error}</p>}
                     {certError && (
-                        <Alert
-                            type="error"
-                            showIcon
-                            message="CERT identity verification failed"
-                            description={certError}
-                            className="text-left mb-8"
-                        />
+                        <Alert type="error" showIcon message={t("login.certFailed")} description={certError} className="text-left mb-8" />
                     )}
-                    {isLoading ? (
-                        <Spin size="large" />
-                    ) : auth ? (
-                        <Button type="primary" block onClick={handleLogin} loading={isLoading}>
-                            LOGIN
+                    {selectedMethod === "AUTH_VERIFIER" ? (
+                        <Form
+                            form={authForm}
+                            onFinish={handleAuthVerifierLogin}
+                            className="space-y-4 text-left"
+                            data-testid="auth-verifier-login-form"
+                        >
+                            {authVerifierError && (
+                                <Alert
+                                    type="error"
+                                    showIcon
+                                    message={t("login.authFailed")}
+                                    description={authVerifierError}
+                                    className="text-left mb-4"
+                                    data-testid="auth-verifier-login-error"
+                                />
+                            )}
+                            {authVerifierTotpRequired ? (
+                                <Form.Item name="totp" noStyle>
+                                    <Input autoFocus placeholder={t("login.totpPlaceholder")} data-testid="auth-verifier-totp-input" />
+                                </Form.Item>
+                            ) : (
+                                <>
+                                    <Form.Item name="username" noStyle>
+                                        <Input
+                                            autoFocus
+                                            placeholder={t("login.usernamePlaceholder")}
+                                            autoComplete="username"
+                                            data-testid="auth-verifier-username-input"
+                                        />
+                                    </Form.Item>
+                                    <Form.Item name="password" noStyle>
+                                        <Input.Password
+                                            placeholder={t("login.passwordPlaceholder")}
+                                            autoComplete="current-password"
+                                            data-testid="auth-verifier-password-input"
+                                        />
+                                    </Form.Item>
+                                </>
+                            )}
+                            <Button type="primary" block htmlType="submit" loading={isLoading} data-testid="auth-verifier-login-submit">
+                                {authVerifierTotpRequired ? t("login.verifyCode") : t("login.login")}
+                            </Button>
+                        </Form>
+                    ) : selectedMethod === "JWT" ? (
+                        <Button type="primary" block onClick={handleLogin} loading={isLoading} data-testid="oidc-login-btn">
+                            {t("login.oidc")}
                         </Button>
-                    ) : (
-                        <Button type="primary" block onClick={handleAccessKms} loading={isLoading}>
-                            ACCESS KMS
+                    ) : selectedMethod === "AUTH_VERIFIER_SAML" ? (
+                        <Button type="primary" block onClick={handleSamlLogin} loading={isLoading} data-testid="saml-login-btn">
+                            {t("login.saml")}
                         </Button>
+                    ) : selectedMethod === "CERT" ? (
+                        <Button type="primary" block onClick={handleAccessKms} loading={isLoading} data-testid="cert-login-btn">
+                            {t("login.certificate")}
+                        </Button>
+                    ) : authMethods?.includes("SPIFFE") ? (
+                        <Alert
+                            type="info"
+                            showIcon
+                            message={t("login.spiffe")}
+                            description={t("login.spiffeGatewayNotice")}
+                            className="text-left"
+                            data-testid="spiffe-gateway-notice"
+                        />
+                    ) : null}
+
+                    {/* Secondary action(s): nothing for a single method, a button for
+                        one alternative, a dropdown for several. */}
+                    {otherMethods.length === 1 && (
+                        <Button block disabled={isLoading} onClick={() => selectMethod(otherMethods[0])} data-testid="login-secondary-btn">
+                            {methodLabel(otherMethods[0])}
+                        </Button>
+                    )}
+                    {otherMethods.length >= 2 && (
+                        <Dropdown
+                            trigger={["click"]}
+                            menu={{
+                                items: otherMethods.map((m) => ({ key: String(m), label: methodLabel(m) })),
+                                onClick: ({ key }) => selectMethod(key as AuthMethod),
+                            }}
+                        >
+                            <Button block disabled={isLoading} data-testid="login-secondary-dropdown">
+                                Other sign-in options <DownOutlined />
+                            </Button>
+                        </Dropdown>
                     )}
                 </div>
             </div>

@@ -25,7 +25,7 @@ fn workspace_root() -> &'static Path {
     })
 }
 
-/// Load a client config template from `test_data/configs/client/test/{template}`,
+/// Load a client config template from `test_configs/client/{template}`,
 /// patch the `server_url` port to match the running test server, resolve relative
 /// TLS cert/key paths to absolute paths, write the result to a temp file, and
 /// return the path.
@@ -50,7 +50,7 @@ pub(crate) fn load_client_config(template: &str, ctx: &TestsContext) -> String {
     }
 
     let root = workspace_root();
-    let template_path = root.join("test_data/configs/client/test").join(template);
+    let template_path = root.join("test_configs/client").join(template);
 
     let mut conf: ClientConfig = ClientConfig::from_toml(
         template_path
@@ -84,14 +84,14 @@ pub(crate) fn load_client_config(template: &str, ctx: &TestsContext) -> String {
     tmp_path
 }
 
-/// Convenience: load `auth_plain_owner.toml` patched with ctx port.
+/// Convenience: load `plain_owner.toml` patched with ctx port.
 pub(crate) fn owner_config(ctx: &TestsContext) -> String {
-    load_client_config("auth_plain_owner.toml", ctx)
+    load_client_config("plain_owner.toml", ctx)
 }
 
-/// Convenience: load `auth_plain_user.toml` patched with ctx port.
+/// Convenience: load `plain_user.toml` patched with ctx port.
 pub(crate) fn user_config(ctx: &TestsContext) -> String {
-    load_client_config("auth_plain_user.toml", ctx)
+    load_client_config("plain_user.toml", ctx)
 }
 
 /// Replace the port in a URL string, preserving scheme/host/path.
@@ -129,6 +129,7 @@ fn resolve_path(opt: &mut Option<String>, root: &Path) {
 /// Unlike `load_client_config` which loads a static template, this serializes
 /// the actual `TestsContext` configs — essential for auth tests where each
 /// server has unique auth settings (JWT, certs, API tokens, etc.).
+#[cfg(feature = "non-fips")] // only used by the non-FIPS auth and PKCS#11 tests
 #[cfg(not(target_os = "windows"))]
 pub(crate) fn force_save_kms_cli_config(ctx: &TestsContext) -> (String, String) {
     let pid = std::process::id();

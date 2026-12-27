@@ -1,0 +1,36 @@
+name = "Get of a Deactivated key"
+description = """\
+KMIP 2.1 §6.1.19: Get does not forbid a Deactivated object (§4.57 only forbids applying \
+protection with it). An active AES key revoked with reason Unspecified (Deactivated) is still \
+returned by Get, with its key material and its current State.\
+"""
+
+[[steps]]
+operation = "Create"
+request = "step1_create.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Revoke"
+request = "step2_revoke.json"
+assert_success = true
+
+[[steps]]
+operation = "GetAttributes"
+request = "step4_get_attributes.json"
+assert_success = true
+
+[steps.assert_fields]
+State = "Deactivated"
+
+[[steps]]
+operation = "Get"
+request = "step3_get.json"
+assert_success = true
+
+[steps.assert_fields]
+ObjectType = "SymmetricKey"
+State = "Deactivated"

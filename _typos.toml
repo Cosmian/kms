@@ -1,9 +1,25 @@
+[default.extend-identifiers]
+HashiCorp = "HashiCorp"
+# openssl::encrypt::Encrypter (the crate's own spelling).
+Encrypter = "Encrypter"
+# flate2 crate name (the zlib wrapper), not a typo of "flat2".
+flate2 = "flate2"
+
 [default.extend-words]
 Veeam = "Veeam"
 GOST = "GOST"
 vas = "vas"
 passin = "passin"
 typ = "typ"
+TOI = "TOI"
+# Recovery Time Objective, Incremental State Transfer (backup and restore documentation)
+RTO = "RTO"
+IST = "IST"
+# Dell SADE (Unity log c4_sade_sm.log)
+sade = "sade"
+Hashi = "Hashi"
+# SAP ASE installer feature id (CHOSEN_FEATURE_LIST=fase_srv,...), not a typo of "phase".
+fase = "fase"
 # Unicode hex code points inside SVG font unicode-range (e.g. U+1F6BA)
 BA = "BA"
 # Common standards acronym in cryptographic references.
@@ -16,3 +32,37 @@ Fo = "Fo"
 ot = "ot"
 # ISO/IEC 27034 term: Application Normative Framework
 ANF = "ANF"
+# Intel CPU flag: Total Memory Encryption
+tme = "tme"
+# Plural of PNG (image format)
+PNGs = "PNGs"
+# Base64url fragment inside an example JWK "y" coordinate in openapi.yaml.
+Stik = "Stik"
+# Matches the "hsm_delegation_benchs" branch name, required verbatim as the
+# CHANGELOG/<branch-name>.md filename convention.
+benchs = "benchs"
+# Security Information and Event Management
+SIEM = "SIEM"
+SIEMs = "SIEMs"
+SIE = "SIE"
+sie = "sie"
+# GnuPG with-colons output record tag for key fingerprints
+fpr = "fpr"
+# Real pkcs11-sys constant names (PKCS#11 spec), not typos: EDE (Encrypt-Decrypt-
+# Encrypt) triple-DES naming, and PROBABLISTIC is a legacy spec misspelling kept
+# verbatim in pkcs11-sys as a distinct compat-alias constant.
+EDE = "EDE"
+PROBABLISTIC = "PROBABLISTIC"
+# Mermaid SVG CSS class name for composite states
+composit = "composit"
+
+[files]
+# Generated/machine-managed supply-chain data: crate names and hashes, never prose.
+# (typos would "fix" the `flate2` crate name to `flat2`.)
+extend-exclude = [
+  "supply-chain/",
+  ".mise/scripts/test/**/requirements-*.txt",
+  ".mise/scripts/docs/requirements.txt",
+  "documentation/presentation/slides_desc.md",
+  "documentation/presentation/diagrams/*.svg",
+]

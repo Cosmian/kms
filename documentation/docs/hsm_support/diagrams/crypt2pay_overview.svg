@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="304" viewBox="0 0 820 304" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">The Crypt2pay PKCS#11 library connects the KMS to the HSM over TLS</title>
+  <desc id="d">The Eviden KMS only opens PKCS#11 sessions on libpkcs11c2p.so. The library, driven by c2p.xml (C2P_CONF) and the key and CA files next to it, opens the TLS connection to the Crypt2pay HSM on port 3001.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="16" y="52" width="168" height="108" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="266" y="52" width="210" height="108" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="632" y="52" width="176" height="108" rx="10"/>
+    </clipPath>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="8" y="16" width="532" height="272" rx="14" fill="#ffffff" stroke="#8c959f"/>
+    <text class="zl" x="20" y="36" fill="#8c959f">KMS HOST (LINUX X86_64)</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M184 106L266 106" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M476 106L632 106" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M371 204L371 160" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="52" width="168" height="108" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16" y="52" width="168" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="90" y="62" width="20" height="20"/>
+    <rect x="266" y="52" width="210" height="108" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="266" y="52" width="210" height="4" fill="#6e7781" clip-path="url(#c2)"/>
+    <use href="#i-gear" x="361" y="62" width="20" height="20"/>
+    <rect x="632" y="52" width="176" height="108" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="632" y="52" width="176" height="4" fill="#37474f" clip-path="url(#c3)"/>
+    <use href="#i-hsm" x="710" y="62" width="20" height="20"/>
+    <rect x="224" y="204" width="294" height="68" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="288.6" y="212" width="20" height="20"/>
+  </g>
+  <g id="labels">
+    <text class="t" x="100" y="102" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="100" y="118" text-anchor="middle">hsm_slot,<tspan x="100" dy="16">hsm_password</tspan><tspan x="100" dy="16">C_Login (lazy)</tspan></text>
+    <text class="t" x="371" y="102" text-anchor="middle">libpkcs11c2p.so</text>
+    <text class="s" x="371" y="118" text-anchor="middle">/lib/libpkcs11c2p.so<tspan x="371" dy="16">Crypt2pay PKCS#11</tspan><tspan x="371" dy="16">handles TLS and key files</tspan></text>
+    <text class="t" x="720" y="102" text-anchor="middle">Trustway<tspan x="720" dy="16">Crypt2pay HSM</tspan></text>
+    <text class="s" x="720" y="134" text-anchor="middle">port 3001 (TLS)<tspan x="720" dy="16">port 2001 (clear)</tspan></text>
+    <text class="t" x="385" y="226" text-anchor="middle">c2p.xml (C2P_CONF)</text>
+    <text class="s" x="371" y="242" text-anchor="middle">authorities, ssl/ CA directory,<tspan x="371" dy="16">KDKfile .kdk, KSKfile .ksk</tspan></text>
+    <rect x="192.85" y="96" width="64" height="20" rx="9" fill="#ffffff" stroke="#d0d7de"/>
+    <text class="lbl" x="225" y="111" text-anchor="middle" fill="#1a1a1a">PKCS#11</text>
+    <rect x="567.65" y="96" width="37" height="20" rx="9" fill="#ffffff" stroke="#d0d7de"/>
+    <text class="lbl" x="586" y="111" text-anchor="middle" fill="#1a1a1a">TLS</text>
+  </g>
+</svg>

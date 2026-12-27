@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="360" viewBox="0 0 820 360" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">KMS instances deployed in private data centers, at the edge and in the cloud</title>
+  <desc id="d">An Eviden KMS instance runs next to its applications in a private data center, at the edge and in a public cloud virtual machine. An HSM holding the master keys wraps the application keys of the private data center and cloud instances.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="10" y="16" width="260" height="234" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <rect class="zone" x="290" y="16" width="240" height="234" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
+    <rect class="zone" x="550" y="16" width="260" height="234" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M140 170V112" marker-start="url(#ah)" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 170V112" marker-start="url(#ah)" marker-end="url(#ah)"/>
+    <path class="edge" d="M680 170V112" marker-start="url(#ah)" marker-end="url(#ah)"/>
+    <path class="edge" d="M300 316H288Q280 316 280 308V94Q280 86 272 86H240" marker-end="url(#ah)"/>
+    <path class="edge" d="M520 316H532Q540 316 540 308V94Q540 86 532 86H510" marker-end="url(#ah)"/>
+    <path class="edge" d="M540 86H580" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="40" y="60" width="200" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="40" y="170" width="200" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="310" y="60" width="200" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="310" y="170" width="200" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="580" y="60" width="200" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="580" y="170" width="200" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="300" y="290" width="220" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+  </g>
+  <g id="labels">
+    <text class="zl" x="22" y="38" fill="#f14611">PRIVATE DATA CENTER</text>
+    <text class="t" x="140" y="83" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="140" y="100" text-anchor="middle">stateless instance</text>
+    <text class="t" x="140" y="201" text-anchor="middle">Databases, big data</text>
+    <text class="zl" x="302" y="38" fill="#6e7781">EDGE</text>
+    <text class="t" x="410" y="83" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="410" y="100" text-anchor="middle">stateless instance</text>
+    <text class="t" x="410" y="201" text-anchor="middle">Edge workloads</text>
+    <text class="zl" x="562" y="38" fill="#6e7781">PUBLIC CLOUD</text>
+    <text class="t" x="680" y="83" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="680" y="100" text-anchor="middle">in an Eviden VM</text>
+    <text class="t" x="680" y="201" text-anchor="middle">Cloud applications</text>
+    <text class="t" x="410" y="313" text-anchor="middle">HSM</text>
+    <text class="s" x="410" y="330" text-anchor="middle">master keys wrap app keys</text>
+  </g>
+</svg>

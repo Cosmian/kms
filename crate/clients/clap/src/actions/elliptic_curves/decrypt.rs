@@ -1,7 +1,10 @@
-use std::{fs::File, io::Write, path::PathBuf};
+use std::path::PathBuf;
 
 use clap::Parser;
-use cosmian_kms_client::{KmsClient, kmip_2_1::requests::decrypt_request, read_bytes_from_file};
+use cosmian_kms_client::{
+    KmsClient, kmip_2_1::requests::decrypt_request, read_bytes_from_file,
+    write_private_bytes_to_file,
+};
 
 use crate::{
     actions::{console, labels::KEY_ID, shared::get_key_uid},
@@ -58,11 +61,7 @@ impl DecryptAction {
             .output_file
             .clone()
             .unwrap_or_else(|| self.input_file.clone().with_extension("plain"));
-        let mut buffer =
-            File::create(&output_file).with_context(|| "Fail to write the plain file")?;
-        buffer
-            .write_all(&plaintext)
-            .with_context(|| "Fail to write the plain file")?;
+        write_private_bytes_to_file(&plaintext, &output_file)?;
 
         let stdout = format!(
             "The decrypted file is available at {}",

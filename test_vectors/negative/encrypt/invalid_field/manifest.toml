@@ -1,0 +1,22 @@
+name = "Negative: Encrypt - Invalid Field"
+description = "Tests that Encrypt rejects an unsupported field value (OFB mode) with Unsupported_Cryptographic_Parameters, listed in the KMIP 2.1 Encrypt error table"
+
+[[steps]]
+operation = "Create"
+request = "step1_create.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Activate"
+request = "step2_activate.json"
+assert_success = true
+
+[[steps]]
+operation = "Encrypt"
+request = "step3_encrypt.json"
+assert_success = false
+assert_error_reason = "Unsupported_Cryptographic_Parameters"
+assert_error_contains = "not supported"

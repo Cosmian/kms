@@ -1,0 +1,36 @@
+name = "KMIP 1.0 Query"
+description = "Query server capabilities using KMIP 1.0"
+wire_format = "binary"
+kmip_version = [1, 0]
+
+[[steps]]
+operation = "Query"
+request = "step1_query.json"
+assert_success = true
+
+[steps.assert_none_field]
+Operation = "0x0000001E"
+
+[[steps]]
+operation = "Query"
+request = "step1_query.json"
+assert_success = true
+
+[steps.assert_none_field]
+Operation = "0x0000001F"
+
+[[steps]]
+operation = "Query"
+request = "step1_query.json"
+assert_success = true
+
+[steps.assert_none_field]
+Operation = "0x0000002A"
+
+[[steps]]
+operation = "Query"
+request = "step2_query_objects.json"
+assert_success = true
+
+[steps.assert_none_field]
+ObjectType = "0x00000009"

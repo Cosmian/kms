@@ -1,4 +1,6 @@
-The easiest way to call the KMIP API is to use the `cosmian` [Command Line Interface](../../kms_clients/index.md)
+# The JSON TTLV KMIP API
+
+The easiest way to call the KMIP API is to use the `cosmian` [Command Line Interface](../kms_clients/index.md)
 or one of the Eviden [cloudproof libraries](https://github.com/Cosmian) which provide wrapper calls
 in the corresponding language.
 
@@ -9,23 +11,38 @@ of the server.
 
 Multiple operations can be sent in a single call using the [`Messages` API](./messages.md) .
 
+The `/kmip` endpoint also accepts JSON TTLV (`Content-Type: application/json`), as KMIP Profiles 2.1 §5.5.1 defines it.
+Its responses name tags and enumerations with the Profiles §5.5.1.1 normalized names (`PKCS_12FriendlyName`, `PKCS1V1_5`,
+`SHA_256`) and send extension values (`0x80000000`–`0x8FFFFFFF`) as hex (`0x80000001`). This is the default since 5.32.
+Rust clients up to 5.31 (including the PKCS#11 provider) post JSON to `/kmip` and cannot decode these names: for them, set
+`[kmip] json_spec_names = false` (`--kmip-json-spec-names false`, `KMS_KMIP_JSON_SPEC_NAMES=false`) to restore the server
+names. `/kmip/2_1` responses always keep the server names (`PKCS12FriendlyName`, `PKCS1v15`, `SHA256`, `CURVEED25519`). Both
+endpoints accept either form in requests. From 5.32, the Rust client sends its message batches to `/kmip/2_1`.
+
 !!!info  "Easily building JSON TTLV messages"
 
     Building JSON TTLV messages is a complex task and the easiest way to get started is to use
-    the [KMS CLI](../../kms_clients/index.md) in `JSON mode` mode to print the corresponding request and response messages.
+    the [KMS CLI](../kms_clients/index.md) in `JSON mode` mode to print the corresponding request and response messages.
 
     The `JSON mode` is activated by passing the `--kms-print-json` flag to the `cosmian` command.
     See the [JSON mode example](#json-mode-example) below.
 
 To send multiple requests in a single call, se the [`Messages` API](./messages.md) .
 
-#### Sample JSON TTLV messages
+![JSON TTLV API: clients build KMIP messages and POST them to /kmip/2_1](diagrams/json_ttlv_api_overview.svg)
+
+## Sample JSON TTLV messages
 
 Please refer to the various [operations pages](./operations.md) for sample JSON TTLV messages.
 
-#### JSON mode example
+Date-Time values are written as RFC 3339 UTC strings in whole seconds (sub-second precision is dropped), as in the
+binary and XML encodings.
+
+## JSON mode example
 
 This creates a (default AES 256) symmetric key which will be tagged with the string `myKey`.
+
+![JSON mode: ckms prints the JSON TTLV Create request and response](diagrams/json_ttlv_api_json-mode.svg)
 
 ```bash
 ckms --kms-print-json sym keys create --tag myKey

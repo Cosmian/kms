@@ -118,3 +118,45 @@ async fn ecdsa_digested_sign_verify_cli() -> CosmianResult<()> {
 
     Ok(())
 }
+
+/// `--curve` is optional: an explicit `nist-p256` signs like the omitted flag (SHA-256) and
+/// verifies with `sign-verify`; a key-agreement curve is rejected before any request.
+#[tokio::test]
+async fn ecdsa_sign_explicit_curve_cli() -> CosmianResult<()> {
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+    let tmp_dir = TempDir::new()?;
+    let input_file = "../../../test_data/plain.txt";
+    let sig_file = tmp_dir.path().join("plain.ec.sig");
+    let sig_path = sig_file.to_str().unwrap();
+
+    let (private_key_id, public_key_id) = create_ec_key_pair(&conf, "nist-p256", &[], false)?;
+
+    let mut cmd = ckms_bin();
+    cmd.env(CKMS_CONF_ENV, &conf).arg(SUB_COMMAND).args([
+        "sign",
+        input_file,
+        "--key-id",
+        &private_key_id,
+        "--curve",
+        "nist-p256",
+        "-o",
+        sig_path,
+    ]);
+    assert!(recover_cmd_logs(&mut cmd).status.success());
+    ec_sign_verify(&conf, input_file, sig_path, &public_key_id, false)?;
+
+    let mut cmd = ckms_bin();
+    cmd.env(CKMS_CONF_ENV, &conf).arg(SUB_COMMAND).args([
+        "sign",
+        input_file,
+        "--key-id",
+        &private_key_id,
+        "--curve",
+        "x25519",
+    ]);
+    let output = recover_cmd_logs(&mut cmd);
+    assert!(!output.status.success());
+    assert!(std::str::from_utf8(&output.stderr)?.contains("cannot be used for signing"));
+    Ok(())
+}

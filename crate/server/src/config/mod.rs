@@ -3,7 +3,11 @@ mod params;
 pub mod wizard;
 
 pub use command_line::*;
-pub use params::{KmipPolicyParams, OpenTelemetryConfig, ProxyParams, ServerParams, TlsParams};
+pub use params::{
+    AuditBackendParams, AuditCheckpointParams, CmcParams, EstParams, HsmInstanceParams,
+    KmipPolicyParams, OcspParams, OpenTelemetryConfig, ProxyParams, ScepParams, ServerParams,
+    TlsParams, TspParams, UiParams, UnauthenticatedBind, VaultParams,
+};
 
 #[derive(Debug, Clone)]
 pub struct IdpConfig {

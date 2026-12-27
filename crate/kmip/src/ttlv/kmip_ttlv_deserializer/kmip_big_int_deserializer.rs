@@ -20,7 +20,7 @@
 //! # Example Usage
 //! ```ignore
 //! let kmip_big_int = KmipBigInt::new();  // Your BigInt value
-//! let deserializer = KmipBigIntDeserializer::instantiate(&kmip_big_int)?;
+//! let deserializer = KmipBigIntDeserializer::instantiate(&kmip_big_int);
 //! let value = MyType::deserialize(deserializer)?;
 //! ```
 //!
@@ -37,27 +37,26 @@ use crate::ttlv::{KmipBigInt, TtlvError};
 
 type Result<T> = std::result::Result<T, TtlvError>;
 
-/// A deserializer for KMIP `BigInt` values that implements Serde's Deserializer trait.
-///
-/// # Fields
-///
-/// * `sign` - The sign of the `BigInt` value (-1, 0, or 1)
-/// * `u32_be` - A double-ended queue containing the big-endian u32 digits of the number
-///
-/// This struct provides methods to deserialize a KMIP `BigInt` into its component parts,
-/// primarily focusing on extracting the sign and sequence of u32 values.
-#[derive(Debug)]
+/// Serde `Deserializer` for a KMIP `BigInt` value.
 pub struct KmipBigIntDeserializer {
     sign: i8,
     u32_be: VecDeque<u32>,
 }
 
+/// Never prints the limbs (they may be a private key component).
+impl std::fmt::Debug for KmipBigIntDeserializer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "KmipBigIntDeserializer(<{} limbs>)", self.u32_be.len())
+    }
+}
+
 impl KmipBigIntDeserializer {
-    pub fn instantiate(kmip_big_int: &KmipBigInt) -> Result<Self> {
-        Ok(Self {
+    #[must_use]
+    pub fn instantiate(kmip_big_int: &KmipBigInt) -> Self {
+        Self {
             sign: kmip_big_int.sign(),
-            u32_be: VecDeque::from(kmip_big_int.to_u32_digits()?.1),
-        })
+            u32_be: VecDeque::from(kmip_big_int.to_u32_digits().1),
+        }
     }
 }
 
@@ -386,5 +385,24 @@ impl<'de> SeqAccess<'de> for KmipBigIntDeserializer {
         }
         // go ahead, deserialize the next i8 (sign) or u32
         seed.deserialize(self).map(Some)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use num_bigint_dig::{BigInt, Sign};
+
+    use super::KmipBigIntDeserializer;
+    use crate::ttlv::KmipBigInt;
+
+    #[test]
+    fn debug_prints_the_limb_count_only() {
+        let limbs = [0xF123_4567_u32, 0xE0DE_ADBE, 0x1234_5678];
+        let bytes: Vec<u8> = limbs.iter().flat_map(|l| l.to_be_bytes()).collect();
+        let big = KmipBigInt::from(BigInt::from_bytes_be(Sign::Plus, &bytes));
+        let deserializer = KmipBigIntDeserializer::instantiate(&big);
+        for out in [format!("{deserializer:?}"), format!("{deserializer:#?}")] {
+            assert_eq!(out, "KmipBigIntDeserializer(<3 limbs>)");
+        }
     }
 }

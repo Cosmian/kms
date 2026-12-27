@@ -1,0 +1,20 @@
+{
+  "tag": "GetAttributes",
+  "value": [
+    {
+      "tag": "0x420094",
+      "type": "TextString",
+      "value": "{{key_id}}"
+    },
+    {
+      "tag": "0X42013B",
+      "type": "Enumeration",
+      "value": "CryptographicLength"
+    },
+    {
+      "tag": "0x42013b",
+      "type": "Enumeration",
+      "value": "CryptographicAlgorithm"
+    }
+  ]
+}

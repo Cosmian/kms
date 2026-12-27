@@ -8,6 +8,11 @@ pub(crate) mod result;
 
 #[derive(Error, Debug)]
 pub enum CryptoError {
+    /// Cryptographic parameters that contradict each other or the input (KMIP
+    /// `Bad_Cryptographic_Parameters`).
+    #[error("Bad Cryptographic Parameters: {0}")]
+    BadCryptographicParameters(String),
+
     #[error("Conversion Error: {0}")]
     ConversionError(String),
 
@@ -50,6 +55,10 @@ pub enum CryptoError {
     #[cfg(feature = "non-fips")]
     #[error(transparent)]
     Covercrypt(#[from] cosmian_cover_crypt::Error),
+
+    #[cfg(feature = "non-fips")]
+    #[error(transparent)]
+    OpenPgpFormat(#[from] cosmian_kms_client_utils::openpgp_format::OpenPgpFormatError),
 }
 
 impl From<Vec<u8>> for CryptoError {
@@ -138,7 +147,6 @@ macro_rules! crypto_bail {
     };
 }
 
-#[expect(clippy::unwrap_used)]
 #[cfg(test)]
 mod tests {
     use super::CryptoError;

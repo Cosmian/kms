@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="420" viewBox="0 0 820 420" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">REST Native Crypto API: clients call /v1/crypto on Eviden KMS</title>
+  <desc id="d">Authenticated clients call the /v1/crypto endpoints of Eviden KMS to manage keys, run encrypt, decrypt, sign, verify and MAC operations in JOSE formats, and manage key tags. Key material never leaves the KMS; only ciphertext, signatures and MACs travel over the network.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="232" y="16" width="576" height="388" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="244" y="36" fill="#f14611">EVIDEN KMS: /V1/CRYPTO</text>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M188 216L202 216Q210 216 210 208L210 104Q210 96 218 96L248 96" marker-end="url(#ah)"/>
+    <path class="edge" d="M188 216L202 216Q210 216 210 224L210 328Q210 336 218 336L248 336" marker-end="url(#ah)"/>
+    <path class="edge" d="M188 216L248 216" marker-end="url(#ah)"/>
+    <path class="edge" d="M498 96L533 96Q541 96 541 104L541 208Q541 216 549 216L584 216"/>
+    <path class="edge" d="M498 336L533 336Q541 336 541 328L541 224Q541 216 549 216L584 216"/>
+    <path class="edge" d="M498 216L584 216" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="160" width="176" height="112" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="90" y="169" width="20" height="20"/>
+    <text class="t" x="100" y="210" text-anchor="middle">Client</text>
+    <text class="s" x="100" y="226" text-anchor="middle">JWT bearer token,</text>
+    <text class="s" x="100" y="242" text-anchor="middle">TLS client certificate</text>
+    <text class="s" x="100" y="258" text-anchor="middle">or API token</text>
+    <rect x="248" y="48" width="250" height="96" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="373" y="76" text-anchor="middle">Keys</text>
+    <text class="s" x="373" y="92" text-anchor="middle">POST /v1/crypto/keys</text>
+    <text class="s" x="373" y="108" text-anchor="middle">POST .../keys/unwrap</text>
+    <text class="s" x="373" y="124" text-anchor="middle">DELETE .../keys/{kid}</text>
+    <rect x="248" y="168" width="250" height="96" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="373" y="204" text-anchor="middle">Operations</text>
+    <text class="s" x="373" y="220" text-anchor="middle">POST /v1/crypto/encrypt</text>
+    <text class="s" x="373" y="236" text-anchor="middle">decrypt, sign, verify, mac</text>
+    <rect x="248" y="288" width="250" height="96" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="373" y="324" text-anchor="middle">Key tags</text>
+    <text class="s" x="373" y="340" text-anchor="middle">POST, GET, DELETE</text>
+    <text class="s" x="373" y="356" text-anchor="middle">/v1/crypto/keys/{kid}/tags</text>
+    <rect x="584" y="168" width="204" height="96" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="676" y="177" width="20" height="20"/>
+    <text class="t" x="686" y="218" text-anchor="middle">Keys in the KMS</text>
+    <text class="s" x="686" y="234" text-anchor="middle">key material never</text>
+    <text class="s" x="686" y="250" text-anchor="middle">leaves the KMS</text>
+  </g>
+  <g id="labels">
+  </g>
+</svg>

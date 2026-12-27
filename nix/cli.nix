@@ -3,7 +3,7 @@
   pkgs228 ? pkgs, # nixpkgs ≈ 19.09 with glibc 2.28 (RHEL 8 / Debian 10 / Ubuntu 18.04 compatibility)
   lib ? pkgs.lib,
   openssl36 ? null,
-  openssl312 ? null,
+  opensslFips ? null,
   rustPlatform ? pkgs.rustPlatform,
   version,
   features ? [ ],
@@ -16,7 +16,7 @@ let
       pkgs
       lib
       openssl36
-      openssl312
+      opensslFips
       static
       features
       ;
@@ -33,14 +33,15 @@ let
   filteredSrc = mkFilteredSrc [ ];
 
   # CLI vendor hash depends on operating system AND (on macOS only) linkage mode.
-  # On Linux: static and dynamic produce identical vendor output → one shared file.
+  # On Linux: CLI and k8s binaries share nixpkgs 19.03 `fetchcargo`, which is name-independent
+  # → one shared file `cargo.vendor.linux.sha256`.
   # On macOS: static ≠ dynamic → linkage-specific files.
   cargoHash =
     let
       linkStr = if static then "static" else "dynamic";
       vendorFile =
         if pkgs.stdenv.isLinux then
-          ./expected-hashes/cli.vendor.linux.sha256
+          ./expected-hashes/cargo.vendor.linux.sha256
         else if pkgs.stdenv.isDarwin then
           ./expected-hashes + "/cli.vendor.${linkStr}.darwin.sha256"
         else
@@ -85,8 +86,8 @@ rustPlatform.buildRustPackage (
       echo "== cargo build ckms (release) =="
       cargo build --release -p ckms --no-default-features ${featuresFlag}
 
-      echo "== cargo build cosmian_pkcs11 (release) =="
-      cargo build --release -p cosmian_pkcs11 --no-default-features ${featuresFlag}
+      echo "== cargo build cosmian_pkcs11 (pkcs11-provider: release + unwind) =="
+      cargo build --profile pkcs11-provider -p cosmian_pkcs11 --no-default-features ${featuresFlag}
 
       ${mkRelinkSnippet ''
         echo "== Re-linking ckms with system dynamic linker: $DL =="
@@ -94,9 +95,9 @@ rustPlatform.buildRustPackage (
           -- -C link-arg=-Wl,--dynamic-linker,$DL
 
         echo "== Re-linking libcosmian_pkcs11.so without Nix RPATH =="
-        cargo rustc --release -p cosmian_pkcs11 --lib --no-default-features ${featuresFlag} \
+        cargo rustc --profile pkcs11-provider -p cosmian_pkcs11 --lib --no-default-features ${featuresFlag} \
           -- -C link-arg=-Wl,-soname,libcosmian_pkcs11.so
-        patchelf --remove-rpath "target/release/libcosmian_pkcs11.so" 2>/dev/null || true
+        patchelf --remove-rpath "target/pkcs11-provider/libcosmian_pkcs11.so" 2>/dev/null || true
       ''}
     '';
 
@@ -104,9 +105,9 @@ rustPlatform.buildRustPackage (
       mkdir -p "$out/bin" "$out/lib"
       cp "target/release/ckms" "$out/bin/"
       if [ "$(uname)" = "Linux" ]; then
-        cp "target/release/libcosmian_pkcs11.so" "$out/lib/"
+        cp "target/pkcs11-provider/libcosmian_pkcs11.so" "$out/lib/"
       elif [ "$(uname)" = "Darwin" ]; then
-        cp "target/release/libcosmian_pkcs11.dylib" "$out/lib/"
+        cp "target/pkcs11-provider/libcosmian_pkcs11.dylib" "$out/lib/"
       fi
     '';
 

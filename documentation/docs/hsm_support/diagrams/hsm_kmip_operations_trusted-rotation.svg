@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="644" viewBox="0 0 820 644" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Rotating an HSM-resident AES key under a trusted key</title>
+  <desc id="d">Once, the KMS creates an RSA key pair and the HSM administrator loads its public key into the HSM as a trusted key. For each new key version the administrator creates the AES key in the HSM, an operator exports it from the KMS wrapped by the trusted key through C_WrapKey, and imports the wrapped key, which stays wrapped in the KMS database.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .phase{stroke:#8c959f;stroke-dasharray:6 4;stroke-width:1.2}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="52" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="247" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="442" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="637" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="702" y1="68" x2="702" y2="632"/>
+    <line class="life" x1="507" y1="68" x2="507" y2="632"/>
+    <line class="life" x1="312" y1="68" x2="312" y2="632"/>
+    <line class="life" x1="117" y1="68" x2="117" y2="632"/>
+    <line class="phase" x1="16" y1="104" x2="804" y2="104"/>
+    <rect class="pill" x="16" y="93" width="397.2" height="22" rx="11"/>
+    <line class="phase" x1="16" y1="308" x2="804" y2="308"/>
+    <rect class="pill" x="16" y="297" width="282.4" height="22" rx="11"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M312 152H348Q356 152 356 160V168Q356 176 348 176H312" marker-end="url(#ah)"/>
+    <path class="edge" d="M312 220H507" marker-end="url(#ah)"/>
+    <path class="edge" d="M507 272H702" marker-end="url(#ah)"/>
+    <path class="edge" d="M507 356H702" marker-end="url(#ah)"/>
+    <path class="edge" d="M117 408H312" marker-end="url(#ah)"/>
+    <path class="edge" d="M312 452H702" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M702 496H312" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M117 548H312" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="52" y="16" width="130" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="52" y="16" width="130" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-user" x="73.6" y="34" width="20" height="20"/>
+    <rect x="247" y="16" width="130" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="247" y="16" width="130" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="261" y="34" width="20" height="20"/>
+    <rect x="442" y="16" width="130" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="442" y="16" width="130" height="4" fill="#6e7781" clip-path="url(#c3)"/>
+    <use href="#i-user" x="459.8" y="34" width="20" height="20"/>
+    <rect x="637" y="16" width="130" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="637" y="16" width="130" height="4" fill="#37474f" clip-path="url(#c4)"/>
+    <use href="#i-hsm" x="677.6" y="34" width="20" height="20"/>
+    <rect x="40" y="572" width="740" height="44" rx="6" class="note" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="t" x="130" y="47" text-anchor="middle">Operator</text>
+    <text class="t" x="325" y="47" text-anchor="middle">Eviden KMS</text>
+    <text class="t" x="520" y="47" text-anchor="middle">HSM admin</text>
+    <text class="t" x="715" y="47" text-anchor="middle">HSM</text>
+    <text class="zl" x="26" y="108">ONCE: LOAD THE KMS PUBLIC KEY AS A TRUSTED KEY</text>
+    <text class="lbl" x="368" y="160">Create an RSA</text>
+    <text class="lbl" x="368" y="176">key pair</text>
+    <circle cx="290" cy="152" r="10" fill="#f14611"/>
+    <text class="num" x="290" y="156" text-anchor="middle">1</text>
+    <text class="lbl" x="409.5" y="212" text-anchor="middle">Public key (PEM)</text>
+    <circle cx="290" cy="220" r="10" fill="#f14611"/>
+    <text class="num" x="290" y="224" text-anchor="middle">2</text>
+    <text class="lbl" x="604.5" y="248" text-anchor="middle">Load it as a trusted key</text>
+    <text class="lbl" x="604.5" y="264" text-anchor="middle">(CKA_ID = KMS key id)</text>
+    <circle cx="485" cy="272" r="10" fill="#f14611"/>
+    <text class="num" x="485" y="276" text-anchor="middle">3</text>
+    <text class="zl" x="26" y="312">EACH ROTATION: A NEW KEY VERSION</text>
+    <text class="lbl" x="604.5" y="326" text-anchor="middle">Create the AES key version N</text>
+    <text class="lbl" x="604.5" y="342" text-anchor="middle">(wrappable under a trusted key)</text>
+    <circle cx="485" cy="356" r="10" fill="#f14611"/>
+    <text class="num" x="485" y="360" text-anchor="middle">4</text>
+    <text class="lbl" x="214.5" y="384" text-anchor="middle">Export the HSM key</text>
+    <text class="lbl" x="214.5" y="400" text-anchor="middle">--wrap-key-id (public key)</text>
+    <circle cx="95" cy="408" r="10" fill="#f14611"/>
+    <text class="num" x="95" y="412" text-anchor="middle">5</text>
+    <text class="lbl" x="507" y="444" text-anchor="middle">C_WrapKey under the trusted key</text>
+    <circle cx="290" cy="452" r="10" fill="#f14611"/>
+    <text class="num" x="290" y="456" text-anchor="middle">6</text>
+    <text class="lbl" x="507" y="488" text-anchor="middle">Key wrapped by the trusted key</text>
+    <circle cx="724" cy="496" r="10" fill="#f14611"/>
+    <text class="num" x="724" y="500" text-anchor="middle">7</text>
+    <text class="lbl" x="214.5" y="518" text-anchor="middle">Import the wrapped key</text>
+    <text class="lbl" x="214.5" y="534" text-anchor="middle">(stays wrapped in the database)</text>
+    <circle cx="95" cy="548" r="10" fill="#f14611"/>
+    <text class="num" x="95" y="552" text-anchor="middle">8</text>
+    <text class="s" x="410" y="591" text-anchor="middle">At use, the KMS opens the block locally with the private key of the RSA pair; the HSM</text>
+    <text class="s" x="410" y="607" text-anchor="middle">is only called for the server KEK that protects that private key at rest.</text>
+  </g>
+</svg>

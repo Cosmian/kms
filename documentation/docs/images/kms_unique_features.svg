@@ -1,0 +1,202 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="576" viewBox="0 0 820 576" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Eviden KMS unique features: integrations and capabilities around the KMS</title>
+  <desc id="d">The Eviden KMS sits at the center, linked to twelve feature areas: cloud integrations, databases, storage and disk encryption, big data, platforms and IaC, use cases, network and access, signing and secrets, security and standards, operations, database backends and HSM support.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .hub{font-size:18px;font-weight:700}
+      .spoke{stroke:#f14611;stroke-width:1.6;stroke-opacity:.6}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7.5 18.5a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.7 9.6 4.45 4.45 0 0 1 17 18.5z"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-k8s" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/>
+        <path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-network" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="5" r="2.2"/>
+        <circle cx="5" cy="19" r="2.2"/>
+        <circle cx="19" cy="19" r="2.2"/>
+        <path d="M12 7.2v4.3M12 11.5L6.4 17M12 11.5l5.6 5.5"/>
+      </g>
+    </symbol>
+    <symbol id="i-cert" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="11" rx="1.5"/>
+        <path d="M7 8h8M7 11h4"/>
+        <circle cx="17" cy="15.5" r="2.6"/>
+        <path d="M16 17.8l-.9 3.2 1.9-1 1.9 1-.9-3.2"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="edges">
+    <line class="spoke" x1="410" y1="288" x2="410" y2="112"/>
+    <line class="spoke" x1="410" y1="288" x2="240" y2="64"/>
+    <line class="spoke" x1="410" y1="288" x2="240" y2="176"/>
+    <line class="spoke" x1="410" y1="288" x2="240" y2="288"/>
+    <line class="spoke" x1="410" y1="288" x2="240" y2="400"/>
+    <line class="spoke" x1="410" y1="288" x2="240" y2="512"/>
+    <line class="spoke" x1="410" y1="288" x2="580" y2="64"/>
+    <line class="spoke" x1="410" y1="288" x2="580" y2="176"/>
+    <line class="spoke" x1="410" y1="288" x2="580" y2="288"/>
+    <line class="spoke" x1="410" y1="288" x2="580" y2="400"/>
+    <line class="spoke" x1="410" y1="288" x2="580" y2="512"/>
+    <line class="spoke" x1="410" y1="288" x2="410" y2="464"/>
+  </g>
+  <g id="nodes">
+    <rect x="296" y="16" width="228" height="96" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-cloud" x="310" y="30" width="20" height="20"/>
+    <text class="t" x="338" y="46">Cloud integrations</text>
+    <text class="s" x="310" y="68">AWS XKS v2 · Azure EKM</text>
+    <text class="s" x="310" y="84">Google Workspace CSE</text>
+    <text class="s" x="310" y="100">Microsoft 365 DKE</text>
+    <rect x="12" y="16" width="228" height="96" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-db" x="26" y="30" width="20" height="20"/>
+    <text class="t" x="54" y="46">Databases</text>
+    <text class="s" x="26" y="68">Oracle TDE · SQL Server EKM</text>
+    <text class="s" x="26" y="84">MongoDB · MySQL Enterprise</text>
+    <text class="s" x="26" y="100">Percona · ScyllaDB · EDB</text>
+    <rect x="12" y="128" width="228" height="96" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-server" x="26" y="142" width="20" height="20"/>
+    <text class="t" x="54" y="158">Storage &amp; disk</text>
+    <text class="s" x="26" y="180">vCenter · Synology · VAST</text>
+    <text class="s" x="26" y="196">Veeam · Dell · NFS-Ganesha</text>
+    <text class="s" x="26" y="212">VeraCrypt · LUKS · Cryhod</text>
+    <rect x="12" y="240" width="228" height="96" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="26" y="254" width="20" height="20"/>
+    <text class="t" x="54" y="270">Big Data</text>
+    <text class="s" x="26" y="292">Snowflake Native App</text>
+    <text class="s" x="26" y="308">PySpark / Databricks UDF</text>
+    <rect x="12" y="352" width="228" height="96" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-k8s" x="26" y="366" width="20" height="20"/>
+    <text class="t" x="54" y="382">Platforms &amp; IaC</text>
+    <text class="s" x="26" y="404">Kubernetes KMS v2 plugin</text>
+    <text class="s" x="26" y="420">Ansible collection</text>
+    <text class="s" x="26" y="436">Terraform / OpenTofu</text>
+    <rect x="12" y="464" width="228" height="96" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="26" y="478" width="20" height="20"/>
+    <text class="t" x="54" y="494">Use cases</text>
+    <text class="s" x="26" y="516">Encryption at scale</text>
+    <text class="s" x="26" y="532">App-level encryption</text>
+    <text class="s" x="26" y="548">Anonymization · signature</text>
+    <rect x="580" y="16" width="228" height="96" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-network" x="594" y="30" width="20" height="20"/>
+    <text class="t" x="622" y="46">Network &amp; access</text>
+    <text class="s" x="594" y="68">FortiGate · Nginx · HAProxy</text>
+    <text class="s" x="594" y="84">stunnel · strongSwan</text>
+    <text class="s" x="594" y="100">OpenSSH · PAM · Kerberos</text>
+    <rect x="580" y="128" width="228" height="96" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-cert" x="594" y="142" width="20" height="20"/>
+    <text class="t" x="622" y="158">Signing &amp; secrets</text>
+    <text class="s" x="594" y="180">GnuPG / OpenPGP · S/MIME</text>
+    <text class="s" x="594" y="196">OpenBao · SOPS · Vault</text>
+    <text class="s" x="594" y="212">SPIRE / SPIFFE</text>
+    <rect x="580" y="240" width="228" height="96" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-shield" x="594" y="254" width="20" height="20"/>
+    <text class="t" x="622" y="270">Security &amp; standards</text>
+    <text class="s" x="594" y="292">FIPS 140-3 · KMIP 1.0–2.1</text>
+    <text class="s" x="594" y="308">State-of-the-art auth</text>
+    <text class="s" x="594" y="324">PyKMIP · ovh/kmip-go tests</text>
+    <rect x="580" y="352" width="228" height="96" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-gear" x="594" y="366" width="20" height="20"/>
+    <text class="t" x="622" y="382">Operations</text>
+    <text class="s" x="594" y="404">CLI · Web UI · OpenAPI</text>
+    <text class="s" x="594" y="420">HA, clusters, multi-region</text>
+    <text class="s" x="594" y="436">OpenTelemetry · auto-rotation</text>
+    <rect x="580" y="464" width="228" height="96" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-db" x="594" y="478" width="20" height="20"/>
+    <text class="t" x="622" y="494">Database backends</text>
+    <text class="s" x="594" y="516">SQLite · PostgreSQL</text>
+    <text class="s" x="594" y="532">MySQL · MariaDB · Percona</text>
+    <text class="s" x="594" y="548">Redis with Findex</text>
+    <rect x="296" y="464" width="228" height="96" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-hsm" x="310" y="478" width="20" height="20"/>
+    <text class="t" x="338" y="494">HSM support</text>
+    <text class="s" x="310" y="516">Utimaco · SmartCard-HSM</text>
+    <text class="s" x="310" y="532">Nitrokey HSM 2 · Proteccio</text>
+    <text class="s" x="310" y="548">Crypt2pay · AWS CloudHSM</text>
+    <circle cx="410" cy="288" r="88" fill="#fff1ec" stroke="#f14611" stroke-width="2.5" filter="url(#sh)"/>
+    <use href="#i-kms" x="394" y="222" width="32" height="32"/>
+    <text class="hub" x="410" y="282" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="410" y="304" text-anchor="middle">KMS &amp; PKI</text>
+    <text class="s" x="410" y="320" text-anchor="middle">FIPS 140-3 mode</text>
+  </g>
+</svg>

@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="492" viewBox="0 0 820 492" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Hash: request checks, single-part or by-parts digest</title>
+  <desc id="d">A client sends Hash with a hashing algorithm, data, Init and Final indicators and a correlation value. The KMS checks the algorithm, the data and the correlation value, keeps open by-parts operations in server memory and returns the digest on the final part.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="240" y="76" width="292" height="84" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="240" y="396" width="292" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="582" y="308" width="218" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+          <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="4" width="16" height="16" rx="3"/>
+            <circle cx="12" cy="10.5" r="2.3"/>
+            <path d="M12 12.8V17M12 15h2"/>
+          </g>
+        </symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24">
+          <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="5" y="10.5" width="14" height="10" rx="2"/>
+            <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>
+            <circle cx="12" cy="15.5" r="1.2"/>
+          </g>
+        </symbol>
+    <symbol id="i-cache" viewBox="0 0 24 24">
+          <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13.5 3L5.5 13.5h6L10.5 21l8-10.5h-6z"/>
+          </g>
+        </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="226" y="40" width="320" height="432" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="238" y="60" fill="#f14611">EVIDEN KMS</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M386 160L386 188" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M386 272L386 300" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M386 368L386 396" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M190 118L240 118" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M240 422L190 422" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M532 334L582 334" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M532 230L582 230" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="20" y="76" width="170" height="84" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="34" y="106">Client</text>
+    <text class="s" x="34" y="122">ckms or KMIP</text>
+    <text class="s" x="34" y="138">Hash request</text>
+    <rect x="240" y="76" width="292" height="84" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="240" y="76" width="292" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="254" y="82" width="20" height="20"/>
+    <text class="t" x="282" y="98">Hash</text>
+    <text class="s" x="282" y="114">HashingAlgorithm, Data,</text>
+    <text class="s" x="282" y="130">Init / Final Indicator,</text>
+    <text class="s" x="282" y="146">Correlation Value</text>
+    <rect x="240" y="188" width="292" height="84" rx="10" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="254" y="210">Check the request</text>
+    <text class="s" x="254" y="226">algorithm: SHA-2 or SHA-3 family</text>
+    <text class="s" x="254" y="242">single-part: Data present</text>
+    <text class="s" x="254" y="258">Correlation Value known</text>
+    <rect x="240" y="300" width="292" height="68" rx="10" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="254" y="322">Single part or by parts</text>
+    <text class="s" x="254" y="338">Init and Final, no Correlation</text>
+    <text class="s" x="254" y="354">Value: single part, else by parts</text>
+    <rect x="240" y="396" width="292" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="240" y="396" width="292" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-lock" x="254" y="402" width="20" height="20"/>
+    <text class="t" x="282" y="418">Compute the digest</text>
+    <text class="s" x="282" y="434">final part returns the hash as Data</text>
+    <rect x="20" y="396" width="170" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="34" y="410">Response</text>
+    <text class="s" x="34" y="426">Correlation Value,</text>
+    <text class="s" x="34" y="442">then final Data</text>
+    <rect x="582" y="308" width="218" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="582" y="308" width="218" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <use href="#i-cache" x="596" y="314" width="20" height="20"/>
+    <text class="t" x="624" y="330">Server memory</text>
+    <text class="s" x="624" y="346">open by-parts operations</text>
+    <rect x="582" y="188" width="218" height="84" rx="10" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="596" y="210">Rejected with:</text>
+    <text class="s" x="596" y="226">Feature_Not_Supported</text>
+    <text class="s" x="596" y="242">Invalid_Field</text>
+    <text class="s" x="596" y="258">Invalid_Correlation_Value</text>
+  </g>
+  <g id="labels">
+  </g>
+</svg>

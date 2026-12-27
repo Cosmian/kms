@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="452" viewBox="0 0 820 452" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Main Cosmian-only crate dependencies of the server crate (simplified)</title>
+  <desc id="d">The server crate depends on access, secret_backends, server_database and the HSM loaders. Every HSM loader depends on base_hsm, which depends on crypto and interfaces. server_database depends on access, kmip, crypto and interfaces. Simplified: the direct server to base_hsm and server to interfaces edges, and the kmip and access edges of access, interfaces, crypto and secret_backends, are omitted.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .node{stroke-width:1.5;rx:10}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+    </style>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <g id="edges">
+    <path class="edge" d="M434 72 L434 140" marker-end="url(#ah)"/>
+    <path class="edge" d="M434 106 L98 106 Q90 106 90 114 L90 140" marker-end="url(#ah)"/>
+    <path class="edge" d="M434 106 L270 106 Q262 106 262 114 L262 140" marker-end="url(#ah)"/>
+    <path class="edge" d="M434 106 L692 106 Q700 106 700 114 L700 140" marker-end="url(#ah)"/>
+    <path class="edge" d="M700 188 L700 252" marker-end="url(#ah)"/>
+    <path class="edge" d="M700 300 L700 372" marker-end="url(#ah)"/>
+    <path class="edge" d="M622 276 L528 276 Q520 276 520 284 L520 372" marker-end="url(#ah)"/>
+    <path class="edge" d="M394 188 L394 216 Q394 224 386 224 L98 224 Q90 224 90 216 L90 188" marker-end="url(#ah)"/>
+    <path class="edge" d="M414 188 L414 322 Q414 330 406 330 L270 330 Q262 330 262 338 L262 372" marker-end="url(#ah)"/>
+    <path class="edge" d="M454 188 L454 322 Q454 330 462 330 L468 330 Q476 330 476 338 L476 372" marker-end="url(#ah)"/>
+    <path class="edge" d="M512 164 L582 164 Q590 164 590 172 L590 332 Q590 340 598 340 L652 340 Q660 340 660 348 L660 372" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect class="node" x="356" y="24" width="156" height="48" rx="10" fill="#fff1ec" stroke="#f14611" filter="url(#sh)"/>
+    <rect class="node" x="12" y="140" width="156" height="48" rx="10" fill="#ffffff" stroke="#d0d7de" filter="url(#sh)"/>
+    <rect class="node" x="184" y="140" width="156" height="48" rx="10" fill="#ffffff" stroke="#d0d7de" filter="url(#sh)"/>
+    <rect class="node" x="356" y="140" width="156" height="48" rx="10" fill="#e6f3f5" stroke="#2b8a94" filter="url(#sh)"/>
+    <rect class="node" x="622" y="140" width="156" height="48" rx="10" fill="#eceff1" stroke="#37474f" filter="url(#sh)"/>
+    <rect class="node" x="622" y="252" width="156" height="48" rx="10" fill="#eceff1" stroke="#37474f" filter="url(#sh)"/>
+    <rect class="node" x="184" y="372" width="156" height="48" rx="10" fill="#ffffff" stroke="#d0d7de" filter="url(#sh)"/>
+    <rect class="node" x="398" y="372" width="156" height="48" rx="10" fill="#ffffff" stroke="#d0d7de" filter="url(#sh)"/>
+    <rect class="node" x="622" y="372" width="156" height="48" rx="10" fill="#ffffff" stroke="#d0d7de" filter="url(#sh)"/>
+  </g>
+  <g id="labels">
+    <text class="t" x="434" y="45" text-anchor="middle">server</text>
+    <text class="s" x="434" y="62" text-anchor="middle">crate/server</text>
+    <text class="t" x="90" y="169" text-anchor="middle">access</text>
+    <text class="t" x="262" y="169" text-anchor="middle">secret_backends</text>
+    <text class="t" x="434" y="169" text-anchor="middle">server_database</text>
+    <text class="t" x="700" y="161" text-anchor="middle">HSM loaders</text>
+    <text class="s" x="700" y="178" text-anchor="middle">crate/hsm/*</text>
+    <text class="t" x="700" y="281" text-anchor="middle">base_hsm</text>
+    <text class="t" x="262" y="401" text-anchor="middle">kmip</text>
+    <text class="t" x="476" y="401" text-anchor="middle">crypto</text>
+    <text class="t" x="700" y="401" text-anchor="middle">interfaces</text>
+  </g>
+</svg>

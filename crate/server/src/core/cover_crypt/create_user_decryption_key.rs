@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::State,
@@ -22,8 +24,8 @@ use cosmian_kms_server_database::reexport::{
 };
 use cosmian_logger::{debug, trace};
 
-use super::KMS;
-use crate::{error::KmsError, kms_bail, result::KResult};
+use super::{KMS, with_indexed_tags};
+use crate::{core::ObjectHandle, error::KmsError, kms_bail, middlewares::UserId, result::KResult};
 
 /// Create a User Decryption Key in the KMS.
 ///
@@ -32,11 +34,10 @@ pub(crate) async fn create_user_decryption_key(
     kmip_server: &KMS,
     cover_crypt: Covercrypt,
     create_request: &Create,
-    owner: &str,
+    owner: &UserId,
     sensitive: bool,
-    privileged_users: Option<Vec<String>>,
 ) -> KResult<Object> {
-    let msk_uid_or_tags = create_request
+    let msk_handle = create_request
         .attributes
         .get_parent_id()
         .ok_or_else(|| {
@@ -46,9 +47,9 @@ pub(crate) async fn create_user_decryption_key(
         })?
         .to_string();
 
-    for owm in kmip_server
+    for mut owm in kmip_server
         .database
-        .retrieve_objects(&msk_uid_or_tags)
+        .retrieve_objects(ObjectHandle::from(&msk_handle))
         .await?
         .into_values()
     {
@@ -57,19 +58,28 @@ pub(crate) async fn create_user_decryption_key(
         if owm.state() != State::Active && owm.state() != State::PreActive {
             continue;
         }
+        // A disabled master key derives no user key.
+        if owm.is_disabled() {
+            continue;
+        }
 
         if owm.object().object_type() != ObjectType::PrivateKey {
             continue;
         }
 
-        // The master key should have attributes
-        let Ok(attributes) = owm.object().attributes() else {
+        // The master key should be a CoverCrypt secret key. Read the format from the key block:
+        // a key wrapped at rest (server KEK) has no readable key-value attributes.
+        if owm.object().key_block().map(|kb| kb.key_format_type).ok()
+            != Some(KeyFormatType::CoverCryptSecretKey)
+        {
             continue;
-        };
+        }
 
-        // The master key should be a CoverCrypt secret key
-        if attributes.key_format_type != Some(KeyFormatType::CoverCryptSecretKey) {
-            continue;
+        if owm.object().is_wrapped() {
+            let unwrapped = kmip_server
+                .get_unwrapped(owm.id(), owm.object(), owner)
+                .await?;
+            Arc::make_mut(&mut owm).set_object(unwrapped);
         }
 
         let access_policy =
@@ -90,19 +100,17 @@ pub(crate) async fn create_user_decryption_key(
             object_type: ObjectType::PrivateKey,
             replace_existing: Some(true),
             key_wrap_type: None,
-            attributes: owm.attributes().clone(),
+            attributes: with_indexed_tags(kmip_server, owm.id(), owm.attributes().clone()).await?,
             object: msk_obj,
         };
 
-        kmip_server
-            .import(import_request, owner, privileged_users)
-            .await?;
+        kmip_server.import(import_request, owner).await?;
 
         return Ok(usk_obj);
     }
 
     Err(KmsError::InvalidRequest(format!(
-        "get: no Covercrypt master secret key found for: {msk_uid_or_tags}",
+        "get: no Covercrypt master secret key found for: {msk_handle}",
     )))
 }
 
@@ -131,7 +139,7 @@ fn create_user_decryption_key_(
 
     trace!("updated_master_secret_key_bytes len: {}", msk_bytes.len());
 
-    let msk_attributes = owm.object().attributes()?;
+    let msk_attributes = owm.attributes();
     let mpk_link = msk_attributes
         .get_link(LinkType::PublicKeyLink)
         .ok_or_else(|| {

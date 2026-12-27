@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="1004" viewBox="0 0 820 1004" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">PKCS#11 calls of the ECDH re-wrap</title>
+  <desc id="d">Session::rewrap_ecdh_derived_key derives the session AES key T_s from the stored ephemeral point with C_DeriveKey, derives a second AES-256 session key from the ephemeral KMS point, wraps T_s under it with C_WrapKey, then destroys both session objects.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .phase{stroke:#8c959f;stroke-dasharray:6 4;stroke-width:1.2}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="105" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="351.5" y="16" width="137" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="420" y1="68" x2="420" y2="992"/>
+    <line class="life" x1="170" y1="68" x2="170" y2="992"/>
+    <line class="phase" x1="16" y1="104" x2="804" y2="104"/>
+    <rect class="pill" x="16" y="93" width="200.4" height="22" rx="11"/>
+    <line class="phase" x1="16" y1="324" x2="804" y2="324"/>
+    <rect class="pill" x="16" y="313" width="339.8" height="22" rx="11"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M170 160H206Q214 160 214 168V176Q214 184 206 184H170" marker-end="url(#ah)"/>
+    <path class="edge" d="M170 252H420" marker-end="url(#ah)"/>
+    <path class="edge" d="M420 280H456Q464 280 464 288V296Q464 304 456 304H420" marker-end="url(#ah)"/>
+    <path class="edge" d="M420 380H456Q464 380 464 388V396Q464 404 456 404H420" marker-end="url(#ah)"/>
+    <path class="edge" d="M420 534H456Q464 534 464 542V550Q464 558 456 558H420" marker-end="url(#ah)"/>
+    <path class="edge" d="M420 688H456Q464 688 464 696V704Q464 712 456 712H420" marker-end="url(#ah)"/>
+    <path class="edge" d="M420 780H456Q464 780 464 788V796Q464 804 456 804H420" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M420 848H170" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M170 900H206Q214 900 214 908V916Q214 924 206 924H170" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="105" y="16" width="130" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="105" y="16" width="130" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="119" y="34" width="20" height="20"/>
+    <rect x="351.5" y="16" width="137" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="351.5" y="16" width="137" height="4" fill="#37474f" clip-path="url(#c2)"/>
+    <use href="#i-hsm" x="365.2" y="34" width="20" height="20"/>
+    <rect x="220" y="444" width="580" height="48" rx="6" class="note" stroke-width="1.2"/>
+    <rect x="220" y="598" width="580" height="44" rx="6" class="note" stroke-width="1.2"/>
+    <rect x="40" y="948" width="760" height="28" rx="6" class="note" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="t" x="183" y="47" text-anchor="middle">Eviden KMS</text>
+    <text class="t" x="433" y="47" text-anchor="middle">HSM session</text>
+    <text class="zl" x="26" y="108">KMS: ecdh_kek_unwrap()</text>
+    <text class="lbl" x="226" y="168">eph, eph_pk;</text>
+    <text xml:space="preserve" class="lbl" x="226" y="184">SharedInfo<tspan dy="4">w</tspan><tspan dy="-4">, SharedInfo</tspan><tspan dy="4">t</tspan></text>
+    <circle cx="148" cy="160" r="10" fill="#f14611"/>
+    <text class="num" x="148" y="164" text-anchor="middle">1</text>
+    <text class="lbl" x="295" y="212" text-anchor="middle">BaseHsm::rewrap_under_ecdh():</text>
+    <text class="lbl" x="295" y="228" text-anchor="middle">e_pk, eph_pk,</text>
+    <text xml:space="preserve" class="lbl" x="295" y="244" text-anchor="middle">SharedInfo<tspan dy="4">w</tspan><tspan dy="-4">, SharedInfo</tspan><tspan dy="4">t</tspan></text>
+    <circle cx="148" cy="252" r="10" fill="#f14611"/>
+    <text class="num" x="148" y="256" text-anchor="middle">2</text>
+    <text class="lbl" x="476" y="296">get_object_handle(): kek</text>
+    <circle cx="398" cy="280" r="10" fill="#f14611"/>
+    <text class="num" x="398" y="284" text-anchor="middle">3</text>
+    <text class="zl" x="26" y="328">HSM: Session::rewrap_ecdh_derived_key()</text>
+    <text class="lbl" x="476" y="388">C_DeriveKey: CKM_ECDH1_DERIVE,</text>
+    <text xml:space="preserve" class="lbl" x="476" y="404">CKD_SHA256_KDF, SharedInfo<tspan dy="4">w</tspan></text>
+    <circle cx="398" cy="380" r="10" fill="#f14611"/>
+    <text class="num" x="398" y="384" text-anchor="middle">4</text>
+    <text xml:space="preserve" class="lbl" x="476" y="424">T<tspan dy="4">s</tspan><tspan dy="-4"> = KDF(ECDH(kek, e_pk))</tspan></text>
+    <text xml:space="preserve" class="s" x="510" y="463" text-anchor="middle">Session copy T<tspan dy="4">s</tspan><tspan dy="-4">: CKO_SECRET_KEY, CKK_AES, CKA_VALUE_LEN 32, CKA_TOKEN false,</tspan></text>
+    <text class="s" x="510" y="483" text-anchor="middle">CKA_SENSITIVE true, CKA_EXTRACTABLE true</text>
+    <text class="lbl" x="476" y="542">C_DeriveKey: CKM_ECDH1_DERIVE,</text>
+    <text xml:space="preserve" class="lbl" x="476" y="558">CKD_SHA256_KDF, SharedInfo<tspan dy="4">t</tspan></text>
+    <circle cx="398" cy="534" r="10" fill="#f14611"/>
+    <text class="num" x="398" y="538" text-anchor="middle">5</text>
+    <text class="lbl" x="476" y="578">K = KDF(ECDH(kek, eph_pk))</text>
+    <text class="s" x="510" y="617" text-anchor="middle">Session key K: AES, CKA_VALUE_LEN 32, CKA_WRAP true,</text>
+    <text class="s" x="510" y="633" text-anchor="middle">CKA_SENSITIVE true, CKA_EXTRACTABLE false</text>
+    <text class="lbl" x="476" y="696">C_WrapKey: CKM_AES_KEY_WRAP</text>
+    <text class="lbl" x="476" y="712">(RFC 3394)</text>
+    <circle cx="398" cy="688" r="10" fill="#f14611"/>
+    <text class="num" x="398" y="692" text-anchor="middle">6</text>
+    <text xml:space="preserve" class="lbl" x="476" y="728">r = KW<tspan dy="4">K</tspan><tspan dy="-4">(T</tspan><tspan dy="4">s</tspan><tspan dy="-4">)</tspan></text>
+    <text class="lbl" x="476" y="788">C_DestroyObject: K,</text>
+    <text xml:space="preserve" class="lbl" x="476" y="804">then T<tspan dy="4">s</tspan></text>
+    <circle cx="398" cy="780" r="10" fill="#f14611"/>
+    <text class="num" x="398" y="784" text-anchor="middle">7</text>
+    <text class="lbl" x="295" y="840" text-anchor="middle">r</text>
+    <circle cx="442" cy="848" r="10" fill="#f14611"/>
+    <text class="num" x="442" y="852" text-anchor="middle">8</text>
+    <text class="lbl" x="226" y="908">K = KDF(ECDH(eph, kek_pk)),</text>
+    <text xml:space="preserve" class="lbl" x="226" y="924">T = KW<tspan dy="-5">−1</tspan><tspan dy="9">K</tspan><tspan dy="-4">(r)</tspan></text>
+    <circle cx="148" cy="900" r="10" fill="#f14611"/>
+    <text class="num" x="148" y="904" text-anchor="middle">9</text>
+    <text class="s" x="420" y="967" text-anchor="middle">Only e_pk and eph_pk reach the HSM; only r comes back.</text>
+  </g>
+</svg>

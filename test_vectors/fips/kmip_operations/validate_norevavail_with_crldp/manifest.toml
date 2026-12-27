@@ -1,0 +1,23 @@
+name = "Validate refuses noRevAvail combined with CRL Distribution Points"
+description = """
+RFC 9608 section 3: a certificate carrying id-ce-noRevAvail MUST NOT carry CRL Distribution \
+Points; the relying party MUST consider it invalid. The imported self-signed certificate has \
+both extensions, so Validate must report it Invalid (not skip the CRL check).
+"""
+
+[[steps]]
+operation = "Import"
+request = "step1_import.json"
+assert_success = true
+
+[[steps]]
+operation = "Validate"
+request = "step2_validate.json"
+assert_success = true
+[steps.assert_fields]
+ValidityIndicator = "Invalid"
+
+[[steps]]
+operation = "Destroy"
+request = "step3_destroy.json"
+assert_success = true

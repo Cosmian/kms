@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{ErrorReason, State},
@@ -14,9 +16,10 @@ use cosmian_kms_server_database::reexport::{
 use cosmian_logger::trace;
 
 use crate::{
-    core::{KMS, retrieve_object_utils::retrieve_object_for_operation},
+    core::{KMS, retrieve_object_utils::retrieve_object_for_operation, uid_utils::from_request},
     error::KmsError,
-    result::{KResult, KResultHelper},
+    middlewares::UserId,
+    result::KResult,
 };
 
 /// KMIP 2.1 Activate Operation
@@ -52,24 +55,23 @@ use crate::{
 pub(crate) async fn activate(
     kms: &KMS,
     request: Activate,
-    user: &str,
+    user: &UserId,
 ) -> KResult<ActivateResponse> {
-    trace!("{}", serde_json::to_string(&request)?);
+    trace!("Activate request");
 
     // there must be an identifier
-    let uid_or_tags = request
-        .unique_identifier
-        .as_str()
-        .context("Activate: the unique identifier must be a string")?;
+    let object_handle = from_request(Some(&request.unique_identifier), "Activate")?;
 
-    let mut owm: ObjectWithMetadata = Box::pin(retrieve_object_for_operation(
-        uid_or_tags,
-        KmipOperation::Activate,
-        kms,
-        user,
-    ))
-    .await?;
-    trace!("Retrieved object for: {}", owm.object());
+    let mut owm: ObjectWithMetadata = Arc::unwrap_or_clone(
+        Box::pin(retrieve_object_for_operation(
+            object_handle,
+            KmipOperation::Activate,
+            kms,
+            user,
+        ))
+        .await?,
+    );
+    trace!("Retrieved object for activation");
 
     // KMIP 2.1 Compliance: Validate object type supports activation
     // According to KMIP spec, only cryptographic objects with lifecycle states can be activated
@@ -147,23 +149,19 @@ pub(crate) async fn activate(
     // Atomically update the object and its state in a single transaction
     // to prevent TOCTOU races where a concurrent request could see an
     // inconsistent intermediate state.
+    let (id, object, attributes) = owm.into_parts();
     kms.database
         .atomic(
             user,
             &[
-                AtomicOperation::UpdateObject((
-                    owm.id().to_owned(),
-                    owm.object().clone(),
-                    owm.attributes().clone(),
-                    None,
-                )),
-                AtomicOperation::UpdateState((owm.id().to_owned(), State::Active)),
+                AtomicOperation::UpdateObject((id.clone(), object, attributes, None)),
+                AtomicOperation::UpdateState((id.clone(), State::Active)),
             ],
         )
         .await?;
 
     // All Objects are activated by default on the KMS, so simply answer OK
     Ok(ActivateResponse {
-        unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
+        unique_identifier: UniqueIdentifier::TextString(id),
     })
 }

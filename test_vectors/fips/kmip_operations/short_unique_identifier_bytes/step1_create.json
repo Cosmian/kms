@@ -1,0 +1,15 @@
+{
+  "tag": "Create",
+  "value": [
+    {"tag": "ObjectType", "type": "Enumeration", "value": "SymmetricKey"},
+    {
+      "tag": "Attributes",
+      "value": [
+        {"tag": "UniqueIdentifier", "type": "TextString", "value": "suid-wire-type-vector-1650"},
+        {"tag": "CryptographicAlgorithm", "type": "Enumeration", "value": "AES"},
+        {"tag": "CryptographicLength", "type": "Integer", "value": 256},
+        {"tag": "CryptographicUsageMask", "type": "Integer", "value": 12}
+      ]
+    }
+  ]
+}

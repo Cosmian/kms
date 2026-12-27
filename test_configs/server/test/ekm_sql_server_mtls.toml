@@ -1,0 +1,24 @@
+# Test KMS server for the Cosmian/ekm_sql_server integration suite (CI unit `windows-ekm-sql-server`).
+# HTTPS with mandatory client-certificate authentication on 127.0.0.1:9998: the EKM provider DLL,
+# loaded by sqlservr.exe, authenticates with test_data/certificates/client_server/user/
+# user.client.acme.com.{crt,key}; the KMS user is that certificate's CN (user.client@acme.com).
+# Paths are relative to the repository root: start the server from there.
+# Loaded by .mise/scripts/windows/test_ekm_sql_server.ps1.
+
+[http]
+port = 9998
+hostname = "127.0.0.1"
+
+[db]
+database_type = "sqlite"
+sqlite_path = "data/ekm-sql-server"
+clear_database = true
+
+[tls]
+tls_cert_file = "test_data/certificates/client_server/server/kmserver.acme.com.crt"
+tls_key_file = "test_data/certificates/client_server/server/kmserver.acme.com.key"
+clients_ca_cert_file = "test_data/certificates/client_server/ca/ca.crt"
+
+[logging]
+rust_log = "info,cosmian_kms_server=debug"
+ansi_colors = false

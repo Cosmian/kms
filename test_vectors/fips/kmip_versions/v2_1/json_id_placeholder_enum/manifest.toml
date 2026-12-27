@@ -1,0 +1,15 @@
+name = "KMIP 2.1 JSON Unique Identifier Enumeration and Integer"
+description = """
+Non-regression for #1681 item 11: in a Create + Activate + Get + GetAttributes batch, the \
+Unique Identifier sent as Enumeration IDPlaceholder and as batch-relative Integers (KMIP 2.1 \
+§4.58 Table 145: 0 = first returned identifier, -1 = the last one) designates the created key.
+"""
+
+[[steps]]
+operation = "Create + Activate + Get + GetAttributes"
+request = "step1_batch.json"
+raw_request = true
+assert_success = true
+
+[steps.assert_fields]
+State = "Active"

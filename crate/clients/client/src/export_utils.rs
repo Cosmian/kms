@@ -2,17 +2,20 @@ use cosmian_kms_client_utils::{
     export_utils::{export_request, get_request},
     reexport::cosmian_kmip::kmip_2_1::{
         kmip_attributes::Attributes,
-        kmip_operations::{GetAttributes, Operation},
-        kmip_types::{AttributeReference, CryptographicParameters},
+        kmip_operations::{Get, GetAttributes, Operation},
+        kmip_types::{AttributeReference, CryptographicParameters, Tag},
     },
 };
 
 use crate::{
     KmsClient, KmsClientError,
     batch_utils::batch_operations,
-    cosmian_kmip::kmip_2_1::{
-        kmip_objects::Object,
-        kmip_types::{KeyFormatType, UniqueIdentifier},
+    cosmian_kmip::{
+        kmip_0::kmip_types::{ErrorReason, State},
+        kmip_2_1::{
+            kmip_objects::Object,
+            kmip_types::{KeyFormatType, UniqueIdentifier},
+        },
     },
     error::result::{KmsClientResult, KmsClientResultHelper},
 };
@@ -31,8 +34,6 @@ pub struct ExportObjectParams<'a> {
     pub encode_to_ttlv: bool,
     /// `cryptographic_parameters` - The cryptographic parameters for wrapping
     pub wrapping_cryptographic_parameters: Option<CryptographicParameters>,
-    /// `authenticated_encryption_additional_data` - Wrapping using GCM mode, additional data used for encryption
-    pub authenticated_encryption_additional_data: Option<String>,
 }
 
 impl ExportObjectParams<'_> {
@@ -45,7 +46,6 @@ impl ExportObjectParams<'_> {
             key_format_type: None,
             encode_to_ttlv: false,
             wrapping_cryptographic_parameters: None,
-            authenticated_encryption_additional_data: None,
         }
     }
 }
@@ -79,10 +79,9 @@ pub async fn export_object(
                 params.key_format_type,
                 params.encode_to_ttlv,
                 params.wrapping_cryptographic_parameters,
-                params.authenticated_encryption_additional_data,
             ))
             .await
-            .with_context(|| "Export")?;
+            .context("Export")?;
         (
             export_response.unique_identifier,
             export_response.object,
@@ -99,10 +98,9 @@ pub async fn export_object(
                 params.key_format_type,
                 params.encode_to_ttlv,
                 params.wrapping_cryptographic_parameters,
-                params.authenticated_encryption_additional_data,
             ))
             .await
-            .with_context(|| "Get")?;
+            .context("Get")?;
         (
             get_response.unique_identifier,
             get_response.object,
@@ -110,8 +108,62 @@ pub async fn export_object(
             None,
         )
     };
-    // Return the object after post fixing the object type
     Ok((id, object, attributes))
+}
+
+/// Get the object `uid` (in `key_format_type` when given, else as stored), refusing a revoked one.
+///
+/// KMIP Get returns Deactivated objects (KMIP 2.1 §6.1.19), but a client that hands key
+/// material to a workload (Kubernetes volume mounts, synced Secrets) must stop delivering it
+/// once the object is revoked. The State comes from a Get Attributes batched with the Get.
+///
+/// # Errors
+/// * If the KMS cannot be reached or refuses the Get or the Get Attributes
+/// * `Wrong_Key_Lifecycle_State` if the object is Deactivated or Compromised, or if the KMS
+///   returns no State (fail closed)
+pub async fn get_unrevoked_object(
+    kms_rest_client: &KmsClient,
+    uid: &str,
+    key_format_type: Option<KeyFormatType>,
+) -> KmsClientResult<Object> {
+    let unique_identifier = UniqueIdentifier::TextString(uid.to_owned());
+    let responses = batch_operations(
+        kms_rest_client,
+        vec![
+            Operation::Get(Get {
+                unique_identifier: Some(unique_identifier.clone()),
+                key_format_type,
+                ..Get::default()
+            }),
+            Operation::GetAttributes(GetAttributes {
+                unique_identifier: Some(unique_identifier),
+                attribute_reference: Some(vec![AttributeReference::Standard(Tag::State)]),
+            }),
+        ],
+    )
+    .await?;
+    let mut responses = responses.into_iter();
+    let (
+        Some(Operation::GetResponse(get)),
+        Some(Operation::GetAttributesResponse(get_attributes)),
+        None,
+    ) = (responses.next(), responses.next(), responses.next())
+    else {
+        return Err(KmsClientError::Default(format!(
+            "unexpected response from the KMS to the Get and Get Attributes of {uid}"
+        )));
+    };
+    match get_attributes.attributes.state {
+        Some(state @ (State::Deactivated | State::Compromised)) => Err(KmsClientError::KmipError(
+            ErrorReason::Wrong_Key_Lifecycle_State,
+            format!("object {uid} is revoked (State: {state})"),
+        )),
+        None => Err(KmsClientError::KmipError(
+            ErrorReason::Wrong_Key_Lifecycle_State,
+            format!("the KMS returned no State for object {uid}"),
+        )),
+        Some(_) => Ok(get.object),
+    }
 }
 
 /// Export a batch of Objects from the KMS
@@ -147,7 +199,9 @@ async fn batch_get(
     let operations = object_ids_or_tags
         .into_iter()
         .flat_map(|id| {
-            // Get  does not return (external) attributes, so we need to do a GetAttributes
+            // Get does not return (external) attributes, so we need to do a GetAttributes.
+            // Tags are excluded from the default GetAttributes response, so request them
+            // explicitly via a dedicated GetAttributes call (same pattern as batch_export).
             vec![
                 Operation::Get(get_request(
                     &id,
@@ -156,11 +210,16 @@ async fn batch_get(
                     params.key_format_type,
                     params.encode_to_ttlv,
                     params.wrapping_cryptographic_parameters.clone(),
-                    params.authenticated_encryption_additional_data.clone(),
                 )),
                 Operation::GetAttributes(GetAttributes {
                     unique_identifier: Some(UniqueIdentifier::TextString(id.clone())),
-                    attribute_reference: None, // all attributes
+                    attribute_reference: None, // all attributes (except internal tags)
+                }),
+                Operation::GetAttributes(GetAttributes {
+                    unique_identifier: Some(UniqueIdentifier::TextString(id.clone())),
+                    attribute_reference: Some(vec![AttributeReference::tags_reference(
+                        kms_rest_client.config.vendor_id.as_str(),
+                    )]),
                 }),
             ]
         })
@@ -168,18 +227,18 @@ async fn batch_get(
     let responses = batch_operations(kms_rest_client, operations).await?;
     let mut results = Vec::with_capacity(responses.len());
 
-    for response in responses.chunks(2) {
+    for response in responses.chunks(3) {
         match response {
             [
                 Operation::GetResponse(get),
                 Operation::GetAttributesResponse(get_attributes_response),
+                Operation::GetAttributesResponse(get_tags_response),
             ] => {
                 let object = get.object.clone();
-                results.push((
-                    get.unique_identifier.clone(),
-                    object,
-                    get_attributes_response.attributes.clone(),
-                ));
+                let mut attributes = get_attributes_response.attributes.clone();
+                let vendor_id = kms_rest_client.config.vendor_id.as_str();
+                attributes.set_tags(vendor_id, get_tags_response.attributes.get_tags(vendor_id))?;
+                results.push((get.unique_identifier.clone(), object, attributes));
             }
             operations => {
                 let mut errors = String::new();
@@ -213,7 +272,6 @@ async fn batch_export(
                     params.key_format_type,
                     params.encode_to_ttlv,
                     params.wrapping_cryptographic_parameters.clone(),
-                    params.authenticated_encryption_additional_data.clone(),
                 )),
                 Operation::GetAttributes(GetAttributes {
                     unique_identifier: Some(UniqueIdentifier::TextString(id.clone())),

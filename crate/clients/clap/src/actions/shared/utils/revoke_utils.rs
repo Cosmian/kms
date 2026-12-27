@@ -14,12 +14,13 @@ pub(crate) async fn revoke(
     kms_rest_client: KmsClient,
     key_id: &str,
     revocation_reason: &str,
+    reason_code: RevocationReasonCode,
 ) -> KmsCliResult<UniqueIdentifier> {
     // Create the kmip query
     let revoke_query = build_revoke_key_request(
         key_id,
         RevocationReason {
-            revocation_reason_code: RevocationReasonCode::Unspecified,
+            revocation_reason_code: reason_code,
             revocation_message: Some(revocation_reason.to_owned()),
         },
     )?;

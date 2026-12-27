@@ -2,7 +2,10 @@ use cosmian_kms_client::{
     kmip_2_1::kmip_types::CryptographicParameters,
     reexport::cosmian_kms_client_utils::symmetric_utils::DataEncryptionAlgorithm,
 };
-use cosmian_kms_crypto::crypto::symmetric::symmetric_ciphers::{SymCipher, random_key};
+use cosmian_kms_crypto::crypto::{
+    KmsRng,
+    symmetric::symmetric_ciphers::{SymCipher, random_key},
+};
 use zeroize::Zeroizing;
 
 use crate::error::{KmsCliError, result::KmsCliResult};
@@ -15,12 +18,15 @@ pub(crate) fn resolve_aad(
     aad: Option<Vec<u8>>,
 ) -> Vec<u8> {
     match data_encryption_algorithm {
-        DataEncryptionAlgorithm::AesXts | DataEncryptionAlgorithm::AesCbc => vec![],
+        DataEncryptionAlgorithm::AesCbc => vec![],
         DataEncryptionAlgorithm::AesGcm => aad.unwrap_or_default(),
         #[cfg(feature = "non-fips")]
         DataEncryptionAlgorithm::Chacha20Poly1305 | DataEncryptionAlgorithm::AesGcmSiv => {
             aad.unwrap_or_default()
         }
+        // XTS has no AAD (SP 800-38E)
+        #[cfg(feature = "non-fips")]
+        DataEncryptionAlgorithm::AesXts => vec![],
     }
 }
 
@@ -47,16 +53,18 @@ pub(crate) fn build_cipher(
 /// Generate a random Data Encryption Key (DEK) with the appropriate size
 /// for the given data encryption algorithm.
 pub(crate) fn generate_dek(
+    rng: &KmsRng,
     data_encryption_algorithm: DataEncryptionAlgorithm,
 ) -> KmsCliResult<Zeroizing<Vec<u8>>> {
     let cipher = match data_encryption_algorithm {
         DataEncryptionAlgorithm::AesGcm => SymCipher::Aes256Gcm,
         DataEncryptionAlgorithm::AesCbc => SymCipher::Aes256Cbc,
+        #[cfg(feature = "non-fips")]
         DataEncryptionAlgorithm::AesXts => SymCipher::Aes256Xts,
         #[cfg(feature = "non-fips")]
         DataEncryptionAlgorithm::Chacha20Poly1305 => SymCipher::Chacha20Poly1305,
         #[cfg(feature = "non-fips")]
         DataEncryptionAlgorithm::AesGcmSiv => SymCipher::Aes256Gcm,
     };
-    Ok(random_key(cipher)?)
+    Ok(random_key(rng, cipher)?)
 }

@@ -1,0 +1,22 @@
+name = "Negative: Encrypt - Invalid Object Type"
+description = "Tests that Encrypt returns Invalid_Object_Type error as per KMIP spec"
+
+[[steps]]
+operation = "Create"
+request = "step1_create.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Activate"
+request = "step2_activate.json"
+assert_success = true
+
+[[steps]]
+operation = "Encrypt"
+request = "step3_encrypt.json"
+assert_success = false
+assert_error_reason = "Invalid_Object_Type"
+assert_error_contains = "is not usable"

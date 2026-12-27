@@ -1,0 +1,17 @@
+{
+  "tag": "Create",
+  "value": [
+    {"tag": "ObjectType", "type": "Enumeration", "value": "SymmetricKey"},
+    {
+      "tag": "Attributes",
+      "value": [
+        {"tag": "CryptographicAlgorithm", "type": "Enumeration", "value": "AES"},
+        {"tag": "CryptographicLength", "type": "Integer", "value": 256},
+        {"tag": "CryptographicUsageMask", "type": "Integer", "value": 12},
+        {"tag": "ProtectionPeriod", "type": "Interval", "value": 86400},
+        {"tag": "RotateInterval", "type": "Interval", "value": 3600},
+        {"tag": "RotateOffset", "type": "Interval", "value": 60}
+      ]
+    }
+  ]
+}

@@ -1,59 +1,52 @@
-import { Button, Card, DatePicker, Form, Input, Select, Space, Typography } from "antd";
-import moment from "moment";
+import { Button, Card, Form, Input, Select, Space, Typography } from "antd";
+import dayjs from "dayjs";
 import React, { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { sendKmipRequest } from "../../utils/utils";
 import {
     get_crypto_algorithms,
     parse_set_attribute_ttlv_response,
     set_attribute_ttlv_request,
+    set_vendor_attribute_spec_ttlv_request,
+    set_vendor_attribute_ttlv_request,
 } from "../../wasm/pkg/cosmian_kms_client_wasm";
 import { useActionState } from "../../hooks/useActionState";
+import {
+    ATTRIBUTE_REGISTRY,
+    SET_MODIFY_ATTRIBUTES,
+    VENDOR_ATTRIBUTE_OPTION,
+    VENDOR_ATTRIBUTE_TYPES,
+    type AlgoOption,
+} from "./attributeRegistry";
+import AttributeValueInput from "./AttributeValueInput";
+import KeyIdInput from "../../components/common/KeyIdInput";
+import VendorAttributeFields from "../../components/common/VendorAttributeFields";
 
 const { Title } = Typography;
 const { Option } = Select;
-
-const ALLOWED_ATTRIBUTES = [
-    { value: "activation_date", label: "Activation Date" },
-    { value: "cryptographic_algorithm", label: "Cryptographic Algorithm" },
-    { value: "cryptographic_length", label: "Cryptographic Length" },
-    { value: "key_usage", label: "Key Usage" },
-    { value: "name", label: "Name" },
-    { value: "public_key_id", label: "Public Key ID link" },
-    { value: "private_key_id", label: "Private Key ID link" },
-    { value: "certificate_id", label: "Certificate ID link" },
-    { value: "pkcs12_certificate_id", label: "PKCS12 Certificate ID link" },
-    { value: "pkcs12_password_certificate", label: "PKCS12 Password Certificate link" },
-    { value: "parent_id", label: "Parent ID link" },
-    { value: "child_id", label: "Child ID link" },
-];
-
-type AlgoOption = { value: string; label: string };
-
-const KEY_USAGE_OPTIONS = [
-    { value: "Sign", label: "Sign" },
-    { value: "Verify", label: "Verify" },
-    { value: "Encrypt", label: "Encrypt" },
-    { value: "Decrypt", label: "Decrypt" },
-    { value: "WrapKey", label: "Wrap Key" },
-    { value: "UnwrapKey", label: "Unwrap Key" },
-];
 
 interface AttributeSetFormData {
     id?: string;
     tags?: string[];
     attribute_name: string;
-    attribute_value: string;
+    attribute_value: string | string[];
+    vendor_identification?: string;
+    vendor_attribute_name?: string;
+    vendor_attribute_type?: string;
+    vendorAttributes?: string[];
 }
 
 const AttributeSetForm: React.FC = () => {
     const [form] = Form.useForm<AttributeSetFormData>();
-    const { res, isLoading, responseRef, idToken, serverUrl, execute } = useActionState();
+    const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const [selectedAttributeName, setSelectedAttributeName] = useState<string | undefined>(undefined);
     const [cryptoAlgorithms, setCryptoAlgorithms] = useState<AlgoOption[]>([]);
+    const { t } = useTranslation("actions");
+    const attrLabel = (value: string, fallback: string) => t(`attribute.${value}`, { defaultValue: fallback });
 
     useEffect(() => {
         try {
-            const opts = get_crypto_algorithms() as unknown as AlgoOption[];
+            const opts = get_crypto_algorithms() as AlgoOption[];
             if (Array.isArray(opts)) setCryptoAlgorithms(opts);
         } catch {
             // ignore; WASM not ready or not built yet
@@ -70,173 +63,140 @@ const AttributeSetForm: React.FC = () => {
         const id = values.id ? values.id : values.tags ? JSON.stringify(values.tags) : undefined;
         await execute(async () => {
             if (id == undefined) {
-                throw new Error("Missing object identifier.");
+                throw new Error(t("attributeSet.missingObjectId"));
             }
 
-            if (!values.attribute_name || !values.attribute_value) {
-                throw new Error("Missing attribute.");
+            if (
+                !values.attribute_name ||
+                !values.attribute_value ||
+                (Array.isArray(values.attribute_value) && values.attribute_value.length === 0)
+            ) {
+                throw new Error(t("attributeSet.missingAttribute"));
             }
 
-            let attributeValue = values.attribute_value;
+            // Normalise: multi-select (key_usage) returns string[]; join to CSV for Rust
+            let attributeValue = Array.isArray(values.attribute_value) ? values.attribute_value.join(",") : values.attribute_value;
 
-            // For activation_date, convert from timestamp to Unix timestamp in seconds
-            if (values.attribute_name === "activation_date" && attributeValue) {
-                const date = moment(attributeValue);
+            // Date attributes: convert DatePicker value to Unix timestamp in seconds
+            const entry = ATTRIBUTE_REGISTRY.find((a) => a.value === values.attribute_name);
+            if (entry?.inputType === "date" && attributeValue) {
+                const date = dayjs(attributeValue);
                 attributeValue = Math.floor(date.valueOf() / 1000).toString();
             }
-            const request = set_attribute_ttlv_request(id, values.attribute_name, attributeValue);
-            const result_str = await sendKmipRequest(request, idToken, serverUrl);
+            const request =
+                values.attribute_name === VENDOR_ATTRIBUTE_OPTION
+                    ? set_vendor_attribute_ttlv_request(
+                          id,
+                          values.vendor_identification ?? "",
+                          values.vendor_attribute_name ?? "",
+                          values.vendor_attribute_type ?? "text",
+                          attributeValue,
+                      )
+                    : set_attribute_ttlv_request(id, values.attribute_name, attributeValue);
+            // Each additional custom attribute is its own SetAttribute request, as `ckms attributes set`
+            // does for a repeated `--vendor-attribute`; a malformed one fails before anything is sent.
+            const extraRequests = (values.vendorAttributes ?? []).map((spec) => set_vendor_attribute_spec_ttlv_request(id, spec));
+            const result_str = await sendKmipRequest(request, serverUrl);
+            for (const extra of extraRequests) {
+                await sendKmipRequest(extra, serverUrl);
+            }
 
             if (result_str) {
                 const response = parse_set_attribute_ttlv_response(result_str);
-                return `Attribute has been set for ${response.UniqueIdentifier}`;
+                return t("attributeSet.success", { id: response.UniqueIdentifier });
             }
         });
     };
 
-    const renderAttributeValueInput = () => {
-        if (!selectedAttributeName) {
-            return <Input placeholder="First select an attribute name" disabled />;
-        }
-
-        switch (selectedAttributeName) {
-            case "activation_date":
-                return (
-                    <Form.Item
-                        name="attribute_value"
-                        label="Activation Date"
-                        rules={[{ required: true, message: "Please select activation date" }]}
-                    >
-                        <DatePicker showTime style={{ width: "100%" }} />
-                    </Form.Item>
-                );
-
-            case "cryptographic_algorithm":
-                return (
-                    <Form.Item
-                        name="attribute_value"
-                        label="Cryptographic Algorithm"
-                        rules={[{ required: true, message: "Please select an algorithm" }]}
-                    >
-                        <Select placeholder="Select algorithm">
-                            {cryptoAlgorithms.map((algo) => (
-                                <Option key={algo.value} value={algo.value}>
-                                    {algo.label}
-                                </Option>
-                            ))}
-                        </Select>
-                    </Form.Item>
-                );
-
-            case "cryptographic_length":
-                return (
-                    <Form.Item
-                        name="attribute_value"
-                        label="Cryptographic Length"
-                        rules={[{ required: true, message: "Please enter length" }]}
-                    >
-                        <Input type="number" placeholder="Enter length in bits" />
-                    </Form.Item>
-                );
-
-            case "key_usage":
-                return (
-                    <Form.Item name="attribute_value" label="Key Usage" rules={[{ required: true, message: "Please select key usage" }]}>
-                        <Select placeholder="Select key usage">
-                            {KEY_USAGE_OPTIONS.map((usage) => (
-                                <Option key={usage.value} value={usage.value}>
-                                    {usage.label}
-                                </Option>
-                            ))}
-                        </Select>
-                    </Form.Item>
-                );
-
-            case "name":
-                return (
-                    <Form.Item name="attribute_value" label="Name" rules={[{ required: true, message: "Please enter name" }]}>
-                        <Input placeholder="Enter object name" />
-                    </Form.Item>
-                );
-
-            case "public_key_id":
-            case "private_key_id":
-            case "certificate_id":
-            case "pkcs12_certificate_id":
-            case "pkcs12_password_certificate":
-            case "parent_id":
-            case "child_id":
-                return (
-                    <Form.Item
-                        name="attribute_value"
-                        label={`${ALLOWED_ATTRIBUTES.find((attr) => attr.value === selectedAttributeName)?.label} Value`}
-                        rules={[{ required: true, message: "Please enter ID value" }]}
-                    >
-                        <Input placeholder="Enter ID value" />
-                    </Form.Item>
-                );
-
-            default:
-                return (
-                    <Form.Item
-                        name="attribute_value"
-                        label="Attribute Value"
-                        rules={[{ required: true, message: "Please enter attribute value" }]}
-                    >
-                        <Input placeholder="Enter attribute value" />
-                    </Form.Item>
-                );
-        }
-    };
-
     return (
         <div className="p-6">
-            <Title level={2}>Set KMIP Object Attribute</Title>
+            <Title level={2}>{t("attributeSet.title")}</Title>
             <div className="mb-8 space-y-2">
-                <div>Set a single attribute for a KMIP object by specifying the object ID or tags.</div>
-                <div className="text-sm text-yellow-600">
-                    When using tags to identify the object, rather than the object ID, an error is returned if multiple objects matching the
-                    tags are found.
-                </div>
+                <div>{t("attributeSet.intro")}</div>
+                <div className="text-sm text-yellow-600 dark:text-yellow-400">{t("attributeSet.introWarning")}</div>
             </div>
 
             <Form form={form} onFinish={onFinish} layout="vertical" initialValues={{}}>
                 <Space direction="vertical" size="middle" style={{ display: "flex" }}>
-                    <Card title="Object Identification">
-                        <div className="mb-5">Specify either the Object ID or one or more tags to identify the object.</div>
+                    <Card title={t("attributeSet.cardIdentification")}>
+                        <div className="mb-5">{t("attributeSet.identifyHint")}</div>
 
-                        <Form.Item name="id" label="Object ID" help="The unique identifier of the cryptographic object">
-                            <Input placeholder="Enter object ID" />
-                        </Form.Item>
+                        <KeyIdInput
+                            form={form}
+                            fieldName="id"
+                            label={t("common:objectId")}
+                            help={t("common:objectIdHelp")}
+                            placeholder={t("common:enterObjectId")}
+                        />
 
-                        <Form.Item name="tags" label="Tags" help="Tags to use to retrieve the object when no object ID is specified">
-                            <Select mode="tags" style={{ width: "100%" }} placeholder="Enter tags" tokenSeparators={[","]} />
+                        <Form.Item name="tags" label={t("common:tags")} help={t("common:tagsHelp")}>
+                            <Select mode="tags" style={{ width: "100%" }} placeholder={t("common:enterTags")} tokenSeparators={[","]} />
                         </Form.Item>
                     </Card>
 
-                    <Card title="Attribute Setting">
-                        <div className="mb-5">Select one attribute to set for the selected KMIP object.</div>
+                    <Card title={t("attributeSet.cardSetting")}>
+                        <div className="mb-5">{t("attributeSet.settingHint")}</div>
 
                         <Form.Item
                             name="attribute_name"
-                            label="Attribute Name"
-                            rules={[{ required: true, message: "Please select an attribute name" }]}
-                            help="Select the KMIP attribute you want to set"
+                            label={t("attributeSet.attributeName")}
+                            rules={[{ required: true, message: t("attributeSet.pleaseSelectAttributeName") }]}
+                            help={t("attributeSet.attributeNameHelp")}
                         >
                             <Select
                                 data-testid="attribute-name-select"
-                                placeholder="Select attribute name"
+                                placeholder={t("attributeSet.selectAttributeName")}
                                 onChange={onAttributeNameChange}
                             >
-                                {ALLOWED_ATTRIBUTES.map((attr) => (
+                                {SET_MODIFY_ATTRIBUTES.map((attr) => (
                                     <Option key={attr.value} value={attr.value}>
-                                        {attr.label}
+                                        {attrLabel(attr.value, attr.label)}
                                     </Option>
                                 ))}
+                                <Option key={VENDOR_ATTRIBUTE_OPTION} value={VENDOR_ATTRIBUTE_OPTION}>
+                                    {t("attributeSet.vendorAttribute")}
+                                </Option>
                             </Select>
                         </Form.Item>
 
-                        {renderAttributeValueInput()}
+                        {selectedAttributeName === VENDOR_ATTRIBUTE_OPTION ? (
+                            <>
+                                <Form.Item
+                                    name="vendor_identification"
+                                    label={t("attributeSet.vendorIdentification")}
+                                    rules={[{ required: true, message: t("attributeSet.vendorIdentification") }]}
+                                >
+                                    <Input data-testid="vendor-identification-input" />
+                                </Form.Item>
+                                <Form.Item
+                                    name="vendor_attribute_name"
+                                    label={t("attributeSet.vendorAttributeName")}
+                                    rules={[{ required: true, message: t("attributeSet.vendorAttributeName") }]}
+                                >
+                                    <Input data-testid="vendor-attribute-name-input" />
+                                </Form.Item>
+                                <Form.Item name="vendor_attribute_type" label={t("attributeSet.vendorAttributeType")} initialValue="text">
+                                    <Select data-testid="vendor-attribute-type-select">
+                                        {VENDOR_ATTRIBUTE_TYPES.map((type) => (
+                                            <Option key={type} value={type}>
+                                                {type}
+                                            </Option>
+                                        ))}
+                                    </Select>
+                                </Form.Item>
+                                <Form.Item
+                                    name="attribute_value"
+                                    label={t("attributeValueInput.attributeValue")}
+                                    help={t("attributeSet.vendorAttributeValueHelp")}
+                                    rules={[{ required: true, message: t("attributeValueInput.pleaseEnterAttributeValue") }]}
+                                >
+                                    <Input data-testid="vendor-attribute-value-input" />
+                                </Form.Item>
+                            </>
+                        ) : (
+                            <AttributeValueInput selectedAttributeName={selectedAttributeName} cryptoAlgorithms={cryptoAlgorithms} />
+                        )}
+                        <VendorAttributeFields label={t("vendorAttributes.setLabel")} help={t("vendorAttributes.setHelp")} />
                     </Card>
 
                     <Form.Item>
@@ -247,7 +207,7 @@ const AttributeSetForm: React.FC = () => {
                             className="w-full text-white font-medium"
                             data-testid="submit-btn"
                         >
-                            Set Attribute
+                            {t("attributeSet.submit")}
                         </Button>
                     </Form.Item>
                 </Space>

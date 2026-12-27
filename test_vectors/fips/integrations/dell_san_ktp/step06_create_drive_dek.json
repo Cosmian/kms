@@ -1,0 +1,155 @@
+{
+  "tag": "RequestMessage",
+  "value": [
+    {
+      "tag": "RequestHeader",
+      "value": [
+        {
+          "tag": "ProtocolVersion",
+          "value": [
+            {
+              "tag": "ProtocolVersionMajor",
+              "type": "Integer",
+              "value": 1
+            },
+            {
+              "tag": "ProtocolVersionMinor",
+              "type": "Integer",
+              "value": 2
+            }
+          ]
+        },
+        {
+          "tag": "Authentication",
+          "value": [
+            {
+              "tag": "Credential",
+              "value": [
+                {
+                  "tag": "CredentialType",
+                  "type": "Enumeration",
+                  "value": "UsernameAndPassword"
+                },
+                {
+                  "tag": "CredentialValue",
+                  "value": [
+                    {
+                      "tag": "Username",
+                      "type": "TextString",
+                      "value": "dell-array-serial"
+                    },
+                    {
+                      "tag": "Password",
+                      "type": "TextString",
+                      "value": "kmip-password"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "tag": "BatchCount",
+          "type": "Integer",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "tag": "BatchItem",
+      "value": [
+        {
+          "tag": "Operation",
+          "type": "Enumeration",
+          "value": "Create"
+        },
+        {
+          "tag": "RequestPayload",
+          "value": [
+            {
+              "tag": "ObjectType",
+              "type": "Enumeration",
+              "value": "SymmetricKey"
+            },
+            {
+              "tag": "TemplateAttribute",
+              "value": [
+                {
+                  "tag": "Attribute",
+                  "value": [
+                    {
+                      "tag": "AttributeName",
+                      "type": "TextString",
+                      "value": "Cryptographic Algorithm"
+                    },
+                    {
+                      "tag": "AttributeValue",
+                      "type": "Enumeration",
+                      "value": "AES"
+                    }
+                  ]
+                },
+                {
+                  "tag": "Attribute",
+                  "value": [
+                    {
+                      "tag": "AttributeName",
+                      "type": "TextString",
+                      "value": "Cryptographic Length"
+                    },
+                    {
+                      "tag": "AttributeValue",
+                      "type": "Integer",
+                      "value": 256
+                    }
+                  ]
+                },
+                {
+                  "tag": "Attribute",
+                  "value": [
+                    {
+                      "tag": "AttributeName",
+                      "type": "TextString",
+                      "value": "Cryptographic Usage Mask"
+                    },
+                    {
+                      "tag": "AttributeValue",
+                      "type": "Integer",
+                      "value": 12
+                    }
+                  ]
+                },
+                {
+                  "tag": "Attribute",
+                  "value": [
+                    {
+                      "tag": "AttributeName",
+                      "type": "TextString",
+                      "value": "Name"
+                    },
+                    {
+                      "tag": "AttributeValue",
+                      "value": [
+                        {
+                          "tag": "NameValue",
+                          "type": "TextString",
+                          "value": "dell-ktp-dek-drive-0"
+                        },
+                        {
+                          "tag": "NameType",
+                          "type": "Enumeration",
+                          "value": "UninterpretedTextString"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

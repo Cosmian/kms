@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="328" viewBox="0 0 820 328" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">JSON mode: ckms prints the JSON TTLV Create request and response</title>
+  <desc id="d">The user runs ckms with --kms-print-json to create a symmetric key tagged myKey. ckms POSTs a JSON TTLV Create to the KMS, receives a CreateResponse with the Unique Identifier, and prints the request, the response and the key identifier.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="30" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="310" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="600" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="110" y1="68" x2="110" y2="304"/>
+    <line class="life" x1="390" y1="68" x2="390" y2="304"/>
+    <line class="life" x1="680" y1="68" x2="680" y2="304"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M110 120L385 120" marker-end="url(#ah)"/>
+    <path class="edge" d="M395 172L675 172" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M675 224L395 224" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M385 276L115 276" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="30" y="16" width="160" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="30" y="16" width="160" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-user" x="44" y="32" width="20" height="20"/>
+    <text class="t" x="72" y="46">User</text>
+    <rect x="310" y="16" width="160" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="310" y="16" width="160" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-terminal" x="324" y="32" width="20" height="20"/>
+    <text class="t" x="352" y="46">ckms CLI</text>
+    <rect x="600" y="16" width="160" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="600" y="16" width="160" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-kms" x="614" y="32" width="20" height="20"/>
+    <text class="t" x="642" y="46">Eviden KMS</text>
+    <rect x="385" y="112" width="10" height="164" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.2"/>
+    <rect x="675" y="164" width="10" height="60" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="250" y="96" text-anchor="middle">ckms --kms-print-json</text>
+    <text class="lbl" x="250" y="112" text-anchor="middle">sym keys create --tag myKey</text>
+    <circle cx="88" cy="120" r="10" fill="#f14611"/>
+    <text class="num" x="88" y="124" text-anchor="middle">1</text>
+    <text class="lbl" x="535" y="148" text-anchor="middle">POST /kmip/2_1</text>
+    <text class="lbl" x="535" y="164" text-anchor="middle">Create (JSON TTLV)</text>
+    <circle cx="373" cy="172" r="10" fill="#f14611"/>
+    <text class="num" x="373" y="176" text-anchor="middle">2</text>
+    <text class="lbl" x="535" y="200" text-anchor="middle">CreateResponse</text>
+    <text class="lbl" x="535" y="216" text-anchor="middle">(ObjectType, UniqueIdentifier)</text>
+    <circle cx="697" cy="224" r="10" fill="#f14611"/>
+    <text class="num" x="697" y="228" text-anchor="middle">3</text>
+    <text class="lbl" x="250" y="252" text-anchor="middle">Prints request and response</text>
+    <text class="lbl" x="250" y="268" text-anchor="middle">JSON TTLV, then the key UID</text>
+    <circle cx="407" cy="276" r="10" fill="#f14611"/>
+    <text class="num" x="407" y="280" text-anchor="middle">4</text>
+  </g>
+</svg>

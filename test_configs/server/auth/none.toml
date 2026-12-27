@@ -1,0 +1,20 @@
+default_username = "admin"
+
+[http]
+insecure_allow_unauthenticated = true
+port = 9998
+hostname = "0.0.0.0"
+cors_allowed_origins = ["http://localhost:9998", "http://192.168.1.17:9998", "http://localhost:5173"]
+
+[db]
+database_type = "sqlite"
+sqlite_path = "/tmp/kms-data"
+clear_database = false
+unwrapped_cache_max_age = 15
+
+[logging]
+rust_log = "info,cosmian_kms=info"
+ansi_colors = false
+
+[ui_config]
+ui_index_html_folder = "ui/dist"

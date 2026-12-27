@@ -1,12 +1,16 @@
 import { Button, Card, Checkbox, Form, Input, Radio, RadioChangeEvent, Select, Space } from "antd";
 import React, { useEffect, useState } from "react";
-import { FormUploadDragger } from "../../components/common/FormUpload";
-import { sendKmipRequest } from "../../utils/utils";
-import * as wasm from "../../wasm/pkg";
-import { useActionState } from "../../hooks/useActionState";
+import { useTranslation } from "react-i18next";
 import { ActionResponse } from "../../components/common/ActionResponse";
+import { FormUploadDragger } from "../../components/common/FormUpload";
+import { useActionState } from "../../hooks/useActionState";
+import { sendKmipRequest } from "../../utils/utils";
+import { applyCertificateRotationPolicy, type RotationPolicyValues } from "../../utils/rotationPolicy";
+import * as wasm from "../../wasm/pkg";
+import KeyIdInput from "../../components/common/KeyIdInput";
+import { RotationPolicyFields } from "../../components/common/RotationPolicyFields";
 
-interface CertificateCertifyFormData {
+interface CertificateCertifyFormData extends RotationPolicyValues {
     certificateId?: string;
     certificateSigningRequest?: Uint8Array;
     csrFormat: "pem" | "der";
@@ -26,14 +30,14 @@ type AlgoOption = { label: string; value: string };
 
 const CertificateCertifyForm: React.FC = () => {
     const [form] = Form.useForm<CertificateCertifyFormData>();
-    const { res, isLoading, responseRef, idToken, serverUrl, execute } = useActionState();
+    const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const [certifyMethod, setCertifyMethod] = useState<string>("csr");
     const [algorithmOptions, setAlgorithmOptions] = useState<AlgoOption[]>([]);
+    const { t } = useTranslation("actions");
 
     useEffect(() => {
         try {
-            const w = wasm as unknown as { get_certificate_algorithms?: () => AlgoOption[] };
-            const opts = w.get_certificate_algorithms ? w.get_certificate_algorithms() : [];
+            const opts = wasm.get_certificate_algorithms() as AlgoOption[];
             setAlgorithmOptions(opts);
         } catch (e) {
             console.error("Error loading certificate algorithms from WASM:", e);
@@ -63,40 +67,63 @@ const CertificateCertifyForm: React.FC = () => {
         // does not attempt to look up a blank identifier on the server.
         const normalize = (v?: string) => (v?.trim() ? v.trim() : undefined);
         await execute(async () => {
-            const request = wasm.certify_ttlv_request(
-                normalize(values.certificateId),
-                values.csrFormat,
-                values.certificateSigningRequest,
-                normalize(values.publicKeyIdToCertify),
-                normalize(values.certificateIdToReCertify),
-                values.generateKeyPair,
-                normalize(values.subjectName),
-                normalize(values.algorithm),
-                normalize(values.issuerPrivateKeyId),
-                normalize(values.issuerCertificateId),
-                values.numberOfDays,
-                values.certificateExtensions,
-                values.tags,
-            );
-            const result_str = await sendKmipRequest(request, idToken, serverUrl);
+            // Option 3 uses the dedicated KMIP ReCertify operation which creates a
+            // new certificate with a fresh UID and links old ↔ new via replacement links.
+            if (certifyMethod === "reCertify") {
+                const certIdToRenew = normalize(values.certificateIdToReCertify);
+                if (!certIdToRenew)
+                    throw new Error(`${t("common:errorPrefix")}${t("certificateCertify.certificateIdToReCertifyRequired")}`);
+                const request = wasm.re_certify_ttlv_request(
+                    certIdToRenew,
+                    normalize(values.issuerPrivateKeyId),
+                    normalize(values.issuerCertificateId),
+                    values.numberOfDays,
+                    values.tags,
+                );
+                const result_str = await sendKmipRequest(request, serverUrl);
+                if (result_str) {
+                    const response = await wasm.parse_re_certify_ttlv_response(result_str);
+                    const newCertId = response.UniqueIdentifier;
+                    await applyCertificateRotationPolicy(newCertId, values, serverUrl);
+                    return t("certificateCertify.successReCertify", { newCertId });
+                }
+                return;
+            }
+
+            const request = wasm.certify_ttlv_request(values.certificateSigningRequest, values.certificateExtensions, {
+                certificate_id: normalize(values.certificateId),
+                certificate_signing_request_format: values.csrFormat,
+                public_key_id_to_certify: normalize(values.publicKeyIdToCertify),
+                certificate_id_to_re_certify: normalize(values.certificateIdToReCertify),
+                generate_key_pair: values.generateKeyPair,
+                subject_name: normalize(values.subjectName),
+                algorithm: normalize(values.algorithm),
+                issuer_private_key_id: normalize(values.issuerPrivateKeyId),
+                issuer_certificate_id: normalize(values.issuerCertificateId),
+                number_of_days: values.numberOfDays,
+                tags: values.tags,
+            });
+            const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
                 const response = await wasm.parse_certify_ttlv_response(result_str);
-                return `Certificate successfully created with ID: ${response.UniqueIdentifier}`;
+                const newCertId = response.UniqueIdentifier;
+                await applyCertificateRotationPolicy(newCertId, values, serverUrl);
+                return t("certificateCertify.success", { newCertId });
             }
         });
     };
 
     return (
         <div className="p-6">
-            <h1 className="text-2xl font-bold mb-6">Certificate Issuance and Renewal</h1>
+            <h1 className="text-2xl font-bold mb-6">{t("certificateCertify.title")}</h1>
 
             <div className="mb-8 space-y-2">
-                <p>Issue or renew an X509 certificate using one of four methods:</p>
+                <p>{t("certificateCertify.intro")}</p>
                 <ol className="list-decimal ml-5">
-                    <li>Provide a Certificate Signing Request (CSR)</li>
-                    <li>Provide a public key ID to certify</li>
-                    <li>Provide the ID of an existing certificate to re-certify</li>
-                    <li>Generate a new keypair and create a certificate</li>
+                    <li>{t("certificateCertify.methodCsr")}</li>
+                    <li>{t("certificateCertify.methodPublicKey")}</li>
+                    <li>{t("certificateCertify.methodReCertify")}</li>
+                    <li>{t("certificateCertify.methodGenerate")}</li>
                 </ol>
             </div>
 
@@ -110,27 +137,25 @@ const CertificateCertifyForm: React.FC = () => {
                     numberOfDays: 365,
                     generateKeyPair: false,
                     tags: [],
+                    enrollKeyset: false,
                 }}
             >
                 <Space direction="vertical" size="middle" style={{ display: "flex" }}>
                     <Card>
-                        <h3 className="text-m font-bold mb-4">Certificate ID (Optional)</h3>
-                        <Form.Item
-                            name="certificateId"
-                            help="If not provided, a random one will be generated when issuing a certificate, or the original one will be used when renewing"
-                        >
-                            <Input placeholder="Enter certificate ID" />
+                        <h3 className="text-m font-bold mb-4">{t("certificateCertify.certificateIdOptional")}</h3>
+                        <Form.Item name="certificateId" help={t("certificateCertify.certificateIdHelp")}>
+                            <Input placeholder={t("certificateCertify.enterCertificateId")} />
                         </Form.Item>
                     </Card>
 
                     <Card>
-                        <h3 className="text-m font-bold mb-4">Certification Method</h3>
+                        <h3 className="text-m font-bold mb-4">{t("certificateCertify.certificationMethod")}</h3>
                         <Radio.Group onChange={onCertifyMethodChange} value={certifyMethod}>
                             <Space direction="vertical">
-                                <Radio value="csr">1. Certificate Signing Request (CSR)</Radio>
-                                <Radio value="publicKey">2. Public Key ID to Certify</Radio>
-                                <Radio value="reCertify">3. Certificate ID to Re-certify</Radio>
-                                <Radio value="generate">4. Generate New Keypair</Radio>
+                                <Radio value="csr">{t("certificateCertify.radioCsr")}</Radio>
+                                <Radio value="publicKey">{t("certificateCertify.radioPublicKey")}</Radio>
+                                <Radio value="reCertify">{t("certificateCertify.radioReCertify")}</Radio>
+                                <Radio value="generate">{t("certificateCertify.radioGenerate")}</Radio>
                             </Space>
                         </Radio.Group>
 
@@ -138,29 +163,24 @@ const CertificateCertifyForm: React.FC = () => {
                             <div className="mt-4">
                                 <Form.Item
                                     name="certificateSigningRequest"
-                                    label="Certificate Signing Request"
-                                    rules={[{ required: true, message: "Please upload a CSR file" }]}
+                                    label={t("certificateCertify.csrLabel")}
+                                    rules={[{ required: true, message: t("certificateCertify.pleaseUploadCsr") }]}
                                 >
                                     <FormUploadDragger
                                         beforeUpload={(file) => {
-                                            const reader = new FileReader();
-                                            reader.onload = (e) => {
-                                                const arrayBuffer = e.target?.result;
-                                                if (arrayBuffer && arrayBuffer instanceof ArrayBuffer) {
-                                                    const bytes = new Uint8Array(arrayBuffer);
-                                                    form.setFieldsValue({ certificateSigningRequest: bytes });
-                                                }
-                                            };
-                                            reader.readAsArrayBuffer(file);
+                                            void file.arrayBuffer().then((arrayBuffer) => {
+                                                const bytes = new Uint8Array(arrayBuffer);
+                                                form.setFieldsValue({ certificateSigningRequest: bytes });
+                                            });
                                             return false;
                                         }}
                                         maxCount={1}
                                     >
-                                        <p className="ant-upload-text">Click or drag CSR file to this area</p>
+                                        <p className="ant-upload-text">{t("certificateCertify.uploadCsrText")}</p>
                                     </FormUploadDragger>
                                 </Form.Item>
 
-                                <Form.Item name="csrFormat" label="CSR Format" rules={[{ required: true }]}>
+                                <Form.Item name="csrFormat" label={t("certificateCertify.csrFormat")} rules={[{ required: true }]}>
                                     <Radio.Group>
                                         <Radio value="pem">PEM</Radio>
                                         <Radio value="der">DER</Radio>
@@ -171,21 +191,22 @@ const CertificateCertifyForm: React.FC = () => {
 
                         {certifyMethod === "publicKey" && (
                             <div className="mt-4">
-                                <Form.Item
-                                    name="publicKeyIdToCertify"
-                                    label="Public Key ID to Certify"
-                                    rules={[{ required: true, message: "Please enter a public key ID" }]}
-                                >
-                                    <Input placeholder="Enter public key ID" />
-                                </Form.Item>
+                                <KeyIdInput
+                                    form={form}
+                                    fieldName="publicKeyIdToCertify"
+                                    label={t("certificateCertify.publicKeyIdToCertify")}
+                                    rules={[{ required: true, message: t("certificateCertify.pleaseEnterPublicKeyId") }]}
+                                    placeholder={t("certificateCertify.enterPublicKeyId")}
+                                    objectType="PublicKey"
+                                />
 
                                 <Form.Item
                                     name="subjectName"
-                                    label="Subject Name"
-                                    rules={[{ required: true, message: "Subject name is required" }]}
-                                    help='For instance: "CN=John Doe,OU=Org Unit,O=Org Name,L=City,ST=State,C=US"'
+                                    label={t("certificateCertify.subjectName")}
+                                    rules={[{ required: true, message: t("certificateCertify.subjectNameRequired") }]}
+                                    help={t("certificateCertify.subjectNameHelp")}
                                 >
-                                    <Input placeholder="CN=John Doe,OU=Org Unit,O=Org Name,L=City,ST=State,C=US" />
+                                    <Input placeholder={t("certificateCertify.subjectNamePlaceholder")} />
                                 </Form.Item>
                             </div>
                         )}
@@ -194,10 +215,10 @@ const CertificateCertifyForm: React.FC = () => {
                             <div className="mt-4">
                                 <Form.Item
                                     name="certificateIdToReCertify"
-                                    label="Certificate ID to Re-certify"
-                                    rules={[{ required: true, message: "Please enter a certificate ID" }]}
+                                    label={t("certificateCertify.certificateIdToReCertify")}
+                                    rules={[{ required: true, message: t("certificateCertify.pleaseEnterCertificateId") }]}
                                 >
-                                    <Input placeholder="Enter certificate ID to re-certify" />
+                                    <Input placeholder={t("certificateCertify.enterCertificateIdToReCertify")} />
                                 </Form.Item>
                             </div>
                         )}
@@ -205,22 +226,22 @@ const CertificateCertifyForm: React.FC = () => {
                         {certifyMethod === "generate" && (
                             <div className="mt-4">
                                 <Form.Item name="generateKeyPair" valuePropName="checked" hidden={true}>
-                                    <Checkbox>Generate Key Pair</Checkbox>
+                                    <Checkbox>{t("certificateCertify.generateKeyPair")}</Checkbox>
                                 </Form.Item>
 
                                 <Form.Item
                                     name="subjectName"
-                                    label="Subject Name"
-                                    rules={[{ required: true, message: "Subject name is required" }]}
-                                    help='For instance: "CN=John Doe,OU=Org Unit,O=Org Name,L=City,ST=State,C=US"'
+                                    label={t("certificateCertify.subjectName")}
+                                    rules={[{ required: true, message: t("certificateCertify.subjectNameRequired") }]}
+                                    help={t("certificateCertify.subjectNameHelp")}
                                 >
-                                    <Input placeholder="CN=John Doe,OU=Org Unit,O=Org Name,L=City,ST=State,C=US" />
+                                    <Input placeholder={t("certificateCertify.subjectNamePlaceholder")} />
                                 </Form.Item>
 
                                 <Form.Item
                                     name="algorithm"
-                                    label="Key Algorithm"
-                                    rules={[{ required: true, message: "Please select an algorithm" }]}
+                                    label={t("certificateCertify.keyAlgorithm")}
+                                    rules={[{ required: true, message: t("certificateCertify.pleaseSelectAlgorithm") }]}
                                 >
                                     <Select options={algorithmOptions} data-testid="cert-algorithm-select" virtual={false} />
                                 </Form.Item>
@@ -229,64 +250,63 @@ const CertificateCertifyForm: React.FC = () => {
                     </Card>
 
                     <Card>
-                        <h3 className="text-m font-bold mb-4">Issuer Information</h3>
-                        <p className="text-sm mb-4">If no issuer is provided, the certificate will be self-signed (not valid for CSR).</p>
+                        <h3 className="text-m font-bold mb-4">{t("certificateCertify.issuerInformation")}</h3>
+                        <p className="text-sm mb-4">{t("certificateCertify.issuerHint")}</p>
 
-                        <Form.Item
-                            name="issuerPrivateKeyId"
-                            label="Issuer Private Key ID"
-                            help="The unique identifier of the private key of the issuer"
-                        >
-                            <Input placeholder="Enter issuer private key ID" />
-                        </Form.Item>
+                        <KeyIdInput
+                            form={form}
+                            fieldName="issuerPrivateKeyId"
+                            label={t("certificateCertify.issuerPrivateKeyId")}
+                            help={t("certificateCertify.issuerPrivateKeyIdHelp")}
+                            placeholder={t("certificateCertify.enterIssuerPrivateKeyId")}
+                            objectType="PrivateKey"
+                        />
 
-                        <Form.Item
-                            name="issuerCertificateId"
-                            label="Issuer Certificate ID"
-                            help="The unique identifier of the certificate of the issuer"
-                        >
-                            <Input placeholder="Enter issuer certificate ID" />
-                        </Form.Item>
+                        <KeyIdInput
+                            form={form}
+                            fieldName="issuerCertificateId"
+                            label={t("certificateCertify.issuerCertificateId")}
+                            help={t("certificateCertify.issuerCertificateIdHelp")}
+                            placeholder={t("certificateCertify.enterIssuerCertificateId")}
+                            objectType="Certificate"
+                        />
                     </Card>
 
                     <Card>
-                        <h3 className="text-m font-bold mb-4">Certificate Options</h3>
+                        <h3 className="text-m font-bold mb-4">{t("certificateCertify.certificateOptions")}</h3>
                         <Form.Item
                             name="numberOfDays"
-                            label="Validity Period (days)"
-                            rules={[{ required: true, message: "Please enter number of days" }]}
-                            help="The requested number of validity days (server may grant a different value)"
+                            label={t("certificateCertify.validityPeriod")}
+                            rules={[{ required: true, message: t("certificateCertify.pleaseEnterDays") }]}
+                            help={t("certificateCertify.validityPeriodHelp")}
                         >
                             <Input type="number" min={1} />
                         </Form.Item>
 
                         <Form.Item
                             name="certificateExtensions"
-                            label="X509 Extensions File"
-                            help="File containing a 'v3_ca' paragraph with X509 extensions"
+                            label={t("certificateCertify.x509ExtensionsFile")}
+                            help={t("certificateCertify.x509ExtensionsHelp")}
                         >
                             <FormUploadDragger
                                 beforeUpload={(file) => {
-                                    const reader = new FileReader();
-                                    reader.onload = (e) => {
-                                        const arrayBuffer = e.target?.result;
-                                        if (arrayBuffer && arrayBuffer instanceof ArrayBuffer) {
-                                            const bytes = new Uint8Array(arrayBuffer);
-                                            form.setFieldsValue({ certificateExtensions: bytes });
-                                        }
-                                    };
-                                    reader.readAsArrayBuffer(file);
+                                    void file.arrayBuffer().then((arrayBuffer) => {
+                                        const bytes = new Uint8Array(arrayBuffer);
+                                        form.setFieldsValue({ certificateExtensions: bytes });
+                                    });
                                     return false;
                                 }}
                                 maxCount={1}
                             >
-                                <p className="ant-upload-text">Click or drag extensions file to this area</p>
+                                <p className="ant-upload-text">{t("certificateCertify.uploadExtensionsText")}</p>
                             </FormUploadDragger>
                         </Form.Item>
 
-                        <Form.Item name="tags" label="Tags" help="Tags to associate with the certificate (optional)">
-                            <Select mode="tags" placeholder="Enter tags" open={false} />
+                        <Form.Item name="tags" label={t("common:tags")} help={t("certificateCertify.tagsHelp")}>
+                            <Select mode="tags" placeholder={t("common:enterTags")} open={false} />
                         </Form.Item>
+
+                        <RotationPolicyFields i18nPrefix="certificateCertify" testIdPrefix="cert" intervalMin={1} />
                     </Card>
 
                     <Form.Item>
@@ -297,12 +317,12 @@ const CertificateCertifyForm: React.FC = () => {
                             className="w-full text-white font-medium"
                             data-testid="submit-btn"
                         >
-                            Issue/Renew Certificate
+                            {t("certificateCertify.submit")}
                         </Button>
                     </Form.Item>
                 </Space>
             </Form>
-            <ActionResponse res={res} responseRef={responseRef} title="Certificate Response" />
+            <ActionResponse res={res} responseRef={responseRef} title={t("certificateCertify.responseTitle")} />
         </div>
     );
 };

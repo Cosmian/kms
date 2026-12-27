@@ -1,0 +1,85 @@
+name = "Locate by custom attributes and date ranges"
+description = """
+Non-regression for Locate on Vendor Attributes (KMIP 2.1 §6.1.28: every requested attribute must \
+match; the value type is part of the match) and on an inclusive Date range given as two instances \
+of OriginalCreationDate, which the server sets at Create (KMIP 1.4 §3.43). A third instance is \
+rejected.
+"""
+
+[[steps]]
+operation = "Create (env=prod, cost=45)"
+request = "step1_create_prod_key.json"
+assert_success = true
+
+[steps.capture]
+prod_key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Create (env=dev)"
+request = "step2_create_dev_key.json"
+assert_success = true
+
+[steps.capture]
+dev_key_id = "UniqueIdentifier"
+
+# The singleton server is shared: earlier runs may have left keys with the same custom attributes,
+# so the assertions only check membership (assert_any_field) or absence (assert_none_field).
+[[steps]]
+operation = "Locate (env=prod)"
+request = "step3_locate_env_prod.json"
+assert_success = true
+
+[steps.assert_any_field]
+UniqueIdentifier = "{{prod_key_id}}"
+
+[steps.assert_none_field]
+UniqueIdentifier = "{{dev_key_id}}"
+
+[[steps]]
+operation = "Locate (env=prod AND cost=45)"
+request = "step4_locate_env_and_cost.json"
+assert_success = true
+
+[steps.assert_any_field]
+UniqueIdentifier = "{{prod_key_id}}"
+
+[[steps]]
+operation = "Locate (cost as LongInteger does not match an Integer)"
+request = "step5_locate_cost_other_type.json"
+assert_success = true
+
+[steps.assert_none_field]
+UniqueIdentifier = "{{prod_key_id}}"
+
+[[steps]]
+operation = "Locate (OriginalCreationDate range containing now)"
+request = "step6_locate_date_in_range.json"
+assert_success = true
+
+[steps.assert_any_field]
+UniqueIdentifier = "{{prod_key_id}}"
+
+[[steps]]
+operation = "Locate (OriginalCreationDate range in the past)"
+request = "step7_locate_date_out_of_range.json"
+assert_success = true
+
+[steps.assert_none_field]
+UniqueIdentifier = "{{prod_key_id}}"
+
+[[steps]]
+operation = "Locate (three OriginalCreationDate instances)"
+request = "step8_locate_three_dates.json"
+assert_success = false
+assert_error_reason = "Invalid_Message"
+assert_error_contains = "at most two instances of OriginalCreationDate"
+
+[[steps]]
+operation = "Destroy (env=prod)"
+request = "step9_destroy_prod_key.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy (env=dev)"
+request = "step10_destroy_dev_key.json"
+assert_success = true

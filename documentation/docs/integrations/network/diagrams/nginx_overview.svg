@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="908" height="200" viewBox="0 0 908 200" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">nginx terminates TLS with a private key held in Eviden KMS</title>
+  <desc id="d">A TLS client connects to nginx. nginx loads its private key through the OpenSSL 3 pkcs11-provider, which calls libcosmian_pkcs11. Each TLS signature is a KMIP Sign operation answered by Eviden KMS; the private key never exists as a file on the nginx host.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+  </defs>
+    <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M194 96L254 96" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M424 96L484 96" marker-end="url(#ah-open)"/>
+    <path class="edge hot" d="M654 96L714 96" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="24" y="40" width="170" height="112" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="109" y="84" text-anchor="middle">TLS client</text>
+    <text class="s" x="109" y="104" text-anchor="middle">curl, browser</text>
+    <text class="s" x="109" y="122" text-anchor="middle">verifies the certificate</text>
+    <rect x="254" y="40" width="170" height="112" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="339" y="84" text-anchor="middle">nginx</text>
+    <text class="s" x="339" y="104" text-anchor="middle">ssl_certificate_key =</text>
+    <text class="s" x="339" y="122" text-anchor="middle">pkcs11: URI file</text>
+    <rect x="484" y="40" width="170" height="112" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="569" y="84" text-anchor="middle">pkcs11-provider</text>
+    <text class="s" x="569" y="104" text-anchor="middle">OpenSSL 3 provider +</text>
+    <text class="s" x="569" y="122" text-anchor="middle">libcosmian_pkcs11</text>
+    <rect x="714" y="40" width="170" height="112" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="799" y="84" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="799" y="104" text-anchor="middle">holds the RSA key</text>
+    <text class="s" x="799" y="122" text-anchor="middle">signs on request</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="199" y="58" width="50" height="22" rx="9"/>
+    <text class="lbl" x="224" y="74" text-anchor="middle" fill="#1a1a1a">TLS</text>
+    <rect class="pill" x="429" y="58" width="50" height="22" rx="9"/>
+    <text class="lbl" x="454" y="74" text-anchor="middle" fill="#1a1a1a">sign</text>
+    <rect class="pill" x="659" y="58" width="50" height="22" rx="9"/>
+    <text class="lbl" x="684" y="74" text-anchor="middle" fill="#1a1a1a">KMIP</text>
+  </g>
+</svg>

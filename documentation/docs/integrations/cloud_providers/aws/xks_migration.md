@@ -8,6 +8,10 @@ The migration must be performed with minimal downtime. During the transition win
 the key store as **DISCONNECTED**, meaning any AWS service that attempts to use an XKS key will
 receive a `KMSInvalidStateException` until the connection is restored on Server B.
 
+![XKS migration: the AWS key store moves from Server A to Server B](diagrams/xks_migration_overview.svg)
+
+![Migrating an AWS XKS key store from Server A to Server B](diagrams/xks_migration_steps.svg)
+
 ## Prerequisites
 
 - Server B must be deployed and configured with AWS XKS enabled (see the
@@ -77,7 +81,7 @@ Type `disconnect` in the confirmation dialog and click **Disconnect key store**:
 
 A success banner confirms the key store is now disconnected:
 
-![Key store successfully disconnected](./xks-disconnected.png)
+> Successfully disconnected key store `cks-…`.
 
 ---
 
@@ -92,8 +96,7 @@ credentials, update both the KMS config **and** the AWS key store settings in th
 [aws_xks_config]
 aws_xks_enable = true
 aws_xks_region = "eu-west-1"           # region where your new KMS is deployed
-aws_xks_service = "xks-kms"
-aws_xks_uri_path_prefix = "/aws/"
+aws_xks_service = "kms-xks-proxy"
 aws_xks_sigv4_access_key_id = "YOUR_AWS_KEYID"
 aws_xks_sigv4_secret_access_key = "YOUR_AWS_SECRETKEY"
 aws_xks_kek_user = "admin"
@@ -133,7 +136,7 @@ Check the acknowledgement checkbox and confirm:
 
 A success banner confirms the endpoint has been updated:
 
-![Key store successfully updated](./xks-updated.png)
+> Successfully updated external key store `cks-…`.
 
 ---
 

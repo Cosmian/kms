@@ -1,0 +1,237 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="1206" viewBox="0 0 820 1206" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">vCenter VM encryption: KEK creation and DEK wrapping, then power-on key refresh</title>
+  <desc id="d">The vSphere administrator assigns an encryption storage policy; vCenter creates a KEK in the Eviden KMS over KMIP with mTLS, pushes it to the ESXi host, which generates a DEK locally, wraps it with the KEK and stores the encrypted VM files and the wrapped DEK on the datastore. On VM power-on the ESXi host requests the KEK through vCenter, which fetches it from the KMS with KMIP Get, then unwraps the DEK and performs encrypted disk I/O.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+      .nt{font-size:12.5px;fill:#57606a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="144" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="179" y="16" width="144" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="338" y="16" width="144" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="497" y="16" width="144" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="656" y="16" width="144" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c6">
+      <rect x="20" y="1138" width="144" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c7">
+      <rect x="179" y="1138" width="144" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c8">
+      <rect x="338" y="1138" width="144" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c9">
+      <rect x="497" y="1138" width="144" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c10">
+      <rect x="656" y="1138" width="144" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect x="26" y="744" width="768" height="352" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M26 744h47.6v14l-8 8h-39.6z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <line class="life" x1="92" y1="68" x2="92" y2="1114"/>
+    <line class="life" x1="251" y1="68" x2="251" y2="1114"/>
+    <line class="life" x1="410" y1="68" x2="410" y2="1114"/>
+    <line class="life" x1="569" y1="68" x2="569" y2="1114"/>
+    <line class="life" x1="728" y1="68" x2="728" y2="1114"/>
+    <line class="life" x1="92" y1="1114" x2="92" y2="1138"/>
+    <line class="life" x1="251" y1="1114" x2="251" y2="1138"/>
+    <line class="life" x1="410" y1="1114" x2="410" y2="1138"/>
+    <line class="life" x1="569" y1="1114" x2="569" y2="1138"/>
+    <line class="life" x1="728" y1="1114" x2="728" y2="1138"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M92 128L251 128" marker-end="url(#ah)"/>
+    <path class="edge" d="M251 204L410 204" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M410 264L251 264" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M251 324L569 324" marker-end="url(#ah)"/>
+    <path class="edge" d="M569 368L597 368Q605 368 605 376L605 382Q605 390 597 390L571 390" marker-end="url(#ah)"/>
+    <path class="edge" d="M569 446L597 446Q605 446 605 454L605 460Q605 468 597 468L571 468" marker-end="url(#ah)"/>
+    <path class="edge" d="M569 572L728 572" marker-end="url(#ah)"/>
+    <path class="edge" d="M569 632L728 632" marker-end="url(#ah)"/>
+    <path class="edge" d="M569 796L251 796" marker-end="url(#ah)"/>
+    <path class="edge" d="M251 856L410 856" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M410 900L251 900" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M251 944L569 944" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M569 988L597 988Q605 988 605 996L605 1002Q605 1010 597 1010L571 1010" marker-end="url(#ah)"/>
+    <path class="edge" d="M569 1066L728 1066" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="390" y="664" width="358" height="64" rx="6" stroke-width="1.2"/>
+    <rect x="20" y="16" width="144" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="144" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-user" x="29" y="34" width="20" height="20"/>
+    <text class="t" x="57" y="49">vSphere Admin</text>
+    <rect x="179" y="16" width="144" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="179" y="16" width="144" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-server" x="184" y="34" width="20" height="20"/>
+    <text class="t" x="212" y="49">vCenter Server</text>
+    <rect x="338" y="16" width="144" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="338" y="16" width="144" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-kms" x="358" y="34" width="20" height="20"/>
+    <text class="t" x="386" y="49">Eviden KMS</text>
+    <rect x="497" y="16" width="144" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="497" y="16" width="144" height="4" fill="#6e7781" clip-path="url(#c4)"/>
+    <use href="#i-server" x="521" y="34" width="20" height="20"/>
+    <text class="t" x="549" y="49">ESXi Host</text>
+    <rect x="656" y="16" width="144" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="656" y="16" width="144" height="4" fill="#2b8a94" clip-path="url(#c5)"/>
+    <use href="#i-db" x="680" y="34" width="20" height="20"/>
+    <text class="t" x="708" y="41">Datastore</text>
+    <text class="s" x="708" y="57">(VMDK)</text>
+    <rect x="20" y="1138" width="144" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="1138" width="144" height="4" fill="#1565c0" clip-path="url(#c6)"/>
+    <use href="#i-user" x="29" y="1156" width="20" height="20"/>
+    <text class="t" x="57" y="1171">vSphere Admin</text>
+    <rect x="179" y="1138" width="144" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="179" y="1138" width="144" height="4" fill="#1565c0" clip-path="url(#c7)"/>
+    <use href="#i-server" x="184" y="1156" width="20" height="20"/>
+    <text class="t" x="212" y="1171">vCenter Server</text>
+    <rect x="338" y="1138" width="144" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="338" y="1138" width="144" height="4" fill="#f14611" clip-path="url(#c8)"/>
+    <use href="#i-kms" x="358" y="1156" width="20" height="20"/>
+    <text class="t" x="386" y="1171">Eviden KMS</text>
+    <rect x="497" y="1138" width="144" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="497" y="1138" width="144" height="4" fill="#6e7781" clip-path="url(#c9)"/>
+    <use href="#i-server" x="521" y="1156" width="20" height="20"/>
+    <text class="t" x="549" y="1171">ESXi Host</text>
+    <rect x="656" y="1138" width="144" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="656" y="1138" width="144" height="4" fill="#2b8a94" clip-path="url(#c10)"/>
+    <use href="#i-db" x="680" y="1156" width="20" height="20"/>
+    <text class="t" x="708" y="1163">Datastore</text>
+    <text class="s" x="708" y="1179">(VMDK)</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="171.5" y="88" text-anchor="middle">Assign VM Storage</text>
+    <text class="lbl" x="171.5" y="104" text-anchor="middle">Policy (Encryption</text>
+    <text class="lbl" x="171.5" y="120" text-anchor="middle">enabled)</text>
+    <circle cx="70" cy="128" r="10" fill="#f14611"/>
+    <text class="num" x="70" y="132" text-anchor="middle">1</text>
+    <text class="lbl" x="330.5" y="164" text-anchor="middle">KMIP Create —</text>
+    <text class="lbl" x="330.5" y="180" text-anchor="middle">request new KEK</text>
+    <text class="lbl" x="330.5" y="196" text-anchor="middle">(mTLS, port 5696)</text>
+    <circle cx="229" cy="204" r="10" fill="#f14611"/>
+    <text class="num" x="229" y="208" text-anchor="middle">2</text>
+    <text class="lbl" x="330.5" y="240" text-anchor="middle">KEK ID + KEK</text>
+    <text class="lbl" x="330.5" y="256" text-anchor="middle">(AES-256)</text>
+    <circle cx="432" cy="264" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="268" text-anchor="middle">3</text>
+    <text class="lbl" x="410.0" y="300" text-anchor="middle">Push KEK (in-memory,</text>
+    <text class="lbl" x="410.0" y="316" text-anchor="middle">encrypted channel)</text>
+    <circle cx="229" cy="324" r="10" fill="#f14611"/>
+    <text class="num" x="229" y="328" text-anchor="middle">4</text>
+    <text class="lbl" x="613.0" y="372">Generate DEK</text>
+    <text class="lbl" x="613.0" y="388">locally</text>
+    <circle cx="547" cy="368" r="10" fill="#f14611"/>
+    <text class="num" x="547" y="372" text-anchor="middle">5</text>
+    <text class="lbl" x="613.0" y="404">(AES-256 XTS)</text>
+    <text class="lbl" x="613.0" y="450">Wrap DEK</text>
+    <text class="lbl" x="613.0" y="466">with KEK →</text>
+    <circle cx="547" cy="446" r="10" fill="#f14611"/>
+    <text class="num" x="547" y="450" text-anchor="middle">6</text>
+    <text class="lbl" x="613.0" y="482">wrapped DEK</text>
+    <text class="lbl" x="648.5" y="516" text-anchor="middle">Store VM files</text>
+    <text class="lbl" x="648.5" y="532" text-anchor="middle">encrypted (VMDK,</text>
+    <text class="lbl" x="648.5" y="548" text-anchor="middle">VMX, swap —</text>
+    <text class="lbl" x="648.5" y="564" text-anchor="middle">AES-256 XTS)</text>
+    <circle cx="547" cy="572" r="10" fill="#f14611"/>
+    <text class="num" x="547" y="576" text-anchor="middle">7</text>
+    <text class="lbl" x="648.5" y="608" text-anchor="middle">Store wrapped DEK</text>
+    <text class="lbl" x="648.5" y="624" text-anchor="middle">alongside VM</text>
+    <circle cx="547" cy="632" r="10" fill="#f14611"/>
+    <text class="num" x="547" y="636" text-anchor="middle">8</text>
+    <text class="nt" x="569" y="686" text-anchor="middle">KEK resides only in KMS.</text>
+    <text class="nt" x="569" y="702" text-anchor="middle">Wrapped DEK stored with VM.</text>
+    <text class="nt" x="569" y="718" text-anchor="middle">Plaintext DEK exists only in ESXi RAM.</text>
+    <text class="lbl" x="410.0" y="772" text-anchor="middle">Request KEK</text>
+    <text class="lbl" x="410.0" y="788" text-anchor="middle">for this VM</text>
+    <text class="lbl" x="330.5" y="832" text-anchor="middle">KMIP Get (KEK ID)</text>
+    <text class="lbl" x="330.5" y="848" text-anchor="middle">(mTLS)</text>
+    <circle cx="229" cy="856" r="10" fill="#f14611"/>
+    <text class="num" x="229" y="860" text-anchor="middle">10</text>
+    <text class="lbl" x="330.5" y="892" text-anchor="middle">KEK</text>
+    <circle cx="432" cy="900" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="904" text-anchor="middle">11</text>
+    <text class="lbl" x="410.0" y="936" text-anchor="middle">KEK (in-memory)</text>
+    <circle cx="229" cy="944" r="10" fill="#f14611"/>
+    <text class="num" x="229" y="948" text-anchor="middle">12</text>
+    <text class="lbl" x="613.0" y="992">Unwrap DEK</text>
+    <text class="lbl" x="613.0" y="1008">using KEK</text>
+    <circle cx="547" cy="988" r="10" fill="#f14611"/>
+    <text class="num" x="547" y="992" text-anchor="middle">13</text>
+    <text class="lbl" x="648.5" y="1042" text-anchor="middle">Decrypt/Encrypt</text>
+    <text class="lbl" x="648.5" y="1058" text-anchor="middle">disk I/O using DEK</text>
+    <circle cx="547" cy="1066" r="10" fill="#f14611"/>
+    <text class="num" x="547" y="1070" text-anchor="middle">14</text>
+    <text class="zl" x="34" y="760">RECT</text>
+    <text class="s" x="81.6" y="760">[On VM power-on (key refresh)]</text>
+    <circle cx="591" cy="796" r="10" fill="#f14611"/>
+    <text class="num" x="591" y="800" text-anchor="middle">9</text>
+  </g>
+</svg>

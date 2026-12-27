@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="302" viewBox="0 0 820 302" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Google CMEK: import job wrapping key, symmetric key wrapped by Eviden KMS</title>
+  <desc id="d">The operator creates an imported key and an import job in Google Cloud KMS and downloads the wrapping key. The wrapping key is imported in Eviden KMS, which exports the 256-bit symmetric key wrapped with RSA-AES key wrap, and the operator imports it in Google Cloud KMS.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c3">
+      <rect x="346" y="96" width="128" height="132" rx="10"/>
+    </clipPath>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="12" y="16" width="216" height="270" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
+    <text class="zl" x="24" y="36" fill="#6e7781">GOOGLE CLOUD KMS</text>
+    <rect class="zone" x="592" y="16" width="216" height="270" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="604" y="36" fill="#f14611">EVIDEN KMS</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M212 116L346 116" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M474 116L608 116" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M608 208L474 208" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M346 208L212 208" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="28" y="52" width="184" height="84" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="120" y="82" text-anchor="middle">Import job</text>
+    <text class="s" x="120" y="98" text-anchor="middle">4096 bit RSA-OAEP SHA256</text>
+    <text class="s" x="120" y="114" text-anchor="middle">+ AES-KWP, wrapping key</text>
+    <rect x="28" y="176" width="184" height="84" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="120" y="206" text-anchor="middle">Imported key</text>
+    <text class="s" x="120" y="222" text-anchor="middle">available after the</text>
+    <text class="s" x="120" y="238" text-anchor="middle">wrapped key import</text>
+    <rect x="346" y="96" width="128" height="132" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="346" y="96" width="128" height="4" fill="#1565c0" clip-path="url(#c3)"/>
+    <use href="#i-terminal" x="366.6" y="138" width="20" height="20"/>
+    <text class="t" x="392.6" y="152">Operator</text>
+    <text class="s" x="410" y="168" text-anchor="middle">Google console</text>
+    <text class="s" x="410" y="184" text-anchor="middle">ckms CLI</text>
+    <rect x="608" y="52" width="184" height="84" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="700" y="82" text-anchor="middle">Wrapping key</text>
+    <text class="s" x="700" y="98" text-anchor="middle">RSA public key,</text>
+    <text class="s" x="700" y="114" text-anchor="middle">usage encrypt, wrap-key</text>
+    <rect x="608" y="176" width="184" height="84" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="700" y="206" text-anchor="middle">Symmetric key</text>
+    <text class="s" x="700" y="222" text-anchor="middle">256-bit AES</text>
+    <text class="s" x="700" y="238" text-anchor="middle">wrapped on export</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="237.5" y="97" width="99" height="38" rx="9"/>
+    <text class="lbl" x="287" y="112" text-anchor="middle">wrapping key</text>
+    <text class="lbl" x="287" y="128" text-anchor="middle">(PKCS#8 PEM)</text>
+    <rect class="pill" x="483.5" y="97" width="99" height="38" rx="9"/>
+    <text class="lbl" x="533" y="112" text-anchor="middle">import</text>
+    <text class="lbl" x="533" y="128" text-anchor="middle">wrapping key</text>
+    <rect class="pill" x="487" y="189" width="92" height="38" rx="9"/>
+    <text class="lbl" x="533" y="204" text-anchor="middle">wrapped key</text>
+    <text class="lbl" x="533" y="220" text-anchor="middle">(552 bytes)</text>
+    <rect class="pill" x="230.5" y="189" width="113" height="38" rx="9"/>
+    <text class="lbl" x="287" y="204" text-anchor="middle">import wrapped</text>
+    <text class="lbl" x="287" y="220" text-anchor="middle">key</text>
+  </g>
+</svg>

@@ -5,6 +5,8 @@ key storage to an external KMIP-compliant Key Management Server.  Connecting
 FortiOS to Eviden KMS lets network appliances retrieve their encryption keys from
 a centrally audited, optionally HSM-backed key store.
 
+![FortiGate retrieves its keys from Eviden KMS over KMIP on port 5696](diagrams/fortigate_overview.svg)
+
 ---
 
 ## Overview

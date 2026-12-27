@@ -2,7 +2,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
     extra::tagging::{SYSTEM_TAG_PUBLIC_KEY, VENDOR_ID_COSMIAN},
     kmip_operations::{CreateKeyPairResponse, DecryptResponse, EncryptResponse},
     kmip_types::{CryptographicAlgorithm, CryptographicParameters, RecommendedCurve},
-    requests::{create_ec_key_pair_request, decrypt_request, encrypt_request},
+    requests::{EcKeyUsage, create_ec_key_pair_request, decrypt_request, encrypt_request},
 };
 
 use super::helpers::{assert_constraint_violation, https_clap_config_opts};
@@ -31,13 +31,14 @@ async fn e2e_ecies_roundtrip_with_policy(
     allowed_shake: CryptographicAlgorithm,
 ) -> Result<(), KmsError> {
     let conf = ecies_policy_conf(curve, allowed_shake);
-    let app = Box::pin(test_app_with_clap_config(conf, None)).await;
+    let app = Box::pin(test_app_with_clap_config(conf)).await;
 
     let create_kp = create_ec_key_pair_request(
         VENDOR_ID_COSMIAN,
         None,
         ["e2e-ecies-matrix"],
         curve,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )
@@ -79,7 +80,10 @@ async fn e2e_ecies_roundtrip_with_policy(
     .expect("encrypt_request should build");
     let enc_resp: EncryptResponse = post_2_1(&app, &enc_req).await?;
 
-    let ciphertext = enc_resp.data.expect("encrypt response should include data");
+    let ciphertext = enc_resp
+        .data
+        .expect("encrypt response should include data")
+        .to_vec();
 
     let dec_req = decrypt_request(
         &sk_uid,
@@ -172,13 +176,14 @@ async fn e2e_ecies_is_allowed_when_curves_allowlist_is_unset() {
         CryptographicAlgorithm::SHAKE256,
     ]);
 
-    let app = Box::pin(test_app_with_clap_config(conf, None)).await;
+    let app = Box::pin(test_app_with_clap_config(conf)).await;
 
     let create_kp = create_ec_key_pair_request(
         VENDOR_ID_COSMIAN,
         None,
         ["e2e-ecies-curve-unset"],
         RecommendedCurve::P256,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )
@@ -228,13 +233,14 @@ async fn e2e_ecies_is_denied_when_curves_allowlist_is_empty() {
         CryptographicAlgorithm::SHAKE256,
     ]);
 
-    let app = Box::pin(test_app_with_clap_config(conf, None)).await;
+    let app = Box::pin(test_app_with_clap_config(conf)).await;
 
     let create_kp = create_ec_key_pair_request(
         VENDOR_ID_COSMIAN,
         None,
         ["e2e-ecies-curve-empty"],
         RecommendedCurve::P256,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )

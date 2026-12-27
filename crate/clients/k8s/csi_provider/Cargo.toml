@@ -1,0 +1,53 @@
+[package]
+name = "cosmian_kms_csi_provider"
+version.workspace = true
+authors.workspace = true
+categories.workspace = true
+edition.workspace = true
+keywords = ["kms", "kubernetes", "k8s", "cosmian", "csi"]
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Kubernetes Secrets Store CSI Driver Provider for Cosmian KMS"
+readme = "../../../../README.md"
+
+[[bin]]
+name = "cosmian-kms-csi-provider"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { workspace = true, features = [
+  "help",
+  "env",
+  "std",
+  "usage",
+  "error-context",
+  "derive",
+  "cargo",
+] }
+cosmian_kms_client = { workspace = true }
+cosmian_kms_csi_provider_proto = { workspace = true }
+cosmian_logger = { workspace = true }
+hex = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+serde-saphyr = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = [
+  "rt-multi-thread",
+  "macros",
+  "net",
+  "signal",
+] }
+tokio-stream = { workspace = true, features = ["net"] }
+tonic = { workspace = true, features = ["transport"] }
+tracing = { workspace = true }
+zeroize = { workspace = true, features = ["zeroize_derive"] }
+
+[dev-dependencies]
+test_kms_server = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }

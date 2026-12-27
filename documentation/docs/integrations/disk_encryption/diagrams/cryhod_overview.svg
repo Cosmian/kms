@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="352" viewBox="0 0 820 352" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Prim'X CRYHOD unlocks partitions with keys held in Eviden KMS</title>
+  <desc id="d">On the Windows host, Prim'X CRYHOD loads the Eviden PKCS#11 provider cosmian_pkcs11.dll, whose path is set by the P296 policy. The provider reads ckms.toml and reaches Eviden KMS over HTTPS with a PKCS#12 client certificate; the KMS holds the RSA key and certificate tagged disk-encryption that protect the partition.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="292" y="56" width="220" height="112" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="638" y="56" width="170" height="112" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="5" y="10.5" width="14" height="10" rx="2"/>
+        <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>
+        <circle cx="12" cy="15.5" r="1.2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="8" y="16" width="520" height="316" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
+    <text class="zl" x="20" y="36" fill="#6e7781">WINDOWS HOST</text>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M228 112L292 112" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M512 112L638 112" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M126 168L126 232" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="24" y="56" width="204" height="112" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-lock" x="116" y="73" width="20" height="20"/>
+    <text class="t" x="126" y="114" text-anchor="middle">Prim'X CRYHOD</text>
+    <text class="s" x="126" y="130" text-anchor="middle">Key stored in a smart card</text>
+    <text class="s" x="126" y="146" text-anchor="middle">or USB device (PKCS#11)</text>
+    <rect x="292" y="56" width="220" height="112" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="292" y="56" width="220" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-app" x="392" y="65" width="20" height="20"/>
+    <text class="t" x="402" y="106" text-anchor="middle">Eviden PKCS#11 provider</text>
+    <text class="s" x="402" y="122" text-anchor="middle">cosmian_pkcs11.dll</text>
+    <text class="s" x="402" y="138" text-anchor="middle">path set by policy P296</text>
+    <text class="s" x="402" y="154" text-anchor="middle">ckms.toml in ~/.cosmian</text>
+    <rect x="638" y="56" width="170" height="112" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="638" y="56" width="170" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="713" y="73" width="20" height="20"/>
+    <text class="t" x="723" y="114" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="723" y="130" text-anchor="middle">RSA key + certificate</text>
+    <text class="s" x="723" y="146" text-anchor="middle">tag disk-encryption</text>
+    <rect x="24" y="232" width="204" height="72" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="126" y="264" text-anchor="middle">Partition</text>
+    <text class="s" x="126" y="280" text-anchor="middle">encrypted by CRYHOD</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="227.8" y="84" width="64.3" height="22" rx="9"/>
+    <text class="lbl" x="260" y="100" text-anchor="middle" fill="#1a1a1a">PKCS#11</text>
+    <rect class="pill" x="525.6" y="68" width="98.8" height="38" rx="9"/>
+    <text class="lbl" x="575" y="84" text-anchor="middle" fill="#1a1a1a">HTTPS,</text>
+    <text class="lbl" x="575" y="100" text-anchor="middle" fill="#1a1a1a">PKCS#12 auth</text>
+    <rect class="pill" x="90.4" y="189" width="71.2" height="22" rx="9"/>
+    <text class="lbl" x="126" y="205" text-anchor="middle" fill="#1a1a1a">encrypts</text>
+  </g>
+</svg>

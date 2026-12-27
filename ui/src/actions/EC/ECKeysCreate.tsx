@@ -1,16 +1,26 @@
 import { Button, Card, Checkbox, Form, Input, Select, Space } from "antd";
-import React, { useEffect, useState } from "react";
-import { sendKmipRequest } from "../../utils/utils";
+import React, { useMemo } from "react";
+import { useTranslation } from "react-i18next";
+import { sendKmipRequest, toCreateOptions } from "../../utils/utils";
+import { applyRotationPolicy, type RotationPolicyValues } from "../../utils/rotationPolicy";
 import * as wasm from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
+import KeyIdInput from "../../components/common/KeyIdInput";
+import type { Dayjs } from "dayjs";
+import ValidityDateFields from "../../components/common/ValidityDateFields";
+import VendorAttributeFields from "../../components/common/VendorAttributeFields";
+import { RotationPolicyFields } from "../../components/common/RotationPolicyFields";
 
-interface ECKeyCreateFormData {
+interface ECKeyCreateFormData extends RotationPolicyValues {
     privateKeyId?: string;
     curve: string;
+    usage: string;
     tags: string[];
     sensitive: boolean;
     wrappingKeyId?: string;
+    activationDate?: Dayjs;
+    deactivationDate?: Dayjs;
 }
 
 type CreateKeyPairResponse = {
@@ -20,28 +30,16 @@ type CreateKeyPairResponse = {
 
 const ECKeyCreateForm: React.FC = () => {
     const [form] = Form.useForm<ECKeyCreateFormData>();
-    const { res, isLoading, responseRef, idToken, serverUrl, execute } = useActionState();
-    const [curveOptions, setCurveOptions] = useState<{ value: string; label: string }[]>([]);
-
-    useEffect(() => {
+    const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
+    const { t } = useTranslation("actions");
+    const curveOptions = useMemo(() => {
         try {
-            const w = wasm as unknown as { get_ec_algorithms?: () => { value: string; label: string }[] };
-            const opts = w.get_ec_algorithms ? w.get_ec_algorithms() : [];
-            setCurveOptions(opts);
+            return wasm.get_ec_algorithms() as { value: string; label: string }[];
         } catch (e) {
             console.error("Error loading EC algorithms from WASM:", e);
+            return [];
         }
     }, []);
-
-    // When curve options load, set the default curve automatically
-    useEffect(() => {
-        if (curveOptions.length > 0) {
-            const current = form.getFieldValue("curve");
-            if (!current) {
-                form.setFieldsValue({ curve: curveOptions[0].value });
-            }
-        }
-    }, [curveOptions, form]);
 
     const onFinish = async (values: ECKeyCreateFormData) => {
         await execute(async () => {
@@ -49,27 +47,36 @@ const ECKeyCreateForm: React.FC = () => {
                 values.privateKeyId,
                 values.tags,
                 values.curve,
+                values.usage,
                 values.sensitive,
-                values.wrappingKeyId,
+                toCreateOptions(values),
             );
-            const result_str = await sendKmipRequest(request, idToken, serverUrl);
+            const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
                 const result: CreateKeyPairResponse = await wasm.parse_create_keypair_ttlv_response(result_str);
-                return `Key pair has been created. Private key Id: ${result.PrivateKeyUniqueIdentifier} - Public key Id: ${result.PublicKeyUniqueIdentifier}`;
+                const skId = result.PrivateKeyUniqueIdentifier;
+
+                // Apply the rotation policy; a failure destroys the new key(s)
+                await applyRotationPolicy(skId, values, serverUrl, [skId, result.PublicKeyUniqueIdentifier]);
+
+                return t("ecKeysCreate.success", {
+                    privateKeyId: skId,
+                    publicKeyId: result.PublicKeyUniqueIdentifier,
+                });
             }
         });
     };
 
     return (
         <div className="p-6">
-            <h1 className="text-2xl font-bold mb-6">Create an EC key pair</h1>
+            <h1 className="text-2xl font-bold mb-6">{t("ecKeysCreate.title")}</h1>
             <div className="mb-8 space-y-2">
-                <p>Create a new Elliptic Curve key pair:</p>
+                <p>{t("ecKeysCreate.intro")}</p>
                 <ul className="list-disc pl-5 space-y-1">
-                    <li>The public key is used to encrypt or verify a signature and can be safely shared.</li>
-                    <li>The private key is used to decrypt or sign and must be kept secret.</li>
+                    <li>{t("ecKeysCreate.introPublicKey")}</li>
+                    <li>{t("ecKeysCreate.introPrivateKey")}</li>
                 </ul>
-                <p>When creating a key pair with a specified tag, the tag is applied to both keys.</p>
+                <p>{t("ecKeysCreate.introTags")}</p>
             </div>
 
             <Form
@@ -77,45 +84,59 @@ const ECKeyCreateForm: React.FC = () => {
                 onFinish={onFinish}
                 layout="vertical"
                 initialValues={{
-                    // curve set via useEffect when options are available
+                    curve: (curveOptions.find((o) => o.value === "nist-p384") ?? curveOptions[0])?.value,
+                    usage: "sign-and-key-agreement",
                     tags: [],
                     sensitive: false,
+                    enrollKeyset: false,
                 }}
             >
                 <Space direction="vertical" size="middle" style={{ display: "flex" }}>
                     <Card>
                         <Form.Item
                             name="curve"
-                            label="Curve"
-                            help="Select the elliptic curve to use"
-                            rules={[{ required: true, message: "Please select a curve" }]}
+                            label={t("ecKeysCreate.curve")}
+                            help={t("ecKeysCreate.curveHelp")}
+                            rules={[{ required: true, message: t("ecKeysCreate.pleaseSelectCurve") }]}
                         >
                             <Select options={curveOptions} data-testid="ec-curve-select" />
                         </Form.Item>
 
-                        <Form.Item
-                            name="privateKeyId"
-                            label="Private Key ID"
-                            help="Optional: a random UUID will be generated if not specified"
-                        >
-                            <Input placeholder="Enter private key ID" />
+                        <Form.Item name="usage" label={t("ecKeysCreate.usage")} help={t("ecKeysCreate.usageHelp")}>
+                            <Select
+                                data-testid="ec-usage-select"
+                                options={[
+                                    { value: "sign-and-key-agreement", label: t("ecKeysCreate.usageSignAndKeyAgreement") },
+                                    { value: "sign", label: t("ecKeysCreate.usageSign") },
+                                    { value: "key-agreement", label: t("ecKeysCreate.usageKeyAgreement") },
+                                ]}
+                            />
                         </Form.Item>
 
-                        <Form.Item name="tags" label="Tags" help="Optional: Add tags to help retrieve the keys later">
-                            <Select mode="tags" placeholder="Enter tags" open={false} />
+                        <Form.Item name="privateKeyId" label={t("ecKeysCreate.privateKeyId")} help={t("ecKeysCreate.privateKeyIdHelp")}>
+                            <Input placeholder={t("ecKeysCreate.enterPrivateKeyId")} />
                         </Form.Item>
 
-                        <Form.Item
-                            name="wrappingKeyId"
-                            label="Wrapping Key ID"
-                            help="Optional: ID of the key to wrap this new keypair with"
-                        >
-                            <Input placeholder="Enter wrapping key ID" />
+                        <Form.Item name="tags" label={t("common:tags")} help={t("ecKeysCreate.tagsHelp")}>
+                            <Select mode="tags" placeholder={t("common:enterTags")} open={false} />
                         </Form.Item>
 
-                        <Form.Item name="sensitive" valuePropName="checked" help="If set, the private key will not be exportable">
-                            <Checkbox>Sensitive</Checkbox>
+                        <KeyIdInput
+                            form={form}
+                            fieldName="wrappingKeyId"
+                            label={t("ecKeysCreate.wrappingKeyId")}
+                            help={t("ecKeysCreate.wrappingKeyIdHelp")}
+                            placeholder={t("ecKeysCreate.enterWrappingKeyId")}
+                            objectType="SymmetricKey"
+                        />
+
+                        <Form.Item name="sensitive" valuePropName="checked" help={t("ecKeysCreate.sensitiveHelp")}>
+                            <Checkbox>{t("ecKeysCreate.sensitive")}</Checkbox>
                         </Form.Item>
+                        <ValidityDateFields />
+                        <VendorAttributeFields />
+
+                        <RotationPolicyFields i18nPrefix="ecKeysCreate" testIdPrefix="ec" />
                     </Card>
 
                     <Form.Item>
@@ -126,12 +147,12 @@ const ECKeyCreateForm: React.FC = () => {
                             className="w-full text-white font-medium"
                             data-testid="submit-btn"
                         >
-                            Create EC Keypair
+                            {t("ecKeysCreate.submit")}
                         </Button>
                     </Form.Item>
                 </Space>
             </Form>
-            <ActionResponse res={res} responseRef={responseRef} title="EC key pair creation response" />
+            <ActionResponse res={res} responseRef={responseRef} title={t("ecKeysCreate.responseTitle")} />
         </div>
     );
 };

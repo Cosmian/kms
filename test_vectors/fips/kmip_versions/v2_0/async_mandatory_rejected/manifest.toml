@@ -1,0 +1,19 @@
+name = "KMIP 2.0 Asynchronous Indicator Mandatory is refused"
+description = """
+Non-regression for #1701: a KMIP 2.x request header with Asynchronous Indicator = Mandatory \
+is refused with Feature_Not_Supported (the server has no Poll/Cancel queue); the same \
+request with Optional is processed synchronously.
+"""
+
+[[steps]]
+operation = "Query (Mandatory)"
+request = "step1_mandatory.json"
+raw_request = true
+assert_success = false
+assert_error_reason = "Feature_Not_Supported"
+
+[[steps]]
+operation = "Query (Optional)"
+request = "step2_optional.json"
+raw_request = true
+assert_success = true

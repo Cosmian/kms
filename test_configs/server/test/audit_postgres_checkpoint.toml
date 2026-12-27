@@ -1,0 +1,36 @@
+# Test KMS server: plain HTTP, no authentication, SQLite keys, PostgreSQL audit backend, and signed
+# audit checkpoints (one per new event, at least once a second).
+# Bound to port 12103 (a free port is patched in at runtime, with sqlite_path, url and instance_id).
+# Loaded by .mise/scripts/test/obs/test_audit_postgres_log.sh (`mise run test:obs:audit-postgres`).
+# Paired with audit_postgres.toml. The server refuses to start unless the EC key
+# `audit-pg-checkpoint-signer` already exists in sqlite_path: the script creates it with the
+# audit_postgres.toml server first.
+
+default_username = "admin"
+
+[http]
+insecure_allow_unauthenticated = true
+port = 12103
+hostname = "127.0.0.1"
+
+[db]
+database_type = "sqlite"
+sqlite_path = "/tmp/kms_test_audit_postgres_checkpoint"
+clear_database = false
+
+[logging]
+rust_log = "info,cosmian_kms=info"
+ansi_colors = false
+
+[audit]
+enabled = true
+
+[audit.postgres]
+# The postgres-audit service of docker-compose.yml.
+url = "postgresql://kms_audit:kms_audit@127.0.0.1:5436/kms_audit?sslmode=disable"
+instance_id = "audit-pg-e2e-checkpoint"
+
+[audit.checkpoint]
+signing_key = "audit-pg-checkpoint-signer"
+every_events = 1
+every_seconds = 1

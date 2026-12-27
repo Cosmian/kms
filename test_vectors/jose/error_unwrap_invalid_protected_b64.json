@@ -1,0 +1,11 @@
+{
+  "_comment": "Error: unwrap with invalid base64 in protected header must return 400",
+  "type": "expect_error",
+  "endpoint": "/v1/crypto/keys/unwrap",
+  "body": {
+    "protected": "not-valid-base64!!!",
+    "encrypted_key": "dGVzdA"
+  },
+  "expected_status": 400,
+  "expected_error": "bad_request"
+}

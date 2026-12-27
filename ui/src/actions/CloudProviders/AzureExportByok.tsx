@@ -1,5 +1,6 @@
 import { Button, Card, Form, Input, Space } from "antd";
 import React from "react";
+import { useTranslation } from "react-i18next";
 import { buildAzureByokContent, getAzureByokFilename, getTags } from "../../utils/azureByok";
 import { downloadFile, sendKmipRequest } from "../../utils/utils";
 import {
@@ -19,16 +20,17 @@ interface ExportAzureBYOKFormData {
 
 const ExportAzureBYOKForm: React.FC = () => {
     const [form] = Form.useForm<ExportAzureBYOKFormData>();
-    const { res, isLoading, responseRef, idToken, serverUrl, execute } = useActionState();
+    const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
+    const { t } = useTranslation("actions");
 
     const onFinish = async (values: ExportAzureBYOKFormData) => {
         await execute(async () => {
             // Step 1: Get the KEK attributes to retrieve the Azure kid
             const getAttrsRequest = get_attributes_ttlv_request_with_options(values.kekId, true);
-            const attrsResultStr = await sendKmipRequest(getAttrsRequest, idToken, serverUrl);
+            const attrsResultStr = await sendKmipRequest(getAttrsRequest, serverUrl);
 
             if (!attrsResultStr) {
-                return "Failed to retrieve KEK attributes";
+                return t("azureExportByok.failedRetrieveKekAttributes");
                 return;
             }
 
@@ -50,17 +52,24 @@ const ExportAzureBYOKForm: React.FC = () => {
             const tags = getTags(attributes);
 
             if (!tags.includes("azure")) {
-                return "The KEK is not an Azure Key Encryption Key: missing 'azure' tag. Import it using the Import KEK command.";
+                return t("azureExportByok.notAzureKekMissingTag");
                 return;
             }
 
             const kidTag = tags.find((t: string) => t.startsWith("kid:"));
             if (!kidTag) {
-                return "The KEK is not an Azure Key Encryption Key: Azure kid not found. Import it using the Import KEK command.";
+                return t("azureExportByok.notAzureKekNoKid");
                 return;
             }
 
             const kid = kidTag.substring(4); // Remove "kid:" prefix
+
+            // Same as the CLI: only an Active key may be exported to protect new data.
+            const keyAttrsStr = await sendKmipRequest(get_attributes_ttlv_request_with_options(values.wrappedKeyId, false), serverUrl);
+            const keyState = (await parse_get_attributes_ttlv_response(keyAttrsStr, ["state"])).get("state");
+            if (keyState !== "Active") {
+                return t("azureExportByok.keyNotActive", { id: values.wrappedKeyId, state: keyState ?? "unknown" });
+            }
 
             // Step 2: Export the wrapped key using the KEK
             // Note: The WASM interface has limited wrapping algorithm support.
@@ -72,12 +81,13 @@ const ExportAzureBYOKForm: React.FC = () => {
                 "raw", // key_format - raw bytes
                 values.kekId, // wrap_key_id - the KEK to wrap with
                 "rsa-aes-key-wrap-sha1", // wrapping_algorithm
+                false, // allow_revoked
             );
 
-            const exportResultStr = await sendKmipRequest(exportRequest, idToken, serverUrl);
+            const exportResultStr = await sendKmipRequest(exportRequest, serverUrl);
 
             if (!exportResultStr) {
-                return "Failed to export wrapped key";
+                return t("azureExportByok.failedExport");
                 return;
             }
 
@@ -95,7 +105,7 @@ const ExportAzureBYOKForm: React.FC = () => {
                     wrappedKeyBytes[i] = binaryString.charCodeAt(i);
                 }
             } else {
-                return "Unexpected wrapped key format";
+                return t("azureExportByok.unexpectedFormat");
                 return;
             }
 
@@ -108,24 +118,24 @@ const ExportAzureBYOKForm: React.FC = () => {
             // Download the .byok file
             downloadFile(byokContent, filename, "application/json");
 
-            return `The BYOK file was successfully created and downloaded as ${filename} for key ${values.wrappedKeyId}.`;
+            return t("azureExportByok.success", { filename, wrappedKeyId: values.wrappedKeyId });
         });
     };
 
     return (
         <div className="p-6">
-            <h1 className="text-2xl font-bold mb-6">Export Azure BYOK File</h1>
+            <h1 className="text-2xl font-bold mb-6">{t("azureExportByok.title")}</h1>
 
             <div className="mb-8 space-y-2">
-                <p>Wrap a KMS key with an Azure Key Encryption Key (KEK) and generate a .byok file for Azure Key Vault import.</p>
-                <p>The KEK must be previously imported using the Import KEK command.</p>
-                <p className="text-sm text-gray-600">
-                    See:{" "}
+                <p>{t("azureExportByok.intro")}</p>
+                <p>{t("azureExportByok.introKek")}</p>
+                <p className="text-sm text-gray-600 dark:text-gray-300">
+                    {t("azureExportByok.see")}:{" "}
                     <a
                         href="https://learn.microsoft.com/en-us/azure/key-vault/keys/byok-specification"
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-blue-600 hover:underline"
+                        className="text-blue-600 dark:text-blue-400 hover:underline"
                     >
                         Azure BYOK Specification
                     </a>
@@ -135,34 +145,30 @@ const ExportAzureBYOKForm: React.FC = () => {
             <Form form={form} onFinish={onFinish} layout="vertical">
                 <Space direction="vertical" size="middle" style={{ display: "flex" }}>
                     <Card>
-                        <h3 className="text-m font-bold mb-4">Key Identifiers (required)</h3>
+                        <h3 className="text-m font-bold mb-4">{t("azureExportByok.keyIdentifiers")}</h3>
                         <Form.Item
                             name="wrappedKeyId"
-                            label="Wrapped Key ID"
-                            rules={[{ required: true, message: "Please enter the wrapped key ID" }]}
-                            help="The unique ID of the KMS private key that will be wrapped and exported to Azure"
+                            label={t("azureExportByok.wrappedKeyId")}
+                            rules={[{ required: true, message: t("azureExportByok.pleaseEnterWrappedKeyId") }]}
+                            help={t("azureExportByok.wrappedKeyIdHelp")}
                         >
-                            <Input placeholder="Enter the KMS key ID to export" />
+                            <Input placeholder={t("azureExportByok.enterWrappedKeyId")} />
                         </Form.Item>
 
                         <Form.Item
                             name="kekId"
-                            label="Azure KEK ID"
-                            rules={[{ required: true, message: "Please enter the KEK ID" }]}
-                            help="The ID of the Azure KEK in this KMS (previously imported using Import KEK)"
+                            label={t("azureExportByok.kekId")}
+                            rules={[{ required: true, message: t("azureExportByok.pleaseEnterKekId") }]}
+                            help={t("azureExportByok.kekIdHelp")}
                         >
-                            <Input placeholder="Enter the Azure KEK ID" />
+                            <Input placeholder={t("azureExportByok.enterKekId")} />
                         </Form.Item>
                     </Card>
 
                     <Card>
-                        <h3 className="text-m font-bold mb-4">Output File (optional)</h3>
-                        <Form.Item
-                            name="byokFile"
-                            label="BYOK Filename"
-                            help="The filename for the exported .byok file. If not specified, it will be named <wrapped_key_id>.byok"
-                        >
-                            <Input placeholder="custom-filename.byok (optional)" />
+                        <h3 className="text-m font-bold mb-4">{t("azureExportByok.outputFile")}</h3>
+                        <Form.Item name="byokFile" label={t("azureExportByok.byokFile")} help={t("azureExportByok.byokFileHelp")}>
+                            <Input placeholder={t("azureExportByok.byokFilePlaceholder")} />
                         </Form.Item>
                     </Card>
 
@@ -174,13 +180,13 @@ const ExportAzureBYOKForm: React.FC = () => {
                             className="w-full text-white font-medium"
                             data-testid="submit-btn"
                         >
-                            Export BYOK File
+                            {t("azureExportByok.submit")}
                         </Button>
                     </Form.Item>
                 </Space>
             </Form>
 
-            <ActionResponse res={res} responseRef={responseRef} title="Export Response" />
+            <ActionResponse res={res} responseRef={responseRef} title={t("azureExportByok.responseTitle")} />
         </div>
     );
 };

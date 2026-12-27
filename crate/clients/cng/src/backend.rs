@@ -24,14 +24,13 @@ use ckms::{
                 },
                 kmip_types::{
                     AttributeReference, CryptographicAlgorithm, CryptographicDomainParameters,
-                    CryptographicParameters, DigitalSignatureAlgorithm, KeyFormatType,
-                    QueryFunction, RecommendedCurve, UniqueIdentifier, ValidityIndicator,
-                    VendorAttributeReference,
+                    CryptographicParameters, KeyFormatType, QueryFunction, RecommendedCurve,
+                    UniqueIdentifier, ValidityIndicator, VendorAttributeReference,
                 },
             },
             time_normalize,
         },
-        cosmian_kms_client::{ExportObjectParams, KmsClient, KmsClientError, export_object},
+        cosmian_kms_client::{KmsClient, KmsClientError, get_unrevoked_object},
     },
 };
 use cosmian_logger::{debug, trace};
@@ -62,6 +61,7 @@ static RUNTIME: std::sync::LazyLock<tokio::runtime::Runtime> = std::sync::LazyLo
 /// Mirrors `get_kms_client_with_path` in the PKCS#11 provider.
 pub fn get_kms_client(explicit_conf: Option<PathBuf>) -> KspResult<KmsClient> {
     let config = ClientConfig::load(explicit_conf)
+        .and_then(|c| c.resolve_secrets())
         .map_err(|e| KspError::Backend(format!("Failed to load ckms.toml: {e}")))?;
     KmsClient::new_with_config(config.kms_config)
         .map_err(|e: KmsClientError| KspError::Backend(format!("Failed to create KMS client: {e}")))
@@ -75,6 +75,7 @@ pub fn query_vendor_id(client: &KmsClient) -> String {
         .block_on(async {
             let request = Query {
                 query_function: Some(vec![QueryFunction::QueryServerInformation]),
+                ..Default::default()
             };
             client
                 .query(request)
@@ -256,40 +257,48 @@ pub fn get_key_attributes(client: &KmsClient, uid: &str) -> KspResult<Attributes
     })
 }
 
+/// CNG export policy `(allow_export, allow_plaintext_export)` derived from the KMS key attributes.
+///
+/// Fails closed: the private key may only be exported when the KMS explicitly marks it
+/// `Extractable=true` and neither `Sensitive` nor `NeverExtractable` is set.
+#[must_use]
+pub fn export_policy_from_attributes(attrs: &Attributes) -> (bool, bool) {
+    let exportable = attrs.extractable == Some(true)
+        && attrs.sensitive != Some(true)
+        && attrs.never_extractable != Some(true);
+    (exportable, exportable)
+}
+
 /// Export the public key associated with a key-pair (SPKI DER).
 ///
 /// For RSA and EC key pairs the KMS returns the public key in PKCS#8 (SPKI)
 /// format when `KeyFormatType::PKCS8` is requested.
 pub fn export_public_key_spki(client: &KmsClient, uid: &str) -> KspResult<Vec<u8>> {
     debug!("CNG KSP: export_public_key_spki uid={uid}");
-    RUNTIME.block_on(async {
-        let params = ExportObjectParams {
-            key_format_type: Some(KeyFormatType::PKCS8),
-            ..ExportObjectParams::new()
-        };
-        let (_, obj, _) = export_object(client, uid, params)
-            .await
-            .map_err(|e| KspError::Backend(e.to_string()))?;
-        key_bytes_from_object(&obj)
-    })
+    key_bytes_from_object(&get_unrevoked_pkcs8(client, uid)?)
 }
 
 /// Export a private key from the KMS in PKCS#8 DER format.
 ///
 /// This is used by `NCryptExportKey` with the `PKCS8_PRIVATEKEY` blob type
 /// (e.g. Intune `Export-IntunePrivateKey`).
-pub fn export_private_key_pkcs8(client: &KmsClient, uid: &str) -> KspResult<Vec<u8>> {
+pub fn export_private_key_pkcs8(client: &KmsClient, uid: &str) -> KspResult<Zeroizing<Vec<u8>>> {
     debug!("CNG KSP: export_private_key_pkcs8 uid={uid}");
-    RUNTIME.block_on(async {
-        let params = ExportObjectParams {
-            key_format_type: Some(KeyFormatType::PKCS8),
-            ..ExportObjectParams::new()
-        };
-        let (_, obj, _) = export_object(client, uid, params)
-            .await
-            .map_err(|e| KspError::Backend(e.to_string()))?;
-        key_bytes_from_object(&obj)
-    })
+    key_bytes_from_object(&get_unrevoked_pkcs8(client, uid)?).map(Zeroizing::new)
+}
+
+/// Get the key `uid` in PKCS#8, refusing a revoked (Deactivated or Compromised) one.
+///
+/// KMIP Get returns Deactivated keys (KMIP 2.1 §6.1.19), but the KSP must not hand out a
+/// revoked credential; the PKCS#11 provider applies the same rule.
+fn get_unrevoked_pkcs8(client: &KmsClient, uid: &str) -> KspResult<Object> {
+    RUNTIME
+        .block_on(get_unrevoked_object(
+            client,
+            uid,
+            Some(KeyFormatType::PKCS8),
+        ))
+        .map_err(|e| KspError::Backend(e.to_string()))
 }
 
 /// Import an RSA private key (PKCS#8 DER) into the KMS and return
@@ -328,8 +337,8 @@ pub fn import_rsa_private_key(
                     key_format_type: KeyFormatType::PKCS8,
                     key_compression_type: None,
                     key_value: Some(KeyValue::Structure {
-                        key_material: KeyMaterial::ByteString(Zeroizing::new(pkcs8_der.to_vec())),
-                        attributes: Some(attributes.clone()),
+                        key_material: KeyMaterial::ByteString(pkcs8_der.to_vec().into()),
+                        attributes: Some(Box::new(attributes.clone())),
                     }),
                     cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
                     cryptographic_length: None,
@@ -356,6 +365,21 @@ pub fn import_rsa_private_key(
     })
 }
 
+/// KMIP 2.1 §4.16 signature parameters for a CNG hash and padding: the server derives
+/// RSASSA-PSS or RSASSA-PKCS1-v1_5 from the Padding Method, and ECDSA when there is none.
+fn signature_parameters(
+    hash_alg: HashingAlgorithm,
+    padding_scheme: Option<PaddingMethod>,
+    salt_len: Option<i32>,
+) -> CryptographicParameters {
+    CryptographicParameters {
+        hashing_algorithm: Some(hash_alg),
+        padding_method: padding_scheme,
+        salt_length: salt_len,
+        ..Default::default()
+    }
+}
+
 /// Sign a pre-hashed digest using a private key in the KMS.
 ///
 /// `hash_alg` names the algorithm that produced `hash` (e.g. `SHA256`).
@@ -371,39 +395,7 @@ pub fn sign_hash(
 ) -> KspResult<Vec<u8>> {
     debug!("CNG KSP: sign_hash uid={uid} hash_len={}", hash.len());
     RUNTIME.block_on(async {
-        let params = CryptographicParameters {
-            hashing_algorithm: Some(hash_alg),
-            // Always set digital_signature_algorithm explicitly so the server
-            // does not default to RSASSAPSS (which would ignore padding_method).
-            digital_signature_algorithm: Some(match padding_scheme {
-                Some(PaddingMethod::PSS) => DigitalSignatureAlgorithm::RSASSAPSS,
-                Some(_) => {
-                    // PKCS1v15 or other RSA padding
-                    match hash_alg {
-                        HashingAlgorithm::SHA384 => {
-                            DigitalSignatureAlgorithm::SHA384WithRSAEncryption
-                        }
-                        HashingAlgorithm::SHA512 => {
-                            DigitalSignatureAlgorithm::SHA512WithRSAEncryption
-                        }
-                        _ => DigitalSignatureAlgorithm::SHA256WithRSAEncryption,
-                    }
-                }
-                None => {
-                    // EC (no padding)
-                    match hash_alg {
-                        HashingAlgorithm::SHA1 => DigitalSignatureAlgorithm::ECDSAWithSHA1,
-                        HashingAlgorithm::SHA224 => DigitalSignatureAlgorithm::ECDSAWithSHA224,
-                        HashingAlgorithm::SHA384 => DigitalSignatureAlgorithm::ECDSAWithSHA384,
-                        HashingAlgorithm::SHA512 => DigitalSignatureAlgorithm::ECDSAWithSHA512,
-                        _ => DigitalSignatureAlgorithm::ECDSAWithSHA256,
-                    }
-                }
-            }),
-            padding_method: padding_scheme,
-            salt_length: salt_len,
-            ..Default::default()
-        };
+        let params = signature_parameters(hash_alg, padding_scheme, salt_len);
         // Use `digested_data` for a pre-hashed input (CNG passes the digest, not the raw data)
         let sign_op = Sign {
             unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
@@ -438,39 +430,7 @@ pub fn verify_signature(
         signature.len()
     );
     RUNTIME.block_on(async {
-        let params = CryptographicParameters {
-            hashing_algorithm: Some(hash_alg),
-            // Always set digital_signature_algorithm explicitly so the server
-            // does not default to RSASSAPSS (which would ignore padding_method).
-            digital_signature_algorithm: Some(match padding_scheme {
-                Some(PaddingMethod::PSS) => DigitalSignatureAlgorithm::RSASSAPSS,
-                Some(_) => {
-                    // PKCS1v15 or other RSA padding
-                    match hash_alg {
-                        HashingAlgorithm::SHA384 => {
-                            DigitalSignatureAlgorithm::SHA384WithRSAEncryption
-                        }
-                        HashingAlgorithm::SHA512 => {
-                            DigitalSignatureAlgorithm::SHA512WithRSAEncryption
-                        }
-                        _ => DigitalSignatureAlgorithm::SHA256WithRSAEncryption,
-                    }
-                }
-                None => {
-                    // EC (no padding)
-                    match hash_alg {
-                        HashingAlgorithm::SHA1 => DigitalSignatureAlgorithm::ECDSAWithSHA1,
-                        HashingAlgorithm::SHA224 => DigitalSignatureAlgorithm::ECDSAWithSHA224,
-                        HashingAlgorithm::SHA384 => DigitalSignatureAlgorithm::ECDSAWithSHA384,
-                        HashingAlgorithm::SHA512 => DigitalSignatureAlgorithm::ECDSAWithSHA512,
-                        _ => DigitalSignatureAlgorithm::ECDSAWithSHA256,
-                    }
-                }
-            }),
-            padding_method: padding_scheme,
-            salt_length: salt_len,
-            ..Default::default()
-        };
+        let params = signature_parameters(hash_alg, padding_scheme, salt_len);
         let verify_op = SignatureVerify {
             unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
             cryptographic_parameters: Some(params),
@@ -514,8 +474,8 @@ pub fn decrypt_data(
             .decrypt(decrypt_op)
             .await
             .map_err(|e| KspError::Backend(e.to_string()))?;
-        // DecryptResponse.data is already Option<Zeroizing<Vec<u8>>>
         resp.data
+            .map(Into::into)
             .ok_or_else(|| KspError::Backend("KMS decrypt returned no data".to_owned()))
     })
 }
@@ -535,11 +495,11 @@ pub fn encrypt_data(
             hashing_algorithm: hash_alg,
             ..Default::default()
         };
-        // Encrypt.data is Option<Zeroizing<Vec<u8>>>
+        // Encrypt.data is Option<SensitiveBytes>
         let encrypt_op = Encrypt {
             unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
             cryptographic_parameters: Some(params),
-            data: Some(Zeroizing::new(plaintext.to_vec())),
+            data: Some(plaintext.to_vec().into()),
             ..Default::default()
         };
         let resp = client
@@ -547,45 +507,67 @@ pub fn encrypt_data(
             .await
             .map_err(|e| KspError::Backend(e.to_string()))?;
         resp.data
+            .map(|data| data.to_vec())
             .ok_or_else(|| KspError::Backend("KMS encrypt returned no data".to_owned()))
     })
 }
 
 /// Create an RSA key pair in the KMS with the given bit length and name tag,
 /// and return `(private_uuid, public_uuid)`.
+///
+/// The private key is created with `Sign | Decrypt | UnwrapKey` usage mask and
+/// the public key with `Verify | Encrypt | WrapKey`, allowing the key pair to
+/// be used for all standard RSA operations.
 pub fn create_rsa_key_pair(
     client: &KmsClient,
     vendor_id: &str,
     key_name: &str,
     bit_length: u32,
-    use_for_sign: bool,
 ) -> KspResult<(String, String)> {
     debug!("CNG KSP: create_rsa_key_pair name={key_name} bits={bit_length}");
 
     let tag = cng_key_tag(key_name);
-    let usage = if use_for_sign {
-        CryptographicUsageMask::Sign | CryptographicUsageMask::Verify
-    } else {
-        CryptographicUsageMask::Decrypt | CryptographicUsageMask::Encrypt
-    };
 
     RUNTIME.block_on(async {
-        let attrs = Attributes {
+        let activation_date = Some(time_normalize().map_err(|e| KspError::Backend(e.to_string()))?);
+
+        let mut common_attrs = Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
             cryptographic_length: Some(i32::try_from(bit_length).unwrap_or(2048)),
-            cryptographic_usage_mask: Some(usage),
-            // Set activation_date to the past so the key is created in Active state
-            // (without it the server creates keys in PreActive state, which cannot be used).
-            activation_date: Some(time_normalize().map_err(|e| KspError::Backend(e.to_string()))?),
+            activation_date,
             ..Default::default()
         };
-        let mut attrs = attrs;
-        attrs
+        common_attrs
             .set_tags(vendor_id, [CNG_KSP_TAG, tag.as_str()])
             .map_err(|e| KspError::Backend(e.to_string()))?;
 
+        let private_key_attributes = Attributes {
+            // CNG private keys never leave the KMS (see `export_policy_from_attributes`).
+            sensitive: Some(true),
+            extractable: Some(false),
+            cryptographic_usage_mask: Some(
+                CryptographicUsageMask::Sign
+                    | CryptographicUsageMask::Decrypt
+                    | CryptographicUsageMask::UnwrapKey,
+            ),
+            activation_date,
+            ..Default::default()
+        };
+
+        let public_key_attributes = Attributes {
+            cryptographic_usage_mask: Some(
+                CryptographicUsageMask::Verify
+                    | CryptographicUsageMask::Encrypt
+                    | CryptographicUsageMask::WrapKey,
+            ),
+            activation_date,
+            ..Default::default()
+        };
+
         let op = CreateKeyPair {
-            common_attributes: Some(attrs),
+            common_attributes: Some(common_attrs),
+            private_key_attributes: Some(private_key_attributes),
+            public_key_attributes: Some(public_key_attributes),
             ..Default::default()
         };
         let resp = client
@@ -600,6 +582,10 @@ pub fn create_rsa_key_pair(
 }
 
 /// Create an EC key pair in the KMS with the given curve and name tag.
+///
+/// The private key is created with `Sign | DeriveKey | KeyAgreement` usage mask
+/// and the public key with `Verify | DeriveKey | KeyAgreement`, supporting both
+/// ECDSA signing and ECDH key agreement.
 pub fn create_ec_key_pair(
     client: &KmsClient,
     vendor_id: &str,
@@ -611,27 +597,48 @@ pub fn create_ec_key_pair(
     let tag = cng_key_tag(key_name);
 
     RUNTIME.block_on(async {
-        let attrs = Attributes {
+        let activation_date = Some(time_normalize().map_err(|e| KspError::Backend(e.to_string()))?);
+
+        let mut common_attrs = Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::EC),
             cryptographic_domain_parameters: Some(CryptographicDomainParameters {
                 recommended_curve: Some(curve),
                 ..Default::default()
             }),
-            cryptographic_usage_mask: Some(
-                CryptographicUsageMask::Sign | CryptographicUsageMask::Verify,
-            ),
-            // Set activation_date to the past so the key is created in Active state
-            // (without it the server creates keys in PreActive state, which cannot be used).
-            activation_date: Some(time_normalize().map_err(|e| KspError::Backend(e.to_string()))?),
+            activation_date,
             ..Default::default()
         };
-        let mut attrs = attrs;
-        attrs
+        common_attrs
             .set_tags(vendor_id, [CNG_KSP_TAG, tag.as_str()])
             .map_err(|e| KspError::Backend(e.to_string()))?;
 
+        let private_key_attributes = Attributes {
+            // CNG private keys never leave the KMS (see `export_policy_from_attributes`).
+            sensitive: Some(true),
+            extractable: Some(false),
+            cryptographic_usage_mask: Some(
+                CryptographicUsageMask::Sign
+                    | CryptographicUsageMask::DeriveKey
+                    | CryptographicUsageMask::KeyAgreement,
+            ),
+            activation_date,
+            ..Default::default()
+        };
+
+        let public_key_attributes = Attributes {
+            cryptographic_usage_mask: Some(
+                CryptographicUsageMask::Verify
+                    | CryptographicUsageMask::DeriveKey
+                    | CryptographicUsageMask::KeyAgreement,
+            ),
+            activation_date,
+            ..Default::default()
+        };
+
         let op = CreateKeyPair {
-            common_attributes: Some(attrs),
+            common_attributes: Some(common_attrs),
+            private_key_attributes: Some(private_key_attributes),
+            public_key_attributes: Some(public_key_attributes),
             ..Default::default()
         };
         let resp = client

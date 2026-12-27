@@ -1,0 +1,74 @@
+name = "Covercrypt bulk encrypt and decrypt (generic BulkData)"
+description = """
+A Covercrypt Encrypt whose plaintext is a serialized BulkData (0x8787 prefix) returns a \
+BulkData of ciphertexts sharing one encapsulation; Decrypt of that BulkData returns the \
+BulkData of plaintexts, including an empty item. A BulkData item too short to hold an \
+encapsulation is rejected. A single plaintext that only starts with a valid BulkData \
+prefix, or with an overlong LEB128 count, round-trips whole.
+"""
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_keypair.json"
+assert_success = true
+[steps.capture]
+private_key_id = "PrivateKeyUniqueIdentifier"
+public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Create"
+request = "step2_create_usk.json"
+assert_success = true
+[steps.capture]
+usk_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Encrypt"
+request = "step3_encrypt_bulk.json"
+assert_success = true
+[steps.capture]
+ciphertexts = "Data"
+
+[[steps]]
+operation = "Decrypt"
+request = "step4_decrypt_bulk.json"
+assert_success = true
+[steps.assert_fields]
+Data = "8787020F66697273742062756C6B206974656D00"
+
+[[steps]]
+operation = "Decrypt"
+request = "step5_decrypt_truncated_item.json"
+assert_success = false
+assert_error_reason = "Cryptographic_Failure"
+
+# A single plaintext that only starts with a valid BulkData prefix (0x878700) followed by
+# more bytes is not a BulkData: it must round-trip whole, not lose its tail.
+[[steps]]
+operation = "Encrypt"
+request = "step6_encrypt_bulk_prefixed_single.json"
+assert_success = true
+[steps.capture]
+single_ciphertext = "Data"
+
+[[steps]]
+operation = "Decrypt"
+request = "step7_decrypt_bulk_prefixed_single.json"
+assert_success = true
+[steps.assert_fields]
+Data = "878700FF"
+
+# An overlong LEB128 count (0x8000 for zero items) is not a canonical BulkData either.
+[[steps]]
+operation = "Encrypt"
+request = "step8_encrypt_overlong_bulk_prefix_single.json"
+assert_success = true
+[steps.capture]
+overlong_ciphertext = "Data"
+
+[[steps]]
+operation = "Decrypt"
+request = "step9_decrypt_overlong_bulk_prefix_single.json"
+assert_success = true
+[steps.assert_fields]
+Data = "87878000"

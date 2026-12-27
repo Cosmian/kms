@@ -1,0 +1,25 @@
+{
+  "tag": "AddAttribute",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{key1_id}}"
+    },
+    {
+      "tag": "Attribute",
+      "value": [
+        {
+          "tag": "AttributeName",
+          "type": "TextString",
+          "value": "x-VAST-Encryption-Group-GUID"
+        },
+        {
+          "tag": "AttributeValue",
+          "type": "TextString",
+          "value": "00000000-0000-4000-8000-000000000003"
+        }
+      ]
+    }
+  ]
+}

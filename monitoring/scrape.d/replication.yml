@@ -1,0 +1,31 @@
+---
+# Extra scrape configs of the `replication` profile (PostgreSQL with Spock): selected by
+# PROMSCRAPE_EXTRA=scrape.d/replication.yml in .env (start-monitoring.sh does it). VictoriaMetrics
+# expects a plain list of scrape configs in a scrape_config_files entry.
+  - job_name: postgres-exporter
+    static_configs:
+      - targets:
+          - postgres-exporter-1:9187
+        labels:
+          pg_node: '1'
+      - targets:
+          - postgres-exporter-2:9187
+        labels:
+          pg_node: '2'
+
+# `GET /health?strict=true` of every region, through the blackbox exporter. The targets are in
+# kms-health-targets.yml (file service discovery).
+  - job_name: kms-health-strict
+    metrics_path: /probe
+    params:
+      module: [kms_health_strict]
+    file_sd_configs:
+      - files:
+          - /etc/prometheus/kms-health-targets.yml
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115

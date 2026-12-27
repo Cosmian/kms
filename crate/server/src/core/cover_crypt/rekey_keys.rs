@@ -1,5 +1,3 @@
-use std::ops::AsyncFn;
-
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{ErrorReason, State},
@@ -18,15 +16,19 @@ use cosmian_kms_server_database::reexport::{
             },
             user_key::UserDecryptionKeysHandler,
         },
-        reexport::cosmian_cover_crypt::{
-            AccessPolicy, MasterPublicKey, MasterSecretKey, api::Covercrypt,
-        },
+        reexport::cosmian_cover_crypt::{AccessPolicy, MasterSecretKey, api::Covercrypt},
     },
 };
 use cosmian_logger::trace;
 
-use super::KMS;
-use crate::{core::cover_crypt::locate_usk, error::KmsError, kms_bail, result::KResult};
+use super::{KMS, with_indexed_tags};
+use crate::{
+    core::{cover_crypt::locate_usk, operations::disable_key::ensure_enabled},
+    error::KmsError,
+    kms_bail,
+    middlewares::UserId,
+    result::KResult,
+};
 
 /// KMIP `ReKey` for `CoverCrypt` master keys can be one of these actions:
 ///
@@ -36,141 +38,159 @@ use crate::{core::cover_crypt::locate_usk, error::KmsError, kms_bail, result::KR
 /// - `DisableAttribute`: Disable attributes in the access structure.
 /// - `AddAttribute`: Add new attributes to the access structure.
 /// - `RenameAttribute`: Rename attributes in the access structure.
-#[expect(clippy::large_futures)]
+/// - `AddAnarchy`: Add a new anarchical dimension to the access structure.
+/// - `AddHierarchy`: Add a new hierarchical dimension to the access structure.
 pub(crate) async fn rekey_keypair_cover_crypt(
     kmip_server: &KMS,
     cover_crypt: Covercrypt,
     msk_uid: String,
-    owner: &str,
+    owner: &UserId,
     action: RekeyEditAction,
     _sensitive: bool,
-    privileged_users: Option<Vec<String>>,
 ) -> KResult<ReKeyKeyPairResponse> {
     trace!("Internal rekey key pair Covercrypt");
+
     let mpk_uid = match action {
         RekeyEditAction::RekeyAccessPolicy(access_policy) => {
-            update_master_keys(
+            Box::pin(update_msk(
                 kmip_server,
                 owner,
                 &msk_uid,
-                async |msk, mpk| {
+                &cover_crypt,
+                |mut msk| {
                     let ap = AccessPolicy::parse(&access_policy)?;
-                    *mpk = cover_crypt.rekey(msk, &ap)?;
-                    update_all_active_usk(
-                        kmip_server,
-                        &cover_crypt,
-                        &msk_uid,
-                        msk,
-                        owner,
-                        &privileged_users,
-                    )
-                    .await?;
-                    Ok(())
+                    drop(cover_crypt.rekey(&mut msk, &ap)?);
+                    Ok(msk)
                 },
-                &privileged_users,
-            )
+            ))
             .await?
         }
         RekeyEditAction::PruneAccessPolicy(access_policy) => {
-            update_master_keys(
+            Box::pin(update_msk(
                 kmip_server,
                 owner,
                 &msk_uid,
-                async |msk, _mpk| {
+                &cover_crypt,
+                |mut msk| {
                     let ap = AccessPolicy::parse(&access_policy)?;
-                    cover_crypt.prune_master_secret_key(msk, &ap)?;
-                    update_all_active_usk(
-                        kmip_server,
-                        &cover_crypt,
-                        &msk_uid,
-                        msk,
-                        owner,
-                        &privileged_users,
-                    )
-                    .await?;
-                    Ok(())
+                    cover_crypt.prune_master_secret_key(&mut msk, &ap)?;
+
+                    Ok(msk)
                 },
-                &privileged_users,
-            )
+            ))
             .await?
         }
         RekeyEditAction::DeleteAttribute(attrs) => {
-            update_master_keys(
+            Box::pin(update_msk(
                 kmip_server,
                 owner,
                 &msk_uid,
-                async |msk, mpk| {
+                &cover_crypt,
+                |mut msk| {
                     attrs
                         .iter()
                         .try_for_each(|attr| msk.access_structure.del_attribute(attr))?;
-                    *mpk = cover_crypt.update_msk(msk)?;
-                    update_all_active_usk(
-                        kmip_server,
-                        &cover_crypt,
-                        &msk_uid,
-                        msk,
-                        owner,
-                        &privileged_users,
-                    )
-                    .await?;
-                    Ok(())
+                    Ok(msk)
                 },
-                &privileged_users,
-            )
+            ))
             .await?
         }
         RekeyEditAction::DisableAttribute(attrs) => {
-            update_master_keys(
+            Box::pin(update_msk(
                 kmip_server,
                 owner,
                 &msk_uid,
-                async |msk, mpk| {
+                &cover_crypt,
+                |mut msk| {
                     attrs
                         .iter()
                         .try_for_each(|attr| msk.access_structure.disable_attribute(attr))?;
-                    *mpk = cover_crypt.update_msk(msk)?;
-                    Ok(())
+                    Ok(msk)
                 },
-                &privileged_users,
-            )
+            ))
             .await?
         }
         RekeyEditAction::RenameAttribute(pairs_attr_name) => {
-            update_master_keys(
+            Box::pin(update_msk(
                 kmip_server,
                 owner,
                 &msk_uid,
-                async |msk, mpk| {
+                &cover_crypt,
+                |mut msk| {
                     pairs_attr_name
                         .iter()
                         .try_for_each(|(ap_attributes, new_name)| {
                             msk.access_structure
                                 .rename_attribute(ap_attributes, new_name.clone())
                         })?;
-                    *mpk = cover_crypt.update_msk(msk)?;
-                    Ok(())
+                    Ok(msk)
                 },
-                &privileged_users,
-            )
+            ))
             .await?
         }
         RekeyEditAction::AddAttribute(attrs_properties) => {
-            update_master_keys(
+            Box::pin(update_msk(
                 kmip_server,
                 owner,
                 &msk_uid,
-                async |msk, mpk| {
+                &cover_crypt,
+                |mut msk| {
                     attrs_properties
                         .iter()
-                        .try_for_each(|(attr, encryption_hint, _after)| {
-                            msk.access_structure
-                                .add_attribute(attr.clone(), *encryption_hint, None)
+                        .try_for_each(|(attr, hint, after)| {
+                            msk.access_structure.add_attribute(
+                                attr.clone(),
+                                *hint,
+                                after.as_deref(),
+                            )
                         })?;
-                    *mpk = cover_crypt.update_msk(msk)?;
-                    Ok(())
+                    Ok(msk)
                 },
-                &privileged_users,
-            )
+            ))
+            .await?
+        }
+        RekeyEditAction::AddAnarchy(dimension, attributes) => {
+            Box::pin(update_msk(
+                kmip_server,
+                owner,
+                &msk_uid,
+                &cover_crypt,
+                |mut msk| {
+                    msk.access_structure.add_anarchy(dimension.clone())?;
+                    attributes
+                        .iter()
+                        .try_for_each(|(attribute, encryption_hint)| {
+                            msk.access_structure.add_attribute(
+                                attribute.clone(),
+                                *encryption_hint,
+                                None,
+                            )
+                        })?;
+                    Ok(msk)
+                },
+            ))
+            .await?
+        }
+        RekeyEditAction::AddHierarchy(dimension, attributes) => {
+            Box::pin(update_msk(
+                kmip_server,
+                owner,
+                &msk_uid,
+                &cover_crypt,
+                |mut msk| {
+                    msk.access_structure.add_hierarchy(dimension.clone())?;
+                    let mut prev = None;
+                    for (attribute, encryption_hint) in &attributes {
+                        msk.access_structure.add_attribute(
+                            attribute.clone(),
+                            *encryption_hint,
+                            prev,
+                        )?;
+                        prev = Some(&attribute.name);
+                    }
+                    Ok(msk)
+                },
+            ))
             .await?
         }
     };
@@ -181,21 +201,22 @@ pub(crate) async fn rekey_keypair_cover_crypt(
     })
 }
 
-/// Updates the key-pair associated to the MSK which UID is given using the
-/// given mutator, and replaces the stored key-pair with the mutated
-/// one. Returns the associated MPK UID.
-pub(super) async fn update_master_keys(
+/// Updates the MSK which UID is given using the given mutator, and update the
+/// linked MPK ans USKs. Returns the new MPK UID.
+pub(super) async fn update_msk(
     server: &KMS,
-    owner: &str,
+    owner: &UserId,
     msk_uid: &String,
-    mutator: impl AsyncFn(&mut MasterSecretKey, &mut MasterPublicKey) -> KResult<()>,
-    privileged_users: &Option<Vec<String>>,
+    cover_crypt: &Covercrypt,
+    mutator: impl Fn(Box<MasterSecretKey>) -> KResult<Box<MasterSecretKey>>,
 ) -> KResult<String> {
     let (msk_obj, (mpk_uid, mpk_obj)) = get_master_keys(server, msk_uid, owner).await?;
+    let (msk, _) = cc_master_keypair_from_kmip_objects(&msk_obj, &mpk_obj)?;
 
-    let (mut msk, mut mpk) = cc_master_keypair_from_kmip_objects(&msk_obj, &mpk_obj)?;
+    let mut msk = mutator(Box::new(msk))?;
+    let mpk = cover_crypt.update_msk(&mut msk)?;
 
-    mutator(&mut msk, &mut mpk).await?;
+    update_all_active_usk(server, cover_crypt, msk_uid, &mut msk, owner).await?;
 
     let (msk_obj, mpk_obj) = kmip_objects_from_cc_master_keypair(&msk, &mpk, msk_obj, mpk_obj)?;
 
@@ -204,7 +225,6 @@ pub(super) async fn update_master_keys(
         owner,
         (msk_uid.clone(), msk_obj),
         (mpk_uid.clone(), mpk_obj),
-        privileged_users,
     )
     .await?;
 
@@ -214,7 +234,7 @@ pub(super) async fn update_master_keys(
 async fn get_master_keys(
     kmip_server: &KMS,
     msk_uid: &String,
-    owner: &str,
+    owner: &UserId,
 ) -> KResult<(Object, KmipKeyUidObject)> {
     let msk_obj = kmip_server.get(Get::from(msk_uid), owner).await?.object;
 
@@ -242,36 +262,31 @@ async fn get_master_keys(
 /// Import the updated master keys in place of the old ones in the KMS
 async fn import_rekeyed_master_keys(
     kmip_server: &KMS,
-    owner: &str,
+    owner: &UserId,
     msk: KmipKeyUidObject,
     mpk: KmipKeyUidObject,
-    privileged_users: &Option<Vec<String>>,
 ) -> KResult<()> {
     let import_request = Import {
+        attributes: with_indexed_tags(kmip_server, &msk.0, msk.1.attributes()?.clone()).await?,
         unique_identifier: UniqueIdentifier::TextString(msk.0),
         object_type: ObjectType::PrivateKey,
         replace_existing: Some(true),
         key_wrap_type: None,
-        attributes: msk.1.attributes()?.clone(),
         object: msk.1,
     };
 
-    kmip_server
-        .import(import_request, owner, privileged_users.clone())
-        .await?;
+    kmip_server.import(import_request, owner).await?;
 
     let import_request = Import {
+        attributes: with_indexed_tags(kmip_server, &mpk.0, mpk.1.attributes()?.clone()).await?,
         unique_identifier: UniqueIdentifier::TextString(mpk.0),
         object_type: ObjectType::PublicKey,
         replace_existing: Some(true),
         key_wrap_type: None,
-        attributes: mpk.1.attributes()?.clone(),
         object: mpk.1,
     };
 
-    kmip_server
-        .import(import_request, owner, privileged_users.clone())
-        .await?;
+    kmip_server.import(import_request, owner).await?;
 
     Ok(())
 }
@@ -282,15 +297,20 @@ async fn update_all_active_usk(
     cover_crypt: &Covercrypt,
     msk_uid: &str,
     msk: &mut MasterSecretKey,
-    owner: &str,
-    privileged_users: &Option<Vec<String>>,
+    owner: &UserId,
 ) -> KResult<()> {
     let res = locate_usk(kmip_server, msk_uid, None, Some(State::Active), owner).await?;
 
     if let Some(uids) = &res {
+        // All-or-nothing: a disabled user key refuses `Get`, so stop before any key is replaced.
+        for usk_uid in uids {
+            if let Some(owm) = kmip_server.database.retrieve_object_arc(usk_uid).await? {
+                ensure_enabled(&owm)?;
+            }
+        }
         let mut handler = UserDecryptionKeysHandler::instantiate(cover_crypt, msk);
         for usk_uid in uids {
-            update_usk(&mut handler, usk_uid, kmip_server, owner, privileged_users).await?;
+            update_usk(&mut handler, usk_uid, kmip_server, owner).await?;
         }
     }
 
@@ -302,8 +322,7 @@ async fn update_usk(
     handler: &mut UserDecryptionKeysHandler<'_>,
     usk_uid: &str,
     kmip_server: &KMS,
-    owner: &str,
-    privileged_users: &Option<Vec<String>>,
+    owner: &UserId,
 ) -> KResult<()> {
     let res = kmip_server.get(Get::from(usk_uid), owner).await?;
 
@@ -314,16 +333,21 @@ async fn update_usk(
         object_type: res.object_type,
         replace_existing: Some(true),
         key_wrap_type: None,
-        attributes: usk_obj
-            .attributes()
-            .map_err(|e| KmsError::Kmip21Error(ErrorReason::Attribute_Not_Found, e.to_string()))?
-            .clone(),
+        attributes: with_indexed_tags(
+            kmip_server,
+            usk_uid,
+            usk_obj
+                .attributes()
+                .map_err(|e| {
+                    KmsError::Kmip21Error(ErrorReason::Attribute_Not_Found, e.to_string())
+                })?
+                .clone(),
+        )
+        .await?,
         object: usk_obj,
     };
 
-    kmip_server
-        .import(req, owner, privileged_users.clone())
-        .await?;
+    kmip_server.import(req, owner).await?;
 
     Ok(())
 }

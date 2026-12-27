@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="396" viewBox="0 0 820 396" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">The KMS checks every operation on an HSM key against the HSM admin list and the grants</title>
+  <desc id="d">An HSM admin, a granted user and another user send operations to the KMS authorization check. The check uses the hsm_admin list and the access grants stored in the KMS database; only an allowed operation reaches the HSM key. A user with no grant is refused.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <marker id="ah-start" viewBox="0 0 9 8" refX="0" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M9 0L0 4L9 8z" fill="#57606a"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="252" y="48" width="308" height="208" rx="10"/>
+    </clipPath>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="232" y="16" width="348" height="364" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="244" y="36" fill="#f14611">EVIDEN KMS</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M204 80L252 80" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M204 152L252 152" marker-end="url(#ah)"/>
+    <path class="edge" d="M204 224L252 224" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M560 152L664 152" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M406 256L406 288" marker-end="url(#ah)" marker-start="url(#ah-start)"/>
+  </g>
+  <g id="nodes">
+    <rect x="8" y="48" width="196" height="64" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-user" x="46" y="55" width="20" height="20"/>
+    <rect x="8" y="120" width="196" height="64" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-user" x="34" y="127" width="20" height="20"/>
+    <rect x="8" y="192" width="196" height="64" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-user" x="42" y="199" width="20" height="20"/>
+    <rect x="252" y="48" width="308" height="208" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="252" y="48" width="308" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="308" y="113" width="20" height="20"/>
+    <rect x="252" y="288" width="308" height="76" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-db" x="334" y="297" width="20" height="20"/>
+    <rect x="664" y="110" width="148" height="84" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-hsm" x="728" y="118" width="20" height="20"/>
+  </g>
+  <g id="labels">
+    <text class="t" x="106" y="70" text-anchor="middle">HSM admin</text>
+    <text class="s" x="106" y="88" text-anchor="middle">create, destroy, grant,<tspan x="106" dy="16">revoke, every operation</tspan></text>
+    <text class="t" x="106" y="142" text-anchor="middle">Granted user</text>
+    <text class="s" x="106" y="160" text-anchor="middle">one grant per operation<tspan x="106" dy="16">Locate: granted only</tspan></text>
+    <text class="t" x="106" y="214" text-anchor="middle">Other user</text>
+    <text class="s" x="106" y="232" text-anchor="middle">no grant on the key<tspan x="106" dy="16">every operation refused</tspan></text>
+    <text class="t" x="406" y="128" text-anchor="middle">Authorization check</text>
+    <text class="s" x="406" y="148" text-anchor="middle">hsm_admin list, or an access grant<tspan x="406" dy="16">per operation: no Get wildcard</tspan><tspan x="406" dy="16">Locate lists granted keys only</tspan></text>
+    <text class="t" x="406" y="312" text-anchor="middle">KMS database</text>
+    <text class="s" x="406" y="330" text-anchor="middle">the KMS keeps the access grants;<tspan x="406" dy="16">the HSM records no per-user permissions</tspan></text>
+    <text class="t" x="738" y="158" text-anchor="middle">HSM key</text>
+    <text class="s" x="738" y="176" text-anchor="middle">hsm::&lt;slot&gt;::&lt;id&gt;</text>
+    <rect x="590" y="142" width="64" height="20" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="622" y="157" text-anchor="middle" fill="#1a7f37">allowed</text>
+  </g>
+</svg>

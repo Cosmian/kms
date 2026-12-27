@@ -1,7 +1,3 @@
-#![allow(clippy::unwrap_in_result)]
-
-use std::sync::Arc;
-
 use cosmian_kms_client_utils::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{KeyWrapType, SecretDataType},
     kmip_2_1::{
@@ -30,15 +26,16 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::{
-    config::ServerParams, core::KMS, result::KResult, tests::test_utils::https_clap_config,
+    middlewares::UserId,
+    result::KResult,
+    tests::test_utils::{https_clap_config, test_kms, test_kms_with_config},
 };
 
 #[tokio::test]
 async fn test_secret_data_create_basic() -> KResult<()> {
     // Instantiate KMS
-    let clap_config = https_clap_config();
-    let kms = Arc::new(KMS::instantiate(Arc::new(ServerParams::try_from(clap_config)?)).await?);
-    let owner = "test_secret_data_create_basic@example.com";
+    let kms = test_kms().await?;
+    let owner = UserId::from("test_secret_data_create_basic@example.com");
 
     // Create a basic secret data object using the existing request function
     let secret_id = format!("test-secret-{}", Uuid::new_v4());
@@ -50,19 +47,16 @@ async fn test_secret_data_create_basic() -> KResult<()> {
         None,
     )?;
 
-    let create_response = kms.create(create_request, owner, None).await?;
+    let create_response = kms.create(create_request, &owner).await?;
     assert!(create_response.unique_identifier.as_str().is_some());
 
     // Test Get operation
     let get_request = Get {
         unique_identifier: Some(create_response.unique_identifier.clone()),
-        key_format_type: None,
-        key_compression_type: None,
-        key_wrap_type: None,
         ..Default::default()
     };
 
-    let get_response = kms.get(get_request, owner).await?;
+    let get_response = kms.get(get_request, &owner).await?;
     assert_eq!(
         get_response.unique_identifier,
         create_response.unique_identifier
@@ -72,13 +66,10 @@ async fn test_secret_data_create_basic() -> KResult<()> {
     // Test Export operation
     let export_request = Export {
         unique_identifier: Some(create_response.unique_identifier.clone()),
-        key_format_type: None,
-        key_compression_type: None,
-        key_wrap_type: None,
-        key_wrapping_specification: None,
+        ..Default::default()
     };
 
-    let export_response = kms.export(export_request, owner).await?;
+    let export_response = kms.export(export_request, &owner).await?;
     assert_eq!(
         export_response.unique_identifier,
         create_response.unique_identifier
@@ -96,7 +87,7 @@ async fn test_secret_data_create_basic() -> KResult<()> {
         cascade: true,
     };
 
-    let revoke_response = kms.revoke(revoke_request, owner).await?;
+    let revoke_response = kms.revoke(revoke_request, &owner).await?;
     assert_eq!(
         revoke_response.unique_identifier,
         create_response.unique_identifier
@@ -110,7 +101,7 @@ async fn test_secret_data_create_basic() -> KResult<()> {
         expected_object_type: None,
     };
 
-    let destroy_response = kms.destroy(destroy_request, owner).await?;
+    let destroy_response = kms.destroy(destroy_request, &owner).await?;
     assert_eq!(
         destroy_response.unique_identifier,
         create_response.unique_identifier
@@ -123,9 +114,8 @@ async fn test_secret_data_create_basic() -> KResult<()> {
 async fn test_secret_data_with_wrapping() -> KResult<()> {
     log_init(option_env!("RUST_LOG"));
     // Instantiate KMS
-    let clap_config = https_clap_config();
-    let kms = Arc::new(KMS::instantiate(Arc::new(ServerParams::try_from(clap_config)?)).await?);
-    let owner = "test_secret_data_wrapping@example.com";
+    let kms = test_kms().await?;
+    let owner = UserId::from("test_secret_data_wrapping@example.com");
 
     // Create a SecretData object with wrapping enabled
     let secret_id = UniqueIdentifier::TextString(format!("test-secret-wrapped-{}", Uuid::new_v4()));
@@ -137,7 +127,7 @@ async fn test_secret_data_with_wrapping() -> KResult<()> {
         None,
     )?;
 
-    let create_response = kms.create(create_request, owner, None).await?;
+    let create_response = kms.create(create_request, &owner).await?;
     assert!(create_response.unique_identifier.as_str().is_some());
 
     // create the wrapping key
@@ -150,7 +140,7 @@ async fn test_secret_data_with_wrapping() -> KResult<()> {
         false,
         None,
     )?;
-    let create_wrapping_key_response = kms.create(create_wrapping_key_request, owner, None).await?;
+    let create_wrapping_key_response = kms.create(create_wrapping_key_request, &owner).await?;
     assert!(
         create_wrapping_key_response
             .unique_identifier
@@ -176,7 +166,7 @@ async fn test_secret_data_with_wrapping() -> KResult<()> {
         None,
     );
 
-    let export_response = kms.export(export_request, owner).await?;
+    let export_response = kms.export(export_request, &owner).await?;
     assert_ne!(export_response.unique_identifier, wrapping_key_id);
     assert_eq!(export_response.unique_identifier, secret_id.clone());
     assert!(matches!(export_response.object, Object::SecretData(_)));
@@ -192,7 +182,7 @@ async fn test_secret_data_with_wrapping() -> KResult<()> {
         cascade: true,
     };
 
-    kms.revoke(revoke_request, owner).await?;
+    kms.revoke(revoke_request, &owner).await?;
 
     let destroy_request = Destroy {
         unique_identifier: Some(secret_id.clone()),
@@ -201,7 +191,7 @@ async fn test_secret_data_with_wrapping() -> KResult<()> {
         expected_object_type: None,
     };
 
-    kms.destroy(destroy_request, owner).await?;
+    kms.destroy(destroy_request, &owner).await?;
 
     Ok(())
 }
@@ -212,9 +202,9 @@ async fn test_secret_data_import_export_with_kek() -> KResult<()> {
     // Instantiate KMS
     let clap_config = https_clap_config();
     let sqlite_path = clap_config.db.sqlite_path.clone();
-    let kms = Arc::new(KMS::instantiate(Arc::new(ServerParams::try_from(clap_config)?)).await?);
+    let kms = test_kms_with_config(clap_config).await?;
     let key_material = Zeroizing::from(b"TestData".to_vec());
-    let owner = "test_secret_data_wrapping@example.com";
+    let owner = UserId::from("test_secret_data_wrapping@example.com");
 
     // create the wrapping key
     let create_wrapping_key_request = symmetric_key_create_request(
@@ -226,7 +216,7 @@ async fn test_secret_data_import_export_with_kek() -> KResult<()> {
         false,
         None,
     )?;
-    let create_wrapping_key_response = kms.create(create_wrapping_key_request, owner, None).await?;
+    let create_wrapping_key_response = kms.create(create_wrapping_key_request, &owner).await?;
     assert!(
         create_wrapping_key_response
             .unique_identifier
@@ -238,7 +228,7 @@ async fn test_secret_data_import_export_with_kek() -> KResult<()> {
     let mut clap_config_kek = https_clap_config();
     clap_config_kek.db.sqlite_path = sqlite_path.clone();
     clap_config_kek.key_encryption_key = Some(wrapping_key_id.to_string());
-    let kms = Arc::new(KMS::instantiate(Arc::new(ServerParams::try_from(clap_config_kek)?)).await?);
+    let kms = test_kms_with_config(clap_config_kek).await?;
 
     let secret_id = UniqueIdentifier::TextString(format!("test-secret-wrapped-{}", Uuid::new_v4()));
     let secret_data = Object::SecretData(SecretData {
@@ -247,12 +237,12 @@ async fn test_secret_data_import_export_with_kek() -> KResult<()> {
             key_format_type: KeyFormatType::Opaque,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(key_material.clone()),
-                attributes: Some(Attributes {
+                key_material: KeyMaterial::ByteString(key_material.clone().into()),
+                attributes: Some(Box::new(Attributes {
                     object_type: Some(ObjectType::SecretData),
                     unique_identifier: Some(secret_id.clone()),
                     ..Default::default()
-                }),
+                })),
             }),
             cryptographic_algorithm: None,
             cryptographic_length: None,
@@ -272,19 +262,16 @@ async fn test_secret_data_import_export_with_kek() -> KResult<()> {
         object: secret_data,
     };
 
-    let import_response = kms.import(import_request, owner, None).await?;
+    let import_response = kms.import(import_request, &owner).await?;
     assert_eq!(import_response.unique_identifier, secret_id);
 
     // Test Export operation with wrapping enabled
     let export_request = Export {
         unique_identifier: Some(secret_id.clone()),
-        key_format_type: None,
-        key_compression_type: None,
-        key_wrap_type: None,
-        key_wrapping_specification: None,
+        ..Default::default()
     };
 
-    let export_response = kms.export(export_request, owner).await?;
+    let export_response = kms.export(export_request, &owner).await?;
     assert_eq!(
         export_response.unique_identifier,
         import_response.unique_identifier
@@ -295,13 +282,11 @@ async fn test_secret_data_import_export_with_kek() -> KResult<()> {
     // Test Export operation without wrapping
     let export_request_unwrap = Export {
         unique_identifier: Some(secret_id.clone()),
-        key_format_type: None,
-        key_compression_type: None,
         key_wrap_type: Some(KeyWrapType::NotWrapped),
-        key_wrapping_specification: None,
+        ..Default::default()
     };
 
-    let export_response_unwrap = kms.export(export_request_unwrap, owner).await?;
+    let export_response_unwrap = kms.export(export_request_unwrap, &owner).await?;
     assert_eq!(
         export_response_unwrap.unique_identifier,
         import_response.unique_identifier
@@ -328,19 +313,15 @@ async fn test_secret_data_import_export_with_kek() -> KResult<()> {
     clap_config_unwrap.db.sqlite_path = sqlite_path;
     clap_config_unwrap.key_encryption_key = Some(wrapping_key_id.to_string());
     clap_config_unwrap.default_unwrap_type = Some(["SecretData".to_owned()].to_vec());
-    let kms =
-        Arc::new(KMS::instantiate(Arc::new(ServerParams::try_from(clap_config_unwrap)?)).await?);
+    let kms = test_kms_with_config(clap_config_unwrap).await?;
 
     // Test Export operation with default unwrapping
     let export_request_default_unwrap = Export {
         unique_identifier: Some(secret_id.clone()),
-        key_format_type: None,
-        key_compression_type: None,
-        key_wrap_type: None,
-        key_wrapping_specification: None,
+        ..Default::default()
     };
 
-    let export_response_default_unwrap = kms.export(export_request_default_unwrap, owner).await?;
+    let export_response_default_unwrap = kms.export(export_request_default_unwrap, &owner).await?;
     assert!(matches!(
         export_response_default_unwrap.object,
         Object::SecretData(_)
@@ -358,18 +339,8 @@ async fn test_secret_data_import_export_with_kek() -> KResult<()> {
         key_material.to_vec()
     );
 
-    let revoke_request = Revoke {
-        unique_identifier: Some(secret_id.clone()),
-        revocation_reason: RevocationReason {
-            revocation_reason_code: RevocationReasonCode::Unspecified,
-            revocation_message: None,
-        },
-        compromise_occurrence_date: None,
-        cascade: true,
-    };
-
-    kms.revoke(revoke_request, owner).await?;
-
+    // The imported secret is Pre-Active: it can be destroyed without a Revoke (KMIP 2.1
+    // §6.1.15), and a non-compromise Revoke would fail (§4.57).
     let destroy_request = Destroy {
         unique_identifier: Some(secret_id.clone()),
         remove: true,
@@ -377,7 +348,7 @@ async fn test_secret_data_import_export_with_kek() -> KResult<()> {
         expected_object_type: None,
     };
 
-    kms.destroy(destroy_request, owner).await?;
+    kms.destroy(destroy_request, &owner).await?;
 
     Ok(())
 }

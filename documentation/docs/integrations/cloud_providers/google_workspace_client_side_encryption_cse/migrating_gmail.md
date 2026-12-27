@@ -8,6 +8,8 @@ and covers other options such as migrating from Virtru or Microsoft Exchange.
 A more general view of all the migration options to and from Gmail can be found at
 [this link](https://support.google.com/a/topic/13002773)
 
+![Migrating PST and Mbox archives to Gmail CSE](diagrams/migrating_gmail_overview.svg)
+
 - [Migrating existing emails to Gmail CSE](#migrating-existing-emails-to-gmail-cse)
     - [Install the migration utility](#install-the-migration-utility)
     - [Create a service account credential with domain-wide access](#create-a-service-account-credential-with-domain-wide-access)
@@ -27,11 +29,11 @@ service account (see below).
 ## Create a service account credential with domain-wide access
 
 Head to the GCP console and follow the Google Documentation on creating a
-[Service Account](https://developers.google.com/workspace/guides/create-credentials#create_a_service_account)
+[Service Account](https://developers.google.com/workspace/guides/create-credentials#create-service-account)
 
 ### Create a service account
 
-![service account creation](./google_migration_utility/GCP-console%20Create%20service%20account.png)
+![service account creation](./google_migration_utility/GCP-console-Create-service-account.png)
 
 ### Create a key in JSON format
 
@@ -67,12 +69,12 @@ that their messages can be encrypted in preparation for migration:
 For Windows:
 
 > gmail-cse-migrate.exe -input user1.pst -input user2.pst -api-credential
-> c:\my_svc_acct.json -dryrun -logfile log.txt
+> c:\\my_svc_acct.json -dryrun -logfile log.txt
 
 If it looks good, then run the command again in migration mode:
 
 > gmail-cse-migrate.exe -input user1.pst -input user2.pst -api-credential
-> c:\my_svc_acct.json -logfile log.txt
+> c:\\my_svc_acct.json -logfile log.txt
 
 For macOS:
 

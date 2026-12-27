@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="260" viewBox="0 0 820 260" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Re-key clears the unwrapped cache entry</title>
+  <desc id="d">ReKey clears the UnwrappedCache entry for key-1. The next get_unwrapped triggers a cryptographic unwrap.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="560" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-cache" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M13.5 3L5.5 13.5h6L10.5 21l8-10.5h-6z"/>
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="140" y1="68" x2="140" y2="236"/>
+    <line class="life" x1="680" y1="68" x2="680" y2="236"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M140 96L680 96" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="694" y="128" width="109.8" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="358.2" y="180" width="307.8" height="32" rx="6" stroke-width="1.2"/>
+    <rect x="20" y="16" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="240" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-gear" x="69" y="34" width="20" height="20"/>
+    <text class="t" x="97" y="49">ReKey / Rekeyer</text>
+    <rect x="560" y="16" width="240" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="560" y="16" width="240" height="4" fill="#2b8a94" clip-path="url(#c2)"/>
+    <use href="#i-cache" x="613" y="34" width="20" height="20"/>
+    <text class="t" x="641" y="49">UnwrappedCache</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="410.0" y="88" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">clear_cache(&quot;key-1&quot;)</text>
+    <circle cx="118" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="100" text-anchor="middle">1</text>
+    <text class="nt" x="749" y="150" text-anchor="middle">Entry removed</text>
+    <text class="nt" x="512" y="202" text-anchor="middle">Next get_unwrapped() triggers crypto unwrap</text>
+  </g>
+</svg>

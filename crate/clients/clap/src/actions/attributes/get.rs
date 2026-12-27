@@ -15,6 +15,7 @@ use serde_json::Value;
 
 use crate::{
     actions::{console, labels::ATTRIBUTE_ID, shared::get_key_uid},
+    cli_bail,
     error::result::KmsCliResult,
 };
 
@@ -109,6 +110,25 @@ impl GetAttributesAction {
         }
         Ok(results)
     }
+}
+
+/// KMIP 2.1 §4.57: only an Active key may protect new data. Get returns Deactivated keys, so a
+/// client that wraps or exports with a key it fetched checks its `State` (as parsed by
+/// [`get_attributes`]) first.
+pub(crate) fn ensure_active(id: &str, state: Option<&str>) -> KmsCliResult<()> {
+    if state == Some("Active") {
+        return Ok(());
+    }
+    cli_bail!(
+        "key {id} is not Active (State: {}): it cannot protect new data",
+        state.unwrap_or("unknown")
+    )
+}
+
+/// [`ensure_active`] for a key the caller has not read the attributes of.
+pub(crate) async fn ensure_key_active(kms_rest_client: &KmsClient, id: &str) -> KmsCliResult<()> {
+    let (_, attributes) = get_attributes(kms_rest_client, id, &[Tag::State], &[]).await?;
+    ensure_active(id, attributes.get("State").and_then(Value::as_str))
 }
 
 pub(crate) async fn get_attributes(

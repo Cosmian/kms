@@ -1,26 +1,22 @@
-use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::{
-        kmip_messages::{RequestMessage, ResponseMessage},
-        kmip_operations::{DiscoverVersions, DiscoverVersionsResponse},
-    },
-    kmip_2_1::kmip_operations::{
-        Activate, ActivateResponse, AddAttribute, AddAttributeResponse, Certify, CertifyResponse,
-        Create, CreateKeyPair, CreateKeyPairResponse, CreateResponse, Decrypt, DecryptResponse,
-        DeleteAttribute, DeleteAttributeResponse, DeriveKey, DeriveKeyResponse, Destroy,
-        DestroyResponse, Encrypt, EncryptResponse, Export, ExportResponse, Get, GetAttributes,
-        GetAttributesResponse, GetResponse, Hash, HashResponse, Import, ImportResponse, Locate,
-        LocateResponse, MAC, MACResponse, MACVerify, MACVerifyResponse, ModifyAttribute,
-        ModifyAttributeResponse, PKCS11, PKCS11Response, Query, QueryResponse, RNGRetrieve,
-        RNGRetrieveResponse, RNGSeed, RNGSeedResponse, ReKey, ReKeyKeyPair, ReKeyKeyPairResponse,
-        ReKeyResponse, Register, RegisterResponse, Revoke, RevokeResponse, SetAttribute,
-        SetAttributeResponse, Sign, SignResponse, SignatureVerify, SignatureVerifyResponse,
-        Validate, ValidateResponse,
-    },
+use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::{
+    Activate, ActivateResponse, AddAttribute, AddAttributeResponse, Certify, CertifyResponse,
+    Create, CreateKeyPair, CreateKeyPairResponse, CreateResponse, CreateSplitKey,
+    CreateSplitKeyResponse, Decrypt, DecryptResponse, DeleteAttribute, DeleteAttributeResponse,
+    DeriveKey, DeriveKeyResponse, Destroy, DestroyResponse, Encrypt, EncryptResponse, Export,
+    ExportResponse, Get, GetAttributes, GetAttributesResponse, GetResponse, Hash, HashResponse,
+    Import, ImportResponse, JoinSplitKey, JoinSplitKeyResponse, Locate, LocateResponse, MAC,
+    MACResponse, MACVerify, MACVerifyResponse, ModifyAttribute, ModifyAttributeResponse, PKCS11,
+    PKCS11Response, Query, QueryResponse, RNGRetrieve, RNGRetrieveResponse, RNGSeed,
+    RNGSeedResponse, ReCertify, ReCertifyResponse, ReKey, ReKeyKeyPair, ReKeyKeyPairResponse,
+    ReKeyResponse, Register, RegisterResponse, Revoke, RevokeResponse, SetAttribute,
+    SetAttributeResponse, Sign, SignResponse, SignatureVerify, SignatureVerifyResponse, Validate,
+    ValidateResponse,
 };
 use tracing::Instrument;
 
 use crate::{
     core::{KMS, operations},
+    middlewares::UserId,
     result::KResult,
 };
 
@@ -28,7 +24,7 @@ impl KMS {
     pub(crate) async fn activate(
         &self,
         request: Activate,
-        user: &str,
+        user: &UserId,
     ) -> KResult<ActivateResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "activate");
 
@@ -47,7 +43,7 @@ impl KMS {
     pub(crate) async fn add_attribute(
         &self,
         request: AddAttribute,
-        user: &str,
+        user: &UserId,
     ) -> KResult<AddAttributeResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "add_attribute");
 
@@ -82,12 +78,11 @@ impl KMS {
     pub(crate) async fn certify(
         &self,
         request: Certify,
-        user: &str,
-        privileged_users: Option<Vec<String>>,
+        user: &UserId,
     ) -> KResult<CertifyResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "certify");
 
-        Box::pin(operations::certify(self, request, user, privileged_users))
+        Box::pin(operations::certify(self, request, user))
             .instrument(span)
             .await
     }
@@ -100,13 +95,25 @@ impl KMS {
     /// contains the Unique Identifier of the created object. The server SHALL
     /// copy the Unique Identifier returned by this operation into the ID
     /// Placeholder variable.
-    pub(crate) async fn create(
+    pub(crate) async fn create(&self, request: Create, user: &UserId) -> KResult<CreateResponse> {
+        Box::pin(operations::create(self, request, user)).await
+    }
+
+    /// Internal `Create` helper that atomically attaches server-owned system tags alongside
+    /// validated user tags.
+    pub(crate) async fn create_with_system_tags(
         &self,
         request: Create,
-        user: &str,
-        privileged_users: Option<Vec<String>>,
+        user: &UserId,
+        system_tags: &[&str],
     ) -> KResult<CreateResponse> {
-        Box::pin(operations::create(self, request, user, privileged_users)).await
+        Box::pin(operations::create_with_system_tags(
+            self,
+            request,
+            user,
+            system_tags,
+        ))
+        .await
     }
 
     /// This operation requests the server to generate a new public/private key
@@ -127,47 +134,54 @@ impl KMS {
     pub(crate) async fn create_key_pair(
         &self,
         request: CreateKeyPair,
-        user: &str,
-        privileged_users: Option<Vec<String>>,
+        user: &UserId,
     ) -> KResult<CreateKeyPairResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "create_key_pair");
 
-        Box::pin(operations::create_key_pair(
+        Box::pin(operations::create_key_pair(self, request, user))
+            .instrument(span)
+            .await
+    }
+
+    /// Internal `CreateKeyPair` helper that atomically attaches server-owned system tags to
+    /// both generated keys.
+    pub(crate) async fn create_key_pair_with_system_tags(
+        &self,
+        request: CreateKeyPair,
+        user: &UserId,
+        system_tags: &[&str],
+    ) -> KResult<CreateKeyPairResponse> {
+        let span = tracing::span!(tracing::Level::ERROR, "create_key_pair");
+
+        Box::pin(operations::create_key_pair_with_system_tags(
             self,
             request,
             user,
-            privileged_users,
+            system_tags,
         ))
         .instrument(span)
         .await
     }
 
-    /// This request is used by the client to determine a list of protocol versions
-    /// that is supported by the server.
-    /// The request payload contains an optional list of protocol versions
-    /// that is supported by the client. The protocol versions SHALL be ranked
-    /// in order of preference (highest preference first).
-    // The response payload contains a list of protocol versions that is supported by the server.
-    // The protocol versions are ranked in order of preference (highest preference first).
-    // If the client provides the server with a list of supported protocol versions
-    // in the request payload, the server SHALL return only the protocol versions
-    // that are supported by both the client and server.
-    // The server SHOULD list all the protocol versions supported by both client and server.
-    // If the protocol version specified in the request header is not specified in the request
-    // payload and the server does not support any protocol version specified in the request payload,
-    // the server SHALL return an empty list in the response payload.
-    // If no protocol versions are specified in the request payload,
-    // the server SHOULD simply return all the protocol versions that are supported by the server.
-    pub(crate) async fn discover_versions(
+    /// This operation requests the server to split an existing Managed Cryptographic Object
+    /// into N parts, each stored as a `SplitKey` KMIP object.
+    /// KMIP 2.1 §4.28.
+    pub(crate) async fn create_split_key(
         &self,
-        request: DiscoverVersions,
-        _user: &str,
-    ) -> DiscoverVersionsResponse {
-        let span = tracing::span!(tracing::Level::ERROR, "discover_versions");
+        request: CreateSplitKey,
+        user: &UserId,
+    ) -> KResult<CreateSplitKeyResponse> {
+        Box::pin(operations::create_split_key(self, request, user)).await
+    }
 
-        operations::discover_versions(request)
-            .instrument(span)
-            .await
+    /// This operation reconstructs a Managed Cryptographic Object from split-key shares.
+    /// KMIP 2.1 §4.29.
+    pub(crate) async fn join_split_key(
+        &self,
+        request: JoinSplitKey,
+        user: &UserId,
+    ) -> KResult<JoinSplitKeyResponse> {
+        Box::pin(operations::join_split_key(self, request, user)).await
     }
 
     /// This operation requests the server to perform a decryption operation on
@@ -188,7 +202,11 @@ impl KMS {
     ///
     /// The success or failure of the operation is indicated by the Result
     /// Status (and if failure the Result Reason) in the response header.
-    pub(crate) async fn decrypt(&self, request: Decrypt, user: &str) -> KResult<DecryptResponse> {
+    pub(crate) async fn decrypt(
+        &self,
+        request: Decrypt,
+        user: &UserId,
+    ) -> KResult<DecryptResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "decrypt");
 
         Box::pin(operations::decrypt(self, request, user))
@@ -200,7 +218,7 @@ impl KMS {
     pub(crate) async fn delete_attribute(
         &self,
         request: DeleteAttribute,
-        user: &str,
+        user: &UserId,
     ) -> KResult<DeleteAttributeResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "delete_attribute");
 
@@ -219,7 +237,7 @@ impl KMS {
     pub(crate) async fn derive_key(
         &self,
         request: DeriveKey,
-        user: &str,
+        user: &UserId,
     ) -> KResult<DeriveKeyResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "derive_key");
 
@@ -233,7 +251,11 @@ impl KMS {
     /// inaccessible. The meta-data for the key material SHALL be retained by
     /// the server.  Objects SHALL only be destroyed if they are in either
     /// Pre-Active or Deactivated state.
-    pub(crate) async fn destroy(&self, request: Destroy, user: &str) -> KResult<DestroyResponse> {
+    pub(crate) async fn destroy(
+        &self,
+        request: Destroy,
+        user: &UserId,
+    ) -> KResult<DestroyResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "destroy");
 
         operations::destroy_operation(self, request, user)
@@ -269,7 +291,11 @@ impl KMS {
     ///
     /// The success or failure of the operation is indicated by the Result
     /// Status (and if failure is the Result Reason) in the response header.
-    pub(crate) async fn encrypt(&self, request: Encrypt, user: &str) -> KResult<EncryptResponse> {
+    pub(crate) async fn encrypt(
+        &self,
+        request: Encrypt,
+        user: &UserId,
+    ) -> KResult<EncryptResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "encrypt");
 
         Box::pin(operations::encrypt(self, request, user))
@@ -285,10 +311,21 @@ impl KMS {
     /// SHALL not be returned in the response.
     /// The server SHALL copy the Unique Identifier returned by this operation
     /// into the ID Placeholder variable.
-    pub(crate) async fn export(&self, request: Export, user: &str) -> KResult<ExportResponse> {
+    pub(crate) async fn export(&self, request: Export, user: &UserId) -> KResult<ExportResponse> {
+        self.export_with_protocol_version(request, user, None).await
+    }
+
+    pub(crate) async fn export_with_protocol_version(
+        &self,
+        request: Export,
+        user: &UserId,
+        protocol_version: Option<
+            cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::ProtocolVersion,
+        >,
+    ) -> KResult<ExportResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "export");
 
-        operations::export(self, request, user)
+        operations::export_with_protocol_version(self, request, user, protocol_version)
             .instrument(span)
             .await
     }
@@ -314,10 +351,23 @@ impl KMS {
     /// corresponding public key (where relevant), and then using that
     /// public key's PKCS#12 Certificate Link to get the base certificate, and
     /// then using each certificate's Certificate Link to get the next.
-    pub(crate) async fn get(&self, request: Get, user: &str) -> KResult<GetResponse> {
+    pub(crate) async fn get(&self, request: Get, user: &UserId) -> KResult<GetResponse> {
+        self.get_with_protocol_version(request, user, None).await
+    }
+
+    pub(crate) async fn get_with_protocol_version(
+        &self,
+        request: Get,
+        user: &UserId,
+        protocol_version: Option<
+            cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::ProtocolVersion,
+        >,
+    ) -> KResult<GetResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "get");
 
-        operations::get(self, request, user).instrument(span).await
+        operations::get_with_protocol_version(self, request, user, protocol_version)
+            .instrument(span)
+            .await
     }
 
     /// This operation requests one or more attributes associated with a Managed
@@ -333,7 +383,7 @@ impl KMS {
     pub(crate) async fn get_attributes(
         &self,
         request: GetAttributes,
-        user: &str,
+        user: &UserId,
     ) -> KResult<GetAttributesResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "get_attributes");
 
@@ -348,7 +398,7 @@ impl KMS {
     /// The response contains the result of the hash operation.
     ///
     /// The success or failure of the operation is indicated by the Result Status (and if failure the Result Reason) in the response header.
-    pub(crate) async fn hash(&self, request: Hash, user: &str) -> KResult<HashResponse> {
+    pub(crate) async fn hash(&self, request: Hash, user: &UserId) -> KResult<HashResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "hash");
 
         operations::hash_operation(self, request, user)
@@ -360,7 +410,7 @@ impl KMS {
     pub(crate) async fn rng_retrieve(
         &self,
         request: RNGRetrieve,
-        user: &str,
+        user: &UserId,
     ) -> KResult<RNGRetrieveResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "rng_retrieve");
 
@@ -370,7 +420,11 @@ impl KMS {
     }
 
     /// This operation requests the server to seed an RNG instance with provided data.
-    pub(crate) async fn rng_seed(&self, request: RNGSeed, user: &str) -> KResult<RNGSeedResponse> {
+    pub(crate) async fn rng_seed(
+        &self,
+        request: RNGSeed,
+        user: &UserId,
+    ) -> KResult<RNGSeedResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "rng_seed");
 
         operations::rng_seed(self, request, user)
@@ -390,7 +444,7 @@ impl KMS {
     /// - PKCS#11 Return Code: REQUIRED - The PKCS#11 return code
     /// - Correlation Value: Optional - Server-defined value for client to return next
     /// - PKCS#11 Output Parameters: Optional - Parameters output from the function
-    pub(crate) async fn pkcs11(&self, request: PKCS11, user: &str) -> KResult<PKCS11Response> {
+    pub(crate) async fn pkcs11(&self, request: PKCS11, user: &UserId) -> KResult<PKCS11Response> {
         let span = tracing::span!(tracing::Level::ERROR, "pkcs11");
 
         operations::pkcs11(self, request, user)
@@ -412,16 +466,11 @@ impl KMS {
     /// for queries on tags. See tagging.
     /// For instance, a request for a unique identifier `[tag1]` will
     /// attempt to find a valid single object tagged with `tag1`
-    pub(crate) async fn import(
-        &self,
-        request: Import,
-        user: &str,
-        privileged_users: Option<Vec<String>>,
-    ) -> KResult<ImportResponse> {
+    pub(crate) async fn import(&self, request: Import, user: &UserId) -> KResult<ImportResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "import");
 
         // Box::pin :: see https://rust-lang.github.io/rust-clippy/master/index.html#large_futures
-        Box::pin(operations::import(self, request, user, privileged_users))
+        Box::pin(operations::import(self, request, user))
             .instrument(span)
             .await
     }
@@ -516,7 +565,7 @@ impl KMS {
     /// server SHALL NOT return unique identifiers for objects that are archived
     /// unless the Storage Status Mask field includes the Archived Storage
     /// indicator.
-    pub(crate) async fn locate(&self, request: Locate, user: &str) -> KResult<LocateResponse> {
+    pub(crate) async fn locate(&self, request: Locate, user: &UserId) -> KResult<LocateResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "locate");
 
         // Do not over-constrain Locate by state here; filtering is handled in the
@@ -546,7 +595,9 @@ impl KMS {
     pub(crate) async fn query(&self, request: Query) -> KResult<QueryResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "query");
 
-        operations::query(request, self.vendor_id())
+        // PKCS11 is only served with an HSM and a configured Crypto Officer (see dispatch.rs).
+        let pkcs11_available = self.hsm.is_some() && self.params.crypto_officer.is_configured();
+        operations::query(request, self.vendor_id(), pkcs11_available)
             .instrument(span)
             .await
     }
@@ -558,7 +609,7 @@ impl KMS {
     /// The response contains the Unique Identifier of the Managed Cryptographic Object used as the key and the result of the MAC operation.
     ///
     /// The success or failure of the operation is indicated by the Result Status (and if failure the Result Reason) in the response header.
-    pub(crate) async fn mac(&self, request: MAC, user: &str) -> KResult<MACResponse> {
+    pub(crate) async fn mac(&self, request: MAC, user: &UserId) -> KResult<MACResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "mac");
 
         Box::pin(operations::mac(self, request, user))
@@ -569,19 +620,23 @@ impl KMS {
     pub(crate) async fn mac_verify(
         &self,
         request: MACVerify,
-        user: &str,
+        user: &UserId,
     ) -> KResult<MACVerifyResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "mac_verify");
-        let _enter = span.enter();
 
-        Box::pin(operations::mac_verify(self, request, user)).await
+        Box::pin(operations::mac_verify(self, request, user))
+            .instrument(span)
+            .await
     }
 
+    #[cfg(test)]
     pub(crate) async fn message(
         &self,
-        request: RequestMessage,
-        user: &str,
-    ) -> KResult<ResponseMessage> {
+        request: cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_messages::RequestMessage,
+        user: &UserId,
+    ) -> KResult<
+        cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_messages::ResponseMessage,
+    > {
         let span = tracing::span!(tracing::Level::ERROR, "message");
 
         // This is a large future, hence pinning
@@ -593,12 +648,11 @@ impl KMS {
     pub(crate) async fn register(
         &self,
         request: Register,
-        user: &str,
-        privileged_users: Option<Vec<String>>,
+        user: &UserId,
     ) -> KResult<RegisterResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "register");
 
-        Box::pin(operations::register(self, request, user, privileged_users))
+        Box::pin(operations::register(self, request, user))
             .instrument(span)
             .await
     }
@@ -631,20 +685,13 @@ impl KMS {
     pub(crate) async fn rekey_keypair(
         &self,
         request: ReKeyKeyPair,
-        user: &str,
-
-        privileged_users: Option<Vec<String>>,
+        user: &UserId,
     ) -> KResult<ReKeyKeyPairResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "rekey_keypair");
 
-        Box::pin(operations::rekey_keypair(
-            self,
-            request,
-            user,
-            privileged_users,
-        ))
-        .instrument(span)
-        .await
+        Box::pin(operations::rekey_keypair(self, request, user))
+            .instrument(span)
+            .await
     }
 
     /// This request is used to generate a replacement key for an existing symmetric key. It is analogous to the Create operation, except that attributes of the replacement key are copied from the existing key, with the exception of the attributes listed in Re-key Attribute Requirements.
@@ -656,15 +703,27 @@ impl KMS {
     /// For the existing key, the server SHALL create a Link attribute of Link Type Replacement Object pointing to the replacement key. For the replacement key, the server SHALL create a Link attribute of Link Type Replaced Key pointing to the existing key.
     ///
     /// An Offset MAY be used to indicate the difference between the Initial Date and the Activation Date of the replacement key. If no Offset is specified, the Activation Date, Process Start Date, Protect Stop Date and Deactivation Date values are copied from the existing key.
-    pub(crate) async fn rekey(
-        &self,
-        request: ReKey,
-        user: &str,
-        privileged_users: Option<Vec<String>>,
-    ) -> KResult<ReKeyResponse> {
+    pub(crate) async fn rekey(&self, request: ReKey, user: &UserId) -> KResult<ReKeyResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "rekey");
 
-        Box::pin(operations::rekey(self, request, user, privileged_users))
+        Box::pin(operations::rekey(self, request, user))
+            .instrument(span)
+            .await
+    }
+
+    /// `ReCertify` — certificate rotation with a new UID.
+    ///
+    /// Creates a fresh certificate for the same subject/issuer and links old → new
+    /// via `ReplacementObjectLink`. Keys referencing the old certificate are updated
+    /// to point to the new one.
+    pub(crate) async fn recertify(
+        &self,
+        request: ReCertify,
+        user: &UserId,
+    ) -> KResult<ReCertifyResponse> {
+        let span = tracing::span!(tracing::Level::ERROR, "recertify");
+
+        Box::pin(operations::recertify(self, request, user))
             .instrument(span)
             .await
     }
@@ -675,7 +734,7 @@ impl KMS {
     pub(crate) async fn modify_attribute(
         &self,
         request: ModifyAttribute,
-        user: &str,
+        user: &UserId,
     ) -> KResult<ModifyAttributeResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "modify_attribute");
 
@@ -688,7 +747,7 @@ impl KMS {
     pub(crate) async fn set_attribute(
         &self,
         request: SetAttribute,
-        user: &str,
+        user: &UserId,
     ) -> KResult<SetAttributeResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "set_attribute");
 
@@ -699,7 +758,7 @@ impl KMS {
 
     /// This operation requests the server to perform a signature operation on the provided data
     /// using a Managed Object specified by its Unique Identifier. The signature is returned to the client.
-    pub(crate) async fn sign(&self, request: Sign, user: &str) -> KResult<SignResponse> {
+    pub(crate) async fn sign(&self, request: Sign, user: &UserId) -> KResult<SignResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "sign");
 
         Box::pin(operations::sign(self, request, user))
@@ -721,7 +780,7 @@ impl KMS {
     pub(crate) async fn signature_verify(
         &self,
         request: SignatureVerify,
-        user: &str,
+        user: &UserId,
     ) -> KResult<SignatureVerifyResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "signature_verify");
 
@@ -738,7 +797,7 @@ impl KMS {
     pub(crate) async fn validate(
         &self,
         request: Validate,
-        user: &str,
+        user: &UserId,
     ) -> KResult<ValidateResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "validate");
 
@@ -759,7 +818,7 @@ impl KMS {
     /// object. If the revocation reason is neither "key compromise" nor "CA
     /// compromise", the object is placed into the "deactivated" state, and the
     /// Deactivation Date is set to the current date and time.
-    pub(crate) async fn revoke(&self, request: Revoke, user: &str) -> KResult<RevokeResponse> {
+    pub(crate) async fn revoke(&self, request: Revoke, user: &UserId) -> KResult<RevokeResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "revoke");
 
         Box::pin(operations::revoke_operation(self, request, user))

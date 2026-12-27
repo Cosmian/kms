@@ -1,0 +1,146 @@
+name = "VAST Data 5.6 KMIP 1.4 binary key lifecycle"
+description = """
+Replays the KMIP 1.4 binary sequence of VAST Data 5.6.0.2 (December 2026) and asserts Get Key Values never embed Random Number Generator (PyKMIP-based client). DiscoverVersions → 2 x (Create AES-256 with Name → AddAttribute x-VAST-CRN / x-VAST-Version / x-VAST-Encryption-Group-GUID → Activate) → Locate(MaximumItems=1, Name) + Get for each key → GetAttributes → Revoke/Destroy. Names are unique to this vector.
+"""
+wire_format = "binary"
+kmip_version = [1, 4]
+
+# Step 1
+[[steps]]
+operation = "DiscoverVersions"
+request = "step01_discover_versions.json"
+assert_success = true
+
+# Step 2
+[[steps]]
+operation = "Create"
+request = "step02_create_key0.json"
+assert_success = true
+[steps.capture]
+key0_id = "UniqueIdentifier"
+
+# Step 3
+[[steps]]
+operation = "AddAttribute"
+request = "step03_add_crn_key0.json"
+assert_success = true
+
+# Step 4
+[[steps]]
+operation = "AddAttribute"
+request = "step04_add_version_key0.json"
+assert_success = true
+
+# Step 5
+[[steps]]
+operation = "AddAttribute"
+request = "step05_add_group_guid_key0.json"
+assert_success = true
+
+# Step 6
+[[steps]]
+operation = "Activate"
+request = "step06_activate_key0.json"
+assert_success = true
+
+# Step 7
+[[steps]]
+operation = "Create"
+request = "step07_create_key1.json"
+assert_success = true
+[steps.capture]
+key1_id = "UniqueIdentifier"
+
+# Step 8
+[[steps]]
+operation = "AddAttribute"
+request = "step08_add_crn_key1.json"
+assert_success = true
+
+# Step 9
+[[steps]]
+operation = "AddAttribute"
+request = "step09_add_version_key1.json"
+assert_success = true
+
+# Step 10
+[[steps]]
+operation = "AddAttribute"
+request = "step10_add_group_guid_key1.json"
+assert_success = true
+
+# Step 11
+[[steps]]
+operation = "Activate"
+request = "step11_activate_key1.json"
+assert_success = true
+
+# Step 12
+[[steps]]
+operation = "Locate"
+request = "step12_locate_key0.json"
+assert_success = true
+[steps.assert_fields]
+UniqueIdentifier = "{{key0_id}}"
+
+# Step 13
+[[steps]]
+operation = "Get"
+request = "step13_get_key0.json"
+assert_success = true
+[steps.assert_none_field]
+AttributeName = "Random Number Generator"
+
+[steps.assert_any_field]
+AttributeName = "Cryptographic Algorithm"
+
+# Step 14
+[[steps]]
+operation = "Locate"
+request = "step14_locate_key1.json"
+assert_success = true
+[steps.assert_fields]
+UniqueIdentifier = "{{key1_id}}"
+
+# Step 15
+[[steps]]
+operation = "Get"
+request = "step15_get_key1.json"
+assert_success = true
+[steps.assert_none_field]
+AttributeName = "Random Number Generator"
+
+[steps.assert_any_field]
+AttributeName = "Cryptographic Algorithm"
+
+# Step 16
+[[steps]]
+operation = "GetAttributes"
+request = "step16_get_attributes_key0.json"
+assert_success = true
+[steps.assert_any_field]
+AttributeValue = "0x00000002"
+
+# Step 17
+[[steps]]
+operation = "Revoke"
+request = "step17_revoke_key0.json"
+assert_success = true
+
+# Step 18
+[[steps]]
+operation = "Destroy"
+request = "step18_destroy_key0.json"
+assert_success = true
+
+# Step 19
+[[steps]]
+operation = "Revoke"
+request = "step19_revoke_key1.json"
+assert_success = true
+
+# Step 20
+[[steps]]
+operation = "Destroy"
+request = "step20_destroy_key1.json"
+assert_success = true

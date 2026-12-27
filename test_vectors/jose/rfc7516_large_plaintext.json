@@ -1,0 +1,18 @@
+{
+  "_comment": "RFC 7516 \u2014 Large plaintext (4096 bytes) encryption round-trip stress test",
+  "_source": "https://www.rfc-editor.org/rfc/rfc7516#section-5.1",
+  "type": "encrypt_decrypt_round_trip",
+  "algorithm": "dir",
+  "enc": "A256GCM",
+  "request": {
+    "alg": "dir",
+    "enc": "A256GCM",
+    "data_plaintext_generator": "repeat_pattern",
+    "pattern": "ABCDEFGHIJKLMNOP",
+    "repeat_bytes": 4096
+  },
+  "key": {
+    "kty": "oct",
+    "alg": "A256GCM"
+  }
+}

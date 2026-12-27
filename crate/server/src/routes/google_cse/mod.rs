@@ -14,8 +14,8 @@ mod jwt;
 pub mod operations;
 
 pub use jwt::{
-    GoogleCseConfig, jwt_authorization_config, list_jwks_uri, list_jwt_configurations,
-    validate_cse_authentication_token,
+    GoogleCseConfig, PrivilegedCaller, jwt_authorization_config, list_jwks_uri,
+    list_jwt_configurations, validate_cse_authentication_token, validate_cse_privileged_token,
 };
 
 use self::operations::{
@@ -90,7 +90,7 @@ pub fn build_google_cse_url(base_url: Option<&str>) -> KResult<String> {
 #[get("/status")]
 pub(crate) async fn get_status(
     req: HttpRequest,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> KResult<Json<operations::StatusResponse>> {
     info!("GET /google_cse/status {}", kms.get_user(&req));
 
@@ -101,7 +101,7 @@ pub(crate) async fn get_status(
 
 /// Expose RSA Public key elements for migration
 #[get("/certs")]
-pub(crate) async fn certs(kms: Data<Arc<KMS>>) -> KResult<Json<operations::CertsResponse>> {
+pub(crate) async fn certs(kms: Data<KMS>) -> KResult<Json<operations::CertsResponse>> {
     info!("GET /certs");
 
     let google_cse_kacls_url = build_google_cse_url(kms.params.kms_public_url.as_deref())?;
@@ -126,81 +126,67 @@ where
     (request, cse_config)
 }
 
-#[post("/digest")]
-pub(crate) async fn digest(
-    request: Json<DigestRequest>,
-    cse_config: Data<Option<GoogleCseConfig>>,
-    kms: Data<Arc<KMS>>,
-) -> HttpResponse {
-    let (request, cse_config) = prepare_post_params("digest", request, cse_config);
-
-    match operations::digest(request, &cse_config, &kms)
-        .await
-        .map(Json)
-    {
+/// Turn a CSE operation result into a JSON 200 response or a structured CSE error reply.
+fn cse_response<T: Serialize>(result: KResult<T>) -> HttpResponse {
+    match result {
         Ok(response) => HttpResponse::Ok().json(response),
         Err(e) => CseErrorReply::from(&e).into(),
     }
+}
+
+#[post("/digest")]
+pub(crate) async fn digest(
+    req_http: HttpRequest,
+    request: Json<DigestRequest>,
+    cse_config: Data<Option<GoogleCseConfig>>,
+    kms: Data<KMS>,
+) -> HttpResponse {
+    let (request, cse_config) = prepare_post_params("digest", request, cse_config);
+    cse_response(operations::digest(&req_http, request, &cse_config, &kms).await)
 }
 
 #[post("/privilegedprivatekeydecrypt")]
 pub(crate) async fn privileged_private_key_decrypt(
+    req_http: HttpRequest,
     request: Json<PrivilegedPrivateKeyDecryptRequest>,
     cse_config: Data<Option<GoogleCseConfig>>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     let (request, cse_config) =
         prepare_post_params("privilegedprivatekeydecrypt", request, cse_config);
-    let kms = kms.into_inner();
-
-    match operations::privileged_private_key_decrypt(request, &cse_config, &kms)
-        .await
-        .map(Json)
-    {
-        Ok(response) => HttpResponse::Ok().json(response),
-        Err(e) => CseErrorReply::from(&e).into(),
-    }
+    cse_response(
+        operations::privileged_private_key_decrypt(&req_http, request, &cse_config, &kms).await,
+    )
 }
 
 #[post("/privilegedunwrap")]
 pub(crate) async fn privileged_unwrap(
+    req_http: HttpRequest,
     request: Json<PrivilegedUnwrapRequest>,
     cse_config: Data<Option<GoogleCseConfig>>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     let (request, cse_config) = prepare_post_params("privilegedunwrap", request, cse_config);
-
-    match operations::privileged_unwrap(request, &cse_config, &kms)
-        .await
-        .map(Json)
-    {
-        Ok(response) => HttpResponse::Ok().json(response),
-        Err(e) => CseErrorReply::from(&e).into(),
-    }
+    cse_response(operations::privileged_unwrap(&req_http, request, &cse_config, &kms).await)
 }
 
 #[post("/privilegedwrap")]
 pub(crate) async fn privileged_wrap(
+    req_http: HttpRequest,
     request: Json<PrivilegedWrapRequest>,
     cse_config: Data<Option<GoogleCseConfig>>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     let (request, cse_config) = prepare_post_params("privilegedwrap", request, cse_config);
-
-    match operations::privileged_wrap(request, &cse_config, &kms)
-        .await
-        .map(Json)
-    {
-        Ok(response) => HttpResponse::Ok().json(response),
-        Err(e) => CseErrorReply::from(&e).into(),
-    }
+    cse_response(operations::privileged_wrap(&req_http, request, &cse_config, &kms).await)
 }
 
 #[post("/rewrap")]
 pub(crate) async fn rewrap(
+    req_http: HttpRequest,
     request: Json<RewrapRequest>,
     cse_config: Data<Option<GoogleCseConfig>>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     let (request, cse_config) = prepare_post_params("rewrap", request, cse_config);
     let Some(base_url) = kms.params.kms_public_url.clone() else {
@@ -211,14 +197,9 @@ pub(crate) async fn rewrap(
     };
 
     let google_cse_kacls_url = format!("{base_url}/google_cse");
-
-    match operations::rewrap(request, &google_cse_kacls_url, &cse_config, &kms)
-        .await
-        .map(Json)
-    {
-        Ok(response) => HttpResponse::Ok().json(response),
-        Err(e) => CseErrorReply::from(&e).into(),
-    }
+    cse_response(
+        operations::rewrap(&req_http, request, &google_cse_kacls_url, &cse_config, &kms).await,
+    )
 }
 
 #[derive(Deserialize, Debug)]
@@ -232,7 +213,7 @@ pub(crate) async fn wrapprivatekey(
     _req_http: HttpRequest,
     _request: Json<WrapPrivateKeyRequest>,
     _cse_config: Data<Option<GoogleCseConfig>>,
-    _kms: Data<Arc<KMS>>,
+    _kms: Data<KMS>,
 ) -> HttpResponse {
     info!("POST /google_cse/wrapprivatekey: not implemented yet");
     HttpResponse::Ok().finish()
@@ -244,17 +225,13 @@ pub(crate) async fn wrapprivatekey(
 /// for more details, see [Encrypt & decrypt data](https://developers.google.com/workspace/cse/guides/encrypt-and-decrypt-data)
 #[post("/wrap")]
 pub(crate) async fn wrap(
+    req_http: HttpRequest,
     request: Json<operations::WrapRequest>,
     cse_config: Data<Option<GoogleCseConfig>>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     let (request, cse_config) = prepare_post_params("wrap", request, cse_config);
-    let kms = kms.into_inner();
-
-    match operations::wrap(request, &cse_config, &kms).await.map(Json) {
-        Ok(response) => HttpResponse::Ok().json(response),
-        Err(e) => CseErrorReply::from(&e).into(),
-    }
+    cse_response(operations::wrap(&req_http, request, &cse_config, &kms).await)
 }
 
 /// Decrypt the Data Encryption Key (DEK) and associated data.
@@ -263,20 +240,13 @@ pub(crate) async fn wrap(
 /// for more details, see [Encrypt & decrypt data](https://developers.google.com/workspace/cse/guides/encrypt-and-decrypt-data)
 #[post("/unwrap")]
 pub(crate) async fn unwrap(
+    req_http: HttpRequest,
     request: Json<operations::UnwrapRequest>,
     cse_config: Data<Option<GoogleCseConfig>>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     let (request, cse_config) = prepare_post_params("unwrap", request, cse_config);
-    let kms = kms.into_inner();
-
-    match operations::unwrap(request, &cse_config, &kms)
-        .await
-        .map(Json)
-    {
-        Ok(response) => HttpResponse::Ok().json(response),
-        Err(e) => CseErrorReply::from(&e).into(),
-    }
+    cse_response(operations::unwrap(&req_http, request, &cse_config, &kms).await)
 }
 
 /// Unwraps a wrapped private key and then signs the digest provided by the client.
@@ -284,20 +254,13 @@ pub(crate) async fn unwrap(
 /// See [doc](https://developers.google.com/workspace/cse/reference/private-key-sign)
 #[post("/privatekeysign")]
 pub(crate) async fn private_key_sign(
+    req_http: HttpRequest,
     request: Json<operations::PrivateKeySignRequest>,
     cse_config: Data<Option<GoogleCseConfig>>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     let (request, cse_config) = prepare_post_params("privatekeysign", request, cse_config);
-    let kms = kms.into_inner();
-
-    match operations::private_key_sign(request, &cse_config, &kms)
-        .await
-        .map(Json)
-    {
-        Ok(response) => HttpResponse::Ok().json(response),
-        Err(e) => CseErrorReply::from(&e).into(),
-    }
+    cse_response(operations::private_key_sign(&req_http, request, &cse_config, &kms).await)
 }
 
 /// Unwraps a wrapped private key and then decrypts the content encryption key that is encrypted to the public key.
@@ -305,20 +268,13 @@ pub(crate) async fn private_key_sign(
 /// See [doc](https://developers.google.com/workspace/cse/reference/private-key-decrypt)
 #[post("/privatekeydecrypt")]
 pub(crate) async fn private_key_decrypt(
+    req_http: HttpRequest,
     request: Json<operations::PrivateKeyDecryptRequest>,
     cse_config: Data<Option<GoogleCseConfig>>,
-    kms: Data<Arc<KMS>>,
+    kms: Data<KMS>,
 ) -> HttpResponse {
     let (request, cse_config) = prepare_post_params("privatekeydecrypt", request, cse_config);
-    let kms = kms.into_inner();
-
-    match operations::private_key_decrypt(request, &cse_config, &kms)
-        .await
-        .map(Json)
-    {
-        Ok(response) => HttpResponse::Ok().json(response),
-        Err(e) => CseErrorReply::from(&e).into(),
-    }
+    cse_response(operations::private_key_decrypt(&req_http, request, &cse_config, &kms).await)
 }
 
 #[post("/delegate")]
@@ -326,7 +282,7 @@ pub(crate) async fn delegate(
     _req_http: HttpRequest,
     _request: Json<WrapPrivateKeyRequest>,
     _cse_config: Data<Option<GoogleCseConfig>>,
-    _kms: Data<Arc<KMS>>,
+    _kms: Data<KMS>,
 ) -> HttpResponse {
     info!("POST /google_cse/delegate: not implemented yet");
     HttpResponse::Ok().finish()

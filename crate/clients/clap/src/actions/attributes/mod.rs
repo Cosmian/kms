@@ -7,7 +7,7 @@ use clap::Subcommand;
 use cosmian_kms_client::KmsClient;
 pub use delete::DeleteAttributesAction;
 pub use get::GetAttributesAction;
-pub(crate) use get::get_attributes;
+pub(crate) use get::{ensure_active, ensure_key_active, get_attributes};
 pub use modify::ModifyAttributesAction;
 pub use set::{SetAttributesAction, SetOrDeleteAttributes, VendorAttributeCli};
 
@@ -24,7 +24,6 @@ pub enum AttributesCommands {
 
 #[cfg(test)]
 pub use cosmian_kms_client::reexport::cosmian_kms_client_utils::attributes_utils::CLinkType;
-pub use set::CCryptographicAlgorithm;
 
 impl AttributesCommands {
     /// Process the Attributes commands action.

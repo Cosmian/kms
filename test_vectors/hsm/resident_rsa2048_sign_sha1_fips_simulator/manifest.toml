@@ -1,0 +1,45 @@
+name = "HSM Resident: RSA-2048 sign with SHA1WithRSA refused by a FIPS-level Idemia simulator"
+description = """
+Counterpart of resident_rsa2048_sign_sha1 for the Idemia simulator in SECURITY_LEVEL=FIPS
+(HSM_SECURITY_LEVEL=FIPS), which does not offer CKM_SHA1_RSA_PKCS. Creates an RSA-2048 keypair on
+the HSM and checks that SHA1WithRSA signing is delegated to the HSM and refused (mechanism 6 not
+supported), and that the keypair is still destroyable.
+Selected by test_vec_hsm_resident_rsa2048_sign_sha1 in place of the signing vector.
+"""
+server_type = "hsm_kek"
+requires_env = ["HSM_SLOT_ID"]
+backends = ["sqlite"]
+
+# Cleanup
+custom_test = true
+[[steps]]
+operation = "Destroy"
+request = "step3_destroy_sk.json"
+allow_failure = true
+
+[[steps]]
+operation = "Destroy"
+request = "step4_destroy_pk.json"
+allow_failure = true
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_keypair.json"
+assert_success = true
+
+[[steps]]
+operation = "Sign"
+request = "step2_sign.json"
+assert_success = false
+assert_error_reason = "Cryptographic_Failure"
+assert_error_contains = "does not support mechanism 6"
+
+[[steps]]
+operation = "Destroy"
+request = "step3_destroy_sk.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step4_destroy_pk.json"
+assert_success = true

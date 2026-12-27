@@ -1,0 +1,47 @@
+name = "KMIP 2.0 DeriveKey HKDF"
+description = "Derive key with HKDF using KMIP 2.0"
+kmip_version = [2, 0]
+
+[[steps]]
+operation = "Create"
+request = "step1_create.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "DeriveKey"
+request = "step2_derive.json"
+assert_success = true
+
+[steps.capture]
+derived_key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Get"
+request = "step3_get.json"
+assert_success = true
+
+[steps.assert_fields]
+ObjectType = "SymmetricKey"
+
+[[steps]]
+operation = "Revoke"
+request = "step4_revoke_derived.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step5_destroy_derived.json"
+assert_success = true
+
+[[steps]]
+operation = "Revoke"
+request = "revoke_before_step6_destroy_base.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step6_destroy_base.json"
+assert_success = true

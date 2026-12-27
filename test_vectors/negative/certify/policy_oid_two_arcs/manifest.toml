@@ -1,0 +1,27 @@
+name = "Negative: Certify - certificatePolicies OID with two arcs"
+description = """
+A certificatePolicies extension whose policy OID has fewer than 3 arcs is refused instead of
+being signed into a certificate.
+"""
+non_fips = true
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_root_keypair.json"
+assert_success = true
+
+[steps.capture]
+root_private_key_id = "PrivateKeyUniqueIdentifier"
+root_public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Activate"
+request = "activate_root_private.json"
+assert_success = true
+
+[[steps]]
+operation = "Certify"
+request = "step3_certify.json"
+assert_success = false
+assert_error_contains = "invalid policy OID"
+assert_error_reason = "Unsupported_Cryptographic_Parameters"

@@ -13,13 +13,40 @@ use tracing::instrument;
 use super::{collapse_adjacently_tagged_structure, normalize_ttlv};
 use crate::ttlv::{
     TtlvError,
+    date_time::DATETIME_NEWTYPE,
+    interval::INTERVAL_NEWTYPE,
+    short_uid::SUID_NEWTYPE,
     tags::BYTE_LIKE_TAGS,
     ttlv_struct::{KmipEnumerationVariant, TTLV, TTLValue},
 };
 
 type Result<T> = std::result::Result<T, TtlvError>;
 
-#[derive(Debug)]
+/// Value-free summary of a TTLV node for trace logs: tag and child count only. While a value is
+/// being serialized, a big integer (a private key component) is a run of plain `Integer` /
+/// `LongInteger` nodes until `normalize_ttlv` runs, so tracing the nodes with `{:?}` would log it.
+struct Brief<'a>(&'a TTLV);
+
+impl Debug for Brief<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.0.value {
+            TTLValue::Structure(children) => {
+                write!(f, "{}[{} children]", self.0.tag, children.len())
+            }
+            _ => write!(f, "{}", self.0.tag),
+        }
+    }
+}
+
+/// Value-free summary of a list of TTLV nodes (see [`Brief`]).
+struct BriefList<'a>(&'a [TTLV]);
+
+impl Debug for BriefList<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.0.iter().map(Brief)).finish()
+    }
+}
+
 struct Stack<T>
 where
     T: Debug,
@@ -31,9 +58,10 @@ impl<T> Stack<T>
 where
     T: Debug,
 {
-    pub(crate) const fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
-            elements: Vec::new(),
+            // Pre-allocate for typical KMIP message nesting depth (avoids reallocations)
+            elements: Vec::with_capacity(8),
         }
     }
 
@@ -54,7 +82,13 @@ where
     }
 }
 
-#[derive(Debug)]
+impl Stack<TTLV> {
+    /// Value-free summary of the stack for trace logs.
+    fn brief(&self) -> BriefList<'_> {
+        BriefList(&self.elements)
+    }
+}
+
 pub struct TtlvSerializer {
     stack: Stack<TTLV>,
     /// When serializing a sequence under a byte-like KMIP tag (e.g. `Data`,
@@ -67,7 +101,7 @@ pub struct TtlvSerializer {
 
 impl TtlvSerializer {
     #[must_use]
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             stack: Stack::new(),
             byte_accumulator: None,
@@ -94,10 +128,8 @@ impl TtlvSerializer {
     }
 
     /// Get the current tag
-    fn current_tag(&self) -> String {
-        self.stack
-            .peek()
-            .map_or_else(|| "[ROOT]".to_owned(), |p| p.tag.clone())
+    fn current_tag(&self) -> &str {
+        self.stack.peek().map_or("[ROOT]", |p| &*p.tag)
     }
 }
 
@@ -132,6 +164,7 @@ where
         .pop()
         .ok_or_else(|| TtlvError::custom("no TTLV produced".to_owned()))?;
     normalize_ttlv(&mut root);
+    super::locate_date_ranges::inline_locate_date_ranges(&mut root);
     Ok(root)
 }
 
@@ -146,23 +179,28 @@ impl<'a> ser::Serializer for &'a mut TtlvSerializer {
     type SerializeTupleStruct = &'a mut TtlvSerializer;
     type SerializeTupleVariant = &'a mut TtlvSerializer;
 
-    #[instrument(level = "trace", skip(self))]
+    // TTLV is a binary, non-human-readable format.
+    fn is_human_readable(&self) -> bool {
+        false
+    }
+
+    #[instrument(level = "trace", skip(self, v))]
     fn serialize_bool(self, v: bool) -> Result<Self::Ok> {
         self.current_mut()?.value = TTLValue::Boolean(v);
         Ok(())
     }
 
-    #[instrument(level = "trace", skip(self))]
+    #[instrument(level = "trace", skip(self, v))]
     fn serialize_i8(self, v: i8) -> Result<Self::Ok> {
         self.serialize_i32(i32::from(v))
     }
 
-    #[instrument(level = "trace", skip(self))]
+    #[instrument(level = "trace", skip(self, v))]
     fn serialize_i16(self, v: i16) -> Result<Self::Ok> {
         self.serialize_i32(i32::from(v))
     }
 
-    #[instrument(level = "trace", skip(self))]
+    #[instrument(level = "trace", skip(self, v))]
     fn serialize_i32(self, v: i32) -> Result<Self::Ok> {
         if let Some(ref mut acc) = self.byte_accumulator {
             let byte = u8::try_from(v).map_err(|e| {
@@ -177,23 +215,23 @@ impl<'a> ser::Serializer for &'a mut TtlvSerializer {
         Ok(())
     }
 
-    #[instrument(level = "trace", skip(self))]
+    #[instrument(level = "trace", skip(self, v))]
     fn serialize_i64(self, v: i64) -> Result<Self::Ok> {
         self.current_mut()?.value = TTLValue::LongInteger(v);
         Ok(())
     }
 
-    #[instrument(level = "trace", skip(self))]
+    #[instrument(level = "trace", skip(self, v))]
     fn serialize_u8(self, v: u8) -> Result<Self::Ok> {
         self.serialize_i32(i32::from(v))
     }
 
-    #[instrument(level = "trace", skip(self))]
+    #[instrument(level = "trace", skip(self, v))]
     fn serialize_u16(self, v: u16) -> Result<Self::Ok> {
         self.serialize_i32(i32::from(v))
     }
 
-    #[instrument(level = "trace", skip(self))]
+    #[instrument(level = "trace", skip(self, v))]
     fn serialize_u32(self, v: u32) -> Result<Self::Ok> {
         match i32::try_from(v) {
             Ok(v32) => self.serialize_i32(v32),
@@ -201,7 +239,7 @@ impl<'a> ser::Serializer for &'a mut TtlvSerializer {
         }
     }
 
-    #[instrument(level = "trace", skip(self))]
+    #[instrument(level = "trace", skip(self, v))]
     fn serialize_u64(self, v: u64) -> Result<Self::Ok> {
         self.serialize_i64(v.try_into().map_err(|_e| {
             TtlvError::custom(format!(
@@ -210,11 +248,14 @@ impl<'a> ser::Serializer for &'a mut TtlvSerializer {
         })?)
     }
 
-    #[instrument(level = "trace", skip(self))]
+    /// `i128` is only used for Date Time Extended values (the deserializer reads `i128` from
+    /// `DateTimeExtended` nodes only); the binary encoding holds 64 bits.
+    #[instrument(level = "trace", skip(self, v))]
     fn serialize_i128(self, v: i128) -> Result<Self::Ok> {
-        i64::try_from(v)
-            .map_err(|_e| TtlvError::custom("i128 is not supported".to_owned()))
-            .and_then(|v64| self.serialize_i64(v64))
+        let v = i64::try_from(v)
+            .map_err(|_e| TtlvError::custom(format!("DateTimeExtended {v} exceeds 64 bits")))?;
+        self.current_mut()?.value = TTLValue::DateTimeExtended(i128::from(v));
+        Ok(())
     }
 
     #[instrument(level = "trace", skip(self, _v))]
@@ -231,26 +272,25 @@ impl<'a> ser::Serializer for &'a mut TtlvSerializer {
         ))
     }
 
-    #[instrument(level = "trace", skip(self))]
+    #[instrument(level = "trace", skip(self, v))]
     fn serialize_char(self, v: char) -> Result<Self::Ok> {
         self.current_mut()?.value = TTLValue::TextString(format!("{v}"));
         Ok(())
     }
 
-    #[instrument(level = "trace", skip(self))]
+    #[instrument(level = "trace", skip(self, v))]
     fn serialize_str(self, v: &str) -> Result<Self::Ok> {
         self.current_mut()?.value = TTLValue::TextString(v.to_owned());
         Ok(())
     }
 
-    #[instrument(level = "trace", skip(self))]
+    #[instrument(level = "trace", skip(self, v))]
     fn serialize_bytes(self, v: &[u8]) -> Result<Self::Ok> {
         if let Ok(current) = self.current_mut() {
             current.value = TTLValue::ByteString(v.to_owned());
         } else {
-            let tag = "[BYTE_STRING]".to_owned();
             self.stack.push(TTLV {
-                tag,
+                tag: "[BYTE_STRING]".into(),
                 value: TTLValue::ByteString(v.to_owned()),
             });
         }
@@ -326,9 +366,8 @@ impl<'a> ser::Serializer for &'a mut TtlvSerializer {
         if let Some(parent) = self.stack.peek_mut() {
             parent.value = TTLValue::Structure(vec![]);
         } else {
-            let tag = name.to_owned();
             self.stack.push(TTLV {
-                tag,
+                tag: name.into(),
                 value: TTLValue::Structure(vec![]),
             });
         }
@@ -355,7 +394,51 @@ impl<'a> ser::Serializer for &'a mut TtlvSerializer {
     where
         T: ?Sized + Serialize,
     {
-        let _ = name;
+        // `Interval` wraps a `u32` that KMIP types as the `Interval` primitive
+        // (0x0A) rather than `Integer` (0x02). Serialize the inner value first,
+        // then retype the resulting TTLV node.
+        if name == INTERVAL_NEWTYPE {
+            value.serialize(&mut *self)?;
+            let current = self.current_mut()?;
+            let seconds = match current.value {
+                TTLValue::Integer(v) => u32::try_from(v).unwrap_or(0),
+                TTLValue::LongInteger(v) => u32::try_from(v).unwrap_or(0),
+                TTLValue::Interval(v) => v,
+                _ => {
+                    return Err(TtlvError::custom(
+                        "Interval must wrap an integer value".to_owned(),
+                    ));
+                }
+            };
+            current.value = TTLValue::Interval(seconds);
+            return Ok(());
+        }
+        // Short Unique Identifier: the hex string becomes a `Byte String`; a legacy
+        // non-hex value stays a `Text String`.
+        if name == SUID_NEWTYPE {
+            value.serialize(&mut *self)?;
+            let current = self.current_mut()?;
+            if let TTLValue::TextString(s) = &current.value
+                && let Ok(bytes) = hex::decode(s)
+            {
+                current.value = TTLValue::ByteString(bytes);
+            }
+            return Ok(());
+        }
+        // Header time stamp: emit the `DateTime` node from the unix timestamp
+        // instead of a 9-integer tuple that `normalize_ttlv` would fold back.
+        if name == DATETIME_NEWTYPE {
+            value.serialize(&mut *self)?;
+            let current = self.current_mut()?;
+            let TTLValue::LongInteger(seconds) = current.value else {
+                return Err(TtlvError::new("DateTime must wrap a unix timestamp"));
+            };
+            current.value = TTLValue::DateTime(
+                time::OffsetDateTime::from_unix_timestamp(seconds)
+                    .map_err(|e| TtlvError::custom(format!("invalid DateTime: {e}")))?,
+            );
+            return Ok(());
+        }
         value.serialize(self)
     }
 
@@ -374,7 +457,7 @@ impl<'a> ser::Serializer for &'a mut TtlvSerializer {
             "serialize_newtype_variant, name: {name}::{variant} (variant index: {variant_index})"
         );
         let has_parent = self.stack.peek().is_some();
-        let tag = variant.to_owned();
+        let tag = variant.into();
         self.stack.push(TTLV {
             tag,
             value: TTLValue::Structure(vec![]),
@@ -409,21 +492,24 @@ impl<'a> ser::Serializer for &'a mut TtlvSerializer {
     #[instrument(level = "trace", skip(self))]
     fn serialize_seq(self, len: Option<usize>) -> Result<Self::SerializeSeq> {
         if let Some(receiver) = self.stack.peek_mut() {
-            if BYTE_LIKE_TAGS.contains(&receiver.tag.as_str()) {
+            if BYTE_LIKE_TAGS.contains(&&*receiver.tag) {
                 // Byte-like tag: enable byte accumulation mode.
                 // We'll collect all bytes in a flat Vec<u8> and convert to
                 // ByteString in SerializeSeq::end().
                 self.byte_accumulator = Some(Vec::with_capacity(len.unwrap_or(0)));
                 trace!(
                     "serialize_seq of len: {len:?} in receiver: {:?} (byte accumulation mode)",
-                    receiver
+                    Brief(receiver)
                 );
             } else {
                 // Cap initial capacity to prevent allocation overflow for very large
                 // sequences of non-byte-like elements.
                 let cap = len.unwrap_or(0).min(1024);
                 receiver.value = TTLValue::Structure(Vec::with_capacity(cap));
-                trace!("serialize_seq of len: {len:?} in receiver: {:?}", receiver);
+                trace!(
+                    "serialize_seq of len: {len:?} in receiver: {:?}",
+                    Brief(receiver)
+                );
             }
         } else {
             trace!(
@@ -432,9 +518,8 @@ impl<'a> ser::Serializer for &'a mut TtlvSerializer {
                 self.current_tag()
             );
             let cap = len.unwrap_or(0).min(1024);
-            let tag = "[ARRAY]".to_owned();
             self.stack.push(TTLV {
-                tag,
+                tag: "[ARRAY]".into(),
                 value: TTLValue::Structure(Vec::with_capacity(cap)),
             });
         }
@@ -443,10 +528,8 @@ impl<'a> ser::Serializer for &'a mut TtlvSerializer {
 
     #[instrument(level = "trace", skip(self))]
     fn serialize_tuple(self, len: usize) -> Result<Self::SerializeTuple> {
-        trace!(
-            "serialize_tuple of len {len}. Current: {:?}",
-            &self.current_tag()
-        );
+        let current_tag = self.current_tag();
+        trace!("serialize_tuple of len {len}. Current: {:?}", &current_tag);
         self.serialize_seq(Some(len))
     }
 
@@ -456,9 +539,10 @@ impl<'a> ser::Serializer for &'a mut TtlvSerializer {
         name: &'static str,
         len: usize,
     ) -> Result<Self::SerializeTupleStruct> {
+        let current_tag = self.current_tag();
         trace!(
             "serialize_tuple_struct {name} of len {len}. Current: {:?}",
-            &self.current_tag()
+            &current_tag
         );
         self.serialize_seq(Some(len))
     }
@@ -471,10 +555,11 @@ impl<'a> ser::Serializer for &'a mut TtlvSerializer {
         variant: &'static str,
         len: usize,
     ) -> Result<Self::SerializeTupleVariant> {
+        let current_tag = self.current_tag();
         trace!(
             "serialize_tuple_variant {name}::{variant} (variant index: {variant_index}) of len \
              {len}. Current: {:?}",
-            &self.current_tag()
+            &current_tag
         );
         Err(TtlvError::custom(
             "'tuple variant' is unsupported in TTLV".to_owned(),
@@ -483,30 +568,30 @@ impl<'a> ser::Serializer for &'a mut TtlvSerializer {
 
     #[instrument(level = "trace", skip(self))]
     fn serialize_map(self, len: Option<usize>) -> Result<Self::SerializeMap> {
-        trace!(
-            "serialize_map of len: {len:?}. Current: {:?}",
-            &self.current_tag()
-        );
+        let current_tag = self.current_tag();
+        trace!("serialize_map of len: {len:?}. Current: {:?}", &current_tag);
         Err(TtlvError::custom("'map' is unsupported in TTLV".to_owned()))
     }
 
     #[instrument(level = "trace", skip(self))]
     fn serialize_struct(self, name: &'static str, len: usize) -> Result<Self::SerializeStruct> {
         if let Some(parent) = self.stack.peek_mut() {
-            trace!("serialize_struct named: {name} in parent: {:?}", parent);
+            trace!(
+                "serialize_struct named: {name} in parent: {:?}",
+                Brief(parent)
+            );
             parent.value = TTLValue::Structure(Vec::with_capacity(len));
             if parent.tag == "Object" {
                 trace!("... replacing  \"Object\" with: {name}");
-                name.clone_into(&mut parent.tag);
+                parent.tag = name.into();
             }
         } else {
             trace!(
                 "serialize_struct, no parent found, creating a new one with tag: {}",
                 name
             );
-            let tag = name.to_owned();
             self.stack.push(TTLV {
-                tag,
+                tag: name.into(),
                 value: TTLValue::Structure(Vec::with_capacity(len)),
             });
         }
@@ -521,17 +606,13 @@ impl<'a> ser::Serializer for &'a mut TtlvSerializer {
         variant: &'static str,
         len: usize,
     ) -> Result<Self::SerializeStructVariant> {
+        let current_tag = self.current_tag();
         trace!(
             "serialize_struct_variant {name}::{variant} (variant index: {variant_index}) of len \
              {len}. Current: {:?}",
-            &self.current_tag()
+            &current_tag
         );
         self.serialize_struct(name, len)
-    }
-
-    #[inline]
-    fn is_human_readable(&self) -> bool {
-        true
     }
 }
 
@@ -551,13 +632,17 @@ impl SerializeSeq for &mut TtlvSerializer {
             return Ok(());
         }
 
-        let tag = self.stack.peek().map_or("", |parent| parent.tag.as_str());
+        let tag = self
+            .stack
+            .peek()
+            .map_or_else(|| "".into(), |parent| parent.tag.clone());
         trace!(
             "Seq Element: serializing a seq element with tag {}, stack is: {:?}",
-            tag, self.stack
+            tag,
+            self.stack.brief()
         );
         self.stack.push(TTLV {
-            tag: tag.to_owned(),
+            tag,
             value: TTLValue::Boolean(true),
         });
         value.serialize(&mut **self)?;
@@ -570,8 +655,8 @@ impl SerializeSeq for &mut TtlvSerializer {
         })?;
         receiving_parent_vec.push(current_element);
         trace!(
-            "... Seq element added, the current parent value is: {:?}",
-            receiving_parent_vec,
+            "... Seq element added, the current parent now has {} children",
+            receiving_parent_vec.len(),
         );
         Ok(())
     }
@@ -585,12 +670,12 @@ impl SerializeSeq for &mut TtlvSerializer {
             }
             trace!(
                 "Finished serializing byte sequence as ByteString, parent: {:?}",
-                self.stack.peek()
+                self.stack.peek().map(Brief)
             );
         } else {
             trace!(
                 "Finished serializing the sequence, the parent is: {:?}",
-                self.stack.peek()
+                self.stack.peek().map(Brief)
             );
         }
         Ok(())
@@ -696,11 +781,11 @@ impl SerializeStruct for &mut TtlvSerializer {
     {
         trace!(
             "serializing a struct field with name: {key}, stack: {:?}",
-            &self.stack
+            self.stack.brief()
         );
         let mut current_element = {
             self.stack.push(TTLV {
-                tag: key.to_owned(),
+                tag: key.into(),
                 value: TTLValue::Boolean(true),
             });
             value.serialize(&mut **self)?;
@@ -708,14 +793,13 @@ impl SerializeStruct for &mut TtlvSerializer {
                 TtlvError::custom("unexpected end of struct fields: no parent".to_owned())
             })?
         };
-        if key == "Object" {
-            if let TTLValue::Structure(ref mut v) = current_element.value {
-                if v.len() == 1 {
-                    current_element = v.pop().ok_or_else(|| {
-                        TtlvError::custom("unexpected end of struct fields: no child".to_owned())
-                    })?;
-                }
-            }
+        if key == "Object"
+            && let TTLValue::Structure(ref mut v) = current_element.value
+            && v.len() == 1
+        {
+            current_element = v.pop().ok_or_else(|| {
+                TtlvError::custom("unexpected end of struct fields: no child".to_owned())
+            })?;
         }
         let struct_elements = self.current_mut_structure()?;
         if let TTLValue::Structure(ref v) = current_element.value {
@@ -736,8 +820,8 @@ impl SerializeStruct for &mut TtlvSerializer {
             struct_elements.push(current_element);
         }
         trace!(
-            "... added a struct field: {key}, the parent struct is now: {:?}",
-            &struct_elements,
+            "... added a struct field: {key}, the parent struct now has {} children",
+            struct_elements.len(),
         );
         Ok(())
     }
@@ -745,7 +829,7 @@ impl SerializeStruct for &mut TtlvSerializer {
     #[instrument(level = "trace", skip(self))]
     fn end(self) -> Result<Self::Ok> {
         collapse_adjacently_tagged_structure(self.current_mut()?);
-        trace!("Structure finalized, stack: {:?} ", self.stack);
+        trace!("Structure finalized, stack: {:?} ", self.stack.brief());
         Ok(())
     }
 }

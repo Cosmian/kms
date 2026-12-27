@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="512" viewBox="0 0 820 512" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Installing Eviden KMS: verified release packages or container images</title>
+  <desc id="d">Release packages (DEB, RPM, APK, DMG) come from package.cosmian.com with a GPG signature that gpg verifies on the install host; the Windows installer is also published there. The Docker images come from ghcr.io. The install starts the cosmian_kms server on port 9998 with a Web UI at /ui and a REST API, configured by /etc/cosmian/kms.toml and storing data in SQLite by default. The ckms CLI interacts with the server.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="480" y="320" width="300" height="64" rx="10"/>
+    </clipPath>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7.5 18.5a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.7 9.6 4.45 4.45 0 0 1 17 18.5z"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="16" y="124" width="788" height="100" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
+    <text class="zl" x="28" y="144" fill="#6e7781">INSTALL HOST</text>
+    <rect class="zone" x="16" y="288" width="788" height="112" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="28" y="308" fill="#f14611">EVIDEN KMS SERVER</text>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M190 88V156" marker-end="url(#ah)"/>
+    <path class="edge" d="M630 88V156" marker-end="url(#ah)"/>
+    <path class="edge" d="M340 184H480" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M630 212V320" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M480 352H340" marker-end="url(#ah)"/>
+    <path class="edge" d="M630 440V384" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="40" y="16" width="300" height="72" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-cloud" x="87" y="26" width="20" height="20"/>
+    <text class="t" x="115" y="41">Release packages</text>
+    <text class="s" x="115" y="57">package.cosmian.com</text>
+    <text class="s" x="115" y="73">DEB, RPM, APK, DMG: GPG-signed</text>
+    <rect x="480" y="16" width="300" height="72" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-cloud" x="537" y="26" width="20" height="20"/>
+    <text class="t" x="565" y="41">Container images</text>
+    <text class="s" x="565" y="57">ghcr.io/cosmian/kms</text>
+    <text class="s" x="565" y="73">ghcr.io/cosmian/kms-fips</text>
+    <rect x="40" y="156" width="300" height="56" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="90" y="166" width="20" height="20"/>
+    <text class="t" x="118" y="181">Verify the signature</text>
+    <text class="s" x="118" y="197">gpg --verify &lt;package&gt;.asc</text>
+    <rect x="480" y="156" width="300" height="56" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-gear" x="510" y="166" width="20" height="20"/>
+    <text class="t" x="538" y="181">Install and start</text>
+    <text class="s" x="538" y="197">Docker, apt, dnf, apk, DMG, NSIS</text>
+    <rect x="40" y="320" width="300" height="64" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-db" x="74" y="334" width="20" height="20"/>
+    <text class="t" x="102" y="349">SQLite database</text>
+    <text class="s" x="102" y="365">default, see the database guide</text>
+    <rect x="480" y="320" width="300" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="480" y="320" width="300" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="520" y="328" width="20" height="20"/>
+    <text class="t" x="548" y="343">cosmian_kms</text>
+    <text class="s" x="548" y="359">HTTP port 9998: /ui, REST API</text>
+    <text class="s" x="548" y="375">/etc/cosmian/kms.toml</text>
+    <rect x="480" y="440" width="300" height="56" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-terminal" x="543" y="450" width="20" height="20"/>
+    <text class="t" x="571" y="465">KMS CLI (ckms)</text>
+    <text class="s" x="571" y="481">interacts with the KMS</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="132" y="95" width="115" height="22" rx="9"/>
+    <text class="lbl" x="190" y="111" text-anchor="middle">package + .asc</text>
+    <rect class="pill" x="586" y="95" width="87" height="22" rx="9"/>
+    <text class="lbl" x="630" y="111" text-anchor="middle">docker run</text>
+    <rect class="pill" x="360" y="173" width="101" height="22" rx="9" style="fill:#e9f7ec;stroke:#1a7f37"/>
+    <text class="lbl" x="410" y="189" text-anchor="middle" fill="#1a7f37">signature OK</text>
+    <rect class="pill" x="562" y="255" width="135" height="22" rx="9"/>
+    <text class="lbl" x="630" y="271" text-anchor="middle">start cosmian_kms</text>
+    <rect class="pill" x="363" y="341" width="94" height="22" rx="9"/>
+    <text class="lbl" x="410" y="357" text-anchor="middle">stores data</text>
+  </g>
+</svg>

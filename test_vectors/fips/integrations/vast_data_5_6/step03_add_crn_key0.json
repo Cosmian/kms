@@ -1,0 +1,25 @@
+{
+  "tag": "AddAttribute",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{key0_id}}"
+    },
+    {
+      "tag": "Attribute",
+      "value": [
+        {
+          "tag": "AttributeName",
+          "type": "TextString",
+          "value": "x-VAST-CRN"
+        },
+        {
+          "tag": "AttributeValue",
+          "type": "TextString",
+          "value": "VAST_EKM_00000000-0000-4000-8000-000000000001_MASTER_KEY_ENCRYPTION_GROUP_CRN_00000000-0000-5000-8000-000000000002"
+        }
+      ]
+    }
+  ]
+}

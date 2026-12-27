@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+#MISE description="Run strongSwan IKEv2 peers authenticated with KMS-held private keys via PKCS#11 (non-FIPS only, needs Docker)"
+#USAGE flag "-v --variant <variant>" env="VARIANT" help="FIPS variant" default="non-fips" {
+#USAGE   choices "fips" "non-fips"
+#USAGE }
+#USAGE flag "-l --link <link>" env="LINK" help="Linkage type" default="static" {
+#USAGE   choices "static" "dynamic"
+#USAGE }
+set -euo pipefail
+source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
+source "${MISE_CONFIG_ROOT}/.mise/lib/nix_helpers.sh"
+kms_init_env "${usage_variant:-non-fips}" "${usage_link:-static}"
+setup_test_logging
+REPO_ROOT="$(get_repo_root "${MISE_CONFIG_ROOT}")"
+[ "$VARIANT" = non-fips ] || skip_test "non-fips only"
+if [ "${CI:-}" != true ]; then
+  has_cmd nix-shell || skip_test "nix-shell not found"
+  docker info >/dev/null 2>&1 || skip_test "docker daemon not reachable"
+fi
+ensure_nix_shell
+
+print_header "Running strongSwan IKEv2 PKCS#11 tests"
+
+bash "${REPO_ROOT}/.mise/scripts/test/pkcs11/test_strongswan.sh" --variant "$VARIANT" --link "$LINK"
+
+print_success "strongSwan IKEv2 PKCS#11 tests completed"

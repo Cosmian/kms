@@ -1,0 +1,27 @@
+## Bug Fixes
+
+### Server
+- RSA Encrypt with parameters it cannot apply (an AES algorithm, an unsupported padding or public key type) fails with `Unsupported_Cryptographic_Parameters` instead of `General_Failure` (KMIP 2.1 §6.1.17) ([#1686](https://github.com/Cosmian/kms/issues/1686)).
+- Get or Export with a Wrapping Method other than Encrypt (MAC/sign, Encrypt-then-MAC/sign, MAC/sign-then-Encrypt, TR-31) fails with `Feature_Not_Supported` before any key is read, instead of `Cryptographic_Failure` or, for a key stored wrapped or a sensitive HSM key, a response that ignored the requested method. A wrapping key of a type that cannot wrap (Secret Data, Opaque Object, ...) fails with `Invalid_Object_Type` (KMIP 2.1 §11.62) ([#1686](https://github.com/Cosmian/kms/issues/1686)).
+- Signature Verify accepts the unique identifier of an X.509 certificate and verifies with its public key (no chain or trust validation), instead of failing with `Invalid_Object_Type` (KMIP 2.1 §2.1, §6.1.56). A certificate whose Cryptographic Usage Mask lacks Verify fails with `Incompatible_Cryptographic_Usage_Mask` ([#1686](https://github.com/Cosmian/kms/issues/1686)).
+- The refusal of a read-only attribute edit (for example Add Attribute of `NISTKeyType`, which is set at Create or Register only, KMIP 2.1 §4.34) now reads `DENIED: this attribute is read-only and cannot be <added|set|modified|deleted> by a client` (was `... is server-managed and cannot be ... by the user`); the result reasons are unchanged. Clients matching the old text must be updated ([#1686](https://github.com/Cosmian/kms/issues/1686)).
+- Get or Export of a split-key share with a key wrapping specification returns the share wrapped by the requested key, instead of `Sensitive` (shares are Sensitive by default; KMIP 2.1 §4.55 allows a sensitive object to leave wrapped) ([#1686](https://github.com/Cosmian/kms/issues/1686)).
+- Get and Export return the object's current State, Activation, Deactivation and Compromise dates and Revocation Reason in the key block (the values Get Attributes reports), instead of the values stored in the key block: a key stored wrapped by the server KEK was returned with `State = Active` after Revoke, and a re-imported key with the Activation Date of the original key ([#1686](https://github.com/Cosmian/kms/issues/1686)).
+- Get of a Deactivated object returns it instead of `Permission_Denied`: KMIP 2.1 §6.1.19 does not forbid it (§4.57 only forbids applying protection with a Deactivated key). `ckms ... export` without `--allow-revoked` therefore exports a revoked (Deactivated) key; Destroyed objects still return `Object_Destroyed`. Azure EKM keeps refusing Deactivated keys with `KeyDisabled`, MS DKE does not publish a Deactivated public key, and Google CSE migration (rewrap) refuses a Deactivated CSE RSA key with `Wrong_Key_Lifecycle_State` ([#1686](https://github.com/Cosmian/kms/issues/1686)).
+- ReKeyKeyPair of a Covercrypt master secret key that is not Active (Deactivated, including past its Deactivation Date, or Compromised) fails with `Wrong_Key_Lifecycle_State`: the in-place rekey would keep a revoked master key pair in use. A Deactivated one used to fail with `Permission_Denied`; a Compromised one used to be rekeyed ([#1686](https://github.com/Cosmian/kms/issues/1686)).
+
+### CLI
+- `ckms` refuses to protect new data with a key that is not Active, now that KMIP Get returns Deactivated keys (KMIP 2.1 §4.57): `keys wrap --wrap-key-id` with a revoked wrapping key, `sym encrypt --key-encryption-algorithm` (client-side hybrid encryption) with a revoked KEK, and `aws byok export`, `azure byok export` and `google key-pairs create --rsa-private-key-id` of a revoked key. Decryption and unwrapping with a revoked key still work ([#1686](https://github.com/Cosmian/kms/issues/1686)).
+- `ckms attributes get` shows the object `State` ([#1686](https://github.com/Cosmian/kms/issues/1686)).
+
+### Web UI
+- The export form's checkbox, relabelled "Allow destroyed objects", is now sent with the request: without it the export uses KMIP Get (revoked keys export, destroyed ones fail with `Object_Destroyed`), with it KMIP Export. As with a `ckms` export without `--allow-revoked`, a user granted Export but not Get can no longer export from the UI with the box unticked. AWS and Azure BYOK exports refuse a key that is not Active, as `ckms` does ([#1686](https://github.com/Cosmian/kms/issues/1686)).
+
+### Kubernetes
+- The CSI provider no longer mounts, the operator no longer syncs, and the operator's inject-mode init container no longer fetches (the Pod does not start) a revoked (Deactivated or Compromised) KMS object, or one whose State the KMS does not return: KMIP Get now returns Deactivated objects, so all three refuse them with `Wrong_Key_Lifecycle_State`. Revoking does not remove files already mounted or Secrets already synced ([#1686](https://github.com/Cosmian/kms/issues/1686)).
+
+### PKCS#11
+- The PKCS#11 provider no longer lists revoked (Deactivated or Compromised) certificates, secret data and disk-encryption keys, now that KMIP Get returns Deactivated objects (Compromised ones used to be listed), and no longer finds them by id either ([#1686](https://github.com/Cosmian/kms/issues/1686)).
+
+### CNG KSP
+- The Windows CNG Key Storage Provider no longer exports (`NCryptExportKey`) a revoked (Deactivated or Compromised) public or private key, as the PKCS#11 provider ([#1686](https://github.com/Cosmian/kms/issues/1686)).

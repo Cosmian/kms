@@ -1,0 +1,14 @@
+{
+  "_comment": "RFC 7518 Section 3.5 / RFC 7520 Section 4.2 \u2014 RSASSA-PSS SHA-384 (PS384) round-trip",
+  "_source": "https://www.rfc-editor.org/rfc/rfc7518#section-3.5",
+  "type": "sign_verify_round_trip",
+  "algorithm": "PS384",
+  "request": {
+    "alg": "PS384",
+    "data_plaintext": "RFC 7518 test payload for PS384 RSASSA-PSS with SHA-384 and MGF1+SHA-384"
+  },
+  "key": {
+    "kty": "RSA",
+    "alg": "PS384"
+  }
+}

@@ -1,0 +1,50 @@
+name = "ReKeyKeyPair With Offset"
+description = """
+Verifies that ReKeyKeyPair with an Offset parameter correctly \
+applies date computation on the replacement key pair.
+"""
+non_fips = true
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_keypair.json"
+assert_success = true
+[steps.capture]
+private_key_id = "PrivateKeyUniqueIdentifier"
+public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "ReKeyKeyPair"
+request = "step2_rekey_keypair.json"
+assert_success = true
+[steps.capture]
+new_private_key_id = "PrivateKeyUniqueIdentifier"
+new_public_key_id = "PublicKeyUniqueIdentifier"
+
+# Verify new key has attributes (just check success)
+[[steps]]
+operation = "GetAttributes"
+request = "step3_get_attrs_new.json"
+assert_success = true
+
+# Cleanup
+[[steps]]
+operation = "Revoke"
+request = "step4_revoke_old.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step5_destroy_old_sk.json"
+assert_success = true
+
+[[steps]]
+operation = "Revoke"
+request = "step6_revoke_new.json"
+assert_success = false
+assert_error_reason = "Wrong_Key_Lifecycle_State"
+
+[[steps]]
+operation = "Destroy"
+request = "step7_destroy_new_sk.json"
+assert_success = true

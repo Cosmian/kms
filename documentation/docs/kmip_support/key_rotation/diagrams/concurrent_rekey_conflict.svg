@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="508" viewBox="0 0 820 508" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Concurrent Re-Key: first atomic batch wins, the second gets a Conflict</title>
+  <desc id="d">Requests A and B both read the old key at version v and prepare their replacements in memory. A writes one atomic batch retiring the old key if its version is still v and gets OK, the key moving to version v+1. B then tries the same batch with version v, receives Conflict and nothing is persisted.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="35" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="345" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="655" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="100" y1="68" x2="100" y2="484"/>
+    <line class="life" x1="410" y1="68" x2="410" y2="484"/>
+    <line class="life" x1="720" y1="68" x2="720" y2="484"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M100 96L410 96" marker-end="url(#ah)"/>
+    <path class="edge" d="M720 140L410 140" marker-end="url(#ah)"/>
+    <path class="edge" d="M100 284L410 284" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M410 328L100 328" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M720 404L410 404" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M410 448L720 448" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="80" y="172" width="660" height="48" rx="6" stroke-width="1.2"/>
+    <rect x="35" y="16" width="130" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="35" y="16" width="130" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="52" y="34" width="20" height="20"/>
+    <text class="t" x="80" y="49">Request A</text>
+    <rect x="345" y="16" width="130" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="345" y="16" width="130" height="4" fill="#2b8a94" clip-path="url(#c2)"/>
+    <use href="#i-db" x="366" y="34" width="20" height="20"/>
+    <text class="t" x="394" y="49">Database</text>
+    <rect x="655" y="16" width="130" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="655" y="16" width="130" height="4" fill="#1565c0" clip-path="url(#c3)"/>
+    <use href="#i-app" x="672" y="34" width="20" height="20"/>
+    <text class="t" x="700" y="49">Request B</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="255.0" y="88" text-anchor="middle">read old key (version v)</text>
+    <circle cx="78" cy="96" r="10" fill="#f14611"/>
+    <text class="num" x="78" y="100" text-anchor="middle">1</text>
+    <text class="lbl" x="565.0" y="132" text-anchor="middle">read old key (version v)</text>
+    <circle cx="742" cy="140" r="10" fill="#f14611"/>
+    <text class="num" x="742" y="144" text-anchor="middle">2</text>
+    <text class="nt" x="410" y="194" text-anchor="middle">each prepares its replacement and</text>
+    <text class="nt" x="410" y="210" text-anchor="middle">dependant updates in memory</text>
+    <text class="lbl" x="255.0" y="244" text-anchor="middle">one atomic batch: create replacement A,</text>
+    <text class="lbl" x="255.0" y="260" text-anchor="middle">retire old key if version = v,</text>
+    <text class="lbl" x="255.0" y="276" text-anchor="middle">rewrap dependants</text>
+    <circle cx="78" cy="284" r="10" fill="#f14611"/>
+    <text class="num" x="78" y="288" text-anchor="middle">3</text>
+    <text class="lbl" x="255.0" y="320" text-anchor="middle">OK (old key is now at version v+1)</text>
+    <circle cx="432" cy="328" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="332" text-anchor="middle">4</text>
+    <text class="lbl" x="565.0" y="364" text-anchor="middle">one atomic batch: create replacement B,</text>
+    <text class="lbl" x="565.0" y="380" text-anchor="middle">retire old key if version = v,</text>
+    <text class="lbl" x="565.0" y="396" text-anchor="middle">rewrap dependants</text>
+    <circle cx="742" cy="404" r="10" fill="#f14611"/>
+    <text class="num" x="742" y="408" text-anchor="middle">5</text>
+    <text class="lbl" x="565.0" y="440" text-anchor="middle">Conflict, nothing persisted</text>
+    <circle cx="388" cy="448" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="452" text-anchor="middle">6</text>
+  </g>
+</svg>

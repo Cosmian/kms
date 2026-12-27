@@ -12,7 +12,7 @@ use cosmian_kmip::{
 use cosmian_logger::trace;
 use num_bigint_dig::{BigInt, Sign};
 use openssl::{
-    bn::{BigNum, BigNumContext},
+    bn::{BigNum, BigNumContext, BigNumRef},
     dsa::Dsa,
     ec::{EcGroup, EcKey, EcPoint, PointConversionForm},
     nid::Nid,
@@ -73,7 +73,11 @@ pub fn kmip_public_key_to_openssl(public_key: &Object) -> Result<PKey<Public>, C
         KeyFormatType::PKCS8 | KeyFormatType::X509 => {
             let key_bytes = key_block.pkcs_der_bytes()?;
             // This key may be an RSA or EC key
-            PKey::public_key_from_der(&key_bytes)?
+            let pk = PKey::public_key_from_der(&key_bytes)?;
+            // Same as the private key parse: a successful decode can leave failed provider
+            // attempts on the thread's error queue, which breaks the next `SSL_read` on it.
+            drop(openssl::error::ErrorStack::get());
+            pk
         }
         KeyFormatType::TransparentRSAPublicKey => {
             let Some(KeyValue::Structure { key_material, .. }) = key_block.key_value.as_ref()
@@ -139,6 +143,10 @@ pub fn kmip_public_key_to_openssl(public_key: &Object) -> Result<PKey<Public>, C
                     RecommendedCurve::SECP224K1 => {
                         ec_public_key_from_point_encoding(q_string, Nid::SECP224K1)?
                     }
+                    #[cfg(feature = "non-fips")]
+                    RecommendedCurve::SECP192K1 => {
+                        ec_public_key_from_point_encoding(q_string, Nid::SECP192K1)?
+                    }
 
                     RecommendedCurve::CURVE25519 => {
                         PKey::public_key_from_raw_bytes(q_string, Id::X25519)?
@@ -175,6 +183,12 @@ pub fn kmip_public_key_to_openssl(public_key: &Object) -> Result<PKey<Public>, C
             match key_material {
                 KeyMaterial::TransparentDSAPublicKey { p, q, g, y } => {
                     trace!("Key format type: TransparentDSAPublicKey");
+                    if [p, q, g, y].iter().any(|v| v.sign() != Sign::Plus) {
+                        crypto_bail!(
+                            "Invalid Transparent DSA public key material: p, q, g, and y must be \
+                             positive integers"
+                        );
+                    }
                     // Convert big integers to OpenSSL BigNum; skip leading sign byte from num_bigint_dig representation
                     let p_bn = BigNum::from_slice(&p.to_bytes_be().1)?;
                     let q_bn = BigNum::from_slice(&q.to_bytes_be().1)?;
@@ -195,6 +209,11 @@ pub fn kmip_public_key_to_openssl(public_key: &Object) -> Result<PKey<Public>, C
         ),
     };
     Ok(pk)
+}
+
+/// An OpenSSL big number as an unsigned KMIP big integer.
+fn bigint(n: &BigNumRef) -> BigInt {
+    BigInt::from_bytes_be(Sign::Plus, &n.to_vec())
 }
 
 /// Instantiate an openssl Public Key from the point (`EC_POINT`) encoding on a standardized curve
@@ -239,17 +258,17 @@ pub fn openssl_public_key_to_kmip(
             KeyBlock {
                 key_format_type,
                 key_value: Some(KeyValue::Structure {
-                    key_material: KeyMaterial::ByteString(Zeroizing::from(
+                    key_material: KeyMaterial::ByteString(cosmian_kmip::SensitiveBytes::from(
                         rsa_public_key.public_key_to_der_pkcs1()?,
                     )),
-                    attributes: Some(Attributes {
+                    attributes: Some(Box::new(Attributes {
                         cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
                         cryptographic_length,
                         key_format_type: Some(KeyFormatType::PKCS1),
                         object_type: Some(ObjectType::PublicKey),
                         cryptographic_usage_mask,
                         ..Attributes::default()
-                    }),
+                    })),
                 }),
                 cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
                 cryptographic_length,
@@ -257,29 +276,58 @@ pub fn openssl_public_key_to_kmip(
                 key_compression_type: None,
             }
         }
-        KeyFormatType::PKCS8 => {
+        KeyFormatType::PKCS8 | KeyFormatType::X509 => {
             let spki_der = Zeroizing::from(public_key.public_key_to_der()?);
             let cryptographic_algorithm = match public_key.id() {
                 Id::RSA => Some(CryptographicAlgorithm::RSA),
                 Id::EC | Id::X25519 | Id::X448 => Some(CryptographicAlgorithm::ECDH),
                 Id::ED25519 => Some(CryptographicAlgorithm::Ed25519),
                 Id::ED448 => Some(CryptographicAlgorithm::Ed448),
+                Id::DSA => Some(CryptographicAlgorithm::DSA),
                 _ => None,
             };
             KeyBlock {
                 key_format_type,
                 key_value: Some(KeyValue::Structure {
-                    key_material: KeyMaterial::ByteString(spki_der),
-                    attributes: Some(Attributes {
+                    key_material: KeyMaterial::ByteString(spki_der.into()),
+                    attributes: Some(Box::new(Attributes {
                         cryptographic_algorithm,
                         cryptographic_length,
-                        key_format_type: Some(KeyFormatType::PKCS8),
+                        key_format_type: Some(key_format_type),
                         object_type: Some(ObjectType::PublicKey),
                         cryptographic_usage_mask,
                         ..Attributes::default()
-                    }),
+                    })),
                 }),
                 cryptographic_algorithm,
+                cryptographic_length,
+                key_wrapping_data: None,
+                key_compression_type: None,
+            }
+        }
+        KeyFormatType::TransparentDSAPublicKey => {
+            let dsa_public_key = public_key
+                .dsa()
+                .context("The public key is not an openssl DSA public key")?;
+            KeyBlock {
+                key_format_type,
+                key_value: Some(KeyValue::Structure {
+                    key_material: KeyMaterial::TransparentDSAPublicKey {
+                        p: Box::new(bigint(dsa_public_key.p())),
+                        q: Box::new(bigint(dsa_public_key.q())),
+                        g: Box::new(bigint(dsa_public_key.g())),
+                        y: Box::new(bigint(dsa_public_key.pub_key())),
+                    },
+                    attributes: Some(Box::new(Attributes {
+                        cryptographic_algorithm: Some(CryptographicAlgorithm::DSA),
+                        cryptographic_length,
+                        key_format_type: Some(KeyFormatType::TransparentDSAPublicKey),
+                        object_type: Some(ObjectType::PublicKey),
+                        cryptographic_usage_mask,
+                        ..Attributes::default()
+                    })),
+                }),
+                cryptographic_algorithm: Some(CryptographicAlgorithm::DSA),
                 cryptographic_length,
                 key_wrapping_data: None,
                 key_compression_type: None,
@@ -293,23 +341,17 @@ pub fn openssl_public_key_to_kmip(
                 key_format_type,
                 key_value: Some(KeyValue::Structure {
                     key_material: KeyMaterial::TransparentRSAPublicKey {
-                        modulus: Box::new(BigInt::from_bytes_be(
-                            Sign::Plus,
-                            &rsa_public_key.n().to_vec(),
-                        )),
-                        public_exponent: Box::new(BigInt::from_bytes_be(
-                            Sign::Plus,
-                            &rsa_public_key.e().to_vec(),
-                        )),
+                        modulus: Box::new(bigint(rsa_public_key.n())),
+                        public_exponent: Box::new(bigint(rsa_public_key.e())),
                     },
-                    attributes: Some(Attributes {
+                    attributes: Some(Box::new(Attributes {
                         cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
                         cryptographic_length,
                         key_format_type: Some(KeyFormatType::TransparentRSAPublicKey),
                         object_type: Some(ObjectType::PublicKey),
                         cryptographic_usage_mask,
                         ..Attributes::default()
-                    }),
+                    })),
                 }),
                 cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
                 cryptographic_length,
@@ -346,6 +388,8 @@ pub fn openssl_public_key_to_kmip(
                         Nid::SECP256K1 => RecommendedCurve::SECP256K1,
                         #[cfg(feature = "non-fips")]
                         Nid::SECP224K1 => RecommendedCurve::SECP224K1,
+                        #[cfg(feature = "non-fips")]
+                        Nid::SECP192K1 => RecommendedCurve::SECP192K1,
                         unsupported_curve => {
                             crypto_bail!(
                                 "Unsupported curve: {:?} for a Transparent EC Public Key",
@@ -360,7 +404,7 @@ pub fn openssl_public_key_to_kmip(
                                 recommended_curve,
                                 q_string: point_encoding,
                             },
-                            attributes: Some(Attributes {
+                            attributes: Some(Box::new(Attributes {
                                 cryptographic_algorithm: Some(CryptographicAlgorithm::ECDH),
                                 cryptographic_length,
                                 key_format_type: Some(KeyFormatType::TransparentECPublicKey),
@@ -373,7 +417,7 @@ pub fn openssl_public_key_to_kmip(
                                 ),
                                 cryptographic_usage_mask,
                                 ..Attributes::default()
-                            }),
+                            })),
                         }),
                         cryptographic_algorithm: Some(CryptographicAlgorithm::ECDH),
                         cryptographic_length,
@@ -390,7 +434,7 @@ pub fn openssl_public_key_to_kmip(
                                 recommended_curve: RecommendedCurve::CURVE25519,
                                 q_string,
                             },
-                            attributes: Some(Attributes {
+                            attributes: Some(Box::new(Attributes {
                                 cryptographic_algorithm: Some(CryptographicAlgorithm::ECDH),
                                 cryptographic_length,
                                 key_format_type: Some(KeyFormatType::TransparentECPublicKey),
@@ -403,7 +447,7 @@ pub fn openssl_public_key_to_kmip(
                                 ),
                                 cryptographic_usage_mask,
                                 ..Attributes::default()
-                            }),
+                            })),
                         }),
                         cryptographic_algorithm: Some(CryptographicAlgorithm::ECDH),
                         cryptographic_length,
@@ -420,7 +464,7 @@ pub fn openssl_public_key_to_kmip(
                                 recommended_curve: RecommendedCurve::CURVEED25519,
                                 q_string,
                             },
-                            attributes: Some(Attributes {
+                            attributes: Some(Box::new(Attributes {
                                 cryptographic_algorithm: Some(CryptographicAlgorithm::Ed25519),
                                 cryptographic_length,
                                 key_format_type: Some(KeyFormatType::TransparentECPublicKey),
@@ -433,7 +477,7 @@ pub fn openssl_public_key_to_kmip(
                                 ),
                                 cryptographic_usage_mask,
                                 ..Attributes::default()
-                            }),
+                            })),
                         }),
                         cryptographic_algorithm: Some(CryptographicAlgorithm::Ed25519),
                         cryptographic_length,
@@ -450,7 +494,7 @@ pub fn openssl_public_key_to_kmip(
                                 recommended_curve: RecommendedCurve::CURVE448,
                                 q_string,
                             },
-                            attributes: Some(Attributes {
+                            attributes: Some(Box::new(Attributes {
                                 cryptographic_algorithm: Some(CryptographicAlgorithm::ECDH),
                                 cryptographic_length,
                                 key_format_type: Some(KeyFormatType::TransparentECPublicKey),
@@ -463,7 +507,7 @@ pub fn openssl_public_key_to_kmip(
                                 ),
                                 cryptographic_usage_mask,
                                 ..Attributes::default()
-                            }),
+                            })),
                         }),
                         cryptographic_algorithm: Some(CryptographicAlgorithm::ECDH),
                         cryptographic_length,
@@ -480,7 +524,7 @@ pub fn openssl_public_key_to_kmip(
                                 recommended_curve: RecommendedCurve::CURVEED448,
                                 q_string,
                             },
-                            attributes: Some(Attributes {
+                            attributes: Some(Box::new(Attributes {
                                 cryptographic_algorithm: Some(CryptographicAlgorithm::Ed448),
                                 cryptographic_length,
                                 key_format_type: Some(KeyFormatType::TransparentECPublicKey),
@@ -493,7 +537,7 @@ pub fn openssl_public_key_to_kmip(
                                 ),
                                 cryptographic_usage_mask,
                                 ..Attributes::default()
-                            }),
+                            })),
                         }),
                         cryptographic_algorithm: Some(CryptographicAlgorithm::Ed448),
                         cryptographic_length,
@@ -514,7 +558,6 @@ pub fn openssl_public_key_to_kmip(
     Ok(Object::PublicKey(PublicKey { key_block }))
 }
 
-#[expect(clippy::unwrap_used, clippy::panic)]
 #[cfg(test)]
 mod tests {
     #[cfg(feature = "non-fips")]
@@ -528,8 +571,10 @@ mod tests {
         kmip_objects::{Object, PublicKey},
         kmip_types::{KeyFormatType, RecommendedCurve},
     };
+    use num_bigint_dig::BigInt;
     use openssl::{
         bn::{BigNum, BigNumContext},
+        dsa::Dsa,
         ec::{EcGroup, EcKey, EcPoint},
         nid::Nid,
         pkey::{Id, PKey, Public},
@@ -549,31 +594,37 @@ mod tests {
         #[cfg(feature = "non-fips")]
         let mask = Some(CryptographicUsageMask::Unrestricted);
 
-        // SPKI (== KMIP PKCS#8)
+        // SPKI (== KMIP PKCS#8 or X.509 for public keys)
         let object = openssl_public_key_to_kmip(public_key, kft, mask).unwrap();
         let object_ = object.clone();
         let Object::PublicKey(PublicKey { key_block }) = object else {
             panic!("Invalid key block")
         };
+        assert_eq!(key_block.key_format_type, kft);
         let KeyBlock {
             key_value:
                 Some(KeyValue::Structure {
                     key_material: KeyMaterial::ByteString(key_value),
-                    ..
+                    attributes: inner_attrs,
                 }),
             ..
         } = key_block
         else {
             panic!("Invalid key block")
         };
-        let public_key_ = if kft == KeyFormatType::PKCS8 {
+        assert_eq!(
+            inner_attrs.as_ref().and_then(|a| a.key_format_type),
+            Some(kft)
+        );
+        let is_spki = matches!(kft, KeyFormatType::PKCS8 | KeyFormatType::X509);
+        let public_key_ = if is_spki {
             PKey::public_key_from_der(&key_value).unwrap()
         } else {
             PKey::from_rsa(Rsa::public_key_from_der_pkcs1(&key_value).unwrap()).unwrap()
         };
         assert_eq!(public_key_.id(), id);
         assert_eq!(public_key_.bits(), key_size);
-        if kft == KeyFormatType::PKCS8 {
+        if is_spki {
             assert_eq!(public_key_.public_key_to_der().unwrap(), key_value.to_vec());
         } else {
             assert_eq!(
@@ -587,7 +638,7 @@ mod tests {
         }
         let public_key_ = kmip_public_key_to_openssl(&object_).unwrap();
         assert_eq!(public_key_.bits(), key_size);
-        if kft == KeyFormatType::PKCS8 {
+        if is_spki {
             assert_eq!(public_key_.public_key_to_der().unwrap(), key_value.to_vec());
         } else {
             assert_eq!(
@@ -751,6 +802,7 @@ mod tests {
         let public_key = PKey::from_rsa(rsa_public_key).unwrap();
 
         test_public_key_conversion_pkcs(&public_key, Id::RSA, key_size, KeyFormatType::PKCS8);
+        test_public_key_conversion_pkcs(&public_key, Id::RSA, key_size, KeyFormatType::X509);
         test_public_key_conversion_pkcs(&public_key, Id::RSA, key_size, KeyFormatType::PKCS1);
         test_public_key_conversion_transparent_rsa(&public_key, Id::RSA, key_size);
     }
@@ -843,6 +895,7 @@ mod tests {
         let public_key = PKey::from_ec_key(ec_public_key).unwrap();
 
         test_public_key_conversion_pkcs(&public_key, Id::EC, key_size, KeyFormatType::PKCS8);
+        test_public_key_conversion_pkcs(&public_key, Id::EC, key_size, KeyFormatType::X509);
 
         test_public_key_conversion_transparent_ec(
             &public_key,
@@ -985,5 +1038,80 @@ mod tests {
             Id::ED448,
             key_size,
         );
+    }
+
+    #[cfg(not(feature = "non-fips"))]
+    fn load_test_provider() {
+        openssl::provider::Provider::load(None, "fips").unwrap();
+    }
+
+    #[cfg(feature = "non-fips")]
+    fn load_test_provider() {}
+
+    #[test]
+    fn test_conversion_dsa_public_key() {
+        load_test_provider();
+
+        // Toy group (p=23, q=11, g=4, y=4^3): the conversions never validate DSA parameters.
+        let bn = |v: u32| BigNum::from_u32(v).unwrap();
+        let dsa = Dsa::from_public_components(bn(23), bn(11), bn(4), bn(18)).unwrap();
+        let public_key = PKey::from_dsa(dsa).unwrap();
+
+        test_public_key_conversion_pkcs(&public_key, Id::DSA, 5, KeyFormatType::PKCS8);
+        test_public_key_conversion_pkcs(&public_key, Id::DSA, 5, KeyFormatType::X509);
+
+        let object = openssl_public_key_to_kmip(
+            &public_key,
+            KeyFormatType::TransparentDSAPublicKey,
+            Some(cosmian_kmip::kmip_0::kmip_types::CryptographicUsageMask::Verify),
+        )
+        .unwrap();
+        let Object::PublicKey(PublicKey { ref key_block }) = object else {
+            panic!("Expected PublicKey");
+        };
+        assert_eq!(
+            key_block.key_format_type,
+            KeyFormatType::TransparentDSAPublicKey
+        );
+        assert_eq!(
+            key_block.cryptographic_algorithm,
+            Some(cosmian_kmip::kmip_2_1::kmip_types::CryptographicAlgorithm::DSA)
+        );
+        assert_eq!(key_block.cryptographic_length, Some(5));
+        let Some(KeyValue::Structure {
+            key_material: KeyMaterial::TransparentDSAPublicKey { p, q, g, y },
+            ..
+        }) = &key_block.key_value
+        else {
+            panic!("Expected TransparentDSAPublicKey");
+        };
+        assert_eq!(
+            [&**p, &**q, &**g, &**y],
+            [23, 11, 4, 18].map(BigInt::from).each_ref()
+        );
+        let roundtrip = kmip_public_key_to_openssl(&object).unwrap();
+        assert_eq!(roundtrip.id(), Id::DSA);
+        assert_eq!(
+            roundtrip.public_key_to_der().unwrap(),
+            public_key.public_key_to_der().unwrap()
+        );
+
+        // Zero and negative components are refused before reaching OpenSSL.
+        for bad in [BigInt::from(0), BigInt::from(-1)] {
+            let mut invalid = object.clone();
+            let Object::PublicKey(PublicKey { key_block }) = &mut invalid else {
+                panic!("Expected PublicKey");
+            };
+            let Some(KeyValue::Structure {
+                key_material: KeyMaterial::TransparentDSAPublicKey { y, .. },
+                ..
+            }) = key_block.key_value.as_mut()
+            else {
+                panic!("Expected TransparentDSAPublicKey");
+            };
+            **y = bad;
+            let err = kmip_public_key_to_openssl(&invalid).unwrap_err();
+            assert!(err.to_string().contains("positive integers"), "{err}");
+        }
     }
 }

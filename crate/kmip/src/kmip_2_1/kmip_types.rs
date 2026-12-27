@@ -2,18 +2,14 @@
 // see https://docs.oasis-open.org/kmip/kmip-spec/v2.1/os/kmip-spec-v2.1-os.html
 
 // see CryptographicUsageMask
-#![allow(non_upper_case_globals)]
 use std::{
     fmt,
-    fmt::{Display, Formatter},
+    fmt::{Debug, Display, Formatter},
 };
 
 use kmip_derive::{KmipEnumDeserialize, KmipEnumSerialize, kmip_enum};
 use num_bigint_dig::BigInt;
-use serde::{
-    Deserialize, Serialize,
-    de::{self, Visitor},
-};
+use serde::{Deserialize, Serialize};
 use strum::Display;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -22,7 +18,7 @@ use crate::{
     error::KmipError,
     kmip_0::kmip_types::{
         BlockCipherMode, DRBGAlgorithm, FIPS186Variation, HashingAlgorithm, KeyRoleType,
-        MaskGenerator, PaddingMethod, RNGAlgorithm,
+        MaskGenerator, PaddingMethod, RNGAlgorithm, deserialize_u32_mask, serialize_u32_mask,
     },
     kmip_2_1::extra::tagging::VENDOR_ATTR_TAG,
 };
@@ -32,6 +28,7 @@ pub const VENDOR_ATTR_AAD: &str = "aad";
 #[kmip_enum]
 pub enum CertificateRequestType {
     CRMF = 0x01,
+    #[strum(to_string = "PKCS10", serialize = "PKCS_10")]
     PKCS10 = 0x02,
     PEM = 0x03,
 }
@@ -47,10 +44,20 @@ pub enum OpaqueDataType {
 pub enum SplitKeyMethod {
     XOR = 0x0000_0001,
     // #[serde(rename = "Polynomial Sharing GF (2^16)")]
+    #[strum(
+        to_string = "PolynomialSharingGf216",
+        serialize = "PolynomialSharingGF2_16",
+        serialize = "PolynomialSharingGF216"
+    )]
     PolynomialSharingGf216 = 0x0000_0002,
     // #[serde(rename = "Polynomial Sharing Prime Field")]
     PolynomialSharingPrimeField = 0x0000_0003,
     // #[serde(rename = "Polynomial Sharing GF (2^8)")]
+    #[strum(
+        to_string = "PolynomialSharingGf28",
+        serialize = "PolynomialSharingGF2_8",
+        serialize = "PolynomialSharingGF28"
+    )]
     PolynomialSharingGf28 = 0x0000_0004,
 }
 
@@ -87,8 +94,11 @@ pub enum SplitKeyMethod {
 pub enum KeyFormatType {
     Raw = 0x01,
     Opaque = 0x02,
+    #[strum(to_string = "PKCS1", serialize = "PKCS_1")]
     PKCS1 = 0x03,
+    #[strum(to_string = "PKCS8", serialize = "PKCS_8")]
     PKCS8 = 0x04,
+    #[strum(to_string = "X509", serialize = "X_509")]
     X509 = 0x05,
     ECPrivateKey = 0x06,
     TransparentSymmetricKey = 0x07,
@@ -100,7 +110,9 @@ pub enum KeyFormatType {
     TransparentDHPublicKey = 0x0D,
     TransparentECPrivateKey = 0x14,
     TransparentECPublicKey = 0x15,
+    #[strum(to_string = "PKCS12", serialize = "PKCS_12")]
     PKCS12 = 0x16,
+    #[strum(to_string = "PKCS10", serialize = "PKCS_10")]
     PKCS10 = 0x17,
     /// This mode is to support legacy, but common, PKCS#12 formats that use
     /// `PBE_WITHSHA1AND40BITRC2_CBC` for the encryption algorithm of certificate,
@@ -116,8 +128,10 @@ pub enum KeyFormatType {
     ConfigurableKEMPublicKey = 0x8880_0004,
     EnclaveECKeyPair = 0x8880_0005,
     EnclaveECSharedKey = 0x8880_0006,
-    // Available slot 0x8880_0007,
-    // Available slot 0x8880_0008,
+    /// Cosmian extension: armored `OpenPGP` Transferable Secret Key (RFC 9580 §10.2).
+    OpenPgpSecretKey = 0x8880_0007,
+    /// Cosmian extension: armored `OpenPGP` Transferable Public Key (RFC 9580 §10.1).
+    OpenPgpPublicKey = 0x8880_0008,
     // Available slot 0x8880_0009,
     // Available slot 0x8880_000A,
     // Available slot 0x8880_000B,
@@ -128,6 +142,7 @@ pub enum KeyFormatType {
 #[kmip_enum]
 pub enum CryptographicAlgorithm {
     DES = 0x0000_0001,
+    #[strum(to_string = "THREE_DES", serialize = "DES3")]
     THREE_DES = 0x0000_0002,
     AES = 0x0000_0003,
     /// This is `CKM_RSA_PKCS_OAEP` from PKCS#11
@@ -137,11 +152,17 @@ pub enum CryptographicAlgorithm {
     RSA = 0x0000_0004,
     DSA = 0x0000_0005,
     ECDSA = 0x0000_0006,
+    #[strum(to_string = "HMACSHA1", serialize = "HMAC_SHA1")]
     HMACSHA1 = 0x0000_0007,
+    #[strum(to_string = "HMACSHA224", serialize = "HMAC_SHA224")]
     HMACSHA224 = 0x0000_0008,
+    #[strum(to_string = "HMACSHA256", serialize = "HMAC_SHA256")]
     HMACSHA256 = 0x0000_0009,
+    #[strum(to_string = "HMACSHA384", serialize = "HMAC_SHA384")]
     HMACSHA384 = 0x0000_000A,
+    #[strum(to_string = "HMACSHA512", serialize = "HMAC_SHA512")]
     HMACSHA512 = 0x0000_000B,
+    #[strum(to_string = "HMACMD5", serialize = "HMAC_MD5")]
     HMACMD5 = 0x0000_000C,
     DH = 0x0000_000D,
     ECDH = 0x0000_000E,
@@ -161,59 +182,94 @@ pub enum CryptographicAlgorithm {
     ChaCha20 = 0x0000_001C,
     Poly1305 = 0x0000_001D,
     ChaCha20Poly1305 = 0x0000_001E,
+    #[strum(to_string = "SHA3224", serialize = "SHA3_224")]
     SHA3224 = 0x0000_001F,
+    #[strum(to_string = "SHA3256", serialize = "SHA3_256")]
     SHA3256 = 0x0000_0020,
+    #[strum(to_string = "SHA3384", serialize = "SHA3_384")]
     SHA3384 = 0x0000_0021,
+    #[strum(to_string = "SHA3512", serialize = "SHA3_512")]
     SHA3512 = 0x0000_0022,
+    #[strum(to_string = "HMACSHA3224", serialize = "HMAC_SHA3_224")]
     HMACSHA3224 = 0x0000_0023,
+    #[strum(to_string = "HMACSHA3256", serialize = "HMAC_SHA3_256")]
     HMACSHA3256 = 0x0000_0024,
+    #[strum(to_string = "HMACSHA3384", serialize = "HMAC_SHA3_384")]
     HMACSHA3384 = 0x0000_0025,
+    #[strum(to_string = "HMACSHA3512", serialize = "HMAC_SHA3_512")]
     HMACSHA3512 = 0x0000_0026,
+    #[strum(to_string = "SHAKE128", serialize = "SHAKE_128")]
     SHAKE128 = 0x0000_0027,
+    #[strum(to_string = "SHAKE256", serialize = "SHAKE_256")]
     SHAKE256 = 0x0000_0028,
     ARIA = 0x0000_0029,
     SEED = 0x0000_002A,
     SM2 = 0x0000_002B,
     SM3 = 0x0000_002C,
     SM4 = 0x0000_002D,
+    #[strum(to_string = "GOSTR34102012", serialize = "GOSTR34_10_2012")]
     GOSTR34102012 = 0x0000_002E,
+    #[strum(to_string = "GOSTR34112012", serialize = "GOSTR34_11_2012")]
     GOSTR34112012 = 0x0000_002F,
+    #[strum(to_string = "GOSTR34132015", serialize = "GOSTR34_13_2015")]
     GOSTR34132015 = 0x0000_0030,
+    #[strum(to_string = "GOST2814789", serialize = "GOST28147_89")]
     GOST2814789 = 0x0000_0031,
     XMSS = 0x0000_0032,
     SPHINCS_256 = 0x0000_0033,
-    Page166Of230McEliece = 0x0000_0034,
+    #[strum(to_string = "McEliece", serialize = "Page166Of230McEliece")]
+    McEliece = 0x0000_0034,
+    #[strum(to_string = "McEliece6960119", serialize = "McEliece_6960119")]
     McEliece6960119 = 0x0000_0035,
+    #[strum(to_string = "McEliece8192128", serialize = "McEliece_8192128")]
     McEliece8192128 = 0x0000_0036,
     Ed25519 = 0x0000_0037,
     Ed448 = 0x0000_0038,
+    #[strum(to_string = "MLKEM_512", serialize = "ML_KEM_512")]
     MLKEM_512 = 0x0000_0039,
+    #[strum(to_string = "MLKEM_768", serialize = "ML_KEM_768")]
     MLKEM_768 = 0x0000_003A,
+    #[strum(to_string = "MLKEM_1024", serialize = "ML_KEM_1024")]
     MLKEM_1024 = 0x0000_003B,
+    #[strum(to_string = "MLDSA_44", serialize = "ML_DSA_44")]
     MLDSA_44 = 0x0000_003C,
+    #[strum(to_string = "MLDSA_65", serialize = "ML_DSA_65")]
     MLDSA_65 = 0x0000_003D,
+    #[strum(to_string = "MLDSA_87", serialize = "ML_DSA_87")]
     MLDSA_87 = 0x0000_003E,
+    #[strum(to_string = "SLHDSA_SHA2_128s", serialize = "SLH_DSA_SHA2_128s")]
     SLHDSA_SHA2_128s = 0x0000_003F,
+    #[strum(to_string = "SLHDSA_SHA2_128f", serialize = "SLH_DSA_SHA2_128f")]
     SLHDSA_SHA2_128f = 0x0000_0040,
+    #[strum(to_string = "SLHDSA_SHA2_192s", serialize = "SLH_DSA_SHA2_192s")]
     SLHDSA_SHA2_192s = 0x0000_0041,
+    #[strum(to_string = "SLHDSA_SHA2_192f", serialize = "SLH_DSA_SHA2_192f")]
     SLHDSA_SHA2_192f = 0x0000_0042,
+    #[strum(to_string = "SLHDSA_SHA2_256s", serialize = "SLH_DSA_SHA2_256s")]
     SLHDSA_SHA2_256s = 0x0000_0043,
+    #[strum(to_string = "SLHDSA_SHA2_256f", serialize = "SLH_DSA_SHA2_256f")]
     SLHDSA_SHA2_256f = 0x0000_0044,
+    #[strum(to_string = "SLHDSA_SHAKE_128s", serialize = "SLH_DSA_SHAKE_128s")]
     SLHDSA_SHAKE_128s = 0x0000_0045,
+    #[strum(to_string = "SLHDSA_SHAKE_128f", serialize = "SLH_DSA_SHAKE_128f")]
     SLHDSA_SHAKE_128f = 0x0000_0046,
+    #[strum(to_string = "SLHDSA_SHAKE_192s", serialize = "SLH_DSA_SHAKE_192s")]
     SLHDSA_SHAKE_192s = 0x0000_0047,
+    #[strum(to_string = "SLHDSA_SHAKE_192f", serialize = "SLH_DSA_SHAKE_192f")]
     SLHDSA_SHAKE_192f = 0x0000_0048,
+    #[strum(to_string = "SLHDSA_SHAKE_256s", serialize = "SLH_DSA_SHAKE_256s")]
     SLHDSA_SHAKE_256s = 0x0000_0049,
+    #[strum(to_string = "SLHDSA_SHAKE_256f", serialize = "SLH_DSA_SHAKE_256f")]
     SLHDSA_SHAKE_256f = 0x0000_004A,
     FPE_FF1 = 0x8880_0001,
     // Available slot 0x8880_0002,
     ConfigurableKEM = 0x8880_0003,
     CoverCrypt = 0x8880_0004,
-    CoverCryptBulk = 0x8880_0005,
+    // Available slot 0x8880_0005 (was CoverCryptBulk, merged into the generic `BulkData` path),
     X25519MLKEM768 = 0x8880_0006,
     X448MLKEM1024 = 0x8880_0007,
     // SecP256r1MLKEM768 (0x8880_0008) and SecP384r1MLKEM1024 (0x8880_0009)
-    // are not supported: OpenSSL 3.6.2 cannot serialize/deserialize their private keys.
+    // are not supported: OpenSSL 3.6.5 cannot serialize/deserialize their private keys.
 }
 
 impl CryptographicAlgorithm {
@@ -292,10 +348,18 @@ pub enum DerivationMethod {
     HASH = 0x0000_0002,
     HMAC = 0x0000_0003,
     ENCRYPT = 0x0000_0004,
+    #[strum(to_string = "NIST800_108C", serialize = "NIST800_108_C")]
     NIST800_108C = 0x0000_0005,
+    #[strum(to_string = "NIST800_108F", serialize = "NIST800_108_F")]
     NIST800_108F = 0x0000_0006,
+    #[strum(to_string = "NIST800_108DPI", serialize = "NIST800_108_DPI")]
     NIST800_108DPI = 0x0000_0007,
+    #[strum(to_string = "Asymmetric_Key", serialize = "AsymmetricKey")]
     Asymmetric_Key = 0x0000_0008,
+    #[strum(
+        to_string = "AWS_Signature_Version_4",
+        serialize = "AWSSignatureVersion4"
+    )]
     AWS_Signature_Version_4 = 0x0000_0009,
     HKDF = 0x0000_000A,
     // Extensions items available at values 8XXX_XXXX.
@@ -303,20 +367,35 @@ pub enum DerivationMethod {
 
 #[kmip_enum]
 pub enum RecommendedCurve {
+    #[strum(to_string = "P192", serialize = "P_192")]
     P192 = 0x0000_0001,
+    #[strum(to_string = "K163", serialize = "K_163")]
     K163 = 0x0000_0002,
+    #[strum(to_string = "B163", serialize = "B_163")]
     B163 = 0x0000_0003,
+    #[strum(to_string = "P224", serialize = "P_224")]
     P224 = 0x0000_0004,
+    #[strum(to_string = "K233", serialize = "K_233")]
     K233 = 0x0000_0005,
+    #[strum(to_string = "B233", serialize = "B_233")]
     B233 = 0x0000_0006,
+    #[strum(to_string = "P256", serialize = "P_256")]
     P256 = 0x0000_0007,
+    #[strum(to_string = "K283", serialize = "K_283")]
     K283 = 0x0000_0008,
+    #[strum(to_string = "B283", serialize = "B_283")]
     B283 = 0x0000_0009,
+    #[strum(to_string = "P384", serialize = "P_384")]
     P384 = 0x0000_000A,
+    #[strum(to_string = "K409", serialize = "K_409")]
     K409 = 0x0000_000B,
+    #[strum(to_string = "B409", serialize = "B_409")]
     B409 = 0x0000_000C,
+    #[strum(to_string = "P521", serialize = "P_521")]
     P521 = 0x0000_000D,
+    #[strum(to_string = "K571", serialize = "K_571")]
     K571 = 0x0000_000E,
+    #[strum(to_string = "B571", serialize = "B_571")]
     B571 = 0x0000_000F,
     SECP112R1 = 0x0000_0010,
     SECP112R2 = 0x0000_0011,
@@ -329,6 +408,7 @@ pub enum RecommendedCurve {
     SECP224K1 = 0x0000_0018,
     SECP256K1 = 0x0000_0019,
     SECT113R1 = 0x0000_001A,
+    SECT113R2 = 0x0000_001B,
     SECT131R1 = 0x0000_001C,
     SECT131R2 = 0x0000_001D,
     SECT163R1 = 0x0000_001E,
@@ -378,23 +458,30 @@ pub enum RecommendedCurve {
 }
 
 impl Default for RecommendedCurve {
-    /// Defaulting to highest security FIPS compliant curve.
-    #[cfg(not(feature = "non-fips"))]
+    /// P-384 in every build: approved for ECDSA and ECDH (NIST SP 800-186), required by
+    /// NSA CNSA 1.0 (RFC 9151), and the `ckms` / Web UI default.
     fn default() -> Self {
-        Self::P521
-    }
-
-    #[cfg(feature = "non-fips")]
-    fn default() -> Self {
-        Self::CURVE25519
+        Self::P384
     }
 }
 
 #[kmip_enum]
 pub enum KeyCompressionType {
     ECPublicKeyTypeUncompressed = 0x0000_0001,
+    #[strum(
+        to_string = "ECPublicKeyTypeX962CompressedPrime",
+        serialize = "ECPublicKeyTypeX9_62CompressedPrime"
+    )]
     ECPublicKeyTypeX962CompressedPrime = 0x0000_0002,
+    #[strum(
+        to_string = "ECPublicKeyTypeX962CompressedChar2",
+        serialize = "ECPublicKeyTypeX9_62CompressedChar2"
+    )]
     ECPublicKeyTypeX962CompressedChar2 = 0x0000_0003,
+    #[strum(
+        to_string = "ECPublicKeyTypeX962Hybrid",
+        serialize = "ECPublicKeyTypeX9_62Hybrid"
+    )]
     ECPublicKeyTypeX962Hybrid = 0x0000_0004,
     // Extensions 8XXXXXXX
 }
@@ -477,7 +564,7 @@ impl Serialize for ProtectionStorageMasks {
     where
         S: serde::Serializer,
     {
-        serializer.serialize_i32(i32::try_from(self.bits()).map_err(serde::ser::Error::custom)?)
+        serialize_u32_mask(self.bits(), serializer)
     }
 }
 impl<'de> Deserialize<'de> for ProtectionStorageMasks {
@@ -485,58 +572,15 @@ impl<'de> Deserialize<'de> for ProtectionStorageMasks {
     where
         D: serde::Deserializer<'de>,
     {
-        struct ProtectionStorageMasksVisitor;
-
-        impl Visitor<'_> for ProtectionStorageMasksVisitor {
-            type Value = ProtectionStorageMasks;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                formatter.write_str("struct ProtectionStorageMasks")
-            }
-
-            fn visit_u32<E>(self, v: u32) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(ProtectionStorageMasks(v))
-            }
-
-            // used by the TTLV representation
-            fn visit_i32<E>(self, v: i32) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(ProtectionStorageMasks(
-                    u32::try_from(v).map_err(de::Error::custom)?,
-                ))
-            }
-
-            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(ProtectionStorageMasks(
-                    u32::try_from(v).map_err(de::Error::custom)?,
-                ))
-            }
-
-            // used by the direct JSON representation
-            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(ProtectionStorageMasks(
-                    u32::try_from(v).map_err(de::Error::custom)?,
-                ))
-            }
-        }
-        deserializer.deserialize_any(ProtectionStorageMasksVisitor)
+        deserialize_u32_mask(deserializer, "ProtectionStorageMasks").map(Self)
     }
 }
 
 #[kmip_enum]
 pub enum ObjectGroupMember {
+    #[strum(to_string = "Group_Member_Fresh", serialize = "GroupMemberFresh")]
     Group_Member_Fresh = 0x0000_0001,
+    #[strum(to_string = "Group_Member_Default", serialize = "GroupMemberDefault")]
     Group_Member_Default = 0x0000_0002,
     // Extensions 8XXXXXXX
 }
@@ -575,7 +619,7 @@ impl Serialize for StorageStatusMask {
     where
         S: serde::Serializer,
     {
-        serializer.serialize_i32(i32::try_from(self.bits()).map_err(serde::ser::Error::custom)?)
+        serialize_u32_mask(self.bits(), serializer)
     }
 }
 
@@ -584,52 +628,7 @@ impl<'de> Deserialize<'de> for StorageStatusMask {
     where
         D: serde::Deserializer<'de>,
     {
-        struct StorageStatusMaskVisitor;
-
-        impl Visitor<'_> for StorageStatusMaskVisitor {
-            type Value = StorageStatusMask;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                formatter.write_str("struct StorageStatusMask")
-            }
-
-            fn visit_u32<E>(self, v: u32) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(StorageStatusMask(v))
-            }
-
-            // used by the TTLV representation
-            fn visit_i32<E>(self, v: i32) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(StorageStatusMask(
-                    u32::try_from(v).map_err(de::Error::custom)?,
-                ))
-            }
-
-            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(StorageStatusMask(
-                    u32::try_from(v).map_err(de::Error::custom)?,
-                ))
-            }
-
-            // used by the direct JSON representation
-            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                Ok(StorageStatusMask(
-                    u32::try_from(v).map_err(de::Error::custom)?,
-                ))
-            }
-        }
-        deserializer.deserialize_any(StorageStatusMaskVisitor)
+        deserialize_u32_mask(deserializer, "StorageStatusMask").map(Self)
     }
 }
 
@@ -673,7 +672,12 @@ pub enum LinkType {
     PreviousLink = 0x0000_010A,
     /// For all object types: the next object to this object.
     NextLink = 0x0000_010B,
+    #[strum(
+        to_string = "PKCS12CertificateLink",
+        serialize = "PKCS_12CertificateLink"
+    )]
     PKCS12CertificateLink = 0x0000_010C,
+    #[strum(to_string = "PKCS12PasswordLink", serialize = "PKCS_12PasswordLink")]
     PKCS12PasswordLink = 0x0000_010D,
     /// For wrapped objects: the object that was used to wrap this object.
     WrappingKeyLink = 0x0000_010E,
@@ -698,10 +702,21 @@ pub enum UniqueIdentifierEnumeration {
     JoinSplitKey = 0x0000_000A,
     Locate = 0x0000_000B,
     Register = 0x0000_000C,
+    #[strum(to_string = "Rekey", serialize = "ReKey")]
     Rekey = 0x0000_000D,
+    #[strum(to_string = "Recertify", serialize = "ReCertify")]
     Recertify = 0x0000_000E,
+    #[strum(to_string = "RekeyKeyPair", serialize = "ReKeyKeyPair")]
     RekeyKeyPair = 0x0000_000F,
+    #[strum(
+        to_string = "RekeyKeyPairPrivateKey",
+        serialize = "ReKeyKeyPairPrivateKey"
+    )]
     RekeyKeyPairPrivateKey = 0x0000_0010,
+    #[strum(
+        to_string = "RekeyKeyPairPublicKey",
+        serialize = "ReKeyKeyPairPublicKey"
+    )]
     RekeyKeyPairPublicKey = 0x0000_0011,
     // Extensions 8XXXXXXX
 }
@@ -765,15 +780,44 @@ impl From<UniqueIdentifier> for LinkedObjectIdentifier {
 /// material is not available to the server or client (e.g., the registration of
 /// a CA Signer certificate with a server, where the corresponding private key
 /// is held in a different manner).
-#[derive(Serialize, Deserialize, Clone, Eq, PartialEq, Debug)]
+#[derive(Serialize, Deserialize, Clone, Eq, PartialEq)]
 #[serde(rename_all = "PascalCase")]
 pub struct Link {
     pub link_type: LinkType,
     pub linked_object_identifier: LinkedObjectIdentifier,
 }
 
+impl Link {
+    /// The identifier of a `PKCS12PasswordLink` is the PKCS#12 password itself (or the id of the
+    /// secret holding it), so it must never be printed.
+    const fn is_secret(&self) -> bool {
+        matches!(self.link_type, LinkType::PKCS12PasswordLink)
+    }
+}
+
+/// `Debug` and `Display` print `<redacted>` instead of the identifier of a `PKCS12PasswordLink`.
+impl Debug for Link {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let mut d = f.debug_struct("Link");
+        d.field("link_type", &self.link_type);
+        if self.is_secret() {
+            d.field("linked_object_identifier", &format_args!("<redacted>"));
+        } else {
+            d.field("linked_object_identifier", &self.linked_object_identifier);
+        }
+        d.finish()
+    }
+}
+
 impl Display for Link {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        if self.is_secret() {
+            return write!(
+                f,
+                "Link {{ link_type: {}, linked_object_identifier: <redacted> }}",
+                self.link_type
+            );
+        }
         write!(
             f,
             "Link {{ link_type: {}, linked_object_identifier: {} }}",
@@ -863,57 +907,87 @@ impl Display for VendorAttributeValue {
 }
 
 /// The Certificate Attributes are the various items included in a certificate. The following list is based on RFC2253.
+///
+/// JSON keeps the historical `PascalCase` names (`CertificateSubjectCn`, ...) that deployed
+/// clients require; the KMIP tag names (`CertificateSubjectCN`, ...) are accepted as aliases and
+/// resolved to tags by the binary TTLV lookup.
 #[derive(Serialize, Deserialize, Clone, Eq, PartialEq, Default, Debug)]
 #[serde(rename_all = "PascalCase")]
 pub struct CertificateAttributes {
     // Certificate Subject CN
+    #[serde(rename = "CertificateSubjectCn", alias = "CertificateSubjectCN")]
     pub certificate_subject_cn: String,
     // Certificate Subject O
     pub certificate_subject_o: String,
     // Certificate Subject OU
+    #[serde(rename = "CertificateSubjectOu", alias = "CertificateSubjectOU")]
     pub certificate_subject_ou: String,
     // Certificate Subject Email
     pub certificate_subject_email: String,
     // Certificate Subject C
     pub certificate_subject_c: String,
     // Certificate Subject ST
+    #[serde(rename = "CertificateSubjectSt", alias = "CertificateSubjectST")]
     pub certificate_subject_st: String,
     // Certificate Subject L
     pub certificate_subject_l: String,
     // Certificate Subject UID
+    #[serde(rename = "CertificateSubjectUid", alias = "CertificateSubjectUID")]
     pub certificate_subject_uid: String,
     // Certificate Subject Serial Number
     pub certificate_subject_serial_number: String,
     // Certificate Subject Title
     pub certificate_subject_title: String,
     // Certificate Subject DC
+    #[serde(rename = "CertificateSubjectDc", alias = "CertificateSubjectDC")]
     pub certificate_subject_dc: String,
     // Certificate Subject DN Qualifier
+    #[serde(
+        rename = "CertificateSubjectDnQualifier",
+        alias = "CertificateSubjectDNQualifier"
+    )]
     pub certificate_subject_dn_qualifier: String,
     // Certificate Issuer CN
+    #[serde(rename = "CertificateIssuerCn", alias = "CertificateIssuerCN")]
     pub certificate_issuer_cn: String,
     // Certificate Issuer O
     pub certificate_issuer_o: String,
     // Certificate Issuer OU
+    #[serde(rename = "CertificateIssuerOu", alias = "CertificateIssuerOU")]
     pub certificate_issuer_ou: String,
     // Certificate Issuer Email
     pub certificate_issuer_email: String,
     // Certificate Issuer C
     pub certificate_issuer_c: String,
     // Certificate Issuer ST
+    #[serde(rename = "CertificateIssuerSt", alias = "CertificateIssuerST")]
     pub certificate_issuer_st: String,
     // Certificate Issuer L
     pub certificate_issuer_l: String,
     // Certificate Issuer UID
+    #[serde(rename = "CertificateIssuerUid", alias = "CertificateIssuerUID")]
     pub certificate_issuer_uid: String,
     // Certificate Issuer Serial Number
     pub certificate_issuer_serial_number: String,
     // Certificate Issuer Title
     pub certificate_issuer_title: String,
     // Certificate Issuer DC
+    #[serde(rename = "CertificateIssuerDc", alias = "CertificateIssuerDC")]
     pub certificate_issuer_dc: String,
     // Certificate Issuer DN Qualifier
+    #[serde(
+        rename = "CertificateIssuerDnQualifier",
+        alias = "CertificateIssuerDNQualifier"
+    )]
     pub certificate_issuer_dn_qualifier: String,
+}
+
+/// Unbox a `CertificateAttributes` carried by `Attribute::CertificateAttributes`,
+/// so that generic attribute macros can assign every variant payload with `.into()`.
+impl From<Box<Self>> for CertificateAttributes {
+    fn from(value: Box<Self>) -> Self {
+        *value
+    }
 }
 
 impl Display for CertificateAttributes {
@@ -936,6 +1010,51 @@ impl Display for CertificateAttributes {
             self.certificate_subject_dn_qualifier
         )
     }
+}
+
+/// X.509 Certificate Issuer (KMIP 2.1 §4.62): the DER Issuer Distinguished Name of a certificate
+/// and the DER `GeneralName` items of its Issuer Alternative Name extension.
+///
+/// Response-only: the server derives it from the certificate on read and never stores it. The
+/// stored `Attributes::x_509_certificate_issuer` keeps its historical Text String form.
+#[derive(Serialize, Clone, Eq, PartialEq, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct X509CertificateIssuer {
+    pub issuer_distinguished_name: Vec<u8>,
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "serialize_byte_strings"
+    )]
+    pub issuer_alternative_name: Vec<Vec<u8>>,
+}
+
+/// X.509 Certificate Subject (KMIP 2.1 §4.63): the DER Subject Distinguished Name (empty for an
+/// empty subject) and the DER `GeneralName` items of the Subject Alternative Name extension.
+/// Response-only, like [`X509CertificateIssuer`].
+#[derive(Serialize, Clone, Eq, PartialEq, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct X509CertificateSubject {
+    pub subject_distinguished_name: Vec<u8>,
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "serialize_byte_strings"
+    )]
+    pub subject_alternative_name: Vec<Vec<u8>>,
+}
+
+/// Serialize each item as one TTLV Byte String, repeated under the field tag (a plain
+/// `Vec<Vec<u8>>` would serialize each item as a sequence of Integers).
+fn serialize_byte_strings<S: serde::Serializer>(
+    items: &[Vec<u8>],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    struct ByteString<'a>(&'a [u8]);
+    impl Serialize for ByteString<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            serializer.serialize_bytes(self.0)
+        }
+    }
+    serializer.collect_seq(items.iter().map(|item| ByteString(item)))
 }
 
 impl CertificateAttributes {
@@ -1193,8 +1312,20 @@ pub enum Tag {
     IssuerDistinguishedName = 0x42_00B2,
     SubjectAlternativeName = 0x42_00B3,
     SubjectDistinguishedName = 0x42_00B4,
+    #[strum(
+        to_string = "X509CertificateIdentifier",
+        serialize = "X_509CertificateIdentifier"
+    )]
     X509CertificateIdentifier = 0x42_00B5,
+    #[strum(
+        to_string = "X509CertificateIssuer",
+        serialize = "X_509CertificateIssuer"
+    )]
     X509CertificateIssuer = 0x42_00B6,
+    #[strum(
+        to_string = "X509CertificateSubject",
+        serialize = "X_509CertificateSubject"
+    )]
     X509CertificateSubject = 0x42_00B7,
     KeyValueLocation = 0x42_00B8,
     KeyValueLocationValue = 0x42_00B9,
@@ -1263,6 +1394,7 @@ pub enum Tag {
     KeyWrapType = 0x42_00F8,
     BatchUndoCapability = 0x42_00F9,
     BatchContinueCapability = 0x42_00FA,
+    #[strum(to_string = "PKCS12FriendlyName", serialize = "PKCS_12FriendlyName")]
     PKCS12FriendlyName = 0x42_00FB,
     Description = 0x42_00FC,
     Comment = 0x42_00FD,
@@ -1355,10 +1487,21 @@ pub enum Tag {
     OneTimePassword = 0x42_0156,
     HashedPassword = 0x42_0157,
     AdjustmentType = 0x42_0158,
+    #[strum(to_string = "PKCS11Interface", serialize = "PKCS_11Interface")]
     PKCS11Interface = 0x42_0159,
+    #[strum(to_string = "PKCS11Function", serialize = "PKCS_11Function")]
     PKCS11Function = 0x42_015A,
+    #[strum(
+        to_string = "PKCS11InputParameters",
+        serialize = "PKCS_11InputParameters"
+    )]
     PKCS11InputParameters = 0x42_015B,
+    #[strum(
+        to_string = "PKCS11OutputParameters",
+        serialize = "PKCS_11OutputParameters"
+    )]
     PKCS11OutputParameters = 0x42_015C,
+    #[strum(to_string = "PKCS11ReturnCode", serialize = "PKCS_11ReturnCode")]
     PKCS11ReturnCode = 0x42_015D,
     ProtectionStorageMask = 0x42_015E,
     ProtectionStorageMasks = 0x42_015F,
@@ -1368,7 +1511,28 @@ pub enum Tag {
     CommonProtectionStorageMasks = 0x42_0163,
     PrivateProtectionStorageMasks = 0x42_0164,
     PublicProtectionStorageMasks = 0x42_0165,
+    ObjectGroups = 0x42_0166,
+    ObjectTypes = 0x42_0167,
+    Constraints = 0x42_0168,
+    Constraint = 0x42_0169,
+    RotateInterval = 0x42_016A,
+    RotateAutomatic = 0x42_016B,
+    RotateOffset = 0x42_016C,
+    RotateDate = 0x42_016D,
+    RotateGeneration = 0x42_016E,
+    RotateName = 0x42_016F,
+    RotateNameValue = 0x42_0170,
+    RotateNameType = 0x42_0171,
+    RotateLatest = 0x42_0172,
+    AsynchronousRequest = 0x42_0173,
+    SubmissionDate = 0x42_0174,
+    ProcessingStage = 0x42_0175,
+    AsynchronousCorrelationValues = 0x42_0176,
     // Extensions 540000 – 54FFFF
+    /// Cosmian vendor extension: not part of the KMIP 2.1 Tag Enumeration
+    /// (§11.56). Used internally to TTLV-serialize the composite
+    /// `CertificateAttributes` attribute struct (subject/issuer fields).
+    CertificateAttributes = 0x54_0001,
 }
 
 /// Indicates the method used to wrap the Key Value.
@@ -1380,6 +1544,7 @@ pub enum WrappingMethod {
     MACSign = 0x0000_0002,
     EncryptThenMACSign = 0x0000_0003,
     MACSignThenEncrypt = 0x0000_0004,
+    #[strum(to_string = "TR31", serialize = "TR_31")]
     TR31 = 0x0000_0005,
 }
 
@@ -1387,22 +1552,57 @@ pub enum WrappingMethod {
 pub enum DigitalSignatureAlgorithm {
     MD2WithRSAEncryption = 0x0000_0001,
     MD5WithRSAEncryption = 0x0000_0002,
+    #[strum(
+        to_string = "SHA1WithRSAEncryption",
+        serialize = "SHA_1WithRSAEncryption"
+    )]
     SHA1WithRSAEncryption = 0x0000_0003,
+    #[strum(
+        to_string = "SHA224WithRSAEncryption",
+        serialize = "SHA_224WithRSAEncryption"
+    )]
     SHA224WithRSAEncryption = 0x0000_0004,
+    #[strum(
+        to_string = "SHA256WithRSAEncryption",
+        serialize = "SHA_256WithRSAEncryption"
+    )]
     SHA256WithRSAEncryption = 0x0000_0005,
+    #[strum(
+        to_string = "SHA384WithRSAEncryption",
+        serialize = "SHA_384WithRSAEncryption"
+    )]
     SHA384WithRSAEncryption = 0x0000_0006,
+    #[strum(
+        to_string = "SHA512WithRSAEncryption",
+        serialize = "SHA_512WithRSAEncryption"
+    )]
     SHA512WithRSAEncryption = 0x0000_0007,
+    #[strum(to_string = "RSASSAPSS", serialize = "RSASSA_PSS")]
     RSASSAPSS = 0x0000_0008,
+    #[strum(to_string = "DSAWithSHA1", serialize = "DSAWithSHA_1")]
     DSAWithSHA1 = 0x0000_0009,
     DSAWithSHA224 = 0x0000_000A,
     DSAWithSHA256 = 0x0000_000B,
+    #[strum(to_string = "ECDSAWithSHA1", serialize = "ECDSAWithSHA_1")]
     ECDSAWithSHA1 = 0x0000_000C,
     ECDSAWithSHA224 = 0x0000_000D,
     ECDSAWithSHA256 = 0x0000_000E,
     ECDSAWithSHA384 = 0x0000_000F,
     ECDSAWithSHA512 = 0x0000_0010,
+    #[strum(
+        to_string = "SHA3256WithRSAEncryption",
+        serialize = "SHA3_256WithRSAEncryption"
+    )]
     SHA3256WithRSAEncryption = 0x0000_0011,
+    #[strum(
+        to_string = "SHA3384WithRSAEncryption",
+        serialize = "SHA3_384WithRSAEncryption"
+    )]
     SHA3384WithRSAEncryption = 0x0000_0012,
+    #[strum(
+        to_string = "SHA3512WithRSAEncryption",
+        serialize = "SHA3_512WithRSAEncryption"
+    )]
     SHA3512WithRSAEncryption = 0x0000_0013,
 }
 
@@ -1453,8 +1653,10 @@ pub struct CryptographicParameters {
     pub digital_signature_algorithm: Option<DigitalSignatureAlgorithm>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cryptographic_algorithm: Option<CryptographicAlgorithm>,
+    #[serde(rename = "RandomIV", alias = "RandomIv")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub random_iv: Option<bool>,
+    #[serde(rename = "IVLength", alias = "IvLength")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub iv_length: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1584,13 +1786,15 @@ impl CryptographicParameters {
     ///
     /// If `request_params` is `None`, the parameters stored on `object` are returned
     /// as-is. If `request_params` partially specifies parameters, the stored values
-    /// fill in any `None` fields.
+    /// fill in any `None` fields, except the signature scheme: when the request sets any of
+    /// Digital Signature Algorithm, Padding Method and Hashing Algorithm, none of the three
+    /// is taken from the stored values (KMIP 2.1 §4.16).
     #[must_use]
     pub fn merged_with_object(
         request_params: Option<Self>,
         object: &crate::kmip_2_1::kmip_objects::Object,
     ) -> Self {
-        let stored_cp = object
+        let mut stored_cp = object
             .attributes()
             .ok()
             .and_then(|a| a.cryptographic_parameters.clone())
@@ -1598,6 +1802,14 @@ impl CryptographicParameters {
         match request_params {
             None => stored_cp,
             Some(mut req_cp) => {
+                if req_cp.digital_signature_algorithm.is_some()
+                    || req_cp.padding_method.is_some()
+                    || req_cp.hashing_algorithm.is_some()
+                {
+                    stored_cp.digital_signature_algorithm = None;
+                    stored_cp.padding_method = None;
+                    stored_cp.hashing_algorithm = None;
+                }
                 req_cp.fill_missing_fields(&stored_cp);
                 req_cp
             }
@@ -1607,7 +1819,10 @@ impl CryptographicParameters {
 
 /// Contains the Unique Identifier value of the encryption key and
 /// associated cryptographic parameters.
-#[derive(Serialize, Deserialize, Clone, Eq, PartialEq, Debug)]
+///
+/// `Debug` and `Display` never print the identifier: for a PKCS#12 export, `ckms` sends the
+/// PKCS#12 password in this field.
+#[derive(Serialize, Deserialize, Clone, Eq, PartialEq)]
 #[serde(rename_all = "PascalCase")]
 pub struct EncryptionKeyInformation {
     pub unique_identifier: UniqueIdentifier,
@@ -1615,12 +1830,20 @@ pub struct EncryptionKeyInformation {
     pub cryptographic_parameters: Option<CryptographicParameters>,
 }
 
+impl Debug for EncryptionKeyInformation {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EncryptionKeyInformation")
+            .field("unique_identifier", &format_args!("<redacted>"))
+            .field("cryptographic_parameters", &self.cryptographic_parameters)
+            .finish()
+    }
+}
+
 impl Display for EncryptionKeyInformation {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "EncryptionKeyInformation(id: {}, params: {})",
-            self.unique_identifier,
+            "EncryptionKeyInformation(id: <redacted>, params: {})",
             self.cryptographic_parameters
                 .as_ref()
                 .map_or_else(|| "None".to_owned(), ToString::to_string)
@@ -1743,6 +1966,12 @@ impl From<&str> for UniqueIdentifier {
 }
 
 impl UniqueIdentifier {
+    /// Construct the KMIP ID Placeholder enumeration value.
+    #[must_use]
+    pub const fn id_placeholder() -> Self {
+        Self::Enumeration(UniqueIdentifierEnumeration::IDPlaceholder)
+    }
+
     /// Returns the value as a string if it is a `TextString`
     #[must_use]
     pub fn as_str(&self) -> Option<&str> {
@@ -1750,6 +1979,22 @@ impl UniqueIdentifier {
             Self::TextString(s) => Some(s),
             _ => None,
         }
+    }
+
+    /// Compute a fresh UID for a rotation replacement key.
+    ///
+    /// For keyset keys (`rotate_name` is `Some`): returns `"{name}@{gen+1}"`,
+    /// e.g. `"my-keyset@1"` for the first rotation of `"my-keyset"`.
+    /// For standalone keys (no `rotate_name`): returns a fresh UUID.
+    ///
+    /// The `prefix_uuid` pattern (`"name_<uuid>"`) is intentionally dropped;
+    /// keyset membership is the only path to deterministic successor UIDs.
+    #[must_use]
+    pub fn rotation_successor(rotate_name: Option<&str>, rotate_generation: Option<i32>) -> String {
+        rotate_name.map_or_else(
+            || Uuid::new_v4().to_string(),
+            |name| format!("{name}@{}", rotate_generation.unwrap_or(0) + 1),
+        )
     }
 }
 
@@ -1822,6 +2067,7 @@ pub enum OperationEnumeration {
     AdjustAttribute = 0x0000_0030,
     SetAttribute = 0x0000_0031,
     SetEndpointRole = 0x0000_0032,
+    #[strum(to_string = "PKCS11", serialize = "PKCS_11")]
     PKCS11 = 0x0000_0033,
     Interop = 0x0000_0034,
     ReProvision = 0x0000_0035,
@@ -1859,24 +2105,52 @@ impl ValidityIndicator {
     }
 }
 
-/// `NistKeyType` enumeration used with NIST SP 800-56 and SP 800-108 operations
+/// NIST Key Type enumeration (KMIP 2.1 §11.33, NIST SP 800-57 Part 1 key types)
+///
+/// Earlier releases persisted non-spec names for codes 0x1–0xF (`AESP1` … `HMACSHA512`);
+/// they still deserialize, as the variant with the same code.
 #[kmip_enum]
 pub enum NistKeyType {
-    AESP1 = 0x1,
-    AESP2 = 0x2,
-    AESP3 = 0x3,
-    AESP4 = 0x4,
-    AESP5 = 0x5,
-    TDES2 = 0x6,
-    TDES3 = 0x7,
-    DESRW128 = 0x8,
-    DESRW192 = 0x9,
-    DESRW256 = 0xA,
-    HMACSHA1 = 0xB,
-    HMACSHA224 = 0xC,
-    HMACSHA256 = 0xD,
-    HMACSHA384 = 0xE,
-    HMACSHA512 = 0xF,
+    #[strum(to_string = "PrivateSignatureKey", serialize = "AESP1")]
+    PrivateSignatureKey = 0x1,
+    #[strum(to_string = "PublicSignatureVerificationKey", serialize = "AESP2")]
+    PublicSignatureVerificationKey = 0x2,
+    #[strum(to_string = "SymmetricAuthenticationKey", serialize = "AESP3")]
+    SymmetricAuthenticationKey = 0x3,
+    #[strum(to_string = "PrivateAuthenticationKey", serialize = "AESP4")]
+    PrivateAuthenticationKey = 0x4,
+    #[strum(to_string = "PublicAuthenticationKey", serialize = "AESP5")]
+    PublicAuthenticationKey = 0x5,
+    #[strum(to_string = "SymmetricDataEncryptionKey", serialize = "TDES2")]
+    SymmetricDataEncryptionKey = 0x6,
+    #[strum(to_string = "SymmetricKeyWrappingKey", serialize = "TDES3")]
+    SymmetricKeyWrappingKey = 0x7,
+    #[strum(
+        to_string = "SymmetricRandomNumberGenerationKey",
+        serialize = "DESRW128"
+    )]
+    SymmetricRandomNumberGenerationKey = 0x8,
+    #[strum(to_string = "SymmetricMasterKey", serialize = "DESRW192")]
+    SymmetricMasterKey = 0x9,
+    #[strum(to_string = "PrivateKeyTransportKey", serialize = "DESRW256")]
+    PrivateKeyTransportKey = 0xA,
+    #[strum(to_string = "PublicKeyTransportKey", serialize = "HMACSHA1")]
+    PublicKeyTransportKey = 0xB,
+    #[strum(to_string = "SymmetricKeyAgreementKey", serialize = "HMACSHA224")]
+    SymmetricKeyAgreementKey = 0xC,
+    #[strum(to_string = "PrivateStaticKeyAgreementKey", serialize = "HMACSHA256")]
+    PrivateStaticKeyAgreementKey = 0xD,
+    #[strum(to_string = "PublicStaticKeyAgreementKey", serialize = "HMACSHA384")]
+    PublicStaticKeyAgreementKey = 0xE,
+    #[strum(
+        to_string = "PrivateEphemeralKeyAgreementKey",
+        serialize = "HMACSHA512"
+    )]
+    PrivateEphemeralKeyAgreementKey = 0xF,
+    PublicEphemeralKeyAgreementKey = 0x10,
+    SymmetricAuthorizationKey = 0x11,
+    PrivateAuthorizationKey = 0x12,
+    PublicAuthorizationKey = 0x13,
 }
 
 /// `ProtectionLevel` enumeration indicates the level of protection required for an object (KMIP 2.1 Profiles test vectors use Low/High)
@@ -1893,18 +2167,20 @@ pub struct RandomNumberGenerator {
     // Ensure KMIP-compliant field name RNGAlgorithm instead of the default RngAlgorithm
     // produced by rename_all = "PascalCase" so that tag mapping remains consistent and
     // avoids Unknown Tag errors when round-tripping through XML/TTLV.
-    #[serde(rename = "RNGAlgorithm")]
+    #[serde(rename = "RNGAlgorithm", alias = "RngAlgorithm")]
     pub rng_algorithm: RNGAlgorithm,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cryptographic_algorithm: Option<CryptographicAlgorithm>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub cryptographic_length: Option<i64>,
+    pub cryptographic_length: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hashing_algorithm: Option<HashingAlgorithm>,
+    #[serde(rename = "DRBGAlgorithm", alias = "DrbgAlgorithm")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drbg_algorithm: Option<DRBGAlgorithm>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recommended_curve: Option<RecommendedCurve>,
+    #[serde(rename = "FIPS186Variation", alias = "Fips186Variation")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fips186_variation: Option<FIPS186Variation>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1967,6 +2243,189 @@ pub enum NameType {
     URI = 0x2,
 }
 
+/// `RotateNameType` enumeration defines the type of name used to identify a set of rotated
+/// managed objects ([KMIP 2.1], Section 11.51, "Rotate Name Type Enumeration").
+#[kmip_enum]
+#[derive(Default)]
+pub enum RotateNameType {
+    #[default]
+    UninterpretedTextString = 0x1,
+    URI = 0x2,
+}
+
+/// Rotate Name structure used to identify a set of managed objects that have been rotated
+/// ([KMIP 2.1], Section 4.53, "Rotate Name").
+///
+/// As an attribute of a managed object both fields are required (§4.53, Table 135). As a
+/// `Locate` filter "all of the structure fields are not REQUIRED to be specified" (§6.1.28):
+/// a missing `rotate_name_value` (a type-only filter) matches every object whose rotate name has
+/// that type, and a missing `RotateNameType` is read as `UninterpretedTextString`. Write
+/// operations must reject a `RotateName` without a value.
+///
+/// On the KMIP TTLV wire (`!is_human_readable()`), `RotateName` serializes as the standard
+/// `Structure` (`RotateNameValue` and `RotateNameType`) and deserializes both that `Structure`
+/// and legacy `TextString` encodings. In `serde_json` (`is_human_readable()`), a named value
+/// serializes as a flat string so persisted `objects.attributes` JSON rows and `$.RotateName`
+/// SQL indexes stay compatible with N-1 releases until the structured DB migration tracked in
+/// #1650; a type-only filter is never persisted and serializes as a structure.
+#[derive(Clone, Eq, PartialEq, Debug, Hash)]
+pub struct RotateName {
+    /// Human-readable rotate name value (`0x420170`); `None` only in a `Locate` filter.
+    pub rotate_name_value: Option<String>,
+    /// Rotate name type (`0x420171`).
+    pub rotate_name_type: RotateNameType,
+}
+
+impl RotateName {
+    /// Construct a `RotateName` with an explicit [`RotateNameType`].
+    #[must_use]
+    pub fn new(rotate_name_value: impl Into<String>, rotate_name_type: RotateNameType) -> Self {
+        Self {
+            rotate_name_value: Some(rotate_name_value.into()),
+            rotate_name_type,
+        }
+    }
+
+    /// Construct an uninterpreted-text `RotateName` (`RotateNameType::UninterpretedTextString`).
+    #[must_use]
+    pub fn text(value: impl Into<String>) -> Self {
+        Self::new(value, RotateNameType::UninterpretedTextString)
+    }
+
+    /// Construct a `Locate` filter matching every object whose rotate name has this type,
+    /// whatever its value.
+    #[must_use]
+    pub const fn type_only(rotate_name_type: RotateNameType) -> Self {
+        Self {
+            rotate_name_value: None,
+            rotate_name_type,
+        }
+    }
+
+    /// Borrow the rotate name value, `None` for a type-only `Locate` filter.
+    #[must_use]
+    pub fn value(&self) -> Option<&str> {
+        self.rotate_name_value.as_deref()
+    }
+}
+
+impl From<String> for RotateName {
+    fn from(value: String) -> Self {
+        Self::text(value)
+    }
+}
+
+impl From<&str> for RotateName {
+    fn from(value: &str) -> Self {
+        Self::text(value)
+    }
+}
+
+impl Display for RotateName {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(self.value().unwrap_or_default())
+    }
+}
+
+impl Serialize for RotateName {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct as _;
+
+        if serializer.is_human_readable()
+            && let Some(value) = self.value()
+        {
+            return serializer.serialize_str(value);
+        }
+        let mut state = serializer.serialize_struct(
+            "RotateName",
+            1 + usize::from(self.rotate_name_value.is_some()),
+        )?;
+        if let Some(value) = &self.rotate_name_value {
+            state.serialize_field("RotateNameValue", value)?;
+        }
+        state.serialize_field("RotateNameType", &self.rotate_name_type)?;
+        state.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for RotateName {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(field_identifier)]
+        enum Field {
+            RotateNameValue,
+            RotateNameType,
+            #[serde(other)]
+            Ignore,
+        }
+
+        struct RotateNameVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for RotateNameVisitor {
+            type Value = RotateName;
+
+            fn expecting(&self, formatter: &mut Formatter) -> fmt::Result {
+                formatter.write_str("a RotateName structure or string")
+            }
+
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(RotateName::text(v))
+            }
+
+            fn visit_string<E>(self, v: String) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(RotateName::text(v))
+            }
+
+            fn visit_map<M>(self, mut map: M) -> Result<Self::Value, M::Error>
+            where
+                M: serde::de::MapAccess<'de>,
+            {
+                let mut rotate_name_value: Option<String> = None;
+                let mut rotate_name_type: Option<RotateNameType> = None;
+
+                while let Some(field) = map.next_key::<Field>()? {
+                    match field {
+                        Field::RotateNameValue => {
+                            if rotate_name_value.is_some() {
+                                return Err(serde::de::Error::duplicate_field("RotateNameValue"));
+                            }
+                            rotate_name_value = Some(map.next_value()?);
+                        }
+                        Field::RotateNameType => {
+                            if rotate_name_type.is_some() {
+                                return Err(serde::de::Error::duplicate_field("RotateNameType"));
+                            }
+                            rotate_name_type = Some(map.next_value()?);
+                        }
+                        Field::Ignore => {
+                            let _: serde::de::IgnoredAny = map.next_value()?;
+                        }
+                    }
+                }
+
+                Ok(RotateName {
+                    rotate_name_value,
+                    rotate_name_type: rotate_name_type.unwrap_or_default(),
+                })
+            }
+        }
+
+        deserializer.deserialize_any(RotateNameVisitor)
+    }
+}
+
 /// The `QueryFunction` is used to indicate what server information is being requested.
 #[kmip_enum]
 pub enum QueryFunction {
@@ -1994,27 +2453,24 @@ pub enum RNGMode {
     NonSharedInstantiation = 0x03,
 }
 
-/// Methods by which clients can register with a KMIP server.
+/// Methods by which clients can register with a KMIP server (KMIP 2.1 §11.10).
 #[kmip_enum]
 pub enum ClientRegistrationMethod {
-    /// The client is not required to register.
     Unspecified = 0x0000_0001,
-    /// The client must register using server-defined method.
-    ServerPreRegistered = 0x0000_0002,
-    /// The client registers by providing a password to the server.
-    ServerPreregisteredPadding = 0x0000_0003,
-    /// The server accepts clients with specific platform configurations.
-    ServerTrustedPlatformModule = 0x0000_0004,
-    /// The server validates the client based on attestation data.
-    ServerClientAttestation = 0x0000_0005,
-    /// Server-specific registration method.
-    ServerCustom = 0x0000_0006,
+    ServerPreGenerated = 0x0000_0002,
+    ServerOnDemand = 0x0000_0003,
+    ClientGenerated = 0x0000_0004,
+    ClientRegistered = 0x0000_0005,
 }
 
 /// Supported profile identifiers in the KMIP specification.
 #[kmip_enum]
 pub enum ProfileName {
     CompleteServerBasic = 0x0000_0104,
+    #[strum(
+        to_string = "CompleteServerTLSv12",
+        serialize = "CompleteServerTLSV1_2"
+    )]
     CompleteServerTLSv12 = 0x0000_0105,
     TapeLibraryClient = 0x0000_0106,
     TapeLibraryServer = 0x0000_0107,
@@ -2032,8 +2488,16 @@ pub enum ProfileName {
     IntermediateSymmetricKeyFoundryClient = 0x0000_0113,
     AdvancedSymmetricKeyFoundryClient = 0x0000_0114,
     SymmetricKeyFoundryServer = 0x0000_0115,
-    OpaqueMangedObjectStoreClient = 0x0000_0116,
-    OpaqueMangedObjectStoreServer = 0x0000_0117,
+    #[strum(
+        to_string = "OpaqueManagedObjectStoreClient",
+        serialize = "OpaqueMangedObjectStoreClient"
+    )]
+    OpaqueManagedObjectStoreClient = 0x0000_0116,
+    #[strum(
+        to_string = "OpaqueManagedObjectStoreServer",
+        serialize = "OpaqueMangedObjectStoreServer"
+    )]
+    OpaqueManagedObjectStoreServer = 0x0000_0117,
     Reserved118 = 0x0000_0118,
     Reserved119 = 0x0000_0119,
     Reserved11A = 0x0000_011A,
@@ -2050,7 +2514,9 @@ pub enum ProfileName {
     AESXTSServer = 0x0000_0125,
     QuantumSafeClient = 0x0000_0126,
     QuantumSafeServer = 0x0000_0127,
+    #[strum(to_string = "PKCS11Client", serialize = "PKCS_11Client")]
     PKCS11Client = 0x0000_0128,
+    #[strum(to_string = "PKCS11Server", serialize = "PKCS_11Server")]
     PKCS11Server = 0x0000_0129,
     BaselineClient = 0x0000_012A,
     BaselineServer = 0x0000_012B,
@@ -2077,9 +2543,7 @@ impl TryFrom<ItemType> for i32 {
     type Error = KmipError;
 
     fn try_from(value: ItemType) -> Result<Self, Self::Error> {
-        #[expect(clippy::as_conversions)]
-        // This conversion is idiomatic for items marked with #[repr(u32)]
-        Self::try_from(value as u32).map_err(|e| {
+        Self::try_from(u32::from(value)).map_err(|e| {
             KmipError::ConversionError(format!("Failed to convert ItemType to i32: {e}"))
         })
     }
@@ -2097,14 +2561,14 @@ pub enum BatchErrorContinuationOption {
 // Usage Limits (KMIP 2.1)
 // --------------------------
 
-/// `UsageLimitsUnit` for KMIP 2.x extends the 1.x set with Block and Operation.
-/// Spec text (2.1) indicates units can be Byte, Block, Object, Operation.
+/// Usage Limits Unit enumeration (KMIP 2.1 §11.58): the same two values as KMIP 1.x.
 #[kmip_enum]
 pub enum UsageLimitsUnit {
     Byte = 0x1,
-    Block = 0x2,
-    Object = 0x3,
-    Operation = 0x4,
+    // Earlier releases persisted the non-spec units `Block` and `Operation`, which were
+    // counted per object; they still deserialize, as `Object`.
+    #[strum(to_string = "Object", serialize = "Block", serialize = "Operation")]
+    Object = 0x2,
 }
 
 /// KMIP 2.1 `UsageLimits` structure. Count MAY be omitted in requests (e.g. Locate test vectors
@@ -2129,10 +2593,49 @@ impl Display for UsageLimits {
     }
 }
 
-// Conversions with KMIP 1.x structure (which requires count & only supports Byte/Object units)
+impl UsageLimits {
+    /// Units still available (KMIP 2.1 §4.59 Usage Limits Count), capped by the Total. Releases
+    /// before the server tracked the Count decremented the Total instead and could leave a stale
+    /// Count above it, so the remaining budget is the smaller of the two, or the Total when the
+    /// Count is absent.
+    #[must_use]
+    pub const fn remaining(&self) -> i64 {
+        match self.usage_limits_count {
+            Some(count) if count < self.usage_limits_total => count,
+            _ => self.usage_limits_total,
+        }
+    }
+
+    /// Units that protecting `data_len` bytes consumes.
+    #[must_use]
+    pub fn units(&self, data_len: usize) -> i64 {
+        match self.usage_limits_unit {
+            UsageLimitsUnit::Byte => i64::try_from(data_len).unwrap_or(i64::MAX),
+            UsageLimitsUnit::Object => 1,
+        }
+    }
+
+    /// Whether the remaining budget covers protecting `data_len` bytes.
+    #[must_use]
+    pub fn allows(&self, data_len: usize) -> bool {
+        self.remaining() >= self.units(data_len)
+    }
+
+    /// Consume the units of protecting `data_len` bytes from the Count; the Total never changes.
+    pub fn consume(&mut self, data_len: usize) {
+        self.usage_limits_count =
+            Some(self.remaining().saturating_sub(self.units(data_len)).max(0));
+    }
+
+    /// Start a full budget: the server sets the Count to the Total and ignores any client Count.
+    pub const fn reset_count(&mut self) {
+        self.usage_limits_count = Some(self.usage_limits_total);
+    }
+}
+
+// Conversions with the KMIP 1.x structure (same units and codes)
 impl From<crate::kmip_0::kmip_types::UsageLimits> for UsageLimits {
     fn from(v: crate::kmip_0::kmip_types::UsageLimits) -> Self {
-        // Map 1.x units (Byte=0x1, Object=0x2) to 2.x (Byte=0x1, Object=0x3)
         let unit = match v.usage_limits_unit {
             crate::kmip_0::kmip_types::UsageLimitsUnit::Byte => UsageLimitsUnit::Byte,
             crate::kmip_0::kmip_types::UsageLimitsUnit::Object => UsageLimitsUnit::Object,
@@ -2147,18 +2650,188 @@ impl From<crate::kmip_0::kmip_types::UsageLimits> for UsageLimits {
 
 impl From<UsageLimits> for crate::kmip_0::kmip_types::UsageLimits {
     fn from(v: UsageLimits) -> Self {
-        // Collapse unsupported units for 1.x to Object when not Byte/Object
         let unit = match v.usage_limits_unit {
             UsageLimitsUnit::Byte => crate::kmip_0::kmip_types::UsageLimitsUnit::Byte,
             UsageLimitsUnit::Object => crate::kmip_0::kmip_types::UsageLimitsUnit::Object,
-            UsageLimitsUnit::Block | UsageLimitsUnit::Operation => {
-                crate::kmip_0::kmip_types::UsageLimitsUnit::Object
-            }
         };
         Self {
             usage_limits_unit: unit,
             usage_limits_count: v.usage_limits_count,
             usage_limits_total: v.usage_limits_total,
         }
+    }
+}
+
+#[cfg(test)]
+mod usage_limits_tests {
+    use super::{UsageLimits, UsageLimitsUnit};
+
+    #[test]
+    fn usage_limits_byte_consumes_count_not_total() {
+        let mut limits = UsageLimits {
+            usage_limits_unit: UsageLimitsUnit::Byte,
+            usage_limits_count: None,
+            usage_limits_total: 16,
+        };
+        assert!(limits.allows(16));
+        limits.consume(16);
+        assert_eq!(limits.usage_limits_count, Some(0));
+        assert_eq!(limits.usage_limits_total, 16);
+        assert!(!limits.allows(1));
+    }
+
+    #[test]
+    fn usage_limits_object_consumes_one_unit() {
+        let mut limits = UsageLimits {
+            usage_limits_unit: UsageLimitsUnit::Object,
+            usage_limits_count: Some(1),
+            usage_limits_total: 2,
+        };
+        limits.consume(0);
+        assert_eq!(limits.usage_limits_count, Some(0));
+        assert!(!limits.allows(0));
+    }
+
+    #[test]
+    fn usage_limits_reset_count_restores_total() {
+        let mut limits = UsageLimits {
+            usage_limits_unit: UsageLimitsUnit::Byte,
+            usage_limits_count: Some(5),
+            usage_limits_total: 16,
+        };
+        limits.reset_count();
+        assert_eq!(limits.usage_limits_count, Some(16));
+    }
+
+    /// A pre-upgrade object whose Total was decremented while a stale Count stayed higher keeps
+    /// only the Total as its budget.
+    #[test]
+    fn usage_limits_stale_count_above_total_is_capped() {
+        let mut limits = UsageLimits {
+            usage_limits_unit: UsageLimitsUnit::Object,
+            usage_limits_count: Some(100),
+            usage_limits_total: 5,
+        };
+        assert_eq!(limits.remaining(), 5);
+        assert!(limits.allows(0));
+        limits.consume(0);
+        assert_eq!(limits.usage_limits_count, Some(4));
+        assert_eq!(limits.usage_limits_total, 5);
+        assert_eq!(limits.remaining(), 4);
+    }
+
+    #[test]
+    fn usage_limits_consumed_count_below_total_is_remaining() {
+        let mut limits = UsageLimits {
+            usage_limits_unit: UsageLimitsUnit::Byte,
+            usage_limits_count: Some(10),
+            usage_limits_total: 16,
+        };
+        assert_eq!(limits.remaining(), 10);
+        assert!(limits.allows(10));
+        assert!(!limits.allows(11));
+        limits.consume(4);
+        assert_eq!(limits.usage_limits_count, Some(6));
+        assert_eq!(limits.usage_limits_total, 16);
+    }
+
+    #[test]
+    fn usage_limits_legacy_without_count_uses_total() {
+        let limits = UsageLimits {
+            usage_limits_unit: UsageLimitsUnit::Object,
+            usage_limits_count: None,
+            usage_limits_total: 3,
+        };
+        assert_eq!(limits.remaining(), 3);
+        assert!(limits.allows(0));
+    }
+
+    #[test]
+    fn usage_limits_exhausted_budget_denies_and_stays_at_zero() {
+        for (count, total) in [(Some(0), 5), (Some(7), 0), (None, 0)] {
+            let mut limits = UsageLimits {
+                usage_limits_unit: UsageLimitsUnit::Object,
+                usage_limits_count: count,
+                usage_limits_total: total,
+            };
+            assert_eq!(limits.remaining(), 0, "count {count:?}, total {total}");
+            assert!(!limits.allows(0), "count {count:?}, total {total}");
+            limits.consume(0);
+            assert_eq!(
+                limits.usage_limits_count,
+                Some(0),
+                "count {count:?}, total {total}"
+            );
+            assert_eq!(
+                limits.usage_limits_total, total,
+                "count {count:?}, total {total}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod certificate_attributes_wire_tests {
+    use super::{CertificateAttributes, Tag};
+    use crate::ttlv::{TTLVBytesDeserializer, TTLVBytesSerializer, from_ttlv, to_ttlv};
+
+    /// The binary TTLV tags of the abbreviated fields (`CN`, `OU`, `UID`, ...) are upper-case,
+    /// the serde names are not: every field must survive a binary round trip.
+    #[test]
+    fn certificate_attributes_binary_round_trip() {
+        let attributes = CertificateAttributes::parse_subject_line(
+            "CN=cn, O=o, OU=ou, C=c, ST=st, L=l, DC=dc, UID=uid",
+        )
+        .unwrap();
+        let attributes = CertificateAttributes {
+            certificate_issuer_cn: "icn".to_owned(),
+            certificate_issuer_ou: "iou".to_owned(),
+            certificate_issuer_st: "ist".to_owned(),
+            certificate_issuer_uid: "iuid".to_owned(),
+            certificate_issuer_dc: "idc".to_owned(),
+            certificate_issuer_dn_qualifier: "idnq".to_owned(),
+            certificate_subject_dn_qualifier: "dnq".to_owned(),
+            ..attributes
+        };
+        let mut buffer = Vec::new();
+        TTLVBytesSerializer::new(&mut buffer)
+            .write_ttlv::<Tag>(&to_ttlv(&attributes).unwrap())
+            .unwrap();
+        let (ttlv, _) = TTLVBytesDeserializer::new(buffer.as_slice())
+            .read_ttlv::<Tag>()
+            .unwrap();
+        assert_eq!(
+            from_ttlv::<CertificateAttributes>(&ttlv).unwrap(),
+            attributes
+        );
+    }
+}
+
+#[cfg(test)]
+mod mask_serde_tests {
+    use super::{ProtectionStorageMasks, StorageStatusMask};
+    use crate::kmip_0::kmip_types::CryptographicUsageMask;
+
+    /// Masks are plain integers in JSON; negative values are not valid masks.
+    #[test]
+    fn masks_json_round_trip_as_integers() {
+        assert_eq!(
+            serde_json::from_str::<CryptographicUsageMask>("12")
+                .unwrap()
+                .bits(),
+            12
+        );
+        assert_eq!(
+            serde_json::from_str::<ProtectionStorageMasks>("12")
+                .unwrap()
+                .bits(),
+            12
+        );
+        let status = serde_json::from_str::<StorageStatusMask>("12").unwrap();
+        assert_eq!(status.bits(), 12);
+        assert_eq!(serde_json::to_string(&status).unwrap(), "12");
+        serde_json::from_str::<CryptographicUsageMask>("-1").unwrap_err();
+        serde_json::from_str::<ProtectionStorageMasks>("-1").unwrap_err();
+        serde_json::from_str::<StorageStatusMask>("-1").unwrap_err();
     }
 }

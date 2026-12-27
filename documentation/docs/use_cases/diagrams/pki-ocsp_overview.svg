@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="388" viewBox="0 0 820 388" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">OCSP responder of the KMS: public routes, status lookup and signing</title>
+  <desc id="d">A relying party sends an OCSP request to the public GET or POST /ocsp routes of the KMS. The KMS answers from its in-memory cache when it can, otherwise looks up the certificate state in the database, signs the response with the CA key or a delegated responder key and returns it.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="250" y="148" width="200" height="88" rx="10"/>
+    </clipPath>
+    <symbol id="i-cache" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M13.5 3L5.5 13.5h6L10.5 21l8-10.5h-6z"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="230" y="16" width="426" height="356" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="242" y="36" fill="#f14611">EVIDEN KMS (OCSP RESPONDER)</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M142 168L250 168" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M250 216L142 216" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M350 148L350 88Q350 80 358 80L486 80" marker-end="url(#ah)"/>
+    <path class="edge" d="M450 192L696 192" marker-end="url(#ah)"/>
+    <path class="edge" d="M350 236L350 292Q350 300 358 300L476 300" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="148" width="130" height="88" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="77" y="172" text-anchor="middle">Relying party</text>
+    <text class="s" x="77" y="188" text-anchor="middle">
+      <tspan x="77">TLS stack,</tspan>
+      <tspan x="77" dy="16">browser,</tspan>
+      <tspan x="77" dy="16">openssl ocsp</tspan>
+    </text>
+    <rect x="250" y="148" width="200" height="88" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="250" y="148" width="200" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <text class="t" x="350" y="180" text-anchor="middle">OCSP routes (public)</text>
+    <text class="s" x="350" y="196" text-anchor="middle">
+      <tspan x="350">GET /ocsp/{base64url-DER}</tspan>
+      <tspan x="350" dy="16">POST /ocsp/</tspan>
+    </text>
+    <rect x="486" y="44" width="150" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-cache" x="551" y="43" width="20" height="20"/>
+    <text class="t" x="561" y="81" text-anchor="middle">Response cache</text>
+    <text class="s" x="561" y="97" text-anchor="middle">
+      <tspan x="561">in memory, single</tspan>
+      <tspan x="561" dy="16">CertID, no nonce</tspan>
+    </text>
+    <rect x="476" y="256" width="160" height="88" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="546" y="263" width="20" height="20"/>
+    <text class="t" x="556" y="301" text-anchor="middle">Signing key</text>
+    <text class="s" x="556" y="317" text-anchor="middle">
+      <tspan x="556">CA key or</tspan>
+      <tspan x="556" dy="16">delegated responder</tspan>
+    </text>
+    <rect x="696" y="148" width="116" height="88" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-db" x="744" y="155" width="20" height="20"/>
+    <text class="t" x="754" y="193" text-anchor="middle">Database</text>
+    <text class="s" x="754" y="209" text-anchor="middle">
+      <tspan x="754">certificate</tspan>
+      <tspan x="754" dy="16">states</tspan>
+    </text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="159" y="149" width="66" height="38" rx="9"/>
+    <text class="lbl" x="192" y="165" text-anchor="middle" fill="#1a1a1a">
+      <tspan x="192">OCSP</tspan>
+      <tspan x="192" dy="16">request</tspan>
+    </text>
+    <rect class="pill" x="155.5" y="197" width="73" height="38" rx="9"/>
+    <text class="lbl" x="192" y="213" text-anchor="middle" fill="#1a1a1a">
+      <tspan x="192">signed</tspan>
+      <tspan x="192" dy="16">response</tspan>
+    </text>
+    <rect class="pill" x="381.5" y="61" width="87" height="38" rx="9"/>
+    <text class="lbl" x="425" y="77" text-anchor="middle" fill="#1a1a1a">
+      <tspan x="425">nonce-less</tspan>
+      <tspan x="425" dy="16">hit</tspan>
+    </text>
+    <rect class="pill" x="501.5" y="173" width="135" height="38" rx="9"/>
+    <text class="lbl" x="569" y="189" text-anchor="middle" fill="#1a1a1a">
+      <tspan x="569">look up</tspan>
+      <tspan x="569" dy="16">certificate state</tspan>
+    </text>
+    <rect class="pill" x="387" y="289" width="52" height="22" rx="9"/>
+    <text class="lbl" x="413" y="305" text-anchor="middle" fill="#1a1a1a">signs</text>
+  </g>
+</svg>

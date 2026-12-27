@@ -1,0 +1,227 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="1324" viewBox="0 0 820 1324" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">SQL Server EKM: authentication, key provisioning and TDE key operations</title>
+  <desc id="d">SQL Server opens the EKM provider DLL and authenticates a mapped KMS username; the provider loads config.toml and its client certificate. Key creation is forwarded as a KMIP Create request to Eviden KMS, which stores the key in its database backend. TDE and column encryption keys are wrapped and unwrapped through KMIP Encrypt and Decrypt requests.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+      .nt{font-size:12.5px;fill:#57606a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="10" y="16" width="150" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="180" y="16" width="210" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="430" y="16" width="150" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="625" y="16" width="180" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="10" y="1228" width="150" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c6">
+      <rect x="180" y="1228" width="210" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c7">
+      <rect x="430" y="1228" width="150" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c8">
+      <rect x="625" y="1228" width="180" height="80" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="85" y1="96" x2="85" y2="1204"/>
+    <line class="life" x1="285" y1="96" x2="285" y2="1204"/>
+    <line class="life" x1="505" y1="96" x2="505" y2="1204"/>
+    <line class="life" x1="715" y1="96" x2="715" y2="1204"/>
+    <line class="life" x1="85" y1="1204" x2="85" y2="1228"/>
+    <line class="life" x1="285" y1="1204" x2="285" y2="1228"/>
+    <line class="life" x1="505" y1="1204" x2="505" y2="1228"/>
+    <line class="life" x1="715" y1="1204" x2="715" y2="1228"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M85 208L285 208" marker-end="url(#ah)"/>
+    <path class="edge" d="M285 252L313 252Q321 252 321 260L321 266Q321 274 313 274L287 274" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M285 314L85 314" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M85 442L285 442" marker-end="url(#ah)"/>
+    <path class="edge" d="M285 502L505 502" marker-end="url(#ah)"/>
+    <path class="edge" d="M505 562L715 562" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M715 606L505 606" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M505 650L285 650" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M285 710L85 710" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M85 822L285 822" marker-end="url(#ah)"/>
+    <path class="edge" d="M285 882L505 882" marker-end="url(#ah)"/>
+    <path class="edge" d="M505 942L715 942" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M715 986L505 986" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M505 1030L533 1030Q541 1030 541 1038L541 1044Q541 1052 533 1052L507 1052" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M505 1108L285 1108" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M285 1168L85 1168" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="65" y="112" width="240" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="65" y="346" width="670" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="65" y="742" width="670" height="32" rx="6" stroke-width="1.2"/>
+    <rect x="10" y="16" width="150" height="80" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="10" y="16" width="150" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-db" x="22" y="48" width="20" height="20"/>
+    <text class="t" x="50" y="55">Microsoft SQL</text>
+    <text class="t" x="50" y="71">Server</text>
+    <rect x="180" y="16" width="210" height="80" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="180" y="16" width="210" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-app" x="179" y="48" width="20" height="20"/>
+    <text class="t" x="207" y="55">EKM Provider DLL</text>
+    <text class="s" x="207" y="71">(cosmian_ekm_sql_server.dll)</text>
+    <rect x="430" y="16" width="150" height="80" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="430" y="16" width="150" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-kms" x="453" y="48" width="20" height="20"/>
+    <text class="t" x="481" y="55">Eviden KMS</text>
+    <text class="t" x="481" y="71">Server</text>
+    <rect x="625" y="16" width="180" height="80" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="625" y="16" width="180" height="4" fill="#2b8a94" clip-path="url(#c4)"/>
+    <use href="#i-db" x="632" y="48" width="20" height="20"/>
+    <text class="t" x="660" y="39">KMS Database</text>
+    <text class="t" x="660" y="55">Backend</text>
+    <text class="s" x="660" y="71">(PostgreSQL / MySQL /</text>
+    <text class="s" x="660" y="87">SQLite / Redis)</text>
+    <rect x="10" y="1228" width="150" height="80" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="10" y="1228" width="150" height="4" fill="#1565c0" clip-path="url(#c5)"/>
+    <use href="#i-db" x="22" y="1260" width="20" height="20"/>
+    <text class="t" x="50" y="1267">Microsoft SQL</text>
+    <text class="t" x="50" y="1283">Server</text>
+    <rect x="180" y="1228" width="210" height="80" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="180" y="1228" width="210" height="4" fill="#f14611" clip-path="url(#c6)"/>
+    <use href="#i-app" x="179" y="1260" width="20" height="20"/>
+    <text class="t" x="207" y="1267">EKM Provider DLL</text>
+    <text class="s" x="207" y="1283">(cosmian_ekm_sql_server.dll)</text>
+    <rect x="430" y="1228" width="150" height="80" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="430" y="1228" width="150" height="4" fill="#f14611" clip-path="url(#c7)"/>
+    <use href="#i-kms" x="453" y="1260" width="20" height="20"/>
+    <text class="t" x="481" y="1267">Eviden KMS</text>
+    <text class="t" x="481" y="1283">Server</text>
+    <rect x="625" y="1228" width="180" height="80" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="625" y="1228" width="180" height="4" fill="#2b8a94" clip-path="url(#c8)"/>
+    <use href="#i-db" x="632" y="1260" width="20" height="20"/>
+    <text class="t" x="660" y="1251">KMS Database</text>
+    <text class="t" x="660" y="1267">Backend</text>
+    <text class="s" x="660" y="1283">(PostgreSQL / MySQL /</text>
+    <text class="s" x="660" y="1299">SQLite / Redis)</text>
+  </g>
+  <g id="labels">
+    <text class="nt" x="185" y="134" text-anchor="middle">Initialization &amp; Authentication</text>
+    <text class="lbl" x="185.0" y="168" text-anchor="middle">Open provider &amp;</text>
+    <text class="lbl" x="185.0" y="184" text-anchor="middle">authenticate credential</text>
+    <text class="lbl" x="185.0" y="200" text-anchor="middle">(mapped KMS username)</text>
+    <circle cx="63" cy="208" r="10" fill="#f14611"/>
+    <text class="num" x="63" y="212" text-anchor="middle">1</text>
+    <text class="lbl" x="329" y="256">Load config.toml &amp;</text>
+    <text class="lbl" x="329" y="272">client certificate</text>
+    <circle cx="263" cy="252" r="10" fill="#f14611"/>
+    <text class="num" x="263" y="256" text-anchor="middle">2</text>
+    <text class="lbl" x="185.0" y="306" text-anchor="middle">Provider ready</text>
+    <circle cx="307" cy="314" r="10" fill="#f14611"/>
+    <text class="num" x="307" y="318" text-anchor="middle">3</text>
+    <text class="nt" x="400" y="368" text-anchor="middle">Asymmetric / Symmetric Key Provisioning</text>
+    <text class="lbl" x="185.0" y="402" text-anchor="middle">CREATE ASYMMETRIC KEY</text>
+    <text class="lbl" x="185.0" y="418" text-anchor="middle">... FROM PROVIDER</text>
+    <text class="lbl" x="185.0" y="434" text-anchor="middle">[CosmianEKM]</text>
+    <circle cx="63" cy="442" r="10" fill="#f14611"/>
+    <text class="num" x="63" y="446" text-anchor="middle">4</text>
+    <text class="lbl" x="395.0" y="478" text-anchor="middle">POST /kmip (KMIP Create</text>
+    <text class="lbl" x="395.0" y="494" text-anchor="middle">KeyPair / Key)</text>
+    <circle cx="263" cy="502" r="10" fill="#f14611"/>
+    <text class="num" x="263" y="506" text-anchor="middle">5</text>
+    <text class="lbl" x="610.0" y="538" text-anchor="middle">Store key pair &amp;</text>
+    <text class="lbl" x="610.0" y="554" text-anchor="middle">attributes in DB</text>
+    <circle cx="483" cy="562" r="10" fill="#f14611"/>
+    <text class="num" x="483" y="566" text-anchor="middle">6</text>
+    <text class="lbl" x="610.0" y="598" text-anchor="middle">Key UID persisted</text>
+    <circle cx="737" cy="606" r="10" fill="#f14611"/>
+    <text class="num" x="737" y="610" text-anchor="middle">7</text>
+    <text class="lbl" x="395.0" y="642" text-anchor="middle">KMIP Response with key UID</text>
+    <circle cx="527" cy="650" r="10" fill="#f14611"/>
+    <text class="num" x="527" y="654" text-anchor="middle">8</text>
+    <text class="lbl" x="185.0" y="686" text-anchor="middle">Key handle returned</text>
+    <text class="lbl" x="185.0" y="702" text-anchor="middle">to SQL Server</text>
+    <circle cx="307" cy="710" r="10" fill="#f14611"/>
+    <text class="num" x="307" y="714" text-anchor="middle">9</text>
+    <text class="nt" x="400" y="764" text-anchor="middle">TDE / Column Encryption Key Operations</text>
+    <text class="lbl" x="185.0" y="798" text-anchor="middle">Encrypt / Decrypt DEK</text>
+    <text class="lbl" x="185.0" y="814" text-anchor="middle">using EKM Key</text>
+    <circle cx="63" cy="822" r="10" fill="#f14611"/>
+    <text class="num" x="63" y="826" text-anchor="middle">10</text>
+    <text class="lbl" x="395.0" y="858" text-anchor="middle">POST /kmip (KMIP Encrypt /</text>
+    <text class="lbl" x="395.0" y="874" text-anchor="middle">Decrypt Request)</text>
+    <circle cx="263" cy="882" r="10" fill="#f14611"/>
+    <text class="num" x="263" y="886" text-anchor="middle">11</text>
+    <text class="lbl" x="610.0" y="918" text-anchor="middle">Retrieve wrapping key via</text>
+    <text class="lbl" x="610.0" y="934" text-anchor="middle">ObjectCache / DB</text>
+    <circle cx="483" cy="942" r="10" fill="#f14611"/>
+    <text class="num" x="483" y="946" text-anchor="middle">12</text>
+    <text class="lbl" x="610.0" y="978" text-anchor="middle">Key material retrieved</text>
+    <circle cx="737" cy="986" r="10" fill="#f14611"/>
+    <text class="num" x="737" y="990" text-anchor="middle">13</text>
+    <text class="lbl" x="549" y="1034">Perform crypto</text>
+    <text class="lbl" x="549" y="1050">operation</text>
+    <circle cx="483" cy="1030" r="10" fill="#f14611"/>
+    <text class="num" x="483" y="1034" text-anchor="middle">14</text>
+    <text class="lbl" x="395.0" y="1084" text-anchor="middle">KMIP Encrypt/Decrypt Response</text>
+    <text class="lbl" x="395.0" y="1100" text-anchor="middle">(ciphertext / unwrapped DEK)</text>
+    <circle cx="527" cy="1108" r="10" fill="#f14611"/>
+    <text class="num" x="527" y="1112" text-anchor="middle">15</text>
+    <text class="lbl" x="185.0" y="1144" text-anchor="middle">Result returned to</text>
+    <text class="lbl" x="185.0" y="1160" text-anchor="middle">SQL Server Engine</text>
+    <circle cx="307" cy="1168" r="10" fill="#f14611"/>
+    <text class="num" x="307" y="1172" text-anchor="middle">16</text>
+  </g>
+</svg>

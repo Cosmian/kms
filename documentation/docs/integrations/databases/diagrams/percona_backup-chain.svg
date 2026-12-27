@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="344" viewBox="0 0 820 344" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Backup and PITR chain with pg_tde_basebackup and WAL archiving</title>
+  <desc id="d">A pg_tde_basebackup baseline is combined with WAL segments archived via archive_command. This allows point-in-time recovery up to the last WAL segment, with an RPO of one WAL segment (16 MB by default) and a recovery time equal to the time to replay WAL.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <symbol id="i-clock" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="9"/>
+        <path d="M12 7v5l3.2 2"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M410 64L410 96" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 144L410 176" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 224L410 256" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="190" y="16" width="440" height="48" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-db" x="290" y="30" width="20" height="20"/>
+    <text class="t" x="318" y="45">pg_tde_basebackup (baseline)</text>
+    <rect x="190" y="96" width="440" height="48" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="233" y="110" width="20" height="20"/>
+    <text class="t" x="261" y="125">WAL segments (archived via archive_command)</text>
+    <rect x="190" y="176" width="440" height="48" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-clock" x="267" y="190" width="20" height="20"/>
+    <text class="t" x="295" y="205">Allows PITR up to last WAL segment</text>
+    <rect x="190" y="256" width="440" height="64" rx="10" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-clock" x="252" y="278" width="20" height="20"/>
+    <text class="t" x="280" y="285">RPO = 1 WAL segment (16 MB by default)</text>
+    <text class="s" x="280" y="301">TO = Time to replay WAL</text>
+  </g>
+  <g id="labels">
+  </g>
+</svg>

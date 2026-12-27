@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="336" viewBox="0 0 820 336" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">prepare_luna.sh installs the Luna Client so the KMS reaches a Luna appliance</title>
+  <desc id="d">The operator passes the Thales tarball, the administrator configuration, the client certificate and key and the appliance address to prepare_luna.sh. The script installs the Luna Client runtime and the NTLS configuration, then runs vtl verify. The KMS, configured with hsm_model luna, uses that runtime to reach the Luna appliance on TCP port 5656.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c4">
+      <rect x="408" y="216" width="192" height="88" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="680" y="56" width="128" height="112" rx="10"/>
+    </clipPath>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="196" y="16" width="436" height="304" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="208" y="36" fill="#f14611">KMS HOST</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M184 112L216 112" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M376 112L408 112" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M504 216L504 168" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M600 112L680 112" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="56" width="172" height="112" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="88" y="59" width="20" height="20"/>
+    <text class="t" x="98" y="97" text-anchor="middle">Inputs</text>
+    <text class="s" x="98" y="113" text-anchor="middle">LUNA_CLIENT_TAR</text>
+    <text class="s" x="98" y="129" text-anchor="middle">LUNA_CONFIG</text>
+    <text class="s" x="98" y="145" text-anchor="middle">LUNA_CLIENT_CERT/KEY</text>
+    <text class="s" x="98" y="161" text-anchor="middle">LUNA_SERVER</text>
+    <rect x="216" y="56" width="160" height="112" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-terminal" x="286" y="67" width="20" height="20"/>
+    <text class="t" x="296" y="105" text-anchor="middle">prepare_luna.sh</text>
+    <text class="s" x="296" y="121" text-anchor="middle">installs runtime +</text>
+    <text class="s" x="296" y="137" text-anchor="middle">NTLS configuration</text>
+    <text class="s" x="296" y="153" text-anchor="middle">ends with vtl verify</text>
+    <rect x="408" y="56" width="192" height="112" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-gear" x="494" y="67" width="20" height="20"/>
+    <text class="t" x="504" y="105" text-anchor="middle">Luna Client runtime</text>
+    <text class="s" x="504" y="121" text-anchor="middle">PKCS#11 lib, STC token</text>
+    <text class="s" x="504" y="137" text-anchor="middle">vtl, lunacm</text>
+    <text class="s" x="504" y="153" text-anchor="middle">Chrystoki.conf</text>
+    <rect x="408" y="216" width="192" height="88" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="408" y="216" width="192" height="4" fill="#f14611" clip-path="url(#c4)"/>
+    <use href="#i-kms" x="494" y="225" width="20" height="20"/>
+    <text class="t" x="504" y="263" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="504" y="279" text-anchor="middle">hsm_model = luna</text>
+    <text class="s" x="504" y="295" text-anchor="middle">hsm_slot from vtl verify</text>
+    <rect x="680" y="56" width="128" height="112" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="680" y="56" width="128" height="4" fill="#37474f" clip-path="url(#c5)"/>
+    <use href="#i-hsm" x="734" y="77" width="20" height="20"/>
+    <text class="t" x="744" y="115" text-anchor="middle">Luna SA</text>
+    <text class="t" x="744" y="131" text-anchor="middle">appliance</text>
+    <text class="s" x="744" y="147" text-anchor="middle">LUNA_SERVER</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="618.2" y="94" width="43.6" height="36" rx="9"/>
+    <text class="lbl" x="640" y="109" text-anchor="middle">NTLS</text>
+    <text class="lbl" x="640" y="125" text-anchor="middle">5656</text>
+  </g>
+</svg>

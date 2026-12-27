@@ -1,100 +1,97 @@
-use std::{os::raw::c_long, ptr};
+use std::ptr;
 
 use cosmian_kmip::{
     kmip_0::kmip_types::CryptographicUsageMask,
-    kmip_2_1::{
-        kmip_attributes::Attributes,
-        kmip_types::{CryptographicAlgorithm, KeyFormatType},
-    },
+    kmip_2_1::kmip_types::{CryptographicAlgorithm, KeyFormatType},
+};
+use foreign_types::ForeignType;
+use openssl::{
+    pkey::{HasPrivate, HasPublic, PKey, PKeyRef},
+    pkey_ctx::PkeyCtx,
 };
 
-use super::{create_pqc_key_pair, ml_kem_algorithm_name, pqc_keygen};
-use crate::{crypto::KeyPair, error::CryptoError};
+use super::{PqcKeyMaterial, PqcKeyPolicy, create_pqc_key_pair, ml_kem_algorithm_name, pqc_keygen};
+use crate::{
+    crypto::{KeyPair, KeyPairIdentity},
+    error::CryptoError,
+};
 
 /// Create an ML-KEM key pair.
 ///
 /// Supports `ML-KEM-512`, `ML-KEM-768`, `ML-KEM-1024` via OpenSSL 3.4+.
+///
+/// When `rng` is supplied, a 64-byte seed is drawn from `KmsRng` and passed to OpenSSL's
+/// key generation context (per FIPS 203 §7.1 and OpenSSL `ml_kem_kmgmt.c`), generating
+/// the key pair deterministically from that seed. When `None`, OpenSSL draws entropy
+/// directly from its own default DRBG.
 pub fn create_ml_kem_key_pair(
     algorithm: CryptographicAlgorithm,
-    vendor_id: &str,
-    private_key_uid: &str,
-    public_key_uid: &str,
-    common_attributes: Attributes,
-    private_key_attributes: Option<Attributes>,
-    public_key_attributes: Option<Attributes>,
+    identity: KeyPairIdentity<'_>,
+    rng: Option<&crate::crypto::KmsRng>,
 ) -> Result<KeyPair, CryptoError> {
     let _ = ml_kem_algorithm_name(algorithm)?; // validate
     let (private_key_der, public_key_der, num_bits) =
-        pqc_keygen(ml_kem_algorithm_name(algorithm)?)?;
-
+        pqc_keygen(ml_kem_algorithm_name(algorithm)?, rng, None)?;
     create_pqc_key_pair(
-        vendor_id,
-        &private_key_der,
-        &public_key_der,
-        i32::try_from(num_bits)?,
-        algorithm,
-        KeyFormatType::PKCS8,
-        private_key_uid,
-        public_key_uid,
-        common_attributes,
-        private_key_attributes,
-        public_key_attributes,
-        CryptographicUsageMask::Unrestricted,
-        CryptographicUsageMask::Unrestricted,
+        identity,
+        PqcKeyMaterial {
+            private_key_der: &private_key_der,
+            public_key_der: &public_key_der,
+            cryptographic_length: i32::try_from(num_bits)?,
+            key_format_type: KeyFormatType::PKCS8,
+        },
+        PqcKeyPolicy {
+            cryptographic_algorithm: algorithm,
+            private_key_usage_mask: CryptographicUsageMask::Decrypt
+                | CryptographicUsageMask::UnwrapKey,
+            public_key_usage_mask: CryptographicUsageMask::Encrypt
+                | CryptographicUsageMask::WrapKey,
+        },
     )
 }
 
 /// ML-KEM encapsulation: produces a (`shared_secret`, `ciphertext`) pair.
 ///
 /// The `public_key_der` should be SPKI (`SubjectPublicKeyInfo`) DER bytes.
-#[expect(unsafe_code)]
 pub fn ml_kem_encapsulate(public_key_der: &[u8]) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
-    // Guard: an empty slice has a dangling .as_ptr(); passing it to d2i_PUBKEY
-    // is UB — return a clean error instead.
-    if public_key_der.is_empty() {
-        return Err(CryptoError::Default(
-            "ML-KEM encapsulate: empty public key DER".to_owned(),
-        ));
-    }
-    unsafe {
-        // Load the public key from DER
-        let mut der_ptr = public_key_der.as_ptr();
-        let raw = openssl_sys::d2i_PUBKEY(
-            ptr::null_mut(),
-            ptr::from_mut(&mut der_ptr),
-            c_long::try_from(public_key_der.len())
-                .map_err(|e| CryptoError::Default(format!("DER length overflow: {e}")))?,
-        );
-        if raw.is_null() {
-            return Err(CryptoError::Default(
-                "ML-KEM encapsulate: failed to load public key from DER".to_owned(),
-            ));
-        }
-        // SAFETY: PKeyGuard takes ownership and calls EVP_PKEY_free on drop,
-        // so the key is freed even if `ml_kem_encapsulate_raw` panics.
-        let pkey = super::PKeyGuard(raw);
-        ml_kem_encapsulate_raw(pkey.as_ptr())
-    }
+    let pkey = PKey::public_key_from_der(public_key_der)?;
+    kem_encapsulate(&pkey, "ML-KEM")
 }
 
-/// ML-KEM encapsulation using a raw `EVP_PKEY` pointer.
-#[expect(unsafe_code)]
-unsafe fn ml_kem_encapsulate_raw(
-    pkey: *mut openssl_sys::EVP_PKEY,
-) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
-    unsafe {
-        let ctx = openssl_sys::EVP_PKEY_CTX_new(pkey, ptr::null_mut());
-        if ctx.is_null() {
-            return Err(CryptoError::Default(
-                "ML-KEM encapsulate: EVP_PKEY_CTX_new failed".to_owned(),
-            ));
-        }
-        let _ctx_guard = CtxGuard(ctx);
+/// ML-KEM decapsulation: recovers the shared secret from a ciphertext.
+///
+/// The `private_key_der` should be PKCS#8 DER bytes.
+pub fn ml_kem_decapsulate(
+    private_key_der: &[u8],
+    ciphertext: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    let pkey = PKey::private_key_from_der(private_key_der)?;
+    kem_decapsulate(&pkey, ciphertext, "ML-KEM")
+}
 
+/// KEM encapsulation with an OpenSSL provider key (ML-KEM or hybrid). `label` prefixes errors.
+///
+/// Upstream tracking: `rust-openssl` has no safe `EVP_PKEY_encapsulate` (Issue #1251,
+/// upstream PRs #2649, #2646, #2636, #2611). The context is owned by the safe `PkeyCtx`.
+#[expect(
+    unsafe_code,
+    reason = "EVP_PKEY_encapsulate has no safe rust-openssl binding (#1251)"
+)]
+pub(crate) fn kem_encapsulate<T: HasPublic>(
+    pkey: &PKeyRef<T>,
+    label: &str,
+) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
+    let pctx = PkeyCtx::new(pkey).map_err(|e| {
+        CryptoError::Default(format!("{label} encapsulate: EVP_PKEY_CTX_new failed: {e}"))
+    })?;
+    let ctx = pctx.as_ptr();
+    // SAFETY: `ctx` is a valid EVP_PKEY_CTX owned by the `PkeyCtx` (`pctx`) above, which outlives
+    // every call below; the output buffers are sized by the preceding size query.
+    unsafe {
         if openssl_sys::EVP_PKEY_encapsulate_init(ctx, ptr::null()) != 1 {
-            return Err(CryptoError::Default(
-                "ML-KEM encapsulate: EVP_PKEY_encapsulate_init failed".to_owned(),
-            ));
+            return Err(CryptoError::Default(format!(
+                "{label} encapsulate: EVP_PKEY_encapsulate_init failed"
+            )));
         }
 
         // Determine output sizes
@@ -108,9 +105,9 @@ unsafe fn ml_kem_encapsulate_raw(
             ptr::from_mut(&mut secret_len),
         ) != 1
         {
-            return Err(CryptoError::Default(
-                "ML-KEM encapsulate: size query failed".to_owned(),
-            ));
+            return Err(CryptoError::Default(format!(
+                "{label} encapsulate: size query failed"
+            )));
         }
 
         let expected_wrapped = wrapped_len;
@@ -126,17 +123,17 @@ unsafe fn ml_kem_encapsulate_raw(
             ptr::from_mut(&mut secret_len),
         ) != 1
         {
-            return Err(CryptoError::Default("ML-KEM encapsulate failed".to_owned()));
+            return Err(CryptoError::Default(format!("{label} encapsulate failed")));
         }
 
         if wrapped_len != expected_wrapped {
             return Err(CryptoError::Default(format!(
-                "ML-KEM encapsulate: ciphertext size mismatch (expected {expected_wrapped}, got {wrapped_len})"
+                "{label} encapsulate: ciphertext size mismatch (expected {expected_wrapped}, got {wrapped_len})"
             )));
         }
         if secret_len != expected_secret {
             return Err(CryptoError::Default(format!(
-                "ML-KEM encapsulate: shared secret size mismatch (expected {expected_secret}, got {secret_len})"
+                "{label} encapsulate: shared secret size mismatch (expected {expected_secret}, got {secret_len})"
             )));
         }
 
@@ -144,65 +141,37 @@ unsafe fn ml_kem_encapsulate_raw(
     }
 }
 
-/// ML-KEM decapsulation: recovers the shared secret from a ciphertext.
+/// KEM decapsulation with an OpenSSL provider key (ML-KEM or hybrid). `label` prefixes errors.
 ///
-/// The `private_key_der` should be PKCS#8 DER bytes.
-#[expect(unsafe_code)]
-pub fn ml_kem_decapsulate(
-    private_key_der: &[u8],
+/// Upstream tracking: `rust-openssl` has no safe `EVP_PKEY_decapsulate` (Issue #1251,
+/// upstream PRs #2649, #2646, #2636, #2611). The context is owned by the safe `PkeyCtx`.
+#[expect(
+    unsafe_code,
+    reason = "EVP_PKEY_decapsulate has no safe rust-openssl binding (#1251)"
+)]
+pub(crate) fn kem_decapsulate<T: HasPrivate>(
+    pkey: &PKeyRef<T>,
     ciphertext: &[u8],
+    label: &str,
 ) -> Result<Vec<u8>, CryptoError> {
-    // Guard: empty slices yield dangling pointers; trap both before any FFI.
-    if private_key_der.is_empty() {
-        return Err(CryptoError::Default(
-            "ML-KEM decapsulate: empty private key DER".to_owned(),
-        ));
-    }
+    // Guard: an empty slice has a dangling .as_ptr(); passing it to C is UB.
     if ciphertext.is_empty() {
-        return Err(CryptoError::Default(
-            "ML-KEM decapsulate: empty ciphertext".to_owned(),
-        ));
+        return Err(CryptoError::Default(format!(
+            "{label} decapsulate: empty ciphertext"
+        )));
     }
+    let pctx = PkeyCtx::new(pkey).map_err(|e| {
+        CryptoError::Default(format!("{label} decapsulate: EVP_PKEY_CTX_new failed: {e}"))
+    })?;
+    let ctx = pctx.as_ptr();
+    // SAFETY: `ctx` is a valid EVP_PKEY_CTX owned by the `PkeyCtx` (`pctx`) above, which outlives
+    // every call below; `ciphertext` is non-empty (checked above) and the output buffer is
+    // sized by the preceding size query.
     unsafe {
-        // Load the private key from PKCS#8 DER
-        let mut der_ptr = private_key_der.as_ptr();
-        let raw = openssl_sys::d2i_AutoPrivateKey(
-            ptr::null_mut(),
-            ptr::from_mut(&mut der_ptr),
-            c_long::try_from(private_key_der.len())
-                .map_err(|e| CryptoError::Default(format!("DER length overflow: {e}")))?,
-        );
-        if raw.is_null() {
-            return Err(CryptoError::Default(
-                "ML-KEM decapsulate: failed to load private key from DER".to_owned(),
-            ));
-        }
-        // SAFETY: PKeyGuard takes ownership and calls EVP_PKEY_free on drop,
-        // so the key is freed even if `ml_kem_decapsulate_raw` panics.
-        let pkey = super::PKeyGuard(raw);
-        ml_kem_decapsulate_raw(pkey.as_ptr(), ciphertext)
-    }
-}
-
-/// ML-KEM decapsulation using a raw `EVP_PKEY` pointer.
-#[expect(unsafe_code)]
-unsafe fn ml_kem_decapsulate_raw(
-    pkey: *mut openssl_sys::EVP_PKEY,
-    ciphertext: &[u8],
-) -> Result<Vec<u8>, CryptoError> {
-    unsafe {
-        let ctx = openssl_sys::EVP_PKEY_CTX_new(pkey, ptr::null_mut());
-        if ctx.is_null() {
-            return Err(CryptoError::Default(
-                "ML-KEM decapsulate: EVP_PKEY_CTX_new failed".to_owned(),
-            ));
-        }
-        let _ctx_guard = CtxGuard(ctx);
-
         if openssl_sys::EVP_PKEY_decapsulate_init(ctx, ptr::null()) != 1 {
-            return Err(CryptoError::Default(
-                "ML-KEM decapsulate: EVP_PKEY_decapsulate_init failed".to_owned(),
-            ));
+            return Err(CryptoError::Default(format!(
+                "{label} decapsulate: EVP_PKEY_decapsulate_init failed"
+            )));
         }
 
         // Determine output size for the shared secret
@@ -215,9 +184,9 @@ unsafe fn ml_kem_decapsulate_raw(
             ciphertext.len(),
         ) != 1
         {
-            return Err(CryptoError::Default(
-                "ML-KEM decapsulate: size query failed".to_owned(),
-            ));
+            return Err(CryptoError::Default(format!(
+                "{label} decapsulate: size query failed"
+            )));
         }
 
         let expected_secret = secret_len;
@@ -231,41 +200,29 @@ unsafe fn ml_kem_decapsulate_raw(
             ciphertext.len(),
         ) != 1
         {
-            return Err(CryptoError::Default("ML-KEM decapsulate failed".to_owned()));
+            return Err(CryptoError::Default(format!("{label} decapsulate failed")));
         }
 
         if secret_len != expected_secret {
             return Err(CryptoError::Default(format!(
-                "ML-KEM decapsulate: shared secret size mismatch (expected {expected_secret}, got {secret_len})"
+                "{label} decapsulate: shared secret size mismatch (expected {expected_secret}, got {secret_len})"
             )));
         }
         Ok(shared_secret)
     }
 }
 
-/// RAII guard to free an `EVP_PKEY_CTX`.
-pub(crate) struct CtxGuard(pub(crate) *mut openssl_sys::EVP_PKEY_CTX);
-
-impl Drop for CtxGuard {
-    #[expect(unsafe_code)]
-    fn drop(&mut self) {
-        unsafe {
-            openssl_sys::EVP_PKEY_CTX_free(self.0);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-    use cosmian_kmip::kmip_2_1::kmip_types::KeyFormatType;
+    use cosmian_kmip::kmip_2_1::{kmip_attributes::Attributes, kmip_types::KeyFormatType};
 
     use super::*;
 
     #[test]
     fn ml_kem_512_roundtrip() {
-        let (priv_der, pub_der, _bits) = super::super::pqc_keygen("ML-KEM-512").unwrap();
+        let (priv_der, pub_der, _bits) =
+            super::super::pqc_keygen("ML-KEM-512", None, None).unwrap();
 
         // Encapsulate with public key
         let (shared_secret1, ciphertext) = ml_kem_encapsulate(&pub_der).unwrap();
@@ -274,21 +231,34 @@ mod tests {
         let shared_secret2 = ml_kem_decapsulate(&priv_der, &ciphertext).unwrap();
 
         assert_eq!(shared_secret1, shared_secret2);
-        assert!(!shared_secret1.is_empty());
+        assert_ne!(shared_secret1.len(), 0);
     }
 
     #[test]
     fn ml_kem_768_roundtrip() {
-        let (priv_der, pub_der, _bits) = super::super::pqc_keygen("ML-KEM-768").unwrap();
+        let (priv_der, pub_der, _bits) =
+            super::super::pqc_keygen("ML-KEM-768", None, None).unwrap();
 
         let (ss1, ct) = ml_kem_encapsulate(&pub_der).unwrap();
         let ss2 = ml_kem_decapsulate(&priv_der, &ct).unwrap();
         assert_eq!(ss1, ss2);
     }
+    #[test]
+    fn ml_kem_768_roundtrip_with_kms_rng_seed() {
+        let rng = crate::crypto::KmsRng::new();
+        let (priv_der, pub_der, _bits) =
+            super::super::pqc_keygen("ML-KEM-768", Some(&rng), None).unwrap();
+
+        let (ss1, ct) = ml_kem_encapsulate(&pub_der).unwrap();
+        let ss2 = ml_kem_decapsulate(&priv_der, &ct).unwrap();
+        assert_eq!(ss1, ss2, "encapsulate/decapsulate on seeded key must match");
+        assert_ne!(ss1.len(), 0);
+    }
 
     #[test]
     fn ml_kem_1024_roundtrip() {
-        let (priv_der, pub_der, _bits) = super::super::pqc_keygen("ML-KEM-1024").unwrap();
+        let (priv_der, pub_der, _bits) =
+            super::super::pqc_keygen("ML-KEM-1024", None, None).unwrap();
 
         let (ss1, ct) = ml_kem_encapsulate(&pub_der).unwrap();
         let ss2 = ml_kem_decapsulate(&priv_der, &ct).unwrap();
@@ -299,11 +269,14 @@ mod tests {
     fn ml_kem_create_key_pair() {
         let key_pair = create_ml_kem_key_pair(
             CryptographicAlgorithm::MLKEM_768,
-            "cosmian",
-            "sk-uid",
-            "pk-uid",
-            Attributes::default(),
-            None,
+            KeyPairIdentity {
+                vendor_id: "cosmian",
+                private_key_uid: "sk-uid",
+                public_key_uid: "pk-uid",
+                common_attributes: Attributes::default(),
+                private_key_attributes: None,
+                public_key_attributes: None,
+            },
             None,
         )
         .unwrap();
@@ -368,7 +341,8 @@ mod tests {
 
     #[test]
     fn ml_kem_decapsulate_empty_ciphertext_returns_err() {
-        let (priv_der, _pub_der, _bits) = super::super::pqc_keygen("ML-KEM-512").unwrap();
+        let (priv_der, _pub_der, _bits) =
+            super::super::pqc_keygen("ML-KEM-512", None, None).unwrap();
         let result = ml_kem_decapsulate(&priv_der, &[]);
         assert!(
             result.is_err(),
@@ -379,7 +353,8 @@ mod tests {
     #[test]
     fn ml_kem_decapsulate_truncated_ciphertext_returns_err() {
         // ML-KEM-512 ciphertext is 768 bytes; passing just 1 byte must fail.
-        let (priv_der, _pub_der, _bits) = super::super::pqc_keygen("ML-KEM-512").unwrap();
+        let (priv_der, _pub_der, _bits) =
+            super::super::pqc_keygen("ML-KEM-512", None, None).unwrap();
         let result = ml_kem_decapsulate(&priv_der, &[0_u8; 1]);
         assert!(
             result.is_err(),
@@ -390,7 +365,8 @@ mod tests {
     #[test]
     fn ml_kem_decapsulate_wrong_size_ciphertext_returns_err() {
         // ML-KEM-768 ciphertext is 1088 bytes; pass a ML-KEM-512-sized one.
-        let (priv_der, _pub_der, _bits) = super::super::pqc_keygen("ML-KEM-768").unwrap();
+        let (priv_der, _pub_der, _bits) =
+            super::super::pqc_keygen("ML-KEM-768", None, None).unwrap();
         let result = ml_kem_decapsulate(&priv_der, &[0_u8; 768]);
         assert!(
             result.is_err(),
@@ -399,19 +375,32 @@ mod tests {
     }
 
     #[test]
-    fn ml_kem_pkey_guard_freed_on_encapsulate_bad_key() {
-        // Exercises the PKeyGuard drop path when `ml_kem_encapsulate_raw` returns Err
-        // immediately after a successful `d2i_PUBKEY`.  We use a valid-looking SPKI DER
-        // for a different key type (RSA-1024 stub — any non-ML-KEM key will do) so that
-        // `d2i_PUBKEY` succeeds but `EVP_PKEY_encapsulate_init` fails.
+    fn ml_kem_encapsulate_wrong_algorithm_returns_err() {
+        // Exercises the error path when `ml_kem_encapsulate` receives a valid
+        // SPKI DER for a non-ML-KEM key type.
         // We generate a real ML-DSA key and try to KEM-encapsulate it — reusing the
         // same well-formed SPKI but wrong algorithm.
-        let (_, pub_der, _) = super::super::pqc_keygen("ML-DSA-44").unwrap();
+        let (_, pub_der, _) = super::super::pqc_keygen("ML-DSA-44", None, None).unwrap();
         // This must fail (wrong key type for KEM) without panicking or leaking.
         let result = ml_kem_encapsulate(&pub_der);
         assert!(
             result.is_err(),
             "wrong-algorithm public key must return Err, not panic"
         );
+    }
+}
+#[cfg(test)]
+mod characterization_tests {
+    use super::{ml_kem_decapsulate, ml_kem_encapsulate};
+
+    #[test]
+    fn characterization_ml_kem_768_encaps_decaps() {
+        let (priv_der, pub_der, _bits) =
+            crate::crypto::pqc::pqc_keygen("ML-KEM-768", None, None).unwrap();
+
+        let (ss, ct) = ml_kem_encapsulate(&pub_der).unwrap();
+        let ss_recovered = ml_kem_decapsulate(&priv_der, &ct).unwrap();
+        assert_eq!(ss, ss_recovered);
+        assert_ne!(ss.len(), 0);
     }
 }

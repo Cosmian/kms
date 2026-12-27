@@ -1,0 +1,50 @@
+{
+  "tag": "Locate",
+  "value": [
+    {
+      "tag": "TemplateAttribute",
+      "value": [
+        {
+          "tag": "Attribute",
+          "value": [
+            {
+              "tag": "AttributeName",
+              "type": "TextString",
+              "value": "Object Type"
+            },
+            {
+              "tag": "AttributeValue",
+              "type": "Enumeration",
+              "value": "SymmetricKey"
+            }
+          ]
+        },
+        {
+          "tag": "Attribute",
+          "value": [
+            {
+              "tag": "AttributeName",
+              "type": "TextString",
+              "value": "Application Specific Information"
+            },
+            {
+              "tag": "AttributeValue",
+              "value": [
+                {
+                  "tag": "ApplicationNamespace",
+                  "type": "TextString",
+                  "value": "DD_DARE_KEYS"
+                },
+                {
+                  "tag": "ApplicationData",
+                  "type": "TextString",
+                  "value": "dd-vector-class"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

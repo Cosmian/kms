@@ -85,36 +85,43 @@ async fn rsa_digested_sign_verify_cli() -> CosmianResult<()> {
     let tmp_path = tmp_dir.path();
 
     let input_file = PathBuf::from("../../../test_data/plain.txt");
-    let digest_file = tmp_path.join("plain.sha256");
-    let sig_file = tmp_path.join("plain.sha256.rs.sig");
-
-    // compute SHA-256 digest of input and write to digest_file
     let data = std::fs::read(&input_file)?;
-    let digest = openssl::sha::sha256(&data);
-    std::fs::write(&digest_file, digest)?;
 
     let (private_key_id, public_key_id) =
         create_rsa_key_pair(&owner_client_conf_path, &RsaKeyPairOptions::default())?;
 
-    // Sign digested input
-    fs::remove_file(&sig_file).ok();
-    rsa_sign(
-        &owner_client_conf_path,
-        digest_file.to_str().unwrap(),
-        &private_key_id,
-        Some(sig_file.to_str().unwrap()),
-        true,
-    )?;
-    assert!(sig_file.exists());
+    // `--digested` signs with the hash the digest length names (#1679): SHA-384 and SHA-512
+    // digests are not refused as mismatching a forced SHA-256.
+    let digests = [
+        ("sha256", openssl::sha::sha256(&data).to_vec()),
+        ("sha384", openssl::sha::sha384(&data).to_vec()),
+        ("sha512", openssl::sha::sha512(&data).to_vec()),
+    ];
+    for (name, digest) in digests {
+        let digest_file = tmp_path.join(format!("plain.{name}"));
+        let sig_file = tmp_path.join(format!("plain.{name}.rs.sig"));
+        std::fs::write(&digest_file, digest)?;
 
-    // Verify digested input
-    rsa_sign_verify(
-        &owner_client_conf_path,
-        digest_file.to_str().unwrap(),
-        sig_file.to_str().unwrap(),
-        &public_key_id,
-        true,
-    )?;
+        // Sign digested input
+        fs::remove_file(&sig_file).ok();
+        rsa_sign(
+            &owner_client_conf_path,
+            digest_file.to_str().unwrap(),
+            &private_key_id,
+            Some(sig_file.to_str().unwrap()),
+            true,
+        )?;
+        assert!(sig_file.exists(), "{name}");
+
+        // Verify digested input
+        rsa_sign_verify(
+            &owner_client_conf_path,
+            digest_file.to_str().unwrap(),
+            sig_file.to_str().unwrap(),
+            &public_key_id,
+            true,
+        )?;
+    }
 
     Ok(())
 }

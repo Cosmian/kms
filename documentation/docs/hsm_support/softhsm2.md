@@ -1,7 +1,10 @@
+# SoftHSMv2
 
 The SoftHSMv2 integration is supported on **Linux (x86_64)**.
 
-### SoftHSMv2 library setup
+![Eviden KMS reaches a SoftHSMv2 token through its PKCS#11 library](diagrams/softhsm2_overview.svg)
+
+## SoftHSMv2 library setup
 
 To use SoftHSMv2 with the KMS, the library must first be installed.
 
@@ -9,7 +12,7 @@ The KMS expects the library to be installed at `/usr/lib/softhsm/libsofthsm2.so`
 
 Install the library using your distributions package manager, or build it by following the instructions in the [SoftHSMv2 GitHub repository](https://github.com/softhsm/SoftHSMv2).
 
-### SoftHSMv2 initialisation
+## SoftHSMv2 initialisation
 
 Before use, SoftHSMv2 requires initialization:
 
@@ -19,12 +22,12 @@ softhsm2-util --init-token --slot 0 --so-pin 000000 --pin 000000 --label "SoftHS
 
 > **_NOTE:_** The slot number will be reassigned randomly. Use the new slot number in your KMS configuration.
 
-### KMS configuration
+## KMS configuration
 
 At least one slot and its corresponding PIN must be configured.
 Multiple slots can be used at the same time.
 
-#### Configuration via config file
+### Configuration via config file
 
 When using the [TOML configuration file](../configuration/server_configuration_file.md#toml-configuration-file), enable HSM support by setting these parameters:
 
@@ -43,7 +46,7 @@ hsm_password = ["<password>", "<password>", ] # example ["000000", "444444"] for
 >
 > If you do not want to login, use the special password value `<NO_LOGIN>`
 
-#### Configuration via command-line
+### Configuration via command-line
 
 HSM support can also be enabled with command-line arguments:
 
@@ -68,3 +71,16 @@ These options can be repeated to configure multiple slots.
 > ```shell
 > softhsm2-util --show-slots
 > ```
+
+## Verify with ckms
+
+Once the KMS runs with the configuration above, prove the integration end to end with the `ckms` CLI: create a sensitive AES-256 key in your slot, encrypt and decrypt a small file with it, then destroy it. Replace `<slot>` with the slot number reported by `softhsm2-util --show-slots`. The caller must be listed in `hsm_admin` to create and destroy the key (see [HSM admin](hsm_operations.md#hsm-admin)).
+
+```shell
+echo 'ckms HSM check' > verify.txt
+ckms sym keys create --sensitive true --algorithm aes --number-of-bits 256 hsm::<slot>::verify
+ckms sym encrypt --key-id hsm::<slot>::verify -o verify.enc verify.txt
+ckms sym decrypt --key-id hsm::<slot>::verify -o verify.out verify.enc
+diff verify.txt verify.out
+ckms sym keys destroy --key-id hsm::<slot>::verify
+```

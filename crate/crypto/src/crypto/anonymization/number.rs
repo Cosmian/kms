@@ -1,7 +1,8 @@
-use chrono::{DateTime, Datelike, TimeZone, Timelike};
 use rand_distr::num_traits::Pow;
+use time::{Month, Time};
 
-use super::{AnoError, TimeUnit, datetime_to_rfc3339};
+use super::{AnoError, TimeUnit, date_helper::parse_rfc3339, datetime_to_rfc3339};
+use crate::crypto::float_conv::{f64_to_i64_saturating, i64_to_f64};
 
 /// The `NumberAggregator` is a data anonymization technique used to round
 /// sensitive measurements to the desired power of ten.
@@ -76,11 +77,10 @@ impl NumberAggregator {
     ///
     /// A string representation of the rounded number.
     #[must_use]
+    // The integer is rounded to a power of ten via f64 arithmetic.
     pub fn apply_on_int(&self, data: i64) -> String {
         let r = 10_f64.pow(self.power_of_ten_exponent);
-        // Precision loss is intentional: integer is rounded to a power of ten via f64 arithmetic.
-        #[allow(clippy::cast_precision_loss, clippy::as_conversions)]
-        let as_float = data as f64;
+        let as_float = i64_to_f64(data);
         format!("{:.0}", (as_float / r).round() * r)
     }
 }
@@ -122,38 +122,20 @@ impl DateAggregator {
     /// The rounded date in RFC 3339 if the rounding is successful,
     /// otherwise returns an `AnoError`.
     pub fn apply_on_date(&self, date_str: &str) -> Result<String, AnoError> {
-        // Parse the date string into a DateTime.
-        let date = DateTime::parse_from_rfc3339(date_str).map_err(|e| {
-            AnoError::AnonymizationError(format!(
-                "invalid RFC3339 date '{date_str}': {e} (expected format: 2023-04-07T12:34:56+02:00)"
-            ))
-        })?;
-        let tz = date.timezone();
-
-        let (y, mo, d, h, mi, s) = match self.time_unit {
-            TimeUnit::Second => (
-                date.year(),
-                date.month(),
-                date.day(),
-                date.hour(),
-                date.minute(),
-                date.second(),
-            ),
-            TimeUnit::Minute => (
-                date.year(),
-                date.month(),
-                date.day(),
-                date.hour(),
-                date.minute(),
-                0,
-            ),
-            TimeUnit::Hour => (date.year(), date.month(), date.day(), date.hour(), 0, 0),
-            TimeUnit::Day => (date.year(), date.month(), date.day(), 0, 0, 0),
-            TimeUnit::Month => (date.year(), date.month(), 1, 0, 0, 0),
-            TimeUnit::Year => (date.year(), 1, 1, 0, 0, 0),
+        let date = parse_rfc3339(date_str)?;
+        let truncated = match self.time_unit {
+            TimeUnit::Second => date.replace_nanosecond(0),
+            TimeUnit::Minute => date.replace_nanosecond(0).and_then(|d| d.replace_second(0)),
+            TimeUnit::Hour => date.replace_time(Time::MIDNIGHT).replace_hour(date.hour()),
+            TimeUnit::Day => Ok(date.replace_time(Time::MIDNIGHT)),
+            TimeUnit::Month => date.replace_time(Time::MIDNIGHT).replace_day(1),
+            TimeUnit::Year => date
+                .replace_time(Time::MIDNIGHT)
+                .replace_day(1)
+                .and_then(|d| d.replace_month(Month::January)),
         };
 
-        datetime_to_rfc3339(tz.with_ymd_and_hms(y, mo, d, h, mi, s), date_str)
+        datetime_to_rfc3339(truncated, date_str)
     }
 }
 
@@ -220,15 +202,8 @@ impl NumberScaler {
     ///
     /// The scaled value as an integer.
     #[must_use]
+    // z-score scaling operates in f64; the integer result is the rounded scaled value.
     pub fn apply_on_int(&self, data: i64) -> i64 {
-        // Precision loss and rounding truncation are intentional: z-score scaling
-        // operates in f64, and the integer result is the rounded scaled value.
-        #[allow(
-            clippy::cast_precision_loss,
-            clippy::cast_possible_truncation,
-            clippy::as_conversions
-        )]
-        let result = self.apply_on_float(data as f64).round() as i64;
-        result
+        f64_to_i64_saturating(self.apply_on_float(i64_to_f64(data)).round())
     }
 }

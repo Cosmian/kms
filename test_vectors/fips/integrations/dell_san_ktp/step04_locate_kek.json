@@ -1,0 +1,105 @@
+{
+  "tag": "RequestMessage",
+  "value": [
+    {
+      "tag": "RequestHeader",
+      "value": [
+        {
+          "tag": "ProtocolVersion",
+          "value": [
+            {
+              "tag": "ProtocolVersionMajor",
+              "type": "Integer",
+              "value": 1
+            },
+            {
+              "tag": "ProtocolVersionMinor",
+              "type": "Integer",
+              "value": 2
+            }
+          ]
+        },
+        {
+          "tag": "Authentication",
+          "value": [
+            {
+              "tag": "Credential",
+              "value": [
+                {
+                  "tag": "CredentialType",
+                  "type": "Enumeration",
+                  "value": "UsernameAndPassword"
+                },
+                {
+                  "tag": "CredentialValue",
+                  "value": [
+                    {
+                      "tag": "Username",
+                      "type": "TextString",
+                      "value": "dell-array-serial"
+                    },
+                    {
+                      "tag": "Password",
+                      "type": "TextString",
+                      "value": "kmip-password"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "tag": "BatchCount",
+          "type": "Integer",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "tag": "BatchItem",
+      "value": [
+        {
+          "tag": "Operation",
+          "type": "Enumeration",
+          "value": "Locate"
+        },
+        {
+          "tag": "RequestPayload",
+          "value": [
+            {
+              "tag": "TemplateAttribute",
+              "value": [
+                {
+                  "tag": "Attribute",
+                  "value": [
+                    {
+                      "tag": "AttributeName",
+                      "type": "TextString",
+                      "value": "Name"
+                    },
+                    {
+                      "tag": "AttributeValue",
+                      "value": [
+                        {
+                          "tag": "NameValue",
+                          "type": "TextString",
+                          "value": "dell-ktp-kek-vector"
+                        },
+                        {
+                          "tag": "NameType",
+                          "type": "Enumeration",
+                          "value": "UninterpretedTextString"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -6,11 +6,156 @@ This directory contains Software Bill of Materials (SBOM) reports for Cosmian KM
 
 An SBOM is a formal record containing the details and supply chain relationships of components used in building software. These SBOMs are generated from the Nix build outputs, providing a complete and reproducible view of dependencies.
 
+### Component coverage
+
+The generation pipeline covers **three layers** of components:
+
+| Layer | Tool | Scope |
+|-------|------|-------|
+| System / Nix runtime | sbomnix | Shared libraries linked at runtime (glibc, openssl, libidn2…) |
+| Rust crates | `enrich_sbom_authors.py` | ~670 third-party crates compiled into the binary (from `Cargo.lock`) |
+| npm/pnpm packages | `enrich_sbom_authors.py` | ~310 third-party UI packages (from `ui/pnpm-lock.yaml`) |
+
+The `bom.cdx.json` and `bom.spdx.json` files produced by `generate_sbom.sh` are
+automatically enriched in-place by `.mise/scripts/sbom/enrich_sbom_authors.py`
+(supplier/author fields) and then by `.mise/scripts/sbom/enrich_cpe.py`
+(CPE 2.3 identifiers — see section below).
+
+## 🏷️ CPE 2.3 Identifiers
+
+### What is CPE?
+
+**Common Platform Enumeration (CPE)** is a structured naming scheme for IT systems,
+software, and packages, standardised by NIST in
+[NISTIR 7695](https://nvlpubs.nist.gov/nistpubs/Legacy/IR/nistir7695.pdf).
+CPE 2.3 is the version required by the NVD (National Vulnerability Database) and
+by the **Eviden PSIRT tooling service** (slide 10, "Eviden PSIRT Tooling V3", 2026-07-24).
+
+### Why it matters
+
+CVE scanners — Grype, Vulnix, Dependency-Track — use the CPE field to match SBOM
+components against NVD vulnerability records.  **Without a CPE, a component is
+invisible to CPE-based vulnerability matching**, meaning known CVEs may go
+undetected.
+
+### CPE 2.3 format
+
+```text
+cpe:2.3:<part>:<vendor>:<product>:<version>:*:*:*:*:*:*:*
+```
+
+| Field | Value | Notes |
+|-------|-------|-------|
+| `part` | `a` | Always `a` (application) for Rust crates and npm packages |
+| `vendor` | organisation name | Lower-cased, dashes → underscores |
+| `product` | component base name | Lower-cased, dashes → underscores |
+| `version` | exact semver | No `v` prefix |
+
+SBOM files declare **CycloneDX `specVersion: "1.6"`**.
+
+**CPE dictionary reference:** <https://nvd.nist.gov/feeds/json/cpe/2.0/nvdcpe-2.0.zip>
+
+### Coverage in this SBOM
+
+All **998 components** in `server/**/bom.cdx.json` carry a CPE 2.3 identifier:
+
+| Layer | Count | CPE source |
+|-------|-------|-----------|
+| System / Nix libs | ~4 | Hand-crafted (glibc, openssl, libidn2, libunistring) |
+| Rust crates | ~680 | Enriched via `enrich_cpe.py` |
+| npm/pnpm packages | ~314 | Enriched via `enrich_cpe.py` |
+
+In `server/fips/static/bom.cdx.json` (998 components total):
+
+- **123 components** are verified against real NVD CPE dictionary entries (34 `verified-exact`, 89 `verified-vendor-product`).
+- **860 components** have `no-nvd-entry`: NVD has never catalogued the product under any vendor — this is an inherent NVD coverage gap for long-tail Rust crates and npm packages.
+- **15 components** are `ambiguous`: multiple vendors in NVD share the product name without disambiguating metadata (candidates for `cpe_overrides.json`).
+
+### Vendor derivation rules
+
+`enrich_cpe.py` derives the `vendor` field using the following priority order:
+
+1. **`cpe_overrides.json`** — manual table for crates/packages whose NVD vendor
+   is known and differs from the auto-derived value.  Examples: `ring` → `ring-project`,
+   `tokio` → `tokio_rs`, `serde` → `serde_rs`.  Edit
+   `.mise/scripts/sbom/cpe_overrides.json` to add or correct entries.
+
+2. **GitHub organisation** from the `vcs` external-reference URL emitted by
+   [`cargo-sbom`](https://github.com/psastras/sbom-rs).  For example,
+   `https://github.com/actix/actix-web` → vendor `actix`.
+   Coverage: ~99 % of Rust crates.
+
+3. **First author name** from the `author` field emitted by `cargo-sbom`,
+   taking the text before the first `<` or `(`, lower-cased.
+   Coverage: ~83 % of Rust crates.
+
+4. **Fallback**: the component name itself, lower-cased with dashes replaced by
+   underscores (NVD convention for personal/small crates).
+
+### Verifying against the full NVD CPE dictionary
+
+To verify and correct vendor guesses against ground truth, `enrich_cpe.py` can consult a
+local SQLite index of the NVD CPE dictionary (1.8M+ entries).
+
+1. **Download NVD CPE chunks** from the NVD CPE API 2.0 or feeds:
+   <https://nvd.nist.gov/feeds/json/cpe/2.0/nvdcpe-2.0.zip>
+2. **Build the SQLite index** via the MISE task:
+
+   ```bash
+   mise run sbom:build-cpe-dictionary /path/to/nvdcpe-2.0-chunks
+   ```
+
+   This creates `.cache/sbom/cpe-dictionary.sqlite` (machine-local, git-ignored).
+3. **Run enrichment**:
+
+   ```bash
+   python3 .mise/scripts/sbom/enrich_cpe.py \
+       --sbom-dir sbom/server/fips/static \
+       --cpe-dict-db .cache/sbom/cpe-dictionary.sqlite \
+       --in-place
+   ```
+
+Each component receives a `cosmian:sbom:cpe_match` diagnostic property indicating confidence:
+
+- `verified-exact`: vendor, product, and version match an entry in the NVD CPE dictionary.
+- `verified-vendor-product`: vendor and product match an NVD CPE entry, but the version differs.
+- `no-nvd-entry`: product has never been catalogued in the NVD CPE dictionary (inherent NVD gap).
+- `ambiguous`: multiple unrelated vendors exist in NVD for this product name.
+- `override`: matched via `cpe_overrides.json`.
+- `guessed`: dictionary was unavailable; vendor resolved via heuristics.
+
+### Rust tooling evaluated
+
+| Tool | Version | CPE output | Role in this pipeline |
+|------|---------|-----------|----------------------|
+| [`cargo-cyclonedx`](https://github.com/CycloneDX/cyclonedx-rust-cargo) | 0.5.9 | ❌ None | — |
+| [`cargo-sbom`](https://github.com/psastras/sbom-rs) | 0.10.0 | ❌ None | ✅ **VCS + author data source** for vendor derivation |
+| [`cpe`](https://crates.io/crates/cpe) crate | 0.1.5 | Parsing/validation only | — |
+| [`get-cpe`](https://crates.io/crates/get-cpe) | 0.6.7 | NVD dictionary lookup | Too slow for 988 components |
+
+None of the available Rust tools generate CPE 2.3 fields automatically.
+`enrich_cpe.py` fills this gap using `cargo-sbom` as a metadata source.
+
+### Updating overrides
+
+When a CPE for a well-known crate is incorrect or missing, add it to
+`.mise/scripts/sbom/cpe_overrides.json`:
+
+```json
+{
+  "crate-name": "cpe:2.3:a:<vendor>:<product>:{version}:*:*:*:*:*:*:*"
+}
+```
+
+Use `{version}` as a placeholder — it is substituted at generation time.
+Look up the correct vendor/product in the
+[NVD CPE search](https://nvd.nist.gov/products/cpe/search).
+
 Report locations:
 
-- `sbom/openssl_3_1_2/` — SBOM + vulnerability scan for the OpenSSL 3.1.2 (FIPS) derivation
-- `sbom/openssl_3_6_2/` — SBOM + vulnerability scan for the OpenSSL 3.6.2 (non-FIPS) derivation
-- `sbom/server/<variant>/<link>/` — SBOM + vulnerability scan for the KMS server derivation
+- `sbom/openssl/fips/` — SBOM + vulnerability scan for the OpenSSL FIPS provider derivation
+- `sbom/openssl/main/` — SBOM + vulnerability scan for the main (non-FIPS) OpenSSL derivation
+- `sbom/server/<variant>/<link>/` — SBOM + vulnerability scan for the server derivation
     - `<variant>`: `fips` | `non-fips`
     - `<link>`: `static` | `dynamic`
 
@@ -18,25 +163,59 @@ Report locations:
 
 The SBOM generator produces several "base" reports.
 
+Important: folders are kept clean on purpose. Each SBOM output directory contains only **two CSV files**:
+
+- `sbom.csv` — component inventory
+- `vulns.csv` — vulnerability rows
+
 | Report | Where | Purpose |
-|------|------|------|
-| `bom.cdx.json` | `sbom/**/` | CycloneDX 1.5 SBOM for import into SBOM platforms (e.g., Dependency-Track) |
-| `bom.spdx.json` | `sbom/**/` | SPDX 2.3 SBOM for compliance workflows and SPDX tooling |
-| `vulns.csv` | `sbom/**/` | Vulnerability rows from `vulnxscan`, then deduplicated by CVE YEAR-ID (see below) |
+|------|------|---------|
+| `bom.cdx.json` | `sbom/**/` | CycloneDX 1.5 SBOM — enriched with supplier, Rust crates and npm packages |
+| `bom.spdx.json` | `sbom/**/` | SPDX 2.3 SBOM — enriched with originator/supplier, Rust crates and npm packages |
+| `sbom.csv` | `sbom/**/` | Tabular component inventory (package name/version/system metadata) |
+| `vulns.csv` | `sbom/**/` | Vulnerability rows from `vulnxscan` |
 | `graph.png` | `sbom/**/` | Visual dependency graph |
 | `meta.json` | `sbom/**/` | Build metadata (target/variant/link, counts, timestamps) |
 
-### CVE deduplication
-
-During generation, `vulns.csv` is deduplicated in-place by an external script:
-
-- `.github/scripts/sbom/filter_vulns.py`
-
-It removes duplicate CVE-like rows based on the normalized **YEAR-ID** key, so e.g. `CVE-2026-0915`, `UBUNTU-CVE-2026-0915`, and `DEBIAN-CVE-2026-0915` collapse to a single row.
-
-This script intentionally does **not** treat advisory IDs such as `RHSA-2026:0794` as CVEs.
-
 ## 🔧 Tools Used
+
+### enrich_sbom_authors.py (Cosmian — built-in)
+
+**Purpose:** Enrich `bom.cdx.json` and `bom.spdx.json` with author/supplier data and add Rust + npm components that sbomnix does not capture.
+
+**Script:** `.mise/scripts/sbom/enrich_sbom_authors.py`
+
+**How it works (no external tool required — only Python 3.6+):**
+
+1. **Rust crates** — parses `Cargo.lock`, resolves author metadata from the local
+   cargo registry cache (`~/.cargo/registry`) already populated by `cargo build`.
+   Falls back to the [crates.io REST API](https://crates.io/api/v1/crates/{name}/owners)
+   for crates whose `Cargo.toml` has no `authors` field (opt-in via `--api-limit N`).
+2. **npm packages** — parses `ui/pnpm-lock.yaml`, reads `author` from each
+   `ui/node_modules/<pkg>/package.json`.
+3. **Enrichment** — adds `supplier` (CycloneDX) / `originator` + `supplier` (SPDX)
+   to every component, including the system-level ones from sbomnix.
+
+**Data sources (in priority order):**
+
+| Priority | Source | Requires network? | Coverage |
+|----------|--------|------------------|----------|
+| 1 | Local `~/.cargo/registry` Cargo.toml | ❌ No | ~98% of crates after `cargo build` |
+| 2 | `ui/node_modules/*/package.json` | ❌ No | ~100% of npm packages after `pnpm install` |
+| 3 | crates.io API owners endpoint | ✅ Yes (opt-in) | Remaining crates |
+| 4 | Hard-coded mapping (system libs) | ❌ No | glibc, openssl, libidn2… |
+
+**Result:** `bom.cdx.json` (CycloneDX 1.5) and `bom.spdx.json` (SPDX 2.3) grow
+from ~4 Nix components to ~900 components (4 system + ~580 Rust + ~320 npm),
+each with a `supplier` / `originator` field identifying the author or organization.
+
+**Invocation:** enrichment runs automatically at the end of `mise run sbom:generate`
+(for the `server` target it adds Rust + npm components; for OpenSSL-only targets it
+enriches the system-level components). It is not a separate command.
+
+**crates.io rate limit:** 100 req/s. The script uses a 100 ms delay between
+calls and a disk cache (`/tmp/cosmian-kms-sbom-authors.json`) to avoid redundant
+requests across runs.
 
 ### [sbomnix](https://github.com/tiiuae/sbomnix)
 
@@ -109,7 +288,7 @@ Note: the current `vulns.csv` includes an `osv` column as well, since `vulnxscan
 
 ### Import to Dependency-Track
 
-Pick the `bom.cdx.json` you want to import (for example, `sbom/server/fips/static/bom.cdx.json` or `sbom/openssl_3_1_2/bom.cdx.json`).
+Pick the `bom.cdx.json` you want to import (for example, `sbom/server/fips/static/bom.cdx.json` or `sbom/openssl/fips/bom.cdx.json`).
 
 ```bash
 curl -X POST "https://dtrack.example.com/api/v1/bom" \
@@ -162,8 +341,6 @@ tail -n +2 vulns.csv | cut -d',' -f3 | sort | uniq -c | sort -rn
 
 ## 🔍 Vulnerability analysis notes
 
-Note: `vulnxscan` aggregates multiple sources, so the raw scan may contain multiple rows for the same underlying CVE. The generator deduplicates CVE-like rows into a single `vulns.csv` to keep the output directory tidy.
-
 The vulnerability scan combines results from multiple sources:
 
 - **Grype**: Scans against NVD, GitHub Security Advisories, and other databases
@@ -201,27 +378,24 @@ CVE-2024-XXXX,https://...,package-name,1.2.3,7.5,1,0,1,2,2024A...
 
 ```bash
 # From repository root (generates OpenSSL + all server combinations)
-bash .github/scripts/nix.sh sbom
+mise run sbom:generate
 
-# OpenSSL 3.1.2 derivation only (writes under sbom/openssl_3_1_2)
-bash .github/scripts/nix.sh sbom --target openssl_3_1_2
+# OpenSSL FIPS provider derivation only (writes under sbom/openssl/fips)
+mise run sbom:generate --target openssl_fips
 
-# OpenSSL 3.6.2 derivation only (writes under sbom/openssl_3_6_2)
-bash .github/scripts/nix.sh sbom --target openssl_3_6_2
+# Main OpenSSL derivation only (writes under sbom/openssl/main)
+mise run sbom:generate --target openssl_main
 
 # All server combinations (writes under sbom/server/<variant>/<link>)
-bash .github/scripts/nix.sh sbom --target server
+mise run sbom:generate --target server
 
 # One specific server combination
-bash .github/scripts/nix.sh sbom --target server --variant fips --link static
+mise run sbom:generate --target server --variant fips --link static
 
 # Notes:
 # - --variant/--link are only valid with: --target server (otherwise the command errors)
-# - `vulns.csv` is deduplicated in-place (no extra CSV/TXT reports are generated)
+# - No extra CSV/TXT reports are generated (folders are kept clean)
 # - Generation is run from an isolated temporary work directory to avoid accidental `sbom.*` files being written to the repository root
-
-# Run the generator script directly (supports --target/--variant/--link/--output)
-.github/scripts/sbom/generate_sbom.sh --target server --variant non-fips --link dynamic --output /custom/path
 ```
 
 ## 📚 Standards & Specifications
@@ -244,7 +418,7 @@ bash .github/scripts/nix.sh sbom --target server --variant fips --link static
 
 ```yaml
 - name: Generate SBOM
-  run: bash .github/scripts/nix.sh sbom
+  run: mise run sbom:generate
 
 - name: Upload SBOM to Dependency-Track
   uses: DependencyTrack/gh-upload-sbom@v1

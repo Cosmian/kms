@@ -1,0 +1,34 @@
+---
+name: Install apt packages
+description: Run apt-get update, then install the given packages if any, on a GitHub-hosted Ubuntu runner, retrying when the mirror is out of sync.
+
+inputs:
+  packages:
+    description: Space-separated apt package names. Empty = only refresh the package index.
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    # The Ubuntu mirrors are regularly mid-sync ("File has unexpected size ... Mirror sync in progress?"):
+    # apt-get update then exits 100 and apt's own Acquire::Retries does not cover it. Drop the partial
+    # lists and start over after a pause. No-Cache asks the CDN in front of the mirror for a fresh index.
+    - name: Install packages
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        read -ra pkgs <<<"${PACKAGES}"
+        for attempt in 1 2 3 4 5; do
+          if sudo apt-get update -qq -o Acquire::http::No-Cache=true &&
+            { [ "${#pkgs[@]}" -eq 0 ] || sudo apt-get install -y -qq "${pkgs[@]}"; }; then
+            exit 0
+          fi
+          echo "::warning::apt attempt ${attempt}/5 failed for: ${PACKAGES}"
+          [ "${attempt}" -lt 5 ] || break
+          sudo rm -rf /var/lib/apt/lists/*
+          sleep $((attempt * 20))
+        done
+        echo "::error::apt could not install: ${PACKAGES:-<index refresh>}"
+        exit 1

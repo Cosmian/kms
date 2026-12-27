@@ -2,10 +2,9 @@ use cosmian_logger::{debug, info, log_init, trace};
 use num_bigint_dig::BigInt;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use time::OffsetDateTime;
-use zeroize::Zeroizing;
 
 use crate::{
-    SafeBigInt,
+    SafeBigInt, SensitiveBytes,
     error::{KmipError, result::KmipResult},
     kmip_0::{
         kmip_messages::{
@@ -20,7 +19,7 @@ use crate::{
     },
     kmip_2_1::{
         kmip_attributes::{Attribute, Attributes},
-        kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
+        kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue, SupportedProtectionStorageMasks},
         kmip_messages::{RequestMessageBatchItem, ResponseMessageBatchItem},
         kmip_objects::{Object, ObjectType, PrivateKey, PublicKey, SymmetricKey},
         kmip_operations::{
@@ -38,21 +37,21 @@ use crate::{
 
 fn aes_key_material(key_value: &[u8]) -> KeyMaterial {
     KeyMaterial::TransparentSymmetricKey {
-        key: Zeroizing::from(key_value.to_vec()),
+        key: SensitiveBytes::from(key_value.to_vec()),
     }
 }
 
 fn aes_key_value(key_value: &[u8]) -> KeyValue {
     KeyValue::Structure {
         key_material: aes_key_material(key_value),
-        attributes: Some(Attributes {
+        attributes: Some(Box::new(Attributes {
             object_type: Some(ObjectType::SymmetricKey),
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
-            cryptographic_length: Some(key_value.len() as i32 * 8),
+            cryptographic_length: Some(i32::try_from(key_value.len()).unwrap() * 8),
             cryptographic_usage_mask: Some(CryptographicUsageMask::Encrypt),
             key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
             ..Attributes::default()
-        }),
+        })),
     }
 }
 
@@ -62,7 +61,7 @@ fn aes_key_block(key_value: &[u8]) -> KeyBlock {
         key_compression_type: None,
         key_value: Some(aes_key_value(key_value)),
         cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
-        cryptographic_length: Some(key_value.len() as i32 * 8),
+        cryptographic_length: Some(i32::try_from(key_value.len()).unwrap() * 8),
         key_wrapping_data: None,
     }
 }
@@ -75,9 +74,9 @@ fn aes_key(key_value: &[u8]) -> Object {
 
 fn aes_key_material_ttlv(key_value: &[u8]) -> TTLV {
     TTLV {
-        tag: "KeyMaterial".to_owned(),
+        tag: "KeyMaterial".into(),
         value: TTLValue::Structure(vec![TTLV {
-            tag: "Key".to_owned(),
+            tag: "Key".into(),
             value: TTLValue::ByteString(key_value.to_vec()),
         }]),
     }
@@ -85,38 +84,38 @@ fn aes_key_material_ttlv(key_value: &[u8]) -> TTLV {
 
 fn aes_key_value_ttlv(key_value: &[u8]) -> TTLV {
     TTLV {
-        tag: "KeyValue".to_owned(),
+        tag: "KeyValue".into(),
         value: TTLValue::Structure(vec![
             aes_key_material_ttlv(key_value),
             TTLV {
-                tag: "Attributes".to_owned(),
+                tag: "Attributes".into(),
                 value: TTLValue::Structure(vec![
                     TTLV {
-                        tag: "CryptographicAlgorithm".to_owned(),
+                        tag: "CryptographicAlgorithm".into(),
                         value: TTLValue::Enumeration(KmipEnumerationVariant {
-                            name: "AES".to_owned(),
+                            name: "AES".into(),
                             value: 0,
                         }),
                     },
                     TTLV {
-                        tag: "CryptographicLength".to_owned(),
-                        value: TTLValue::Integer(key_value.len() as i32 * 8),
+                        tag: "CryptographicLength".into(),
+                        value: TTLValue::Integer(i32::try_from(key_value.len()).unwrap() * 8),
                     },
                     TTLV {
-                        tag: "CryptographicUsageMask".to_owned(),
+                        tag: "CryptographicUsageMask".into(),
                         value: TTLValue::Integer(4),
                     },
                     TTLV {
-                        tag: "KeyFormatType".to_owned(),
+                        tag: "KeyFormatType".into(),
                         value: TTLValue::Enumeration(KmipEnumerationVariant {
-                            name: "TransparentSymmetricKey".to_owned(),
+                            name: "TransparentSymmetricKey".into(),
                             value: 0,
                         }),
                     },
                     TTLV {
-                        tag: "ObjectType".to_owned(),
+                        tag: "ObjectType".into(),
                         value: TTLValue::Enumeration(KmipEnumerationVariant {
-                            name: "SymmetricKey".to_owned(),
+                            name: "SymmetricKey".into(),
                             value: 0,
                         }),
                     },
@@ -128,26 +127,26 @@ fn aes_key_value_ttlv(key_value: &[u8]) -> TTLV {
 
 fn aes_key_block_ttlv(key_value: &[u8]) -> TTLV {
     TTLV {
-        tag: "KeyBlock".to_owned(),
+        tag: "KeyBlock".into(),
         value: TTLValue::Structure(vec![
             TTLV {
-                tag: "KeyFormatType".to_owned(),
+                tag: "KeyFormatType".into(),
                 value: TTLValue::Enumeration(KmipEnumerationVariant {
-                    name: "TransparentSymmetricKey".to_owned(),
+                    name: "TransparentSymmetricKey".into(),
                     value: 0,
                 }),
             },
             aes_key_value_ttlv(key_value),
             TTLV {
-                tag: "CryptographicAlgorithm".to_owned(),
+                tag: "CryptographicAlgorithm".into(),
                 value: TTLValue::Enumeration(KmipEnumerationVariant {
-                    name: "AES".to_owned(),
+                    name: "AES".into(),
                     value: 0,
                 }),
             },
             TTLV {
-                tag: "CryptographicLength".to_owned(),
-                value: TTLValue::Integer(key_value.len() as i32 * 8),
+                tag: "CryptographicLength".into(),
+                value: TTLValue::Integer(i32::try_from(key_value.len()).unwrap() * 8),
             },
         ]),
     }
@@ -155,7 +154,7 @@ fn aes_key_block_ttlv(key_value: &[u8]) -> TTLV {
 
 fn aes_key_ttlv(key_value: &[u8]) -> TTLV {
     TTLV {
-        tag: "SymmetricKey".to_owned(),
+        tag: "SymmetricKey".into(),
         value: TTLValue::Structure(vec![aes_key_block_ttlv(key_value)]),
     }
 }
@@ -178,7 +177,7 @@ fn test_ser_aes_key() {
     assert_eq!(ttlv, ttlv_from_json);
 
     // Deserializer
-    let rec: Object = from_ttlv(ttlv.clone()).unwrap();
+    let rec: Object = from_ttlv(&ttlv).unwrap();
     assert_eq!(aes_key, rec);
 
     assert_eq!(aes_key_ttlv(key_bytes), ttlv);
@@ -195,20 +194,20 @@ fn test_des_int() {
     log_init(option_env!("RUST_LOG"));
 
     let ttlv = TTLV {
-        tag: "Test".to_owned(),
+        tag: "Test".into(),
         value: TTLValue::Structure(vec![
             TTLV {
-                tag: "AnInt".to_owned(),
+                tag: "AnInt".into(),
                 value: TTLValue::Integer(2),
             },
             TTLV {
-                tag: "AnotherInt".to_owned(),
+                tag: "AnotherInt".into(),
                 value: TTLValue::Integer(-44),
             },
         ]),
     };
 
-    let rec: Test = from_ttlv(ttlv).unwrap();
+    let rec: Test = from_ttlv(&ttlv).unwrap();
     assert_eq!(
         &Test {
             an_int: 2,
@@ -228,20 +227,20 @@ fn test_des_array() {
 
     log_init(option_env!("RUST_LOG"));
     let ttlv = TTLV {
-        tag: "Test".to_owned(),
+        tag: "Test".into(),
         value: TTLValue::Structure(vec![
             TTLV {
-                tag: "Ints".to_owned(),
+                tag: "Ints".into(),
                 value: TTLValue::Integer(2),
             },
             TTLV {
-                tag: "Ints".to_owned(),
+                tag: "Ints".into(),
                 value: TTLValue::Integer(4),
             },
         ]),
     };
 
-    let rec: Test = from_ttlv(ttlv).unwrap();
+    let rec: Test = from_ttlv(&ttlv).unwrap();
     assert_eq!(&Test { ints: vec![2, 4] }, &rec);
 }
 
@@ -255,17 +254,17 @@ fn test_des_enum() {
     log_init(option_env!("RUST_LOG"));
 
     let ttlv = TTLV {
-        tag: "Test".to_owned(),
+        tag: "Test".into(),
         value: TTLValue::Structure(vec![TTLV {
-            tag: "CryptoAlgo".to_owned(),
+            tag: "CryptoAlgo".into(),
             value: TTLValue::Enumeration(KmipEnumerationVariant {
-                name: "AES".to_owned(),
+                name: "AES".into(),
                 value: 0,
             }),
         }]),
     };
 
-    let rec: Test = from_ttlv(ttlv).unwrap();
+    let rec: Test = from_ttlv(&ttlv).unwrap();
     assert_eq!(
         &Test {
             crypto_algo: CryptographicAlgorithm::AES
@@ -284,7 +283,7 @@ fn test_aes_key_block() {
     assert_eq!(aes_key_block(key_bytes), kb);
     //
     let ttlv = aes_key_block_ttlv(key_bytes);
-    let rec: KeyBlock = from_ttlv(ttlv).unwrap();
+    let rec: KeyBlock = from_ttlv(&ttlv).unwrap();
     assert_eq!(aes_key_block(key_bytes), rec);
 }
 
@@ -307,7 +306,7 @@ fn test_des_aes_key() {
     assert_eq!(ttlv, ttlv_from_json);
 
     // Deserializer
-    let rec: Object = from_ttlv(ttlv).unwrap();
+    let rec: Object = from_ttlv(&ttlv).unwrap();
     assert_eq!(aes_key(key_bytes), rec);
 }
 
@@ -334,7 +333,7 @@ fn test_object_inside_struct() {
     let ttlv_from_json = serde_json::from_str::<TTLV>(&json).unwrap();
     assert_eq!(ttlv, ttlv_from_json);
     // Deserializer
-    let rec: Wrapper = from_ttlv(ttlv).unwrap();
+    let rec: Wrapper = from_ttlv(&ttlv).unwrap();
     assert_eq!(wrapper, rec);
 }
 
@@ -361,7 +360,7 @@ fn test_vendor_attribute_value() {
     let ttlv_from_json = serde_json::from_str::<TTLV>(&json).unwrap();
     assert_eq!(ttlv, ttlv_from_json);
     // Deserializer
-    let rec: VendorAttributeValue = from_ttlv(ttlv).unwrap();
+    let rec: VendorAttributeValue = from_ttlv(&ttlv).unwrap();
     assert_eq!(vendor_attribute_value, rec);
 }
 
@@ -392,7 +391,7 @@ fn test_vendor_attribute() {
     let ttlv_from_json = serde_json::from_str::<TTLV>(&json).unwrap();
     assert_eq!(ttlv, ttlv_from_json);
     // Deserializer
-    let rec: VendorAttribute = from_ttlv(ttlv).unwrap();
+    let rec: VendorAttribute = from_ttlv(&ttlv).unwrap();
     assert_eq!(vendor_attribute, rec);
 }
 
@@ -458,7 +457,7 @@ fn test_import_symmetric_key() {
     let ttlv_from_json = serde_json::from_str::<TTLV>(&json).unwrap();
     assert_eq!(ttlv, ttlv_from_json);
     // Deserializer
-    let rec: Import = from_ttlv(ttlv).unwrap();
+    let rec: Import = from_ttlv(&ttlv).unwrap();
     assert_eq!(import, rec);
 }
 
@@ -470,15 +469,15 @@ fn test_object_public_key() {
             key_format_type: KeyFormatType::Raw,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(Zeroizing::from(b"1231456".to_vec())),
-                attributes: Some(Attributes {
+                key_material: KeyMaterial::ByteString(SensitiveBytes::from(b"1231456".to_vec())),
+                attributes: Some(Box::new(Attributes {
                     object_type: Some(ObjectType::PublicKey),
                     cryptographic_algorithm: Some(CryptographicAlgorithm::ECDH),
                     cryptographic_length: Some(256),
                     cryptographic_usage_mask: Some(CryptographicUsageMask::Encrypt),
                     key_format_type: Some(KeyFormatType::TransparentECPublicKey),
                     ..Attributes::default()
-                }),
+                })),
             }),
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
             cryptographic_length: Some(256),
@@ -495,7 +494,7 @@ fn test_object_public_key() {
     let ttlv_from_json = serde_json::from_str::<TTLV>(&json).unwrap();
     assert_eq!(ttlv, ttlv_from_json);
     // Deserializer
-    let rec: Object = from_ttlv(ttlv).unwrap();
+    let rec: Object = from_ttlv(&ttlv).unwrap();
     assert_eq!(key, rec);
 
     // JSON
@@ -516,15 +515,15 @@ fn test_import_public_key() {
             key_format_type: KeyFormatType::Raw,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(Zeroizing::from(key_bytes.to_vec())),
-                attributes: Some(Attributes {
+                key_material: KeyMaterial::ByteString(SensitiveBytes::from(key_bytes.to_vec())),
+                attributes: Some(Box::new(Attributes {
                     object_type: Some(ObjectType::PublicKey),
                     cryptographic_algorithm: Some(CryptographicAlgorithm::ECDH),
                     cryptographic_length: Some(256),
                     cryptographic_usage_mask: Some(CryptographicUsageMask::Encrypt),
                     key_format_type: Some(KeyFormatType::TransparentECPublicKey),
                     ..Attributes::default()
-                }),
+                })),
             }),
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
             cryptographic_length: Some(256),
@@ -549,7 +548,7 @@ fn test_import_public_key() {
     let ttlv_from_json = serde_json::from_str::<TTLV>(&json).unwrap();
     assert_eq!(ttlv, ttlv_from_json);
     // Deserializer
-    let rec: Import = from_ttlv(ttlv).unwrap();
+    let rec: Import = from_ttlv(&ttlv).unwrap();
     assert_eq!(import, rec);
 }
 
@@ -571,7 +570,7 @@ fn test_attributes() {
     let json = serde_json::to_value(&ttlv).unwrap();
     let ttlv_: TTLV = serde_json::from_value(json).unwrap();
     assert_eq!(ttlv, ttlv_);
-    let rec: Wrapper = from_ttlv(ttlv_).unwrap();
+    let rec: Wrapper = from_ttlv(&ttlv_).unwrap();
     assert_eq!(wrapper, rec);
 }
 
@@ -579,7 +578,10 @@ fn test_attributes() {
 fn test_some_attributes() {
     #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
     #[serde(untagged)]
-    #[expect(clippy::large_enum_variant)]
+    #[expect(
+        clippy::large_enum_variant,
+        reason = "test-local serde wrapper around a KMIP wire type"
+    )]
     enum Wrapper {
         #[serde(rename_all = "PascalCase")]
         Attr {
@@ -602,7 +604,7 @@ fn test_some_attributes() {
     let json = serde_json::to_value(&ttlv).unwrap();
     let ttlv_: TTLV = serde_json::from_value(json).unwrap();
     assert_eq!(ttlv, ttlv_);
-    let rec: Wrapper = from_ttlv(ttlv_).unwrap();
+    let rec: Wrapper = from_ttlv(&ttlv_).unwrap();
     assert_eq!(value, rec);
 }
 
@@ -626,9 +628,9 @@ fn test_untagged_enum() {
     assert_eq!(
         ttlv,
         TTLV {
-            tag: "Untagged".to_owned(),
+            tag: "Untagged".into(),
             value: TTLValue::Structure(vec![TTLV {
-                tag: "TheInt".to_owned(),
+                tag: "TheInt".into(),
                 value: TTLValue::Integer(12)
             }])
         }
@@ -643,7 +645,7 @@ fn test_untagged_enum() {
     assert_eq!(ttlv, ttlv_from_json);
 
     // Deserializer
-    let rec: Untagged = from_ttlv(ttlv).unwrap();
+    let rec: Untagged = from_ttlv(&ttlv).unwrap();
     assert_eq!(value, rec);
 }
 
@@ -654,7 +656,7 @@ fn test_java_import_response() {
         unique_identifier: UniqueIdentifier::TextString("blah".to_owned()),
     };
     let json = serde_json::to_string(&to_ttlv(&ir).unwrap()).unwrap();
-    let ir_ = from_ttlv(serde_json::from_str::<TTLV>(&json).unwrap()).unwrap();
+    let ir_ = from_ttlv(&serde_json::from_str::<TTLV>(&json).unwrap()).unwrap();
     assert_eq!(ir, ir_);
 }
 
@@ -664,7 +666,7 @@ fn test_aes_key_full() {
     let key_bytes: &[u8] = b"this_is_a_test";
     let aes_key = aes_key(key_bytes);
     let ttlv = to_ttlv(&aes_key).unwrap();
-    let aes_key_: Object = from_ttlv(ttlv).unwrap();
+    let aes_key_: Object = from_ttlv(&ttlv).unwrap();
     assert_eq!(aes_key, aes_key_);
 }
 
@@ -695,7 +697,7 @@ fn test_attributes_with_links() {
     let ttlv_from_json = serde_json::from_str::<TTLV>(&json).unwrap();
     assert_eq!(ttlv, ttlv_from_json);
     // Deserializer
-    let rec: Attributes = from_ttlv(ttlv).unwrap();
+    let rec: Attributes = from_ttlv(&ttlv).unwrap();
     assert_eq!(attributes, rec);
 }
 
@@ -717,7 +719,7 @@ pub(super) fn test_create() {
         protection_storage_masks: None,
     };
     let ttlv = to_ttlv(&create).unwrap();
-    let create_: Create = from_ttlv(ttlv).unwrap();
+    let create_: Create = from_ttlv(&ttlv).unwrap();
     assert_eq!(ObjectType::SymmetricKey, create_.object_type);
     assert_eq!(
         CryptographicAlgorithm::AES,
@@ -768,8 +770,99 @@ fn serialize_deserialize<T: DeserializeOwned + Serialize>(object: &T) -> Result<
     let json = serde_json::to_string_pretty(&object_ttlv)?;
     // deserialize
     let ttlv: TTLV = serde_json::from_str(&json)?;
-    let t: T = from_ttlv(ttlv)?;
+    let t: T = from_ttlv(&ttlv)?;
     Ok(t)
+}
+
+#[test]
+fn test_derive_key_single_identifier_round_trip() {
+    use crate::{
+        kmip_0::kmip_types::HashingAlgorithm,
+        kmip_2_1::{
+            kmip_attributes::Attributes,
+            kmip_data_structures::DerivationParameters,
+            kmip_objects::ObjectType,
+            kmip_operations::DeriveKey,
+            kmip_types::{CryptographicParameters, DerivationMethod, UniqueIdentifier},
+        },
+    };
+
+    let request = DeriveKey::new_single_base(
+        ObjectType::SecretData,
+        UniqueIdentifier::TextString("base-key".to_owned()),
+        DerivationMethod::HKDF,
+        DerivationParameters {
+            cryptographic_parameters: Some(CryptographicParameters {
+                hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                ..CryptographicParameters::default()
+            }),
+            derivation_data: Some(SensitiveBytes::from(b"context".to_vec())),
+            salt: Some(b"salt".to_vec().into()),
+            ..DerivationParameters::default()
+        },
+        Attributes {
+            cryptographic_length: Some(256),
+            object_type: Some(ObjectType::SecretData),
+            ..Attributes::default()
+        },
+    );
+
+    let ttlv_roundtrip: DeriveKey = match serialize_deserialize(&request) {
+        Ok(roundtrip) => roundtrip,
+        Err(error) => panic!("TTLV round-trip failed: {error}"),
+    };
+    assert_eq!(ttlv_roundtrip.object_unique_identifier.len(), 1);
+    assert_eq!(ttlv_roundtrip, request);
+
+    let json = match serde_json::to_string_pretty(&request) {
+        Ok(json) => json,
+        Err(error) => panic!("JSON serialization failed: {error}"),
+    };
+    let json_roundtrip: DeriveKey = match serde_json::from_str(&json) {
+        Ok(roundtrip) => roundtrip,
+        Err(error) => panic!("JSON round-trip failed: {error}"),
+    };
+    assert_eq!(json_roundtrip, request);
+}
+
+#[test]
+fn test_derive_key_repeated_identifiers_round_trip() {
+    use crate::kmip_2_1::{
+        kmip_attributes::Attributes, kmip_data_structures::DerivationParameters,
+        kmip_operations::DeriveKey, kmip_types::UniqueIdentifier,
+    };
+
+    let request = DeriveKey::new_asymmetric(
+        UniqueIdentifier::TextString("private-key".to_owned()),
+        UniqueIdentifier::TextString("peer-public-key".to_owned()),
+        DerivationParameters::default(),
+        Attributes {
+            cryptographic_length: Some(256),
+            ..Attributes::default()
+        },
+    );
+
+    let ttlv_roundtrip: DeriveKey = match serialize_deserialize(&request) {
+        Ok(roundtrip) => roundtrip,
+        Err(error) => panic!("TTLV round-trip failed: {error}"),
+    };
+    assert_eq!(
+        ttlv_roundtrip.object_unique_identifier,
+        request.object_unique_identifier
+    );
+
+    let json = match serde_json::to_string_pretty(&request) {
+        Ok(json) => json,
+        Err(error) => panic!("JSON serialization failed: {error}"),
+    };
+    let json_roundtrip: DeriveKey = match serde_json::from_str(&json) {
+        Ok(roundtrip) => roundtrip,
+        Err(error) => panic!("JSON round-trip failed: {error}"),
+    };
+    assert_eq!(
+        json_roundtrip.object_unique_identifier,
+        request.object_unique_identifier
+    );
 }
 
 fn get_key_block() -> KeyBlock {
@@ -778,15 +871,14 @@ fn get_key_block() -> KeyBlock {
         key_compression_type: None,
         key_value: Some(KeyValue::Structure {
             key_material: KeyMaterial::TransparentSymmetricKey {
-                key: Zeroizing::from(
+                key: SensitiveBytes::from(
                     hex::decode(
                         b"EC189A82797F0AED1E5AEF9EB0D232E6079A1D3E5C00526DDEE59BCA16242604",
                     )
                     .unwrap(),
                 ),
             },
-            // TODO:: Empty attributes used to cause a deserialization issue for `Object`; `None` works
-            attributes: Some(Attributes::default()),
+            attributes: Some(Box::new(Attributes::default())),
         }),
         cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
         cryptographic_length: Some(256),
@@ -809,7 +901,7 @@ pub(super) fn test_message_enforce_enum() {
             batch_count: 1,
             ..Default::default()
         },
-        batch_item: vec![RequestMessageBatchItemVersioned::V21(
+        batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
             RequestMessageBatchItem {
                 operation: OperationEnumeration::Create,
                 ephemeral: None,
@@ -818,7 +910,7 @@ pub(super) fn test_message_enforce_enum() {
                 request_payload: Operation::Locate(Box::default()),
                 message_extension: None,
             },
-        )],
+        ))],
     };
     assert_eq!(
         to_ttlv(&req).unwrap_err().to_string(),
@@ -836,9 +928,9 @@ pub(super) fn test_message_enforce_enum() {
             batch_count: 15,
             ..Default::default()
         },
-        batch_item: vec![RequestMessageBatchItemVersioned::V21(
+        batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
             RequestMessageBatchItem::new(Operation::Locate(Box::default())),
-        )],
+        ))],
     };
     assert_eq!(
         to_ttlv(&req).unwrap_err().to_string(),
@@ -855,7 +947,7 @@ pub(super) fn test_message_enforce_enum() {
             batch_count: 1,
             ..Default::default()
         },
-        batch_item: vec![RequestMessageBatchItemVersioned::V21(
+        batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
             RequestMessageBatchItem {
                 operation: OperationEnumeration::Decrypt,
                 ephemeral: None,
@@ -863,12 +955,12 @@ pub(super) fn test_message_enforce_enum() {
                 // mismatch operation regarding the enum
                 request_payload: Operation::DecryptResponse(DecryptResponse {
                     unique_identifier: UniqueIdentifier::TextString("id_12345".to_owned()),
-                    data: Some(Zeroizing::from(b"decrypted_data".to_vec())),
+                    data: Some(SensitiveBytes::from(b"decrypted_data".to_vec())),
                     correlation_value: None,
                 }),
                 message_extension: None,
             },
-        )],
+        ))],
     };
     assert_eq!(
         to_ttlv(&req).unwrap_err().to_string(),
@@ -886,7 +978,7 @@ pub(super) fn test_message_enforce_enum() {
             time_stamp: OffsetDateTime::from_unix_timestamp(1_697_201_574).unwrap(),
             ..Default::default()
         },
-        batch_item: vec![ResponseMessageBatchItemVersioned::V21(
+        batch_item: vec![ResponseMessageBatchItemVersioned::V21(Box::new(
             ResponseMessageBatchItem {
                 operation: Some(OperationEnumeration::Decrypt),
                 unique_batch_item_id: None,
@@ -898,7 +990,7 @@ pub(super) fn test_message_enforce_enum() {
                 result_message: None,
                 asynchronous_correlation_value: None,
             },
-        )],
+        ))],
     };
     assert_eq!(
         to_ttlv(&res).unwrap_err().to_string(),
@@ -917,7 +1009,7 @@ pub(super) fn test_message_enforce_enum() {
             time_stamp: OffsetDateTime::from_unix_timestamp(1_697_201_574).unwrap(),
             ..Default::default()
         },
-        batch_item: vec![ResponseMessageBatchItemVersioned::V21(
+        batch_item: vec![ResponseMessageBatchItemVersioned::V21(Box::new(
             ResponseMessageBatchItem {
                 operation: Some(OperationEnumeration::Decrypt),
                 unique_batch_item_id: None,
@@ -929,7 +1021,7 @@ pub(super) fn test_message_enforce_enum() {
                 result_message: None,
                 asynchronous_correlation_value: Some("0, 0, 1".to_owned()),
             },
-        )],
+        ))],
     };
     assert_eq!(
         to_ttlv(&res).unwrap_err().to_string(),
@@ -946,9 +1038,9 @@ pub(super) fn test_message_enforce_enum() {
             time_stamp: OffsetDateTime::from_unix_timestamp(1_697_201_574).unwrap(),
             ..Default::default()
         },
-        batch_item: vec![ResponseMessageBatchItemVersioned::V21(
+        batch_item: vec![ResponseMessageBatchItemVersioned::V21(Box::new(
             ResponseMessageBatchItem::new(ResultStatusEnumeration::OperationPending),
-        )],
+        ))],
     };
     assert_eq!(
         to_ttlv(&res).unwrap_err().to_string(),
@@ -974,7 +1066,7 @@ pub(super) fn test_message_enforce_enum() {
             }),
             server_hashed_password: Some(b"5e8953ab".to_vec()),
         },
-        batch_item: vec![ResponseMessageBatchItemVersioned::V21(
+        batch_item: vec![ResponseMessageBatchItemVersioned::V21(Box::new(
             ResponseMessageBatchItem {
                 operation: Some(OperationEnumeration::Locate),
                 unique_batch_item_id: Some(b"1234".to_vec()),
@@ -984,18 +1076,45 @@ pub(super) fn test_message_enforce_enum() {
                 message_extension: Some(MessageExtension {
                     vendor_identification: "CosmianVendor".to_owned(),
                     criticality_indicator: false,
-                    vendor_extension: vec![42_u8],
+                    vendor_extension: crate::kmip_0::kmip_types::VendorExtension {},
                 }),
                 result_status: ResultStatusEnumeration::OperationPending,
                 result_reason: None,
                 result_message: None,
                 asynchronous_correlation_value: Some("42_u8, 5".to_owned()),
             },
-        )],
+        ))],
     };
     assert_eq!(
         to_ttlv(&res).unwrap_err().to_string(),
         "response payload operation is not a response type operation (`Request`)".to_owned()
+    );
+}
+
+/// KMIP 2.1 Unique Identifier encodings: a TTLV Integer is a batch index (negative counts back)
+/// whatever its value, only a TTLV Enumeration designates an operation.
+#[test]
+fn test_linked_object_identifier_integer_is_an_index() {
+    let link = |kind: &str, value: &str| {
+        let json = format!(
+            r#"{{"tag":"Link","type":"Structure","value":[
+              {{"tag":"LinkType","type":"Enumeration","value":"ParentLink"}},
+              {{"tag":"LinkedObjectIdentifier","type":"{kind}","value":{value}}}]}}"#
+        );
+        let ttlv = serde_json::from_str::<TTLV>(&json).unwrap();
+        from_ttlv::<Link>(&ttlv).map(|l| l.linked_object_identifier)
+    };
+    for index in [-1_i64, 0, 1, 2, 17, 18] {
+        assert_eq!(
+            link("Integer", &index.to_string()).unwrap(),
+            LinkedObjectIdentifier::Index(index)
+        );
+    }
+    assert_eq!(
+        link("Enumeration", "\"Create\"").unwrap(),
+        LinkedObjectIdentifier::Enumeration(
+            crate::kmip_2_1::kmip_types::UniqueIdentifierEnumeration::Create
+        )
     );
 }
 
@@ -1019,7 +1138,7 @@ fn test_serde_attribute() {
     let ttlv_from_json = serde_json::from_str::<TTLV>(&json).unwrap();
     assert_eq!(ttlv, ttlv_from_json);
     // Deserializer
-    let rec: Attribute = from_ttlv(ttlv).unwrap();
+    let rec: Attribute = from_ttlv(&ttlv).unwrap();
     assert_eq!(attribute, rec);
 }
 
@@ -1063,7 +1182,7 @@ fn test_deserialization_set_attribute() -> KmipResult<()> {
     "#;
     let ttlv: TTLV = serde_json::from_str(set_attribute_request)?;
     trace!("ttlv: {:?}", &ttlv);
-    let _set_attribute_request: SetAttribute = from_ttlv(ttlv)?;
+    let _set_attribute_request: SetAttribute = from_ttlv(&ttlv)?;
 
     Ok(())
 }
@@ -1093,7 +1212,7 @@ fn test_deserialization_attribute() -> KmipResult<()> {
     let ttlv: TTLV = serde_json::from_str(attribute_str)?;
     debug!("ttlv: {:?}", ttlv);
 
-    let _unused: Attribute = from_ttlv(ttlv)?;
+    let _unused: Attribute = from_ttlv(&ttlv)?;
 
     Ok(())
 }
@@ -1122,7 +1241,7 @@ fn test_deserialization_link() -> KmipResult<()> {
     let ttlv: TTLV = serde_json::from_str(link_str)?;
     trace!("ttlv: {:?}", ttlv);
 
-    let _unused: Link = from_ttlv(ttlv)?;
+    let _unused: Link = from_ttlv(&ttlv)?;
 
     Ok(())
 }
@@ -1146,7 +1265,7 @@ fn test_serialization_set_attribute() -> KmipResult<()> {
     let set_attribute = to_ttlv(&set_attribute_request)?;
     debug!("set_attribute: {:#?}", set_attribute);
 
-    let set_attribute_deserialized: SetAttribute = from_ttlv(set_attribute)?;
+    let set_attribute_deserialized: SetAttribute = from_ttlv(&set_attribute)?;
     debug!("set_attribute_deserialized: {}", set_attribute_deserialized);
 
     Ok(())
@@ -1163,7 +1282,7 @@ fn test_serialization_link() -> KmipResult<()> {
     let link = to_ttlv(&link_request)?;
     trace!("link: {:#?}", link);
 
-    let link_deserialized: Vec<Link> = from_ttlv(link)?;
+    let link_deserialized: Vec<Link> = from_ttlv(&link)?;
     // Avoid Debug on Link; just check lengths
     trace!(
         "set_attribute_deserialized: count={}",
@@ -1268,7 +1387,7 @@ fn normative_request_message_test() {
     assert_eq!(ttlv, ttlv_);
 
     // Deserializer
-    let norm_req: RequestMessage = from_ttlv(ttlv.clone()).unwrap();
+    let norm_req: RequestMessage = from_ttlv(&ttlv).unwrap();
 
     // KMIP Request Message in Rust
     let request_message = RequestMessage {
@@ -1281,7 +1400,7 @@ fn normative_request_message_test() {
             batch_count: 1,
             ..Default::default()
         },
-        batch_item: vec![RequestMessageBatchItemVersioned::V21(
+        batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
             RequestMessageBatchItem {
                 operation: OperationEnumeration::Query,
                 ephemeral: None,
@@ -1291,10 +1410,11 @@ fn normative_request_message_test() {
                         QueryFunction::QueryOperations,
                         QueryFunction::QueryObjects,
                     ]),
+                    ..Default::default()
                 }),
                 message_extension: None,
             },
-        )],
+        ))],
     };
     assert_eq!(request_message, norm_req);
 
@@ -1321,11 +1441,10 @@ fn test_locate_with_empty_attributes() {
     assert_eq!(ttlv, ttlv_from_json);
 
     // Deserializer
-    let locate_: Locate = from_ttlv(ttlv).unwrap();
+    let locate_: Locate = from_ttlv(&ttlv).unwrap();
     assert_eq!(locate, locate_);
 }
 
-// TODO: implement the Query operation in 2.1 first
 #[test]
 fn test_query_response() {
     log_init(option_env!("RUST_LOG"));
@@ -1339,18 +1458,8 @@ fn test_query_response() {
                 OperationEnumeration::Create,
                 OperationEnumeration::Get,
             ]),
-            object_type: None,
-            vendor_identification: None,
-            application_namespaces: None,
-            server_information: None,
-            extension_information: None,
-            attestation_types: None,
-            validation_information: None,
-            capability_information: None,
-            defaults_information: None,
-            protection_storage_masks: None,
-            rng_parameters: None,
-            profiles_information: None,
+            protection_storage_masks: Some(SupportedProtectionStorageMasks::default()),
+            ..Default::default()
         }))),
         result_status: ResultStatusEnumeration::Success,
         result_reason: None,
@@ -1362,10 +1471,37 @@ fn test_query_response() {
     let ttlv = to_ttlv(&response_batch_item).unwrap();
     trace!("batch item: {:#?}", ttlv);
 
-    let response_batch_item_: ResponseMessageBatchItem = from_ttlv(ttlv).unwrap();
-    trace!("query_response_deserialized: {}", response_batch_item_);
+    // KMIP 2.1 Table 283: the requested masks are a Structure, empty when none is supported
+    let TTLValue::Structure(batch_item_children) = &ttlv.value else {
+        panic!("batch item is not a structure");
+    };
+    let payload = batch_item_children
+        .iter()
+        .find(|child| child.tag == "ResponsePayload")
+        .expect("missing ResponsePayload");
+    let TTLValue::Structure(payload_children) = &payload.value else {
+        panic!("ResponsePayload is not a structure");
+    };
+    let masks = payload_children
+        .iter()
+        .find(|child| child.tag == "ProtectionStorageMasks")
+        .expect("missing ProtectionStorageMasks");
+    assert_eq!(masks.value, TTLValue::Structure(vec![]));
 
+    let response_batch_item_: ResponseMessageBatchItem = from_ttlv(&ttlv).unwrap();
+    trace!("query_response_deserialized: {}", response_batch_item_);
     assert_eq!(response_batch_item, response_batch_item_);
+
+    // JSON TTLV round trip (the transport used by the ckms client)
+    let json = serde_json::to_string(&to_ttlv(&response_batch_item).unwrap()).unwrap();
+    let from_json: ResponseMessageBatchItem =
+        from_ttlv(&serde_json::from_str::<TTLV>(&json).unwrap()).unwrap();
+    assert_eq!(response_batch_item, from_json);
+
+    // binary wire round trip of the empty structure
+    let bytes = masks.to_bytes(crate::ttlv::KmipFlavor::Kmip2).unwrap();
+    let masks_from_bytes = TTLV::from_bytes(&bytes, crate::ttlv::KmipFlavor::Kmip2).unwrap();
+    assert_eq!(*masks, masks_from_bytes);
 }
 
 #[test]
@@ -1381,21 +1517,22 @@ pub(super) fn test_simple_message_request() {
             batch_count: 1,
             ..Default::default()
         },
-        batch_item: vec![RequestMessageBatchItemVersioned::V21(
+        batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
             RequestMessageBatchItem {
                 operation: OperationEnumeration::Query,
                 ephemeral: None,
                 unique_batch_item_id: None,
                 request_payload: Operation::Query(Query {
                     query_function: Some(vec![QueryFunction::QueryOperations]),
+                    ..Default::default()
                 }),
                 message_extension: None,
             },
-        )],
+        ))],
     };
     let ttlv = to_ttlv(&req).unwrap();
     info!("TTLV: {:#?}", ttlv);
-    let req_: RequestMessage = from_ttlv(ttlv).unwrap();
+    let req_: RequestMessage = from_ttlv(&ttlv).unwrap();
     info!("{}", req_);
     let RequestMessageBatchItemVersioned::V21(batch_item) = &req_.batch_item[0] else {
         panic!("not a v2.1 batch item");
@@ -1447,26 +1584,26 @@ pub(super) fn test_message_request() {
             batch_order_option: Some(true),
             time_stamp: Some(OffsetDateTime::from_unix_timestamp(1_950_940_403).unwrap()),
         },
-        batch_item: vec![RequestMessageBatchItemVersioned::V21(
+        batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
             RequestMessageBatchItem {
                 operation: OperationEnumeration::Encrypt,
                 ephemeral: None,
                 unique_batch_item_id: None,
                 request_payload: Operation::Encrypt(Box::new(Encrypt {
-                    data: Some(Zeroizing::from(b"to be enc".to_vec())),
+                    data: Some(SensitiveBytes::from(b"to be enc".to_vec())),
                     ..Default::default()
                 })),
                 message_extension: Some(vec![MessageExtension {
                     vendor_identification: "CosmianVendor".to_owned(),
                     criticality_indicator: false,
-                    vendor_extension: vec![42_u8],
+                    vendor_extension: crate::kmip_0::kmip_types::VendorExtension {},
                 }]),
             },
-        )],
+        ))],
     };
     let ttlv = to_ttlv(&req).unwrap();
     info!("TTLV: {:#?}", ttlv);
-    let req_: RequestMessage = from_ttlv(ttlv).unwrap();
+    let req_: RequestMessage = from_ttlv(&ttlv).unwrap();
     let RequestMessageBatchItemVersioned::V21(batch_item) = &req_.batch_item[0] else {
         panic!("not a v2.1 batch item");
     };
@@ -1474,7 +1611,10 @@ pub(super) fn test_message_request() {
     let Operation::Encrypt(encrypt) = &batch_item.request_payload else {
         panic!("not an encrypt operation's request payload: {batch_item}");
     };
-    assert_eq!(encrypt.data, Some(Zeroizing::from(b"to be enc".to_vec())));
+    assert_eq!(
+        encrypt.data,
+        Some(SensitiveBytes::from(b"to be enc".to_vec()))
+    );
     assert_eq!(req, req_);
 }
 
@@ -1500,7 +1640,7 @@ pub(super) fn test_message_response() {
             server_hashed_password: Some(b"5e8953ab".to_vec()),
         },
         batch_item: vec![
-            ResponseMessageBatchItemVersioned::V21(ResponseMessageBatchItem {
+            ResponseMessageBatchItemVersioned::V21(Box::new(ResponseMessageBatchItem {
                 operation: Some(OperationEnumeration::Locate),
                 unique_batch_item_id: Some(b"1234".to_vec()),
                 response_payload: Some(Operation::LocateResponse(LocateResponse {
@@ -1512,35 +1652,35 @@ pub(super) fn test_message_response() {
                 message_extension: Some(MessageExtension {
                     vendor_identification: "CosmianVendor".to_owned(),
                     criticality_indicator: false,
-                    vendor_extension: vec![42_u8],
+                    vendor_extension: crate::kmip_0::kmip_types::VendorExtension {},
                 }),
                 result_status: ResultStatusEnumeration::OperationPending,
                 result_reason: None,
                 result_message: None,
                 asynchronous_correlation_value: Some("42_u8, 5".to_owned()),
-            }),
-            ResponseMessageBatchItemVersioned::V21(ResponseMessageBatchItem {
+            })),
+            ResponseMessageBatchItemVersioned::V21(Box::new(ResponseMessageBatchItem {
                 operation: Some(OperationEnumeration::Decrypt),
                 unique_batch_item_id: Some(b"1235".to_vec()),
                 response_payload: Some(Operation::DecryptResponse(DecryptResponse {
                     unique_identifier: UniqueIdentifier::TextString("id_12345".to_owned()),
-                    data: Some(Zeroizing::from(b"decrypted_data".to_vec())),
+                    data: Some(SensitiveBytes::from(b"decrypted_data".to_vec())),
                     correlation_value: Some(vec![9_u8, 13]),
                 })),
                 message_extension: Some(MessageExtension {
                     vendor_identification: "CosmianVendor".to_owned(),
                     criticality_indicator: true,
-                    vendor_extension: vec![42_u8],
+                    vendor_extension: crate::kmip_0::kmip_types::VendorExtension {},
                 }),
                 result_status: ResultStatusEnumeration::OperationUndone,
                 result_reason: Some(ErrorReason::Response_Too_Large),
                 result_message: Some("oversized data".to_owned()),
                 asynchronous_correlation_value: Some("43_u8, 6".to_owned()),
-            }),
+            })),
         ],
     };
     let ttlv = to_ttlv(&res).unwrap();
-    let res_: ResponseMessage = from_ttlv(ttlv).unwrap();
+    let res_: ResponseMessage = from_ttlv(&ttlv).unwrap();
     assert_eq!(res_.batch_item.len(), 2);
     let ResponseMessageBatchItemVersioned::V21(batch_item) = &res_.batch_item[0] else {
         panic!("not a v2.1 batch item");
@@ -1564,7 +1704,7 @@ pub(super) fn test_message_response() {
     };
     assert_eq!(
         decrypt.data,
-        Some(Zeroizing::from(b"decrypted_data".to_vec()))
+        Some(SensitiveBytes::from(b"decrypted_data".to_vec()))
     );
     assert_eq!(
         decrypt.unique_identifier,
@@ -1581,7 +1721,7 @@ fn test_object_raw() {
             key_format_type: KeyFormatType::Raw,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(Zeroizing::new(vec![0x01, 0x02, 0x03])),
+                key_material: KeyMaterial::ByteString(SensitiveBytes::from(vec![0x01, 0x02, 0x03])),
                 attributes: None,
             }),
             cryptographic_algorithm: None,
@@ -1594,7 +1734,7 @@ fn test_object_raw() {
     info!("TTLV: {:#?}", ttlv);
 
     // Deserialize the TTLV back to Object
-    let deserialized_object: Object = from_ttlv(ttlv).expect("Failed to deserialize TTLV");
+    let deserialized_object: Object = from_ttlv(&ttlv).expect("Failed to deserialize TTLV");
 
     info!("Deserialized Object: {}", deserialized_object);
     assert!(
@@ -1622,7 +1762,7 @@ fn test_object_structured_sym() {
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
                 key_material: KeyMaterial::TransparentSymmetricKey {
-                    key: Zeroizing::new(vec![0x01, 0x02, 0x03]),
+                    key: SensitiveBytes::from(vec![0x01, 0x02, 0x03]),
                 },
                 attributes: None,
             }),
@@ -1636,7 +1776,7 @@ fn test_object_structured_sym() {
     info!("TTLV: {:#?}", ttlv);
 
     // Deserialize the TTLV back to Object
-    let deserialized_object: Object = from_ttlv(ttlv).expect("Failed to deserialize TTLV");
+    let deserialized_object: Object = from_ttlv(&ttlv).expect("Failed to deserialize TTLV");
 
     info!("Deserialized Object: {}", deserialized_object);
     assert!(
@@ -1686,7 +1826,7 @@ fn test_object_structured_rsa() {
     info!("TTLV: {:#?}", ttlv);
 
     // Deserialize the TTLV back to Object
-    let deserialized_object: Object = from_ttlv(ttlv).expect("Failed to deserialize TTLV");
+    let deserialized_object: Object = from_ttlv(&ttlv).expect("Failed to deserialize TTLV");
 
     info!("Deserialized Object: {}", deserialized_object);
     assert!(
@@ -1709,8 +1849,8 @@ fn test_object_structured_rsa() {
 fn test_key_value_ttlv() {
     let key_format_type = KeyFormatType::Raw;
     let kv = KeyValue::Structure {
-        key_material: KeyMaterial::ByteString(Zeroizing::new(vec![1, 2, 3])),
-        attributes: Some(Attributes {
+        key_material: KeyMaterial::ByteString(SensitiveBytes::from(vec![1, 2, 3])),
+        attributes: Some(Box::new(Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
             vendor_attributes: Some(vec![VendorAttribute {
                 vendor_identification: "VENDOR".to_owned(),
@@ -1718,7 +1858,7 @@ fn test_key_value_ttlv() {
                 attribute_value: VendorAttributeValue::BigInteger(BigInt::from(12_345_678)),
             }]),
             ..Default::default()
-        }),
+        })),
     };
     assert_eq!(
         kv,
@@ -1735,7 +1875,7 @@ fn test_key_value_ttlv() {
             modulus: Box::new(BigInt::from(1)),
             public_exponent: Box::new(BigInt::from(2)),
         },
-        attributes: Some(Attributes {
+        attributes: Some(Box::new(Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
             vendor_attributes: Some(vec![VendorAttribute {
                 vendor_identification: "VENDOR".to_owned(),
@@ -1743,13 +1883,35 @@ fn test_key_value_ttlv() {
                 attribute_value: VendorAttributeValue::DateTime(time),
             }]),
             ..Default::default()
-        }),
+        })),
     };
     assert_eq!(
         kv,
         KeyValue::from_ttlv_bytes(&kv.to_ttlv_bytes(key_format_type).unwrap(), key_format_type)
             .unwrap()
     );
+}
+
+#[test]
+fn test_key_value_ttlv_round_trip_configurable_kem() {
+    for key_format_type in [
+        KeyFormatType::ConfigurableKEMSecretKey,
+        KeyFormatType::ConfigurableKEMPublicKey,
+    ] {
+        let kv = KeyValue::Structure {
+            key_material: KeyMaterial::ByteString(SensitiveBytes::from(vec![3, 1, 2, 193, 9])),
+            attributes: Some(Box::new(Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::ConfigurableKEM),
+                ..Default::default()
+            })),
+        };
+        assert_eq!(
+            kv,
+            KeyValue::from_ttlv_bytes(&kv.to_ttlv_bytes(key_format_type).unwrap(), key_format_type)
+                .unwrap(),
+            "TTLV round trip failed for {key_format_type:?}"
+        );
+    }
 }
 
 #[test]
@@ -1768,7 +1930,7 @@ fn test_set_attribute() {
 
     // Deserialize the TTLV back to Object
     let deserialized_set_attribute: SetAttribute =
-        from_ttlv(ttlv).expect("Failed to deserialize TTLV");
+        from_ttlv(&ttlv).expect("Failed to deserialize TTLV");
 
     info!("Deserialized Object: {}", deserialized_set_attribute);
     assert_eq!(set_attribute, deserialized_set_attribute);
@@ -1795,7 +1957,7 @@ fn test_set_attribute_with_link() {
             batch_count: 1,
             ..Default::default()
         },
-        batch_item: vec![ResponseMessageBatchItemVersioned::V21(
+        batch_item: vec![ResponseMessageBatchItemVersioned::V21(Box::new(
             ResponseMessageBatchItem {
                 result_status: ResultStatusEnumeration::OperationFailed,
                 result_reason: Some(ErrorReason::Operation_Not_Supported),
@@ -1806,7 +1968,7 @@ fn test_set_attribute_with_link() {
                 response_payload: None,
                 message_extension: None,
             },
-        )],
+        ))],
     };
 
     let ttlv = to_ttlv(&response_message).unwrap();
@@ -1815,4 +1977,409 @@ fn test_set_attribute_with_link() {
         .to_bytes(crate::ttlv::KmipFlavor::Kmip2)
         .expect("Failed to convert TTLV to bytes");
     info!("Serialized TTLV bytes: {:?}", bytes);
+}
+
+/// Login, Set Constraints and Get Constraints (KMIP 2.1 §6.1.30, §6.1.52, §6.1.22) and a
+/// Ticket credential survive the binary TTLV and the JSON TTLV encodings.
+#[test]
+fn test_login_and_constraints_round_trip() {
+    use crate::{
+        kmip_0::kmip_types::{Ticket, TicketType},
+        kmip_2_1::kmip_operations::{
+            Constraint, Constraints, GetConstraints, GetConstraintsResponse, Login, LoginResponse,
+            ObjectGroups, ObjectTypes, SetConstraints, SetConstraintsResponse,
+        },
+        ttlv::{Interval, KmipFlavor},
+    };
+
+    fn round_trip<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(value: &T) {
+        let mut ttlv = to_ttlv(value).unwrap();
+        // A response batch item is encoded under the `BatchItem` tag in a message.
+        if ttlv.tag == "MessageResponseBatchItem" {
+            ttlv.tag = "BatchItem".into();
+        }
+        let bytes = ttlv.to_bytes(KmipFlavor::Kmip2).unwrap();
+        let from_bytes: T =
+            from_ttlv(&TTLV::from_bytes(&bytes, KmipFlavor::Kmip2).unwrap()).unwrap();
+        assert_eq!(&from_bytes, value);
+        let json = serde_json::to_string(&ttlv).unwrap();
+        let from_json: T = from_ttlv(&serde_json::from_str::<TTLV>(&json).unwrap()).unwrap();
+        assert_eq!(&from_json, value);
+    }
+
+    let ticket = Ticket {
+        ticket_type: TicketType::Login,
+        ticket_value: vec![7; 32],
+    };
+    let constraints = Constraints {
+        constraint: vec![
+            Constraint {
+                object_types: Some(ObjectTypes {
+                    object_type: vec![ObjectType::SymmetricKey],
+                }),
+                object_groups: Some(ObjectGroups {
+                    object_group: vec!["Group1".to_owned()],
+                }),
+                attributes: Some(Attributes {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                    cryptographic_length: Some(256),
+                    ..Attributes::default()
+                }),
+            },
+            Constraint::default(),
+        ],
+    };
+    let item = |op: Operation| {
+        RequestMessageBatchItemVersioned::V21(Box::new(RequestMessageBatchItem::new(op)))
+    };
+    let request = RequestMessage {
+        request_header: RequestMessageHeader {
+            protocol_version: ProtocolVersion {
+                protocol_version_major: 2,
+                protocol_version_minor: 1,
+            },
+            authentication: Some(Authentication {
+                credential: vec![Credential {
+                    credential_type: CredentialType::Ticket,
+                    credential_value: CredentialValue::Ticket {
+                        ticket: ticket.clone(),
+                    },
+                }],
+            }),
+            batch_count: 4,
+            ..Default::default()
+        },
+        batch_item: vec![
+            item(Operation::Login(Login {
+                lease_time: Some(Interval(0)),
+                request_count: Some(3),
+                usage_limits: None,
+            })),
+            item(Operation::SetConstraints(SetConstraints {
+                constraints: Some(constraints.clone()),
+            })),
+            item(Operation::SetConstraints(SetConstraints::default())),
+            item(Operation::GetConstraints(GetConstraints)),
+        ],
+    };
+    round_trip(&request);
+
+    for response in [
+        Operation::LoginResponse(LoginResponse { ticket }),
+        Operation::SetConstraintsResponse(SetConstraintsResponse),
+        Operation::GetConstraintsResponse(GetConstraintsResponse { constraints }),
+        Operation::GetConstraintsResponse(GetConstraintsResponse::default()),
+    ] {
+        round_trip(&ResponseMessageBatchItem::new_with_response(
+            ResultStatusEnumeration::Success,
+            response,
+        ));
+    }
+}
+
+/// KMIP 2.1 §6.1.57 Table 340: a Validate request carries Certificate structures (Certificate
+/// Type + Certificate Value), not bare byte strings.
+#[test]
+fn test_validate_certificate_is_a_structure() {
+    use crate::{
+        kmip_0::kmip_types::CertificateType,
+        kmip_2_1::{kmip_objects::Certificate, kmip_operations::Validate},
+        ttlv::{KmipFlavor, TTLValue},
+    };
+
+    let validate = Validate {
+        // Several entries, like a leaf + intermediate + root chain.
+        certificate: Some(
+            (1_u8..=3)
+                .map(|i| Certificate {
+                    certificate_type: CertificateType::X509,
+                    certificate_value: vec![0x30, 0x03, 0x02, 0x01, i],
+                })
+                .collect(),
+        ),
+        unique_identifier: None,
+        validity_time: None,
+    };
+    let mut ttlv = to_ttlv(&validate).unwrap();
+    // A request payload is encoded under the `RequestPayload` tag in a message.
+    ttlv.tag = "RequestPayload".into();
+    let TTLValue::Structure(fields) = &ttlv.value else {
+        panic!("Validate must be a structure");
+    };
+    assert!(
+        fields
+            .iter()
+            .any(|f| f.tag == "Certificate" && matches!(f.value, TTLValue::Structure(_))),
+        "Certificate must be encoded as a structure: {fields:?}"
+    );
+    let direct: Validate = from_ttlv(&ttlv).unwrap();
+    assert_eq!(direct, validate, "direct");
+    let bytes = ttlv.to_bytes(KmipFlavor::Kmip2).unwrap();
+    let decoded: Validate =
+        from_ttlv(&TTLV::from_bytes(&bytes, KmipFlavor::Kmip2).unwrap()).unwrap();
+    assert_eq!(decoded, validate, "bytes");
+}
+
+/// Same for KMIP 1.4 §4.24, whose Validate already used Certificate structures.
+#[test]
+fn test_validate_certificates_round_trip_1_4() {
+    use crate::{
+        kmip_0::kmip_types::CertificateType,
+        kmip_1_4::{kmip_objects::Certificate, kmip_operations::Validate},
+        ttlv::{KmipFlavor, TTLValue},
+    };
+
+    let validate = Validate {
+        certificate: Some(
+            (1_u8..=3)
+                .map(|i| Certificate {
+                    certificate_type: CertificateType::X509,
+                    certificate_value: vec![0x30, 0x03, 0x02, 0x01, i],
+                })
+                .collect(),
+        ),
+        unique_identifier: None,
+        validity_time: None,
+    };
+    let mut ttlv = to_ttlv(&validate).unwrap();
+    ttlv.tag = "RequestPayload".into();
+    let direct: Validate = from_ttlv(&ttlv).unwrap();
+    assert!(direct.certificate == validate.certificate, "direct");
+    let bytes = ttlv.to_bytes(KmipFlavor::Kmip1).unwrap();
+    let decoded: Validate =
+        from_ttlv(&TTLV::from_bytes(&bytes, KmipFlavor::Kmip1).unwrap()).unwrap();
+    assert!(decoded.certificate == validate.certificate, "bytes");
+    let TTLValue::Structure(fields) = &ttlv.value else {
+        panic!("Validate must be a structure");
+    };
+    assert_eq!(fields.iter().filter(|f| f.tag == "Certificate").count(), 3);
+}
+
+#[test]
+fn test_rotate_name_ttlv_wire_and_json_compat() {
+    use crate::{
+        kmip_2_1::{
+            kmip_operations::{GetAttributesResponse, Locate, SetAttribute},
+            kmip_types::{RotateName, RotateNameType},
+        },
+        ttlv::KmipFlavor,
+    };
+
+    // Exact 48-byte RotateName attribute bytes reported in #1645:
+    // 0x42016F (Structure, len 40):
+    //   0x420170 (TextString, len 14) = "fixture-rotate" (+ 2 pad)
+    //   0x420171 (Enumeration, len 4) = 1 (UninterpretedTextString) (+ 4 pad)
+    let issue_hex = "42016f0100000028\
+                     420170070000000e666978747572652d726f746174650000\
+                     42017105000000040000000100000000";
+    let issue_bytes = hex::decode(issue_hex).unwrap();
+    let rotate_name_ttlv = TTLV::from_bytes(&issue_bytes, KmipFlavor::Kmip2).unwrap();
+    assert_eq!(rotate_name_ttlv.tag, "RotateName");
+
+    // Deserializing inside a KMIP 2.1 Locate payload succeeds and preserves both fields.
+    let locate_ttlv = TTLV {
+        tag: "RequestPayload".into(),
+        value: TTLValue::Structure(vec![TTLV {
+            tag: "Attributes".into(),
+            value: TTLValue::Structure(vec![rotate_name_ttlv]),
+        }]),
+    };
+    let locate: Locate = from_ttlv(&locate_ttlv).unwrap();
+    assert_eq!(
+        locate.attributes.rotate_name,
+        Some(RotateName::new(
+            "fixture-rotate",
+            RotateNameType::UninterpretedTextString
+        ))
+    );
+
+    // Re-serializing to binary TTLV emits the exact 48-byte spec Structure.
+    let mut reencoded_locate = to_ttlv(&locate).unwrap();
+    reencoded_locate.tag = "RequestPayload".into();
+    let TTLValue::Structure(payload_children) = &reencoded_locate.value else {
+        panic!("Locate payload must be a Structure");
+    };
+    let attrs_ttlv = payload_children
+        .iter()
+        .find(|c| c.tag == "Attributes")
+        .unwrap();
+    let TTLValue::Structure(attr_children) = &attrs_ttlv.value else {
+        panic!("Attributes must be a Structure");
+    };
+    assert_eq!(attr_children.len(), 1);
+    assert_eq!(
+        attr_children[0].to_bytes(KmipFlavor::Kmip2).unwrap(),
+        issue_bytes
+    );
+
+    // Partial Locate filter omitting RotateNameType defaults to UninterpretedTextString (§6.1.28).
+    let partial_locate_ttlv = TTLV {
+        tag: "RequestPayload".into(),
+        value: TTLValue::Structure(vec![TTLV {
+            tag: "Attributes".into(),
+            value: TTLValue::Structure(vec![TTLV {
+                tag: "RotateName".into(),
+                value: TTLValue::Structure(vec![TTLV {
+                    tag: "RotateNameValue".into(),
+                    value: TTLValue::TextString("partial-keyset".to_owned()),
+                }]),
+            }]),
+        }]),
+    };
+    let partial_locate: Locate = from_ttlv(&partial_locate_ttlv).unwrap();
+    assert_eq!(
+        partial_locate.attributes.rotate_name,
+        Some(RotateName::text("partial-keyset"))
+    );
+
+    // RotateNameType::URI round-trips on the wire without loss.
+    let set_uri = SetAttribute {
+        unique_identifier: Some(UniqueIdentifier::TextString("k1".to_owned())),
+        new_attribute: Attribute::RotateName(RotateName::new(
+            "urn:example:keyset",
+            RotateNameType::URI,
+        )),
+    };
+    let mut set_ttlv = to_ttlv(&set_uri).unwrap();
+    set_ttlv.tag = "RequestPayload".into();
+    let set_bytes = set_ttlv.to_bytes(KmipFlavor::Kmip2).unwrap();
+    let set_decoded: SetAttribute =
+        from_ttlv(&TTLV::from_bytes(&set_bytes, KmipFlavor::Kmip2).unwrap()).unwrap();
+    assert_eq!(set_decoded, set_uri);
+
+    // Legacy flat TextString TTLV (older ckms / test_data vectors) still deserializes cleanly.
+    let legacy_set_ttlv = TTLV {
+        tag: "RequestPayload".into(),
+        value: TTLValue::Structure(vec![
+            TTLV {
+                tag: "UniqueIdentifier".into(),
+                value: TTLValue::TextString("legacy-id".to_owned()),
+            },
+            TTLV {
+                tag: "NewAttribute".into(),
+                value: TTLValue::Structure(vec![TTLV {
+                    tag: "RotateName".into(),
+                    value: TTLValue::TextString("legacy-id".to_owned()),
+                }]),
+            },
+        ]),
+    };
+    let legacy_set: SetAttribute = from_ttlv(&legacy_set_ttlv).unwrap();
+    assert_eq!(
+        legacy_set.new_attribute,
+        Attribute::RotateName(RotateName::text("legacy-id"))
+    );
+
+    // GetAttributesResponse emits the KMIP 2.1 Structure on TTLV wire, while DB serde_json
+    // keeps the flat `"RotateName": "..."` string for N-1 compatibility.
+    let get_resp = GetAttributesResponse {
+        unique_identifier: UniqueIdentifier::TextString("k1".to_owned()),
+        attributes: Attributes {
+            rotate_name: Some(RotateName::text("k1")),
+            ..Attributes::default()
+        },
+    };
+    let db_json = serde_json::to_value(&get_resp.attributes).unwrap();
+    assert_eq!(db_json, serde_json::json!({ "RotateName": "k1" }));
+    let db_roundtrip: Attributes = serde_json::from_value(db_json).unwrap();
+    assert_eq!(db_roundtrip, get_resp.attributes);
+
+    // Future structured DB JSON also deserializes cleanly (forward-compatible for #1650).
+    let structured_db_json = serde_json::json!({
+        "RotateName": {
+            "RotateNameValue": "urn:example:k1",
+            "RotateNameType": "URI"
+        }
+    });
+    let structured_attrs: Attributes = serde_json::from_value(structured_db_json).unwrap();
+    assert_eq!(
+        structured_attrs.rotate_name,
+        Some(RotateName::new("urn:example:k1", RotateNameType::URI))
+    );
+
+    // KMIP 2.1 §6.1.28: the fields of a structure filter are not all REQUIRED. A Structure with
+    // only RotateNameType is a type-only filter (no value); an empty Structure defaults the type.
+    let type_only_ttlv = |children: Vec<TTLV>| TTLV {
+        tag: "RequestPayload".into(),
+        value: TTLValue::Structure(vec![TTLV {
+            tag: "Attributes".into(),
+            value: TTLValue::Structure(vec![TTLV {
+                tag: "RotateName".into(),
+                value: TTLValue::Structure(children),
+            }]),
+        }]),
+    };
+    let type_child = TTLV {
+        tag: "RotateNameType".into(),
+        value: TTLValue::Enumeration(KmipEnumerationVariant {
+            value: 1,
+            name: "UninterpretedTextString".into(),
+        }),
+    };
+    let type_only: Locate = from_ttlv(&type_only_ttlv(vec![type_child])).unwrap();
+    assert_eq!(
+        type_only.attributes.rotate_name,
+        Some(RotateName::type_only(
+            RotateNameType::UninterpretedTextString
+        ))
+    );
+    let empty: Locate = from_ttlv(&type_only_ttlv(vec![])).unwrap();
+    assert_eq!(
+        empty.attributes.rotate_name,
+        Some(RotateName::type_only(
+            RotateNameType::UninterpretedTextString
+        ))
+    );
+
+    // A type-only filter re-serializes without a RotateNameValue, never as an empty value.
+    let reencoded = to_ttlv(&type_only).unwrap();
+    let TTLValue::Structure(children) = &reencoded.value else {
+        panic!("Locate payload must be a Structure");
+    };
+    let TTLValue::Structure(attributes) = &children
+        .iter()
+        .find(|c| c.tag == "Attributes")
+        .unwrap()
+        .value
+    else {
+        panic!("Attributes must be a Structure");
+    };
+    let TTLValue::Structure(rotate_name) = &attributes[0].value else {
+        panic!("RotateName must be a Structure");
+    };
+    assert_eq!(
+        rotate_name.iter().map(|c| &*c.tag).collect::<Vec<_>>(),
+        ["RotateNameType"]
+    );
+
+    // JSON keeps the flat string for a named value and a structure for a type-only filter.
+    let filter_json = serde_json::to_value(&type_only.attributes).unwrap();
+    assert_eq!(
+        filter_json,
+        serde_json::json!({ "RotateName": { "RotateNameType": "UninterpretedTextString" } })
+    );
+    let filter_roundtrip: Attributes = serde_json::from_value(filter_json).unwrap();
+    assert_eq!(filter_roundtrip, type_only.attributes);
+}
+
+/// An empty `ByteString` vendor attribute value must keep its type through TTLV and JSON TTLV, as
+/// the `ckms` client and the server exchange it: it used to serialize as an empty Structure, which
+/// the server rejected with "unknown variant `Structure`".
+#[test]
+fn vendor_attribute_byte_string_round_trips_through_ttlv_json() {
+    for bytes in [vec![], vec![0_u8], vec![1, 2, 255]] {
+        let attribute = crate::kmip_2_1::kmip_types::VendorAttribute {
+            vendor_identification: "acme".to_owned(),
+            attribute_name: "n".to_owned(),
+            attribute_value: VendorAttributeValue::ByteString(bytes.clone()),
+        };
+        let ttlv = crate::ttlv::to_ttlv(&attribute).unwrap();
+        let json = serde_json::to_string(&ttlv).unwrap();
+        let from_json: crate::ttlv::TTLV = serde_json::from_str(&json).unwrap();
+        for ttlv in [ttlv, from_json] {
+            let back: crate::kmip_2_1::kmip_types::VendorAttribute =
+                crate::ttlv::from_ttlv(&ttlv).unwrap();
+            assert_eq!(back, attribute, "bytes {bytes:?}");
+        }
+    }
 }

@@ -1,0 +1,39 @@
+name = "KMIP 1.3 Get Key Value attributes"
+description = "Get must not embed Random Number Generator in the Key Value (PyKMIP-based clients cannot decode them)"
+wire_format = "binary"
+kmip_version = [1, 3]
+
+[[steps]]
+operation = "Create"
+request = "step1_create.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Get"
+request = "step2_get.json"
+assert_success = true
+
+[steps.assert_none_field]
+AttributeName = "Random Number Generator"
+
+[steps.assert_any_field]
+AttributeName = "Cryptographic Algorithm"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step3_get_attributes_rng.json"
+assert_success = true
+
+[steps.assert_any_field]
+AttributeName = "Random Number Generator"
+
+[steps.assert_fields]
+RNGAlgorithm = "0x00000003"
+
+[[steps]]
+operation = "Destroy"
+request = "step4_destroy.json"
+assert_success = true

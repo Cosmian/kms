@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="356" viewBox="0 0 820 356" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Unwrapped objects cache: unwrapped once, then reused from memory</title>
+  <desc id="d">A client requests an object from the Eviden KMS. The KMS fetches the wrapped object from the database, unwraps it with the HSM wrapping key and stores it in the in-memory unwrapped cache. Further calls reuse the cached object until it expires.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="176" y="96" width="130" height="96" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="452" y="96" width="148" height="96" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="640" y="20" width="168" height="80" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="640" y="172" width="168" height="80" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-cache" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M13.5 3L5.5 13.5h6L10.5 21l8-10.5h-6z"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="152" y="16" width="464" height="252" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="164" y="36" fill="#f14611">KMS SERVER</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M128 144L176 144" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M306 124L452 124" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M452 164L306 164" marker-end="url(#ah)"/>
+    <path class="edge" d="M241 96L241 68Q241 60 249 60L640 60" marker-end="url(#ah)"/>
+    <path class="edge" d="M241 192L241 204Q241 212 249 212L640 212" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="96" width="116" height="96" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="60" y="108" width="20" height="20"/>
+    <text class="t" x="70" y="150" text-anchor="middle">Client</text>
+    <text class="s" x="70" y="166" text-anchor="middle">requests an</text>
+    <text class="s" x="70" y="182" text-anchor="middle">object</text>
+    <rect x="176" y="96" width="130" height="96" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="176" y="96" width="130" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="231" y="108" width="20" height="20"/>
+    <text class="t" x="241" y="150" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="241" y="166" text-anchor="middle">fetches and</text>
+    <text class="s" x="241" y="182" text-anchor="middle">unwraps objects</text>
+    <rect x="452" y="96" width="148" height="96" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="452" y="96" width="148" height="4" fill="#2b8a94" clip-path="url(#c2)"/>
+    <use href="#i-cache" x="516" y="108" width="20" height="20"/>
+    <text class="t" x="526" y="150" text-anchor="middle">Unwrapped cache</text>
+    <text class="s" x="526" y="166" text-anchor="middle">in memory,</text>
+    <text class="s" x="526" y="182" text-anchor="middle">not persistent</text>
+    <rect x="640" y="20" width="168" height="80" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="640" y="20" width="168" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <use href="#i-db" x="714" y="32" width="20" height="20"/>
+    <text class="t" x="724" y="74" text-anchor="middle">Database</text>
+    <text class="s" x="724" y="90" text-anchor="middle">wrapped objects</text>
+    <rect x="640" y="172" width="168" height="80" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="640" y="172" width="168" height="4" fill="#37474f" clip-path="url(#c4)"/>
+    <use href="#i-hsm" x="714" y="184" width="20" height="20"/>
+    <text class="t" x="724" y="226" text-anchor="middle">HSM</text>
+    <text class="s" x="724" y="242" text-anchor="middle">wrapping key</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="315" y="113" width="128" height="22" rx="9"/>
+    <text class="lbl" x="379" y="128" text-anchor="middle" fill="#1a1a1a">store unwrapped</text>
+    <rect class="pill" x="347" y="153" width="64" height="22" rx="9"/>
+    <text class="lbl" x="379" y="168" text-anchor="middle" fill="#1a1a1a">reuse</text>
+    <rect class="pill" x="362" y="49" width="156" height="22" rx="9"/>
+    <text class="lbl" x="440" y="64" text-anchor="middle" fill="#1a1a1a">fetch wrapped object</text>
+    <rect class="pill" x="366" y="201" width="148" height="22" rx="9"/>
+    <text class="lbl" x="440" y="216" text-anchor="middle" fill="#1a1a1a">unwrap with HSM key</text>
+    <rect class="note" x="12" y="288" width="796" height="56" rx="6"/>
+    <text class="s" x="28" y="311">An unused object is evicted after unwrapped_cache_max_age (default: 15 minutes).</text>
+    <text class="s" x="28" y="329">Longer: fewer HSM unwrap calls, but more server memory and the key in clear text in memory for longer.</text>
+  </g>
+</svg>

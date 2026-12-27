@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="616" viewBox="0 0 820 616" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Transit engine: create a key, read it and sign with it</title>
+  <desc id="d">The client creates a transit key with POST, the KMS performs a KMIP CreateKeyPair and returns 204. The client reads the key and receives its public key, then posts a digest to sign; the KMS performs a KMIP Sign and returns a vault:v1 signature.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="8" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="572" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="128" y1="68" x2="128" y2="592"/>
+    <line class="life" x1="692" y1="68" x2="692" y2="592"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M128 120L692 120" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M692 248L128 248" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M128 292L692 292" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M692 352L128 352" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M128 428L692 428" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M692 556L128 556" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="495.6" y="152" width="182.4" height="64" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="489" y="460" width="189" height="64" rx="6" stroke-width="1.2"/>
+    <rect x="8" y="16" width="240" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="8" y="16" width="240" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="91" y="34" width="20" height="20"/>
+    <text class="t" x="119" y="49">Client</text>
+    <rect x="572" y="16" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="572" y="16" width="240" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="640" y="34" width="20" height="20"/>
+    <text class="t" x="668" y="49">Eviden KMS</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="410.0" y="96" text-anchor="middle">POST /v1/transit/keys/{name}</text>
+    <text class="lbl" x="410.0" y="112" text-anchor="middle">{&quot;type&quot;:&quot;ecdsa-p256&quot;}</text>
+    <circle cx="106" cy="120" r="10" fill="#f14611"/>
+    <text class="num" x="106" y="124" text-anchor="middle">1</text>
+    <text class="nt" x="587" y="174" text-anchor="middle">KMIP CreateKeyPair</text>
+    <text class="nt" x="587" y="190" text-anchor="middle">tag vault_transit:{name}</text>
+    <text class="nt" x="587" y="206" text-anchor="middle">exportable forced false</text>
+    <text class="lbl" x="410.0" y="240" text-anchor="middle">204 No Content</text>
+    <circle cx="714" cy="248" r="10" fill="#f14611"/>
+    <text class="num" x="714" y="252" text-anchor="middle">2</text>
+    <text class="lbl" x="410.0" y="284" text-anchor="middle">GET /v1/transit/keys/{name}</text>
+    <circle cx="106" cy="292" r="10" fill="#f14611"/>
+    <text class="num" x="106" y="296" text-anchor="middle">3</text>
+    <text class="lbl" x="410.0" y="328" text-anchor="middle">{&quot;data&quot;:{&quot;name&quot;,&quot;type&quot;,&quot;latest_version&quot;:1,</text>
+    <text class="lbl" x="410.0" y="344" text-anchor="middle">&quot;keys&quot;:{&quot;1&quot;:{&quot;public_key&quot;:&quot;&lt;PEM&gt;&quot;,&quot;creation_time&quot;}}}}</text>
+    <circle cx="714" cy="352" r="10" fill="#f14611"/>
+    <text class="num" x="714" y="356" text-anchor="middle">4</text>
+    <text class="lbl" x="410.0" y="388" text-anchor="middle">POST /v1/transit/sign/{name}/{alg}</text>
+    <text class="lbl" x="410.0" y="404" text-anchor="middle">{&quot;input&quot;:&quot;&lt;base64&gt;&quot;,&quot;prehashed&quot;:true,</text>
+    <text class="lbl" x="410.0" y="420" text-anchor="middle">&quot;signature_algorithm&quot;:&quot;pss|pkcs1v15&quot;}</text>
+    <circle cx="106" cy="428" r="10" fill="#f14611"/>
+    <text class="num" x="106" y="432" text-anchor="middle">5</text>
+    <text class="nt" x="584" y="482" text-anchor="middle">KMIP Sign</text>
+    <text class="nt" x="584" y="498" text-anchor="middle">(RSA: signature_algorithm</text>
+    <text class="nt" x="584" y="514" text-anchor="middle">honored, default pss)</text>
+    <text class="lbl" x="410.0" y="548" text-anchor="middle">{&quot;data&quot;:{&quot;signature&quot;:&quot;vault:v1:&lt;base64&gt;&quot;}}</text>
+    <circle cx="714" cy="556" r="10" fill="#f14611"/>
+    <text class="num" x="714" y="560" text-anchor="middle">6</text>
+  </g>
+</svg>

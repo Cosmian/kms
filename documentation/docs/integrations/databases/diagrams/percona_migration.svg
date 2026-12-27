@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="420" viewBox="0 0 820 420" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Migrating a non-TDE table to a TDE table, two methods</title>
+  <desc id="d">Migration from a non-TDE to a TDE table has two methods. Method 1 creates a new table with tde_heap from a SELECT, then drops the old table and renames the new one. Method 2 alters the table access method to tde_heap and recreates indexes, constraints and foreign keys. Both end with a TDE table created under an exclusive lock.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="90" y="104" width="280" height="48" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="450" y="104" width="280" height="48" rx="10"/>
+    </clipPath>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M410 64L410 76Q410 84 402 84L238 84Q230 84 230 92L230 104" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 84L582 84Q590 84 590 92L590 104" marker-end="url(#ah)"/>
+    <path class="edge" d="M230 152L230 188" marker-end="url(#ah)"/>
+    <path class="edge" d="M590 152L590 188" marker-end="url(#ah)"/>
+    <path class="edge" d="M230 244L230 284" marker-end="url(#ah)"/>
+    <path class="edge" d="M590 244L590 284" marker-end="url(#ah)"/>
+    <path class="edge" d="M230 340L230 348Q230 356 238 356L322 356Q330 356 330 364L330 372" marker-end="url(#ah)"/>
+    <path class="edge" d="M590 340L590 348Q590 356 582 356L498 356Q490 356 490 364L490 372" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="250" y="16" width="320" height="48" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="410" y="45" text-anchor="middle">Migration: non-TDE → TDE table</text>
+    <rect x="90" y="104" width="280" height="48" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="90" y="104" width="280" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <text class="t" x="230" y="135" text-anchor="middle">Method 1: CREATE TABLE AS</text>
+    <rect x="450" y="104" width="280" height="48" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="450" y="104" width="280" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <text class="t" x="590" y="135" text-anchor="middle">Method 2: ALTER TABLE</text>
+    <rect x="70" y="188" width="320" height="56" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="s" x="230" y="213" text-anchor="middle">CREATE TABLE t_new USING tde_heap</text>
+    <text class="s" x="230" y="229" text-anchor="middle">AS SELECT * FROM t_old</text>
+    <rect x="450" y="188" width="280" height="56" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="s" x="590" y="213" text-anchor="middle">ALTER TABLE t_old</text>
+    <text class="s" x="590" y="229" text-anchor="middle">SET ACCESS METHOD tde_heap</text>
+    <rect x="70" y="284" width="320" height="56" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="s" x="230" y="309" text-anchor="middle">DROP TABLE t_old</text>
+    <text class="s" x="230" y="325" text-anchor="middle">ALTER TABLE t_new RENAME TO t_old</text>
+    <rect x="430" y="284" width="320" height="56" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="s" x="590" y="317" text-anchor="middle">Recreates index, constraints, foreign keys</text>
+    <rect x="250" y="372" width="320" height="44" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="410" y="399" text-anchor="middle">✓ TDE table created (exclusive lock)</text>
+  </g>
+  <g id="labels">
+  </g>
+</svg>

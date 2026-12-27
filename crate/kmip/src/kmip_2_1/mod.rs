@@ -1,8 +1,9 @@
-use std::{fmt, str::FromStr};
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use strum::{EnumCount, FromRepr};
 
+pub mod attribute_policy;
 pub mod extra;
 pub mod kmip_attributes;
 pub mod kmip_data_structures;
@@ -12,12 +13,33 @@ pub mod kmip_operations;
 pub mod kmip_types;
 pub mod requests;
 
-/// Operation types that can get or create objects
-/// These operations use `retrieve` or `get` methods.
+/// Per-object access right: what a user may be granted on a Managed Object
+/// (`Grant`/`Revoke` access, ownership checks in operation handlers).
+///
+/// Deliberately a subset of the KMIP operations and **not** the role policy: role checks
+/// cover every KMIP operation through `cosmian_kms_access::access::Role::decide` over
+/// [`kmip_types::OperationEnumeration`]. Add a variant only for a new grantable right.
+///
+/// Persisted, never change or reuse: the `u8` discriminant (Redis-findex permission
+/// triples, via `FromRepr`) and the lowercase serde name (SQL permission JSON, REST access
+/// API). A new variant takes the next unused discriminant; declaration order is irrelevant.
 #[derive(
-    Eq, PartialEq, Serialize, Deserialize, Copy, Clone, Hash, PartialOrd, Ord, FromRepr, EnumCount,
+    Eq,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    Copy,
+    Clone,
+    Hash,
+    PartialOrd,
+    Ord,
+    FromRepr,
+    EnumCount,
+    strum::Display,
+    strum::EnumString,
 )]
 #[serde(rename_all = "lowercase")]
+#[strum(serialize_all = "snake_case")]
 #[repr(u8)]
 pub enum KmipOperation {
     Create = 0,
@@ -43,14 +65,35 @@ pub enum KmipOperation {
     AddAttribute = 20,
     DeleteAttribute = 21,
     Activate = 22,
-    // This enum gets serialized, so new variants must be added at the end
-    // If it's imperative to change their order, consider a migration for Redis's DB
 }
 
 impl From<KmipOperation> for u8 {
-    #[allow(clippy::as_conversions)] // the discriminants are defined as u8
     fn from(op: KmipOperation) -> Self {
-        op as Self
+        match op {
+            KmipOperation::Create => 0,
+            KmipOperation::Certify => 1,
+            KmipOperation::Decrypt => 2,
+            KmipOperation::DeriveKey => 3,
+            KmipOperation::Destroy => 4,
+            KmipOperation::Encrypt => 5,
+            KmipOperation::Export => 6,
+            KmipOperation::Get => 7,
+            KmipOperation::GetAttributes => 8,
+            KmipOperation::Hash => 9,
+            KmipOperation::Import => 10,
+            KmipOperation::Locate => 11,
+            KmipOperation::MAC => 12,
+            KmipOperation::Revoke => 13,
+            KmipOperation::Rekey => 14,
+            KmipOperation::Sign => 15,
+            KmipOperation::SignatureVerify => 16,
+            KmipOperation::Validate => 17,
+            KmipOperation::SetAttribute => 18,
+            KmipOperation::ModifyAttribute => 19,
+            KmipOperation::AddAttribute => 20,
+            KmipOperation::DeleteAttribute => 21,
+            KmipOperation::Activate => 22,
+        }
     }
 }
 
@@ -60,69 +103,46 @@ impl fmt::Debug for KmipOperation {
     }
 }
 
-impl fmt::Display for KmipOperation {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let str = match self {
-            Self::Create => "create",
-            Self::Certify => "certify",
-            Self::Decrypt => "decrypt",
-            Self::DeriveKey => "derive_key",
-            Self::Destroy => "destroy",
-            Self::Encrypt => "encrypt",
-            Self::Export => "export",
-            Self::Get => "get",
-            Self::GetAttributes => "get_attributes",
-            Self::Hash => "hash",
-            Self::Import => "import",
-            Self::Locate => "locate",
-            Self::MAC => "mac",
-            Self::Revoke => "revoke",
-            Self::Rekey => "rekey",
-            Self::Sign => "sign",
-            Self::SignatureVerify => "signature_verify",
-            Self::Validate => "validate",
-            Self::SetAttribute => "set_attribute",
-            Self::ModifyAttribute => "modify_attribute",
-            Self::AddAttribute => "add_attribute",
-            Self::DeleteAttribute => "delete_attribute",
-            Self::Activate => "activate",
-        };
-        write!(f, "{str}")
-    }
-}
+#[cfg(test)]
+mod tests {
+    use std::str::FromStr;
 
-// any error type implementing Display is acceptable.
-type ParseError = &'static str;
+    use strum::EnumCount;
 
-impl FromStr for KmipOperation {
-    type Err = ParseError;
+    use super::KmipOperation;
 
-    fn from_str(op: &str) -> Result<Self, Self::Err> {
-        match op {
-            "create" => Ok(Self::Create),
-            "certify" => Ok(Self::Certify),
-            "decrypt" => Ok(Self::Decrypt),
-            "derive_key" => Ok(Self::DeriveKey),
-            "destroy" => Ok(Self::Destroy),
-            "encrypt" => Ok(Self::Encrypt),
-            "get_attributes" => Ok(Self::GetAttributes),
-            "export" => Ok(Self::Export),
-            "get" => Ok(Self::Get),
-            "hash" => Ok(Self::Hash),
-            "import" => Ok(Self::Import),
-            "locate" => Ok(Self::Locate),
-            "mac" => Ok(Self::MAC),
-            "rekey" => Ok(Self::Rekey),
-            "revoke" => Ok(Self::Revoke),
-            "sign" => Ok(Self::Sign),
-            "signature_verify" => Ok(Self::SignatureVerify),
-            "validate" => Ok(Self::Validate),
-            "set_attribute" => Ok(Self::SetAttribute),
-            "modify_attribute" => Ok(Self::ModifyAttribute),
-            "add_attribute" => Ok(Self::AddAttribute),
-            "delete_attribute" => Ok(Self::DeleteAttribute),
-            "activate" => Ok(Self::Activate),
-            _ => Err("Could not parse an operation"),
+    #[test]
+    fn kmip_operation_display_and_from_str_round_trip() {
+        let table = [
+            (KmipOperation::Create, "create"),
+            (KmipOperation::Certify, "certify"),
+            (KmipOperation::Decrypt, "decrypt"),
+            (KmipOperation::DeriveKey, "derive_key"),
+            (KmipOperation::Destroy, "destroy"),
+            (KmipOperation::Encrypt, "encrypt"),
+            (KmipOperation::Export, "export"),
+            (KmipOperation::Get, "get"),
+            (KmipOperation::GetAttributes, "get_attributes"),
+            (KmipOperation::Hash, "hash"),
+            (KmipOperation::Import, "import"),
+            (KmipOperation::Locate, "locate"),
+            (KmipOperation::MAC, "mac"),
+            (KmipOperation::Revoke, "revoke"),
+            (KmipOperation::Rekey, "rekey"),
+            (KmipOperation::Sign, "sign"),
+            (KmipOperation::SignatureVerify, "signature_verify"),
+            (KmipOperation::Validate, "validate"),
+            (KmipOperation::SetAttribute, "set_attribute"),
+            (KmipOperation::ModifyAttribute, "modify_attribute"),
+            (KmipOperation::AddAttribute, "add_attribute"),
+            (KmipOperation::DeleteAttribute, "delete_attribute"),
+            (KmipOperation::Activate, "activate"),
+        ];
+        assert_eq!(table.len(), KmipOperation::COUNT);
+        for (op, s) in table {
+            assert_eq!(op.to_string(), s);
+            assert_eq!(KmipOperation::from_str(s).ok(), Some(op));
         }
+        KmipOperation::from_str("nope").unwrap_err();
     }
 }

@@ -11,17 +11,21 @@ use serde::{
     de::{MapAccess, Visitor},
 };
 use strum::{Display, VariantNames};
+use zeroize::Zeroize;
 
-// Bring the Base64Display extension trait into scope to use `.to_base64()` on byte buffers
-use super::kmip_operations::Base64Display;
 use super::{
     kmip_attributes::Attributes,
-    kmip_data_structures::{KeyBlock, KeyWrappingData},
-    kmip_types::{CertificateRequestType, OpaqueDataType, SplitKeyMethod},
+    kmip_data_structures::{KeyBlock, KeyWrappingData, KeyWrappingSpecification},
+    kmip_types::{
+        CertificateRequestType, Digest, LinkType, LinkedObjectIdentifier, OpaqueDataType,
+        SplitKeyMethod,
+    },
 };
 use crate::{
+    creation_time,
     error::KmipError,
-    kmip_0::kmip_types::{CertificateType, ErrorReason, SecretDataType},
+    kmip_0::kmip_types::{CertificateType, ErrorReason, SecretDataType, State},
+    len_display::LenDisplay,
 };
 
 /// A Managed Cryptographic Object that is a digital certificate.
@@ -49,11 +53,24 @@ pub struct CertificateRequest {
 /// Cryptographic Object depending on the client context of usage and as
 /// such is treated in the same manner as a Managed Cryptographic Object
 /// for handling of attributes.
-#[derive(Serialize, Deserialize, Clone, Debug, Eq, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Eq, PartialEq)]
 #[serde(rename_all = "PascalCase")]
 pub struct OpaqueObject {
     pub opaque_data_type: OpaqueDataType,
     pub opaque_data_value: Vec<u8>,
+}
+
+/// The opaque value may be any secret: `Debug` shows its length only.
+impl fmt::Debug for OpaqueObject {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OpaqueObject")
+            .field("opaque_data_type", &self.opaque_data_type)
+            .field(
+                "opaque_data_value",
+                &format_args!("{}", self.opaque_data_value.len_display()),
+            )
+            .finish()
+    }
 }
 
 /// A Managed Cryptographic Object that is a text-based representation of a
@@ -287,7 +304,7 @@ impl Display for Object {
                 f,
                 "Certificate(certificate_type: {certificate_type:?}, certificate_value: \
                  {})",
-                certificate_value.to_base64()
+                certificate_value.len_display()
             ),
             Self::CertificateRequest(CertificateRequest {
                 certificate_request_type,
@@ -295,7 +312,8 @@ impl Display for Object {
             }) => write!(
                 f,
                 "CertificateRequest(certificate_request_type: {certificate_request_type:?}, \
-                 certificate_request_value: {certificate_request_value:?})"
+                 certificate_request_value: {})",
+                certificate_request_value.len_display()
             ),
             Self::OpaqueObject(OpaqueObject {
                 opaque_data_type,
@@ -303,7 +321,8 @@ impl Display for Object {
             }) => write!(
                 f,
                 "OpaqueObject(opaque_data_type: {opaque_data_type:?}, opaque_data_value: \
-                 {opaque_data_value:?})"
+                 {})",
+                opaque_data_value.len_display()
             ),
             Self::PGPKey(PGPKey {
                 pgp_key_version,
@@ -342,6 +361,30 @@ impl Display for Object {
             Self::SymmetricKey(SymmetricKey { key_block }) => {
                 write!(f, "SymmetricKey(key_block: {key_block})")
             }
+        }
+    }
+}
+
+impl Zeroize for Object {
+    /// Zero all sensitive key material contained in this `Object`.
+    ///
+    /// Only key-bearing variants carry sensitive data; certificate and opaque
+    /// variants are left untouched.  Each key variant delegates to
+    /// `KeyBlock::zeroize()` which propagates down through `KeyValue` and
+    /// `KeyMaterial`, triggering `Zeroizing<Vec<u8>>` and `SafeBigInt::drop()`
+    /// on every private-key byte or `BigInt` field.
+    fn zeroize(&mut self) {
+        match self {
+            Self::SymmetricKey(k) => k.key_block.zeroize(),
+            Self::PrivateKey(k) => k.key_block.zeroize(),
+            Self::SecretData(s) => s.key_block.zeroize(),
+            Self::SplitKey(s) => s.key_block.zeroize(),
+            Self::PGPKey(p) => p.key_block.zeroize(),
+            // PublicKey, Certificate, CertificateRequest, OpaqueObject — not secret
+            Self::PublicKey(_)
+            | Self::Certificate(_)
+            | Self::CertificateRequest(_)
+            | Self::OpaqueObject(_) => {}
         }
     }
 }
@@ -420,6 +463,95 @@ impl Object {
     pub fn is_wrapped(&self) -> bool {
         self.key_block()
             .is_ok_and(|kb| kb.key_wrapping_data.is_some())
+    }
+
+    /// Returns the UID of the wrapping (encryption) key embedded in this
+    /// object's `KeyWrappingData`, or `None` if the object is not wrapped.
+    #[must_use]
+    pub fn wrapping_key_uid(&self) -> Option<String> {
+        self.key_wrapping_data()
+            .and_then(|kwd| kwd.encryption_key_information.as_ref())
+            .map(|eki| eki.unique_identifier.to_string())
+    }
+
+    /// Build a [`KeyWrappingSpecification`] from this object's `KeyWrappingData`.
+    ///
+    /// Returns `None` if the object has no key block or is not wrapped.
+    #[must_use]
+    pub fn rewrap_spec(&self) -> Option<KeyWrappingSpecification> {
+        let kwd = self.key_wrapping_data()?;
+        Some(KeyWrappingSpecification {
+            wrapping_method: kwd.wrapping_method,
+            encryption_key_information: kwd.encryption_key_information.clone(),
+            mac_or_signature_key_information: kwd.mac_signature_key_information.clone(),
+            attribute_name: None,
+            encoding_option: kwd.encoding_option,
+        })
+    }
+
+    /// Copy the wrapping key link from this object to `new_attrs`.
+    ///
+    /// If this object was wrapped, its wrapping key UID is preserved as a
+    /// `LinkType::WrappingKeyLink` on `new_attrs` so that dependant re-wrapping
+    /// and attribute queries work correctly on the replacement object.
+    pub fn copy_wrapping_key_link_to(&self, new_attrs: &mut Attributes) {
+        if let Some(wrapping_key_uid) = self.wrapping_key_uid() {
+            new_attrs.set_link(
+                LinkType::WrappingKeyLink,
+                LinkedObjectIdentifier::TextString(wrapping_key_uid),
+            );
+        }
+    }
+
+    /// Initialize lifecycle attributes on a newly created or imported object.
+    ///
+    /// - No `requested_activation_date` → state `PreActive` (requires explicit
+    ///   Activate call or auto-activation via `effective_state()`).
+    /// - `requested_activation_date` ≤ now → state `Active` immediately.
+    /// - `requested_activation_date` > now → state `PreActive`, date stored for
+    ///   auto-transition by `effective_state()`.
+    ///
+    /// Sets `digest`, `initial_date`, `original_creation_date`,
+    /// `last_change_date`, and `object_type` on the object's embedded
+    /// attributes. Returns a clone of the final attributes.
+    ///
+    /// The caller must compute the `digest` externally (e.g. via
+    /// `openssl::sha::sha256`) and pass it in.
+    pub fn setup_lifecycle(
+        &mut self,
+        object_type: ObjectType,
+        requested_activation_date: Option<time::OffsetDateTime>,
+        digest: Option<Digest>,
+    ) -> Result<Attributes, KmipError> {
+        let initial_date = creation_time()?;
+        let now = initial_date
+            .replace_millisecond(0)
+            .map_err(|e| KmipError::Default(e.to_string()))?;
+        let attributes = self.attributes_mut()?;
+
+        // KMIP semantics: activation_date present and ≤ now → Active,
+        // otherwise PreActive (absent or future date).
+        let activation_allows_active = requested_activation_date.is_some_and(|d| d <= now);
+        let state = if activation_allows_active {
+            State::Active
+        } else {
+            State::PreActive
+        };
+
+        attributes.state = Some(state);
+        attributes.digest = digest.map(|d| vec![d]);
+        attributes.object_type = Some(object_type);
+        attributes.initial_date = Some(initial_date);
+        attributes.original_creation_date = Some(now);
+        attributes.last_change_date = Some(now);
+        if state == State::Active {
+            attributes.activation_date = Some(now);
+        } else if let Some(future_date) = requested_activation_date {
+            // PreActive with future date: store it so auto-transition works
+            attributes.activation_date = Some(future_date);
+        }
+
+        Ok(attributes.clone())
     }
 }
 

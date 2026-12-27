@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="448" viewBox="0 0 820 448" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Wrapped Covercrypt user key: export wrapped, then import with unwrapping</title>
+  <desc id="d">The client exports the Covercrypt user key wrapped with a symmetric key and keeps the JSON file. It then imports the file with unwrap: the KMS reads KeyWrappingData, unwraps the key with the symmetric key, registers it under a new Unique Identifier and returns that identifier.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="200" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="600" y="16" width="200" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+          <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+            <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+          </g>
+        </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+          <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="4" width="16" height="16" rx="3"/>
+            <circle cx="12" cy="10.5" r="2.3"/>
+            <path d="M12 12.8V17M12 15h2"/>
+          </g>
+        </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="120" y1="68" x2="120" y2="436"/>
+    <line class="life" x1="700" y1="68" x2="700" y2="436"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M120 124L695 124" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M700 168L125 168" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M120 228L695 228" marker-end="url(#ah)"/>
+    <path class="edge" d="M700 272L670 272Q664 272 664 278L664 286Q664 292 670 292L700 292" marker-end="url(#ah)"/>
+    <path class="edge" d="M700 340L670 340Q664 340 664 346L664 354Q664 360 670 360L700 360" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M700 408L125 408" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="20" y="16" width="200" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="200" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="34" y="33" width="20" height="20"/>
+    <text class="t" x="62" y="49">ckms or KMIP client</text>
+    <rect x="600" y="16" width="200" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="600" y="16" width="200" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="614" y="33" width="20" height="20"/>
+    <text class="t" x="642" y="49">Eviden KMS</text>
+    <rect x="695" y="116" width="10" height="60" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="695" y="220" width="10" height="196" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="410" y="100" text-anchor="middle">Get: user key id, KeyWrappingSpecification</text>
+    <text class="lbl" x="410" y="116" text-anchor="middle">(wrapping key id, RFC 5649)</text>
+    <circle cx="98" cy="124" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="128" text-anchor="middle">1</text>
+    <text class="lbl" x="410" y="160" text-anchor="middle">Wrapped key + KeyWrappingData (saved as a JSON file)</text>
+    <circle cx="722" cy="168" r="10" fill="#f14611"/>
+    <text class="num" x="722" y="172" text-anchor="middle">2</text>
+    <text class="lbl" x="410" y="204" text-anchor="middle">Import (-u): KeyWrapType NotWrapped, KeyWrappingData,</text>
+    <text class="lbl" x="410" y="220" text-anchor="middle">empty UniqueIdentifier</text>
+    <circle cx="98" cy="228" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="232" text-anchor="middle">3</text>
+    <text class="lbl" x="656" y="286" text-anchor="end">Unwrap with the symmetric key</text>
+    <text class="lbl" x="656" y="302" text-anchor="end">named in KeyWrappingData</text>
+    <circle cx="678" cy="272" r="10" fill="#f14611"/>
+    <text class="num" x="678" y="276" text-anchor="middle">4</text>
+    <text class="lbl" x="656" y="354" text-anchor="end">Register the key under a</text>
+    <text class="lbl" x="656" y="370" text-anchor="end">new Unique Identifier</text>
+    <circle cx="678" cy="340" r="10" fill="#f14611"/>
+    <text class="num" x="678" y="344" text-anchor="middle">5</text>
+    <text class="lbl" x="410" y="400" text-anchor="middle">ImportResponse: Unique Identifier</text>
+    <circle cx="722" cy="408" r="10" fill="#f14611"/>
+    <text class="num" x="722" y="412" text-anchor="middle">6</text>
+  </g>
+</svg>

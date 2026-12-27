@@ -1,0 +1,6 @@
+---
+memory:
+  backend: mnemopi
+mnemopi:
+  scoping: global
+  bank: kms

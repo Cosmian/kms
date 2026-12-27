@@ -1,0 +1,17 @@
+# Benchmark KMS server — plain HTTP, no authentication.
+# Bound to port 12100 (replaced at runtime by a free port).
+# Loaded by .mise/tasks/bench/jose-cache, which also replaces sqlite_path and
+# disable_unwrapped_cache (false = JOSE CEK cache on, true = UnwrappedCache and CEK cache off).
+
+[http]
+insecure_allow_unauthenticated = true
+port = 12100
+hostname = "127.0.0.1"
+
+[db]
+database_type = "sqlite"
+sqlite_path = "/tmp/kms_bench_jose_cache"
+disable_unwrapped_cache = false
+
+[ui_config]
+ui_index_html_folder = "ui/dist"

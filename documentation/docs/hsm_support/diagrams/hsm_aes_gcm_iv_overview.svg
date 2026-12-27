@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="400" viewBox="0 0 820 400" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Who generates the AES-GCM IV: three paths from the KMS to the HSM</title>
+  <desc id="d">For an HSM AES key and no caller-supplied IV, BaseHsm tries three paths in order: the PKCS#11 v3.0 message API (the HSM generates the IV), a classic CKM_AES_GCM with a KMS-chosen IV (non-FIPS builds only), then a classic CKM_AES_GCM with an HSM-generated IV. All three end on the HSM AES key and store the frame IV, ciphertext, tag.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="8" y="140" width="160" height="108" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="200" y="148" width="152" height="92" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="692" y="148" width="116" height="92" rx="10"/>
+    </clipPath>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M168 194L200 194" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M352 194L364 194Q372 194 372 186L372 88Q372 80 380 80L392 80" marker-end="url(#ah)"/>
+    <path class="edge" d="M372 194L372 184Q372 176 380 176L392 176" marker-end="url(#ah)"/>
+    <path class="edge" d="M372 194L372 264Q372 272 380 272L392 272" marker-end="url(#ah)"/>
+    <path class="edge" d="M654 80L665 80Q673 80 673 88L673 186Q673 194 681 194L692 194"/>
+    <path class="edge" d="M654 272L665 272Q673 272 673 264L673 202Q673 194 681 194L692 194"/>
+    <path class="edge" d="M654 176L673 176"/>
+    <path class="edge" d="M673 194L692 194" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="8" y="140" width="160" height="108" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="8" y="140" width="160" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="78" y="150" width="20" height="20"/>
+    <rect x="200" y="148" width="152" height="92" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="200" y="148" width="152" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <rect x="392" y="40" width="262" height="80" rx="10" fill="#ffffff" stroke="#8c959f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="392" y="136" width="262" height="80" rx="10" fill="#ffffff" stroke="#8c959f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="392" y="232" width="262" height="80" rx="10" fill="#ffffff" stroke="#8c959f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="692" y="148" width="116" height="92" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="692" y="148" width="116" height="4" fill="#37474f" clip-path="url(#c3)"/>
+    <use href="#i-hsm" x="740" y="166" width="20" height="20"/>
+    <rect x="8" y="336" width="804" height="48" rx="6" class="note" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="t" x="88" y="190" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="88" y="206" text-anchor="middle">key_encryption_key_<tspan x="88" dy="16">wrapping_algorithm</tspan><tspan x="88" dy="16">= "aes-gcm"</tspan></text>
+    <text class="t" x="276" y="184" text-anchor="middle">BaseHsm<tspan x="276" dy="16">session</tspan></text>
+    <text class="s" x="276" y="216" text-anchor="middle">encrypt_aes_gcm</text>
+    <text class="t" x="523" y="68" text-anchor="middle">PKCS#11 v3.0 message API</text>
+    <text class="s" x="523" y="84" text-anchor="middle">the HSM generates the IV;<tspan x="523" dy="16">needs the five message functions</tspan></text>
+    <circle cx="410" cy="65" r="10" fill="#f14611"/>
+    <text class="num" x="410" y="69" text-anchor="middle">1</text>
+    <text class="t" x="523" y="164" text-anchor="middle">Classic, KMS-chosen IV</text>
+    <text class="s" x="523" y="180" text-anchor="middle">CKM_AES_GCM; non-FIPS build only,<tspan x="523" dy="16">profile with supports_caller_iv</tspan></text>
+    <circle cx="410" cy="161" r="10" fill="#f14611"/>
+    <text class="num" x="410" y="165" text-anchor="middle">2</text>
+    <text class="t" x="523" y="260" text-anchor="middle">Classic, HSM-generated IV</text>
+    <text class="s" x="523" y="276" text-anchor="middle">CKM_AES_GCM; zeroed IV buffer, the<tspan x="523" dy="16">HSM writes the IV back</tspan></text>
+    <circle cx="410" cy="257" r="10" fill="#f14611"/>
+    <text class="num" x="410" y="261" text-anchor="middle">3</text>
+    <text class="t" x="750" y="206" text-anchor="middle">HSM</text>
+    <text class="s" x="750" y="222" text-anchor="middle">AES key</text>
+    <text class="s" x="410" y="356.5" text-anchor="middle">Stored frame, whichever path produced it: IV (12 bytes) || ciphertext || tag (16 bytes).<tspan x="410" dy="16">A caller-supplied 12-byte IV (KMIP or CLI) skips path 1 and is accepted only where path 2 is allowed.</tspan></text>
+  </g>
+</svg>

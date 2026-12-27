@@ -6,9 +6,8 @@ use cosmian_kms_cli_actions::reexport::{
         cosmian_kmip::kmip_2_1::kmip_types::{EncodingOption, WrappingMethod},
         read_object_from_json_ttlv_file,
     },
-    cosmian_kms_crypto::reexport::cosmian_crypto_core::{
-        CsRng,
-        reexport::rand_core::{RngCore, SeedableRng},
+    cosmian_kms_crypto::{
+        crypto::KmsRng, reexport::cosmian_crypto_core::reexport::rand_core::RngCore,
     },
 };
 use cosmian_logger::log_init;
@@ -22,23 +21,33 @@ use crate::{
     tests::{
         cover_crypt::master_key_pair::create_cc_master_key_pair,
         elliptic_curve::create_key_pair::create_ec_key_pair,
-        shared::export::export_key,
+        shared::{export::export_key, revoke},
         symmetric::create_key::create_symmetric_key,
         utils::{ckms_bin, extract_uids::extract_wrapping_key, owner_config, recover_cmd_logs},
     },
 };
+pub(crate) struct WrapArgs<'a> {
+    pub(crate) cli_conf_path: &'a str,
+    pub(crate) sub_command: &'a str,
+    pub(crate) key_file_in: &'a Path,
+    pub(crate) key_file_out: Option<&'a PathBuf>,
+    pub(crate) wrap_password: Option<String>,
+    pub(crate) wrap_key_b64: Option<String>,
+    pub(crate) wrap_key_id: Option<String>,
+    pub(crate) wrap_key_file: Option<PathBuf>,
+}
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn wrap(
-    cli_conf_path: &str,
-    sub_command: &str,
-    key_file_in: &Path,
-    key_file_out: Option<&PathBuf>,
-    wrap_password: Option<String>,
-    wrap_key_b64: Option<String>,
-    wrap_key_id: Option<String>,
-    wrap_key_file: Option<PathBuf>,
-) -> CosmianResult<String> {
+pub(crate) fn wrap(args: WrapArgs<'_>) -> CosmianResult<String> {
+    let WrapArgs {
+        cli_conf_path,
+        sub_command,
+        key_file_in,
+        key_file_out,
+        wrap_password,
+        wrap_key_b64,
+        wrap_key_id,
+        wrap_key_file,
+    } = args;
     let mut cmd = ckms_bin();
     cmd.env(CKMS_CONF_ENV, cli_conf_path);
 
@@ -79,18 +88,28 @@ pub(crate) fn wrap(
         std::str::from_utf8(&output.stderr)?.to_owned(),
     ))
 }
+pub(crate) struct UnwrapArgs<'a> {
+    pub(crate) cli_conf_path: &'a str,
+    pub(crate) sub_command: &'a str,
+    pub(crate) key_file_in: &'a Path,
+    pub(crate) key_file_out: Option<&'a PathBuf>,
+    pub(crate) unwrap_password: Option<String>,
+    pub(crate) unwrap_key_b64: Option<String>,
+    pub(crate) unwrap_key_id: Option<String>,
+    pub(crate) unwrap_key_file: Option<PathBuf>,
+}
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn unwrap(
-    cli_conf_path: &str,
-    sub_command: &str,
-    key_file_in: &Path,
-    key_file_out: Option<&PathBuf>,
-    unwrap_password: Option<String>,
-    unwrap_key_b64: Option<String>,
-    unwrap_key_id: Option<String>,
-    unwrap_key_file: Option<PathBuf>,
-) -> CosmianResult<()> {
+pub(crate) fn unwrap(args: UnwrapArgs<'_>) -> CosmianResult<()> {
+    let UnwrapArgs {
+        cli_conf_path,
+        sub_command,
+        key_file_in,
+        key_file_out,
+        unwrap_password,
+        unwrap_key_b64,
+        unwrap_key_id,
+        unwrap_key_file,
+    } = args;
     let mut cmd = ckms_bin();
     cmd.env(CKMS_CONF_ENV, cli_conf_path);
 
@@ -125,6 +144,61 @@ pub(crate) fn unwrap(
     Err(CosmianError::Default(
         std::str::from_utf8(&output.stderr)?.to_owned(),
     ))
+}
+
+/// KMIP 2.1 §4.57: a revoked (Deactivated) key unwraps what it wrapped, but `keys wrap
+/// --wrap-key-id` refuses to wrap anything new with it.
+#[tokio::test]
+async fn test_wrap_refuses_a_revoked_wrapping_key() -> CosmianResult<()> {
+    log_init(None);
+    let ctx = start_default_test_kms_server().await;
+    let owner_client_conf_path = owner_config(ctx);
+    let temp_dir = TempDir::new()?;
+    let key_file = temp_dir.path().join("key.json");
+
+    let key_id = create_symmetric_key(&owner_client_conf_path, &[])?;
+    let wrapping_key_id = create_symmetric_key(&owner_client_conf_path, &[])?;
+    export_key(ExportKeyParams {
+        cli_conf_path: owner_client_conf_path.clone(),
+        sub_command: "sym".to_owned(),
+        key_id,
+        key_file: key_file.to_str().unwrap().to_owned(),
+        ..Default::default()
+    })?;
+    let wrap_with_key_id = || {
+        wrap(WrapArgs {
+            cli_conf_path: &owner_client_conf_path,
+            sub_command: "sym",
+            key_file_in: &key_file,
+            key_file_out: None,
+            wrap_password: None,
+            wrap_key_b64: None,
+            wrap_key_id: Some(wrapping_key_id.clone()),
+            wrap_key_file: None,
+        })
+    };
+    wrap_with_key_id()?;
+
+    revoke(&owner_client_conf_path, "sym", &wrapping_key_id, "test")?;
+    unwrap(UnwrapArgs {
+        cli_conf_path: &owner_client_conf_path,
+        sub_command: "sym",
+        key_file_in: &key_file,
+        key_file_out: None,
+        unwrap_password: None,
+        unwrap_key_b64: None,
+        unwrap_key_id: Some(wrapping_key_id.clone()),
+        unwrap_key_file: None,
+    })?;
+    assert!(
+        read_object_from_json_ttlv_file(&key_file)?
+            .key_wrapping_data()
+            .is_none()
+    );
+
+    let err = wrap_with_key_id().unwrap_err();
+    assert!(err.to_string().contains("is not Active"), "{err}");
+    Ok(())
 }
 
 #[tokio::test]
@@ -165,7 +239,7 @@ pub(crate) fn password_wrap_import_test(
     // Export
     let key_file = temp_dir.path().join("master_private.key");
     export_key(ExportKeyParams {
-        cli_conf_path: owner_client_conf_path.to_string(),
+        cli_conf_path: owner_client_conf_path.to_owned(),
         sub_command: sub_command.to_owned(),
         key_id: private_key_id.to_owned(),
         key_file: key_file.to_str().unwrap().to_owned(),
@@ -183,16 +257,16 @@ pub(crate) fn password_wrap_import_test(
 
     // wrap and unwrap using a password
     {
-        let b64_wrapping_key = wrap(
-            owner_client_conf_path,
+        let b64_wrapping_key = wrap(WrapArgs {
+            cli_conf_path: owner_client_conf_path,
             sub_command,
-            &key_file,
-            None,
-            Some("password".to_owned()),
-            None,
-            None,
-            None,
-        )?;
+            key_file_in: &key_file,
+            key_file_out: None,
+            wrap_password: Some("password".to_owned()),
+            wrap_key_b64: None,
+            wrap_key_id: None,
+            wrap_key_file: None,
+        })?;
         let wrapped_object = read_object_from_json_ttlv_file(&key_file)?;
         assert!(wrapped_object.key_wrapping_data().is_some());
         assert_eq!(
@@ -204,16 +278,16 @@ pub(crate) fn password_wrap_import_test(
             Some(EncodingOption::TTLVEncoding)
         );
         assert_ne!(wrapped_object.key_block()?.wrapped_key_bytes()?, key_bytes);
-        unwrap(
-            owner_client_conf_path,
+        unwrap(UnwrapArgs {
+            cli_conf_path: owner_client_conf_path,
             sub_command,
-            &key_file,
-            None,
-            None,
-            Some(b64_wrapping_key),
-            None,
-            None,
-        )?;
+            key_file_in: &key_file,
+            key_file_out: None,
+            unwrap_password: None,
+            unwrap_key_b64: Some(b64_wrapping_key),
+            unwrap_key_id: None,
+            unwrap_key_file: None,
+        })?;
         let unwrapped_object = read_object_from_json_ttlv_file(&key_file)?;
         assert!(unwrapped_object.key_wrapping_data().is_none());
         assert_eq!(
@@ -230,20 +304,20 @@ pub(crate) fn password_wrap_import_test(
 
     // wrap and unwrap using a base64 key
     {
-        let mut rng = CsRng::from_entropy();
+        let mut rng = KmsRng::new().seeded_csrng()?;
         let mut key = vec![0_u8; 32];
         rng.fill_bytes(&mut key);
         let key_b64 = general_purpose::STANDARD.encode(&key);
-        wrap(
-            owner_client_conf_path,
+        wrap(WrapArgs {
+            cli_conf_path: owner_client_conf_path,
             sub_command,
-            &key_file,
-            None,
-            None,
-            Some(key_b64.clone()),
-            None,
-            None,
-        )?;
+            key_file_in: &key_file,
+            key_file_out: None,
+            wrap_password: None,
+            wrap_key_b64: Some(key_b64.clone()),
+            wrap_key_id: None,
+            wrap_key_file: None,
+        })?;
         let wrapped_object = read_object_from_json_ttlv_file(&key_file)?;
         assert!(wrapped_object.key_wrapping_data().is_some());
         assert_eq!(
@@ -256,16 +330,16 @@ pub(crate) fn password_wrap_import_test(
             Some(EncodingOption::TTLVEncoding)
         );
         assert_ne!(wrapped_object.key_block()?.wrapped_key_bytes()?, key_bytes);
-        unwrap(
-            owner_client_conf_path,
+        unwrap(UnwrapArgs {
+            cli_conf_path: owner_client_conf_path,
             sub_command,
-            &key_file,
-            None,
-            None,
-            Some(key_b64),
-            None,
-            None,
-        )?;
+            key_file_in: &key_file,
+            key_file_out: None,
+            unwrap_password: None,
+            unwrap_key_b64: Some(key_b64),
+            unwrap_key_id: None,
+            unwrap_key_file: None,
+        })?;
         let unwrapped_object = read_object_from_json_ttlv_file(&key_file)?;
         assert!(unwrapped_object.key_wrapping_data().is_none());
         assert_eq!(

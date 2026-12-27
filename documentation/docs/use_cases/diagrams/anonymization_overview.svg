@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="516" viewBox="0 0 820 516" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Anonymization: a client calls the stateless tokenize API of the KMS</title>
+  <desc id="d">A client, or the ckms tokenize command, sends a JSON body to POST /tokenize/{method} on a non-FIPS KMS. The stateless API applies one of eight methods (hash, noise, word mask, word tokenize, word pattern mask, aggregate number, aggregate date, scale number) without any key and returns a JSON result, or an HTTP 422 error.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="266" y="228" width="184" height="72" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="250" y="16" width="558" height="484" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="262" y="36" fill="#f14611">EVIDEN KMS (NON-FIPS BUILD)</text>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M450 264L462 264Q470 264 470 256L470 76Q470 68 478 68L490 68" marker-end="url(#ah)"/>
+    <path class="edge" d="M450 264L462 264Q470 264 470 256L470 132Q470 124 478 124L490 124" marker-end="url(#ah)"/>
+    <path class="edge" d="M450 264L462 264Q470 264 470 256L470 188Q470 180 478 180L490 180" marker-end="url(#ah)"/>
+    <path class="edge" d="M450 264L462 264Q470 264 470 256L470 244Q470 236 478 236L490 236" marker-end="url(#ah)"/>
+    <path class="edge" d="M450 264L462 264Q470 264 470 272L470 284Q470 292 478 292L490 292" marker-end="url(#ah)"/>
+    <path class="edge" d="M450 264L462 264Q470 264 470 272L470 340Q470 348 478 348L490 348" marker-end="url(#ah)"/>
+    <path class="edge" d="M450 264L462 264Q470 264 470 272L470 396Q470 404 478 404L490 404" marker-end="url(#ah)"/>
+    <path class="edge" d="M450 264L462 264Q470 264 470 272L470 452Q470 460 478 460L490 460" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M162 244L266 244" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M266 292L162 292" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="12" y="220" width="150" height="88" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="77" y="227" width="20" height="20"/>
+    <text class="t" x="87" y="265" text-anchor="middle">Client</text>
+    <text class="s" x="87" y="281" text-anchor="middle">
+      <tspan x="87">HTTP client or</tspan>
+      <tspan x="87" dy="16">ckms tokenize</tspan>
+    </text>
+    <rect x="266" y="228" width="184" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="266" y="228" width="184" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <text class="t" x="358" y="252" text-anchor="middle">Tokenize API</text>
+    <text class="s" x="358" y="268" text-anchor="middle">
+      <tspan x="358">POST /tokenize/{method}</tspan>
+      <tspan x="358" dy="16">stateless, no key</tspan>
+    </text>
+    <rect x="490" y="44" width="294" height="48" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="637" y="64" text-anchor="middle">/tokenize/hash</text>
+    <text class="s" x="637" y="80" text-anchor="middle">SHA2, SHA3, Argon2</text>
+    <rect x="490" y="100" width="294" height="48" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="637" y="120" text-anchor="middle">/tokenize/noise</text>
+    <text class="s" x="637" y="136" text-anchor="middle">Gaussian, Laplace, Uniform</text>
+    <rect x="490" y="156" width="294" height="48" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="637" y="176" text-anchor="middle">/tokenize/word-mask</text>
+    <text class="s" x="637" y="192" text-anchor="middle">listed words become XXXX</text>
+    <rect x="490" y="212" width="294" height="48" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="637" y="232" text-anchor="middle">/tokenize/word-tokenize</text>
+    <text class="s" x="637" y="248" text-anchor="middle">words to random 16-byte hex tokens</text>
+    <rect x="490" y="268" width="294" height="48" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="637" y="288" text-anchor="middle">/tokenize/word-pattern-mask</text>
+    <text class="s" x="637" y="304" text-anchor="middle">regex matches to a fixed string</text>
+    <rect x="490" y="324" width="294" height="48" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="637" y="344" text-anchor="middle">/tokenize/aggregate-number</text>
+    <text class="s" x="637" y="360" text-anchor="middle">round to a power of ten</text>
+    <rect x="490" y="380" width="294" height="48" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="637" y="400" text-anchor="middle">/tokenize/aggregate-date</text>
+    <text class="s" x="637" y="416" text-anchor="middle">truncate to a time unit</text>
+    <rect x="490" y="436" width="294" height="48" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="637" y="456" text-anchor="middle">/tokenize/scale-number</text>
+    <text class="s" x="637" y="472" text-anchor="middle">z-score, then scale and translate</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="166" y="233" width="80" height="22" rx="9"/>
+    <text class="lbl" x="206" y="249" text-anchor="middle" fill="#1a1a1a">JSON body</text>
+    <rect class="pill" x="177" y="273" width="58" height="38" rx="9"/>
+    <text class="lbl" x="206" y="289" text-anchor="middle" fill="#1a1a1a">
+      <tspan x="206">{result}</tspan>
+      <tspan x="206" dy="16">or 422</tspan>
+    </text>
+  </g>
+</svg>

@@ -1,0 +1,9 @@
+{
+  "tag": "Locate",
+  "value": [
+    {"tag": "Attributes", "value": [
+      {"tag": "ObjectType", "type": "Enumeration", "value": "SymmetricKey"},
+      {"tag": "RotateName", "value": [{"tag": "RotateNameType", "type": "Enumeration", "value": "URI"}]}
+    ]}
+  ]
+}

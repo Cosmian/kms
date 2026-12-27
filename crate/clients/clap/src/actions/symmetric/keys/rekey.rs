@@ -13,8 +13,7 @@ use crate::{
 #[derive(Parser)]
 #[clap(verbatim_doc_comment)]
 pub struct ReKeyAction {
-    /// The tag to associate with the key.
-    /// To specify multiple tags, use the option multiple times.
+    /// The unique identifier of the symmetric key to re-key, or a keyset name (`name` or `name@latest` selects the latest generation).
     #[clap(long = KEY_ID, short = 'k')]
     pub(crate) key_id: String,
 }

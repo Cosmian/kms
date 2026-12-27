@@ -1,37 +1,129 @@
-use std::collections::HashSet;
+use std::{borrow::Cow, collections::HashSet};
 
 #[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::State;
 #[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::cosmian_kms_crypto::reexport::cosmian_cover_crypt::api::Covercrypt;
-use cosmian_kms_server_database::reexport::{
-    cosmian_kmip::{
-        kmip_0::kmip_types::SecretDataType,
-        kmip_2_1::{
-            extra::tagging::SYSTEM_TAG_SECRET_DATA,
-            kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
-            kmip_objects::{Object, SecretData},
-            kmip_operations::Create,
-            kmip_types::{CryptographicAlgorithm, KeyFormatType},
-            requests::create_symmetric_key_kmip_object,
+use cosmian_kms_server_database::{
+    DbError,
+    reexport::{
+        cosmian_kmip::{
+            kmip_0::kmip_types::{ErrorReason, SecretDataType},
+            kmip_2_1::{
+                extra::tagging::{SYSTEM_TAG_DSA, SYSTEM_TAG_SECRET_DATA},
+                kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
+                kmip_objects::{Object, SecretData},
+                kmip_operations::Create,
+                kmip_types::{CryptographicAlgorithm, KeyFormatType},
+                requests::create_symmetric_key_kmip_object,
+            },
+            time_normalize,
         },
+        cosmian_kms_crypto::crypto::symmetric::symmetric_ciphers::AES_256_GCM_KEY_LENGTH,
+        cosmian_kms_interfaces::{AtomicOperation, CryptoOracle, ObjectWithMetadata},
     },
-    cosmian_kms_crypto::crypto::symmetric::symmetric_ciphers::AES_256_GCM_KEY_LENGTH,
-    cosmian_kms_interfaces::CryptoOracle,
 };
 use cosmian_logger::{debug, trace};
-use openssl::rand::rand_bytes;
 use zeroize::Zeroizing;
 
 #[cfg(feature = "non-fips")]
 use crate::core::cover_crypt::create_user_decryption_key;
+#[cfg(not(feature = "non-fips"))]
+use crate::core::operations::chacha20_not_in_fips;
 use crate::{
-    core::{KMS, wrapping::unwrap_object},
+    core::{
+        KMS, ObjectHandle,
+        wrapping::{authorize_stored_unwrap, unwrap_stored_object},
+    },
     error::KmsError,
+    middlewares::UserId,
     result::KResult,
 };
 
 impl KMS {
+    /// Fallible variant of [`KMS::update_tags`] that receives each fresh `ObjectWithMetadata`
+    /// snapshot inside the CAS retry loop and can reject stale preconditions or return domain errors.
+    pub(crate) async fn try_update_tags<F>(
+        &self,
+        uid: &str,
+        mut edit: F,
+    ) -> KResult<Option<HashSet<String>>>
+    where
+        F: FnMut(&ObjectWithMetadata, &mut HashSet<String>) -> KResult<bool>,
+    {
+        const MAX_ATTEMPTS: usize = 5;
+        // The HSM store writes tags into `CKA_LABEL` only when the key is created and its
+        // `update_object` stores nothing: accepting the edit would report tags never saved.
+        if ObjectHandle::from(uid).is_hsm() {
+            return Err(KmsError::NotSupported(format!(
+                "the tags of HSM-managed key {uid} are set when the key is created and cannot \
+                 be changed"
+            )));
+        }
+        for _attempt in 0..MAX_ATTEMPTS {
+            let Some(owm) = self.database.retrieve_object(uid).await? else {
+                return Ok(None);
+            };
+            let mut tags = self.database.retrieve_tags(uid).await?;
+            if !edit(&owm, &mut tags)? {
+                return Ok(Some(tags));
+            }
+            let now = time_normalize()?;
+            let mut attributes = owm.attributes().clone();
+            attributes.set_tags(self.vendor_id(), &tags)?;
+            attributes.last_change_date = Some(now);
+            let mut object = owm.object().clone();
+            if let Ok(object_attributes) = object.attributes_mut() {
+                object_attributes.set_tags(self.vendor_id(), &tags)?;
+                object_attributes.last_change_date = Some(now);
+            }
+            let operation = match owm.version() {
+                Some(version) => AtomicOperation::UpdateObjectIfVersion((
+                    uid.to_owned(),
+                    object,
+                    attributes,
+                    Some(tags.clone()),
+                    version,
+                )),
+                None => AtomicOperation::UpdateObject((
+                    uid.to_owned(),
+                    object,
+                    attributes,
+                    Some(tags.clone()),
+                )),
+            };
+            match self.database.atomic(owm.owner_id(), &[operation]).await {
+                Ok(_) => return Ok(Some(tags)),
+                Err(DbError::Conflict(_)) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Err(KmsError::Conflict(format!(
+            "tags of object {uid} kept changing concurrently; retry the request"
+        )))
+    }
+
+    /// Apply `edit` to the DB tag set of `uid` with an optimistic, version-checked write, so a
+    /// concurrent writer (a REST tag edit, a feature stamping a `_` marker) is never erased by a
+    /// stale tag snapshot. The JSON tag copy in the attributes is kept in step.
+    ///
+    /// `edit` returns `true` when it changed the set; it may be called again after a conflict.
+    /// Returns the resulting tag set, or `None` when the object does not exist.
+    ///
+    /// # Errors
+    /// `KmsError::NotSupported` for an HSM-managed key, whose tags cannot be changed;
+    /// `KmsError::Conflict` when the object keeps changing concurrently; database errors.
+    pub(crate) async fn update_tags<F>(
+        &self,
+        uid: &str,
+        mut edit: F,
+    ) -> KResult<Option<HashSet<String>>>
+    where
+        F: FnMut(&mut HashSet<String>) -> bool,
+    {
+        self.try_update_tags(uid, |_owm, tags| Ok(edit(tags))).await
+    }
+
     fn allowed_dsa_key_sizes_bits() -> Vec<u32> {
         // DSA/DH key-size policy is distinct from RSA.
         // Keep it conservative and aligned with what we can actually generate
@@ -51,7 +143,12 @@ impl KMS {
     /// * `params` - Extra parameters for the store
     /// # Errors
     /// If the object is not a key object
-    pub async fn get_unwrapped(&self, uid: &str, object: &Object, user: &str) -> KResult<Object> {
+    pub async fn get_unwrapped(
+        &self,
+        uid: &str,
+        object: &Object,
+        user: &UserId,
+    ) -> KResult<Object> {
         // Is this an unwrapped key?
         if !object.is_wrapped() {
             // already an unwrapped key
@@ -62,14 +159,22 @@ impl KMS {
         // check if we have it in the cache
         if let Some(u) = self.database.unwrapped_cache().peek(uid, object).await? {
             debug!("Unwrapped cache hit");
+            if let Some(ref metrics) = self.metrics {
+                metrics.record_cache_operation("get", "hit");
+            }
+            // the cache is shared by all users: authorize this user exactly as on a miss
+            Box::pin(authorize_stored_unwrap(object, self, user)).await?;
             return Ok(u);
         }
 
         // cache miss, try to unwrap
         debug!("Unwrapped cache miss. Calling unwrap");
+        if let Some(ref metrics) = self.metrics {
+            metrics.record_cache_operation("get", "miss");
+        }
         let unwrapped_object = {
             let mut unwrapped_object = object.clone();
-            unwrap_object(&mut unwrapped_object, self, user).await?;
+            Box::pin(unwrap_stored_object(&mut unwrapped_object, uid, self, user)).await?;
             unwrapped_object
         };
 
@@ -78,8 +183,29 @@ impl KMS {
             .unwrapped_cache()
             .insert(uid.to_owned(), object, unwrapped_object.clone())
             .await?;
+        if let Some(ref metrics) = self.metrics {
+            metrics.record_cache_operation("insert", "ok");
+        }
 
         Ok(unwrapped_object)
+    }
+
+    /// `object` as stored, or its unwrapped copy (unwrapped cache, else unwrap, then cache) when
+    /// it is wrapped, e.g. by the server `key_encryption_key`: readers that parse key material
+    /// need the clear form.
+    pub(crate) async fn get_readable<'a>(
+        &self,
+        uid: &str,
+        object: &'a Object,
+        user: &UserId,
+    ) -> KResult<Cow<'a, Object>> {
+        if object.is_wrapped() {
+            Ok(Cow::Owned(
+                Box::pin(self.get_unwrapped(uid, object, user)).await?,
+            ))
+        } else {
+            Ok(Cow::Borrowed(object))
+        }
     }
 
     /// Create a new symmetric key and the corresponding system tags
@@ -87,9 +213,10 @@ impl KMS {
     ///  - "_kk"
     ///  - the KMIP cryptographic algorithm in lower case prepended with "_"
     pub(crate) fn create_symmetric_key_and_tags(
-        vendor_id: &str,
+        &self,
         request: &Create,
     ) -> KResult<(Option<String>, Object, HashSet<String>)> {
+        let vendor_id = self.vendor_id();
         let attributes = &request.attributes;
 
         // check that the cryptographic algorithm is specified
@@ -99,14 +226,8 @@ impl KMS {
             )
         })?;
 
-        // FPE-FF1 is a non-standard extension not approved for FIPS mode.
-        // Reject it explicitly so that FIPS-mode clients receive a clear error
-        // instead of silently creating a key that can never be used for encryption.
-        #[cfg(not(feature = "non-fips"))]
-        if *cryptographic_algorithm == CryptographicAlgorithm::FPE_FF1 {
-            return Err(KmsError::NotSupported(
-                "FPE_FF1 key creation is not supported in FIPS mode".to_owned(),
-            ));
+        if let Some(error) = fips_create_refusal(*cryptographic_algorithm) {
+            return Err(error);
         }
 
         match cryptographic_algorithm {
@@ -119,6 +240,10 @@ impl KMS {
             | CryptographicAlgorithm::HMACSHA256
             | CryptographicAlgorithm::HMACSHA384
             | CryptographicAlgorithm::HMACSHA512
+            | CryptographicAlgorithm::HMACSHA3224
+            | CryptographicAlgorithm::HMACSHA3256
+            | CryptographicAlgorithm::HMACSHA3384
+            | CryptographicAlgorithm::HMACSHA3512
             | CryptographicAlgorithm::SHA3224
             | CryptographicAlgorithm::SHA3256
             | CryptographicAlgorithm::SHA3384
@@ -133,9 +258,12 @@ impl KMS {
                             CryptographicAlgorithm::FPE_FF1 => {
                                 let effective_bits = attributes.cryptographic_length.unwrap_or(256);
                                 if effective_bits != 256 {
-                                    return Err(KmsError::InvalidRequest(format!(
-                                        "unsupported FPE_FF1 cryptographic_length: {effective_bits} (expected 256)"
-                                    )));
+                                    return Err(KmsError::Kmip21Error(
+                                        ErrorReason::Invalid_Attribute_Value,
+                                        format!(
+                                            "unsupported FPE_FF1 cryptographic_length: {effective_bits} (expected 256)"
+                                        ),
+                                    ));
                                 }
                                 32
                             }
@@ -147,9 +275,12 @@ impl KMS {
                                 )
                             })?;
                                 if !matches!(effective_bits, 112 | 168) {
-                                    return Err(KmsError::InvalidRequest(format!(
-                                        "unsupported THREE_DES cryptographic_length: {effective_bits} (expected 112 or 168)"
-                                    )));
+                                    return Err(KmsError::Kmip21Error(
+                                        ErrorReason::Invalid_Attribute_Value,
+                                        format!(
+                                            "unsupported THREE_DES cryptographic_length: {effective_bits} (expected 112 or 168)"
+                                        ),
+                                    ));
                                 }
                                 let blocks = effective_bits / 56; // 56 effective bits per DES key (7 bits * 8 bytes with parity)
                                 usize::try_from(blocks * 8).map_err(|e| {
@@ -173,9 +304,12 @@ impl KMS {
                                 if !(MIN_SYMMETRIC_KEY_BITS..=MAX_SYMMETRIC_KEY_BITS)
                                     .contains(&bits)
                                 {
-                                    return Err(KmsError::InvalidRequest(format!(
-                                        "invalid symmetric key length {bits} bits: must be between {MIN_SYMMETRIC_KEY_BITS} and {MAX_SYMMETRIC_KEY_BITS}"
-                                    )));
+                                    return Err(KmsError::Kmip21Error(
+                                        ErrorReason::Invalid_Attribute_Value,
+                                        format!(
+                                            "invalid symmetric key length {bits} bits: must be between {MIN_SYMMETRIC_KEY_BITS} and {MAX_SYMMETRIC_KEY_BITS}"
+                                        ),
+                                    ));
                                 }
                                 usize::try_from(bits / 8).map_err(|e| {
                                     KmsError::InvalidRequest(format!(
@@ -186,14 +320,16 @@ impl KMS {
                         };
 
                         let mut symmetric_key = Zeroizing::from(vec![0; key_len]);
-                        rand_bytes(&mut symmetric_key)?;
+                        self.rng
+                            .fill_bytes(&mut symmetric_key)
+                            .map_err(|e| KmsError::ServerError(format!("KMS RNG failed: {e}")))?;
                         let object = create_symmetric_key_kmip_object(
                             vendor_id,
                             &symmetric_key,
                             attributes,
                         )?;
                         let attributes = object.attributes()?;
-                        debug!("Created symmetric key with attributes: {}", attributes);
+                        debug!("Created symmetric key");
                         let mut tags = attributes.get_tags(vendor_id);
                         if *cryptographic_algorithm == CryptographicAlgorithm::FPE_FF1 {
                             tags.insert("fpe-ff1".to_owned());
@@ -222,13 +358,22 @@ impl KMS {
     ///  - the KMIP cryptographic algorithm in lower case prepended with "_"
     ///
     /// Only Covercrypt user decryption keys can be created using this function
-    #[allow(clippy::unused_async)]
     #[cfg(not(feature = "non-fips"))]
-    pub(crate) async fn create_private_key_and_tags(
+    pub(crate) fn create_private_key_and_tags(
+        &self,
+        create_request: &Create,
+        owner: &str,
+    ) -> impl Future<Output = KResult<(Option<String>, Object, HashSet<String>)>> {
+        // Keeps the awaitable signature of the non-fips variant without an `async` body.
+        std::future::ready(self.create_private_key_and_tags_sync(create_request, owner))
+    }
+
+    /// Synchronous body of the FIPS [`Self::create_private_key_and_tags`].
+    #[cfg(not(feature = "non-fips"))]
+    fn create_private_key_and_tags_sync(
         &self,
         create_request: &Create,
         _owner: &str,
-        _privileged_users: Option<Vec<String>>,
     ) -> KResult<(Option<String>, Object, HashSet<String>)> {
         trace!("Internal create private key (FIPS build)");
         let attributes = &create_request.attributes;
@@ -244,7 +389,6 @@ impl KMS {
                 use cosmian_kms_server_database::reexport::cosmian_kmip::{
                     SafeBigInt,
                     kmip_2_1::{
-                        extra::tagging::SYSTEM_TAG_COVER_CRYPT_USER_KEY,
                         kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
                         kmip_objects::Object,
                         kmip_types::{
@@ -297,8 +441,7 @@ impl KMS {
                 attributes.cryptographic_length = Some(requested_bits);
                 attributes.key_format_type = Some(KeyFormatType::TransparentDSAPrivateKey);
                 let mut tags = attributes.get_tags(self.vendor_id());
-                tags.insert(SYSTEM_TAG_COVER_CRYPT_USER_KEY.to_owned());
-                tags.insert("_dsa".to_owned());
+                tags.insert(SYSTEM_TAG_DSA.to_owned());
                 attributes.set_tags(self.vendor_id(), tags.clone())?;
                 if attributes.unique_identifier.is_none() {
                     attributes.unique_identifier = Some(UniqueIdentifier::TextString(
@@ -310,7 +453,7 @@ impl KMS {
                     key_compression_type: None,
                     key_value: Some(KeyValue::Structure {
                         key_material,
-                        attributes: Some(attributes.clone()),
+                        attributes: Some(Box::new(attributes.clone())),
                     }),
                     cryptographic_algorithm: Some(KmipAlg::DSA),
                     cryptographic_length: attributes.cryptographic_length,
@@ -341,8 +484,7 @@ impl KMS {
     pub(crate) async fn create_private_key_and_tags(
         &self,
         create_request: &Create,
-        owner: &str,
-        privileged_users: Option<Vec<String>>,
+        owner: &UserId,
     ) -> KResult<(Option<String>, Object, HashSet<String>)> {
         trace!("Internal create private key");
         let attributes = &create_request.attributes;
@@ -362,7 +504,6 @@ impl KMS {
                     create_request,
                     owner,
                     create_request.attributes.sensitive.unwrap_or(false),
-                    privileged_users,
                 )
                 .await?;
                 // Update the attributes with state Active
@@ -424,7 +565,7 @@ impl KMS {
                     cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::KeyFormatType::TransparentDSAPrivateKey,
                 );
                 let mut tags = attributes.get_tags(self.vendor_id());
-                tags.insert("_dsa".to_owned());
+                tags.insert(SYSTEM_TAG_DSA.to_owned());
                 attributes.set_tags(self.vendor_id(), tags.clone())?;
                 if attributes.unique_identifier.is_none() {
                     attributes.unique_identifier = Some(
@@ -437,7 +578,7 @@ impl KMS {
                     key_compression_type: None,
                     key_value: Some(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_data_structures::KeyValue::Structure {
                         key_material,
-                        attributes: Some(attributes.clone()),
+                        attributes: Some(Box::new(attributes.clone())),
                     }),
                     cryptographic_algorithm: Some(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CryptographicAlgorithm::DSA),
                     cryptographic_length: attributes.cryptographic_length,
@@ -463,22 +604,25 @@ impl KMS {
     ///  - "_sd"
     ///  - the KMIP cryptographic algorithm in lower case prepended with "_"
     pub(crate) fn create_secret_data_and_tags(
-        vendor_id: &str,
+        &self,
         request: &Create,
     ) -> KResult<(Option<String>, Object, HashSet<String>)> {
+        let vendor_id = self.vendor_id();
         let attributes = &request.attributes;
         let mut tags = attributes.get_tags(vendor_id);
         tags.insert(SYSTEM_TAG_SECRET_DATA.to_owned());
         let mut secret_data = Zeroizing::from(vec![0; 32]);
-        rand_bytes(&mut secret_data)?;
+        self.rng
+            .fill_bytes(&mut secret_data)
+            .map_err(|e| KmsError::ServerError(format!("KMS RNG failed: {e}")))?;
         let object = Object::SecretData(SecretData {
             secret_data_type: SecretDataType::Seed,
             key_block: KeyBlock {
                 key_format_type: KeyFormatType::Raw,
                 key_compression_type: None,
                 key_value: Some(KeyValue::Structure {
-                    key_material: KeyMaterial::ByteString(secret_data),
-                    attributes: Some(attributes.clone()),
+                    key_material: KeyMaterial::ByteString(secret_data.into()),
+                    attributes: Some(Box::new(attributes.clone())),
                 }),
                 cryptographic_algorithm: None,
                 cryptographic_length: None,
@@ -486,7 +630,7 @@ impl KMS {
             },
         });
         let attributes = object.attributes()?;
-        debug!("Created secret data with attributes: {}", attributes);
+        debug!("Created secret data");
         // let tags = attributes.get_tags();
         let uid = attributes
             .unique_identifier
@@ -508,5 +652,93 @@ impl KMS {
     ) {
         let mut oracles = self.crypto_oracles.write().await;
         oracles.insert(prefix.to_owned(), oracle);
+    }
+
+    /// Record metrics for a cascading (linked-object) operation.
+    ///
+    /// Used by `destroy` and `revoke` when they cascade to related keys;
+    /// `outcome` is `"success"` or `"error"`.
+    pub(crate) fn record_cascading_metrics(
+        &self,
+        op_name: &str,
+        op_start: std::time::Instant,
+        user: &UserId,
+        outcome: &'static str,
+    ) {
+        if let Some(metrics) = &self.metrics {
+            metrics.record_kmip_operation(op_name, user, outcome);
+            metrics.record_kmip_operation_duration(op_name, op_start.elapsed().as_secs_f64());
+        }
+    }
+}
+
+/// FPE-FF1, `ChaCha20` and `ChaCha20-Poly1305` are not approved in FIPS mode: refuse creating a
+/// key that could never be used, with a clear error.
+#[cfg(not(feature = "non-fips"))]
+fn fips_create_refusal(algorithm: CryptographicAlgorithm) -> Option<KmsError> {
+    match algorithm {
+        CryptographicAlgorithm::FPE_FF1 => Some(KmsError::NotSupported(
+            "FPE_FF1 key creation is not supported in FIPS mode".to_owned(),
+        )),
+        CryptographicAlgorithm::ChaCha20 => Some(chacha20_not_in_fips()),
+        CryptographicAlgorithm::ChaCha20Poly1305 => Some(KmsError::Kmip21Error(
+            ErrorReason::Unsupported_Cryptographic_Parameters,
+            "ChaCha20-Poly1305 is not available in FIPS mode".to_owned(),
+        )),
+        _ => None,
+    }
+}
+
+/// Every symmetric algorithm may be created in a non-FIPS build.
+#[cfg(feature = "non-fips")]
+const fn fips_create_refusal(_algorithm: CryptographicAlgorithm) -> Option<KmsError> {
+    None
+}
+
+#[cfg(test)]
+#[cfg(not(feature = "non-fips"))]
+mod fips_tests {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::ErrorReason,
+        kmip_2_1::{
+            extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+            kmip_types::CryptographicAlgorithm,
+            requests::symmetric_key_create_request,
+        },
+    };
+
+    use crate::{error::KmsError, middlewares::UserId, tests::test_utils::test_kms};
+
+    #[tokio::test]
+    async fn test_fips_create_chacha20_refused() {
+        let kms = test_kms().await.unwrap();
+        for (algorithm, expected) in [
+            (
+                CryptographicAlgorithm::ChaCha20,
+                "ChaCha20 is not available in FIPS mode",
+            ),
+            (
+                CryptographicAlgorithm::ChaCha20Poly1305,
+                "ChaCha20-Poly1305 is not available in FIPS mode",
+            ),
+        ] {
+            let create = symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                256,
+                algorithm,
+                EMPTY_TAGS,
+                false,
+                None,
+            )
+            .unwrap();
+            match kms.create(create, &UserId::from("user")).await {
+                Err(KmsError::Kmip21Error(
+                    ErrorReason::Unsupported_Cryptographic_Parameters,
+                    message,
+                )) => assert_eq!(message, expected),
+                other => panic!("expected Unsupported_Cryptographic_Parameters, got {other:?}"),
+            }
+        }
     }
 }

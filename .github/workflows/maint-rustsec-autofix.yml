@@ -1,0 +1,214 @@
+---
+# Daily RustSec autofix: bumps every crate `cargo audit` flags to its newest semver-compatible
+# release, records the `cargo vet` exemptions the bump needs (dependencies.instructions.md §2),
+# and opens ONE pull request that is never merged automatically.
+#
+# Like generated-docs.yml: the builder job executes dependency code and holds no credential;
+# generated-commit.yml (Git only) is the only job that pushes. Advisories with no compatible
+# patched release are kept in a single tracking issue.
+
+name: RustSec autofix
+
+on:
+  schedule:
+    - cron: 30 4 * * * # after main.yml's 03:00 audit
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maint-rustsec-autofix
+  cancel-in-progress: false
+
+jobs:
+  # At most one autofix PR is open at a time.
+  gate:
+    name: No autofix PR open
+    if: github.repository == 'Cosmian/kms'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      open: ${{ steps.count.outputs.open }}
+    steps:
+      - id: count
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n="$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --json headRefName \
+            --jq '[.[] | select(.headRefName | startswith("deps/rustsec-autofix-"))] | length')"
+          echo "open=${n}" >> "$GITHUB_OUTPUT"
+
+  # Builder: holds NO credential.
+  fix:
+    name: Bump vulnerable crates
+    needs: gate
+    if: needs.gate.outputs.open == '0'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      base_sha: ${{ steps.base.outputs.sha }}
+      changed: ${{ steps.result.outputs.changed }}
+      remaining: ${{ steps.result.outputs.remaining }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Capture base commit
+        id: base
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/setup/install-rust
+
+      - uses: ./.github/actions/setup/install-mise
+
+      - name: Probe that dependency code receives no release credential
+        run: python3 .mise/scripts/dev/test_release_security.py --probe "$GITHUB_WORKSPACE"
+
+      - name: Install cargo-audit and cargo-vet
+        run: |
+          cargo install --locked cargo-audit@0.23.0
+          cargo install --locked cargo-vet@0.10.2
+
+      - name: Bump vulnerable crates
+        run: mise run audit:cargo-fix --out "${RUNNER_TEMP}/rustsec-pr"
+
+      - name: Collect results
+        id: result
+        run: |
+          {
+            if [ -f "${RUNNER_TEMP}/rustsec-pr/pr-body.md" ]; then echo changed=true; else echo changed=false; fi
+            if [ -f "${RUNNER_TEMP}/rustsec-pr/remaining.md" ]; then echo remaining=true; else echo remaining=false; fi
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Capture the bump as a patch
+        if: steps.result.outputs.changed == 'true'
+        env:
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+          OUT_DIR: ${{ runner.temp }}/rustsec-autofix
+          PATHS: |
+            Cargo.lock
+            supply-chain/config.toml
+            supply-chain/imports.lock
+        run: bash .mise/scripts/release/make_generated_patch.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: steps.result.outputs.changed == 'true'
+        with:
+          name: rustsec-autofix
+          path: ${{ runner.temp }}/rustsec-autofix
+          retention-days: 1
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: steps.result.outputs.changed == 'true'
+        with:
+          name: rustsec-pr
+          path: ${{ runner.temp }}/rustsec-pr/pr-body.md
+          retention-days: 1
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: steps.result.outputs.remaining == 'true'
+        with:
+          name: rustsec-remaining
+          path: ${{ runner.temp }}/rustsec-pr/remaining.md
+          retention-days: 1
+          if-no-files-found: error
+
+  # Publisher: Git only. A fresh branch per run, so the push never rebases onto a stale branch.
+  commit:
+    name: Commit the bump
+    needs: fix
+    if: needs.fix.outputs.changed == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/generated-commit.yml
+    with:
+      ref: deps/rustsec-autofix-${{ github.run_id }}
+      base-sha: ${{ needs.fix.outputs.base_sha }}
+      artifact: rustsec-autofix
+      message: 'fix(deps): bump crates with RustSec advisories'
+      paths: |
+        Cargo.lock
+        supply-chain/config.toml
+        supply-chain/imports.lock
+    secrets:
+      PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+
+  open-pr:
+    name: Open the pull request
+    needs: [fix, commit]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: rustsec-pr
+          path: ${{ runner.temp }}/rustsec-pr
+
+      # PAT_TOKEN, not GITHUB_TOKEN: a PR created with GITHUB_TOKEN would not trigger main.yml.
+      # The body is data from the builder job, passed as a file.
+      - name: Create the PR
+        env:
+          GH_TOKEN: ${{ secrets.PAT_TOKEN }}
+          BASE: ${{ github.ref_name }}
+          HEAD: ${{ needs.commit.outputs.ref }}
+        run: |
+          gh pr create --repo "$GITHUB_REPOSITORY" --base "$BASE" --head "$HEAD" \
+            --title 'fix(deps): bump crates with RustSec advisories' \
+            --body-file "$RUNNER_TEMP/rustsec-pr/pr-body.md"
+
+  # One tracking issue for advisories no bump can fix. No checkout, no build: GITHUB_TOKEN never meets
+  # dependency code. The issue body is data from the builder job, passed as a file.
+  track:
+    name: Track advisories needing a manual bump
+    needs: fix
+    if: needs.fix.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TITLE: RustSec advisories needing a manual bump
+      REMAINING: ${{ needs.fix.outputs.remaining }}
+    steps:
+      - name: Find the open tracking issue
+        id: find
+        run: |
+          num="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" \
+            --json number,title --jq '[.[] | select(.title == env.TITLE)][0].number // empty')"
+          echo "num=${num}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: env.REMAINING == 'true'
+        with:
+          name: rustsec-remaining
+          path: ${{ runner.temp }}/remaining
+
+      - name: Create or update the issue
+        if: env.REMAINING == 'true'
+        env:
+          NUM: ${{ steps.find.outputs.num }}
+        run: |
+          if [ -n "$NUM" ]; then
+            gh issue edit "$NUM" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/remaining/remaining.md"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file "$RUNNER_TEMP/remaining/remaining.md"
+          fi
+
+      - name: Close the issue
+        if: env.REMAINING != 'true' && steps.find.outputs.num != ''
+        env:
+          NUM: ${{ steps.find.outputs.num }}
+        run: |
+          gh issue close "$NUM" --repo "$GITHUB_REPOSITORY" \
+            --comment 'No open RustSec advisory left (maint-rustsec-autofix run ${{ github.run_id }}).'

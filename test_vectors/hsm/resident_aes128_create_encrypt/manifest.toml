@@ -1,0 +1,42 @@
+name = "HSM Resident: Create AES-128 key, encrypt/decrypt round-trip"
+description = """
+Creates an AES-128 key directly on the HSM (key material lives in the HSM token).
+Encrypts with AES-GCM and decrypts, verifying the plaintext round-trips correctly.
+Tests: HSM-resident symmetric key creation + oracle-delegated encrypt/decrypt.
+"""
+server_type = "hsm_kek"
+requires_env = ["HSM_SLOT_ID"]
+backends = ["sqlite"]
+fips_excluded_hsm_models = ["softhsm2", "kryoptic"]
+
+# Cleanup: destroy key from any prior run (may not exist)
+[[steps]]
+operation = "Destroy"
+request = "step4_destroy.json"
+allow_failure = true
+
+[[steps]]
+operation = "Create"
+request = "step1_create_key.json"
+assert_success = true
+
+[[steps]]
+operation = "Encrypt"
+request = "step2_encrypt.json"
+assert_success = true
+[steps.capture]
+ciphertext = "Data"
+nonce = "IVCounterNonce"
+auth_tag = "AuthenticatedEncryptionTag"
+
+[[steps]]
+operation = "Decrypt"
+request = "step3_decrypt.json"
+assert_success = true
+[steps.assert_fields]
+Data = "48656C6C6F20576F726C642066726F6D20484D53207465737421"
+
+[[steps]]
+operation = "Destroy"
+request = "step4_destroy.json"
+assert_success = true

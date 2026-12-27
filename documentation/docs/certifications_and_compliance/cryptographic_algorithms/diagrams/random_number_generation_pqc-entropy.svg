@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="480" viewBox="0 0 820 480" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Which KmsRng and OpenSSL paths feed each key generation, to the default DRBG</title>
+  <desc id="d">Symmetric keys, serials, split keys and RNGRetrieve use KmsRng, which draws from the OpenSSL default DRBG seeded from the OS. ML-KEM and ML-DSA key generation also use KmsRng, which passes a 64-byte or 32-byte seed to OpenSSL EVP_PKEY_CTX set_params. SLH-DSA and hybrid KEM go through the unseeded EVP_PKEY_Q_keygen, which draws from the default DRBG.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="100" y="144" width="300" height="64" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="100" y="384" width="420" height="64" rx="10"/>
+    </clipPath>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M126 80L126 144" marker-end="url(#ah)"/>
+    <path class="edge" d="M358 80L358 144" marker-end="url(#ah)"/>
+    <path class="edge" d="M250 208L250 264" marker-end="url(#ah)"/>
+    <path class="edge" d="M250 328L250 384" marker-end="url(#ah)"/>
+    <path class="edge" d="M400 176L432 176Q440 176 440 184L440 384" marker-end="url(#ah)"/>
+    <path class="edge" d="M680 80L680 264" marker-end="url(#ah)"/>
+    <path class="edge" d="M680 328L680 408Q680 416 672 416L520 416" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="24" width="220" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="126" y="49" text-anchor="middle">Symmetric keys, serials,</text>
+    <text class="s" x="126" y="65" text-anchor="middle">split keys, RNGRetrieve</text>
+    <rect x="268" y="24" width="180" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="358" y="49" text-anchor="middle">PQC key generation</text>
+    <text class="s" x="358" y="65" text-anchor="middle">ML-KEM, ML-DSA</text>
+    <rect x="580" y="24" width="200" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="680" y="49" text-anchor="middle">PQC key generation</text>
+    <text class="s" x="680" y="65" text-anchor="middle">SLH-DSA, Hybrid KEM</text>
+    <rect x="100" y="144" width="300" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="100" y="144" width="300" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <text class="t" x="250" y="175" text-anchor="middle">KmsRng</text>
+    <text class="s" x="250" y="191" text-anchor="middle">RAND_priv_bytes_ex / RAND_bytes_ex</text>
+    <rect x="135" y="264" width="230" height="64" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="250" y="293" text-anchor="middle">OpenSSL EVP_PKEY_CTX</text>
+    <text class="s" x="250" y="309" text-anchor="middle">set_params seed</text>
+    <rect x="560" y="264" width="240" height="64" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="680" y="293" text-anchor="middle">OpenSSL EVP_PKEY_Q_keygen</text>
+    <text class="s" x="680" y="309" text-anchor="middle">unseeded</text>
+    <rect x="100" y="384" width="420" height="64" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="100" y="384" width="420" height="4" fill="#6e7781" clip-path="url(#c2)"/>
+    <use href="#i-gear" x="220" y="408" width="20" height="20"/>
+    <text class="t" x="248" y="415">OpenSSL default DRBG</text>
+    <text class="s" x="248" y="431">seeded from the OS</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="312" y="101" width="92" height="22" rx="9"/>
+    <text class="lbl" x="358" y="117" text-anchor="middle" fill="#1a1a1a">with KmsRng</text>
+    <rect class="pill" x="190" y="225" width="120" height="22" rx="9"/>
+    <text class="lbl" x="250" y="241" text-anchor="middle" fill="#1a1a1a">64B or 32B seed</text>
+  </g>
+</svg>

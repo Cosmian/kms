@@ -1,0 +1,165 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="786" viewBox="0 0 820 786" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Gateway login with a JWT-SVID, then browsing the KMS Web UI</title>
+  <desc id="d">Without an auth_session cookie the browser asks the gateway, which authenticates the end user and posts the JWT-SVID to /ui/login_svid. The KMS fetches the JWKS from the SPIRE OIDC provider (cached, refreshed once on failure), validates the token and returns Authenticated with an auth_session cookie. The gateway then loads the Web UI assets and forwards /ui/whoami with the cookie, which returns the spiffe:// user id.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="8" y="16" width="189" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="213" y="16" width="189" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="418" y="16" width="189" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="623" y="16" width="189" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="102.5" y1="68" x2="102.5" y2="762"/>
+    <line class="life" x1="307.5" y1="68" x2="307.5" y2="762"/>
+    <line class="life" x1="512.5" y1="68" x2="512.5" y2="762"/>
+    <line class="life" x1="717.5" y1="68" x2="717.5" y2="762"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M102.5 104L307.5 104" marker-end="url(#ah)"/>
+    <path class="edge" d="M307.5 148L102.5 148" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M102.5 192L307.5 192" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M307.5 236L717.5 236" marker-end="url(#ah)"/>
+    <path class="edge" d="M717.5 296L512.5 296" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M512.5 340L717.5 340" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M717.5 384L689.5 384Q681.5 384 681.5 392L681.5 398Q681.5 406 689.5 406L715.5 406" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M717.5 462L307.5 462" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M307.5 506L717.5 506" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M717.5 550L307.5 550" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M307.5 594L102.5 594" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M102.5 638L307.5 638" marker-end="url(#ah)"/>
+    <path class="edge" d="M307.5 682L717.5 682" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M717.5 726L102.5 726" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="8" y="16" width="189" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="8" y="16" width="189" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-user" x="62" y="34" width="20" height="20"/>
+    <text class="t" x="90" y="49">Browser</text>
+    <rect x="213" y="16" width="189" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="213" y="16" width="189" height="4" fill="#6e7781" clip-path="url(#c2)"/>
+    <use href="#i-server" x="244" y="34" width="20" height="20"/>
+    <text class="t" x="272" y="49">Gateway / BFF</text>
+    <rect x="418" y="16" width="189" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="418" y="16" width="189" height="4" fill="#6e7781" clip-path="url(#c3)"/>
+    <use href="#i-shield" x="439" y="34" width="20" height="20"/>
+    <text class="t" x="467" y="41">SPIRE OIDC</text>
+    <text class="s" x="467" y="57">Discovery Provider</text>
+    <rect x="623" y="16" width="189" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="623" y="16" width="189" height="4" fill="#f14611" clip-path="url(#c4)"/>
+    <use href="#i-kms" x="666" y="34" width="20" height="20"/>
+    <text class="t" x="694" y="49">Eviden KMS</text>
+  </g>
+  <g id="labels">
+    <rect x="132.5" y="83" width="217" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="241" y="96" text-anchor="middle">GET / (no auth_session cookie)</text>
+    <circle cx="80.5" cy="104" r="10" fill="#f14611"/>
+    <text class="num" x="80.5" y="108" text-anchor="middle">1</text>
+    <rect x="15.65" y="127" width="306.7" height="18" rx="4" fill="#fff" fill-opacity=".92"/>
+<text class="lbl" x="169" y="140" text-anchor="middle">Authenticate the end user (e.g. OIDC login)</text>
+    <circle cx="329.5" cy="148" r="10" fill="#f14611"/>
+    <text class="num" x="329.5" y="152" text-anchor="middle">2</text>
+    <text class="lbl" x="205.0" y="184" text-anchor="middle">User authenticated</text>
+    <circle cx="80.5" cy="192" r="10" fill="#f14611"/>
+    <text class="num" x="80.5" y="196" text-anchor="middle">3</text>
+    <text class="lbl" x="512.5" y="228" text-anchor="middle">POST /ui/login_svid {&quot;jwt_svid&quot;: &quot;...&quot;}</text>
+    <circle cx="285.5" cy="236" r="10" fill="#f14611"/>
+    <text class="num" x="285.5" y="240" text-anchor="middle">4</text>
+    <text class="lbl" x="615.0" y="272" text-anchor="middle">Fetch JWKS (cached;</text>
+    <text class="lbl" x="615.0" y="288" text-anchor="middle">refreshed once on failure)</text>
+    <circle cx="739.5" cy="296" r="10" fill="#f14611"/>
+    <text class="num" x="739.5" y="300" text-anchor="middle">5</text>
+    <text class="lbl" x="615.0" y="332" text-anchor="middle">Public keys</text>
+    <circle cx="490.5" cy="340" r="10" fill="#f14611"/>
+    <text class="num" x="490.5" y="344" text-anchor="middle">6</text>
+    <rect x="454.6" y="375" width="223.9" height="36" rx="4" fill="#fff" fill-opacity=".92"/>
+    <text class="lbl" x="673.5" y="388" text-anchor="end">Validate signature, issuer,</text>
+    <text class="lbl" x="673.5" y="404" text-anchor="end">expiry, audience, spiffe:// sub</text>
+    <circle cx="695.5" cy="384" r="10" fill="#f14611"/>
+    <text class="num" x="695.5" y="388" text-anchor="middle">7</text>
+    <text class="lbl" x="512.5" y="438" text-anchor="middle">200 {&quot;next_step&quot;:&quot;Authenticated&quot;}</text>
+    <text class="lbl" x="512.5" y="454" text-anchor="middle">+ Set-Cookie auth_session</text>
+    <circle cx="739.5" cy="462" r="10" fill="#f14611"/>
+    <text class="num" x="739.5" y="466" text-anchor="middle">8</text>
+    <text class="lbl" x="512.5" y="498" text-anchor="middle">GET /ui/ (auth_session cookie)</text>
+    <circle cx="285.5" cy="506" r="10" fill="#f14611"/>
+    <text class="num" x="285.5" y="510" text-anchor="middle">9</text>
+    <text class="lbl" x="512.5" y="542" text-anchor="middle">Web UI assets</text>
+    <circle cx="739.5" cy="550" r="10" fill="#f14611"/>
+    <text class="num" x="739.5" y="554" text-anchor="middle">10</text>
+    <text class="lbl" x="205.0" y="586" text-anchor="middle">Web UI</text>
+    <circle cx="329.5" cy="594" r="10" fill="#f14611"/>
+    <text class="num" x="329.5" y="598" text-anchor="middle">11</text>
+    <text class="lbl" x="205.0" y="630" text-anchor="middle">GET /ui/whoami</text>
+    <circle cx="80.5" cy="638" r="10" fill="#f14611"/>
+    <text class="num" x="80.5" y="642" text-anchor="middle">12</text>
+    <text class="lbl" x="512.5" y="674" text-anchor="middle">Forward with cookie</text>
+    <circle cx="285.5" cy="682" r="10" fill="#f14611"/>
+    <text class="num" x="285.5" y="686" text-anchor="middle">13</text>
+    <text class="lbl" x="410.0" y="718" text-anchor="middle">200 {&quot;user_id&quot;: &quot;spiffe://...&quot;}</text>
+    <circle cx="739.5" cy="726" r="10" fill="#f14611"/>
+    <text class="num" x="739.5" y="730" text-anchor="middle">14</text>
+  </g>
+</svg>

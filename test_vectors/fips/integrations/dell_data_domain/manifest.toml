@@ -1,0 +1,124 @@
+name = "Dell Data Domain (DDOS) DARE Key Lifecycle"
+description = """
+Derived from Dell PowerProtect DD / Data Domain (DDOS 7.x/8.x) documentation; NOT a \
+production wire capture. Models `filesys encryption key-manager set ... server-type gklm|dsm`: \
+DD authenticates with mTLS, sends a KMIP Username credential (kmip-user, no password), and \
+creates its own AES-256 keys tagged with Application Specific Information \
+(namespace DD_DARE_KEYS, data = key-class). \
+Sequence: DiscoverVersions → Query → Create (with ASI) → Activate → Locate by ASI → Get → \
+GetAttributes (State + ASI round trip) → Create + Activate rotated key → \
+Revoke old (Superseded → Deactivated) → Locate → GetAttributes → \
+Revoke rotated (KeyCompromise → Compromised) → GetAttributes → admin cleanup Destroy. \
+DD itself never sends Destroy (Dell FAQ); the Destroy steps are test cleanup. \
+KMIP protocol 1.2 is an assumption: Dell does not publish the client version.
+"""
+wire_format = "binary"
+kmip_version = [1, 2]
+
+[[steps]]
+operation = "DiscoverVersions"
+request = "step01_discover_versions.json"
+assert_success = true
+
+[[steps]]
+operation = "Query"
+request = "step02_query.json"
+assert_success = true
+[steps.assert_fields]
+VendorIdentification = "cosmian"
+
+[[steps]]
+operation = "Create"
+request = "step03_create_key.json"
+raw_request = true
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Activate"
+request = "step04_activate.json"
+assert_success = true
+
+# assert_any_field: the shared vector DB may hold keys left by aborted runs
+[[steps]]
+operation = "Locate"
+request = "step05_locate_by_key_class.json"
+assert_success = true
+[steps.assert_any_field]
+UniqueIdentifier = "{{key_id}}"
+
+[[steps]]
+operation = "Get"
+request = "step06_get.json"
+assert_success = true
+[steps.assert_fields]
+CryptographicLength = "256"
+
+# the key-class tag must survive the KMIP 1.x round trip
+[[steps]]
+operation = "GetAttributes"
+request = "step07_get_attributes.json"
+assert_success = true
+[steps.assert_any_field]
+AttributeValue = "0x00000002" # State Active (binary responses encode enumerations as hex)
+[steps.assert_fields]
+ApplicationNamespace = "DD_DARE_KEYS"
+
+# Rotation: DD creates and activates a new key
+[[steps]]
+operation = "Create"
+request = "step08_create_rotated_key.json"
+raw_request = true
+assert_success = true
+[steps.capture]
+rotated_key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Activate"
+request = "step09_activate_rotated.json"
+assert_success = true
+
+# Admin deactivates the superseded key
+[[steps]]
+operation = "Revoke"
+request = "step10_revoke_superseded.json"
+assert_success = true
+
+[[steps]]
+operation = "Locate"
+request = "step11_locate_after_rotation.json"
+assert_success = true
+[steps.assert_any_field]
+UniqueIdentifier = "{{rotated_key_id}}"
+
+# DD sync maps this to Deactivated
+[[steps]]
+operation = "GetAttributes"
+request = "step12_get_state_old.json"
+assert_success = true
+[steps.assert_any_field]
+AttributeValue = "0x00000003" # State Deactivated
+
+[[steps]]
+operation = "Revoke"
+request = "step13_revoke_compromised.json"
+assert_success = true
+
+[[steps]]
+operation = "GetAttributes"
+request = "step14_get_state_rotated.json"
+assert_success = true
+[steps.assert_any_field]
+AttributeValue = "0x00000004" # State Compromised
+
+# Cleanup only: DD never sends Destroy (Dell FAQ)
+[[steps]]
+operation = "Destroy"
+request = "step15_destroy_old.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step16_destroy_rotated.json"
+assert_success = true

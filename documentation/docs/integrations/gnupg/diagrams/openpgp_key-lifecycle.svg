@@ -1,0 +1,150 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="760" viewBox="0 0 820 760" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Key lifecycle: create, export, sign and encrypt with ckms and gpg</title>
+  <desc id="d">The user creates an Ed25519 PGP key through ckms, which creates a PGPKey in the KMS. The user exports the secret key and imports it into gpg, then signs and encrypts through ckms and the KMS, and verifies and decrypts the results with gpg.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="219" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="418" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="617" y="16" width="183" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="111.5" y1="68" x2="111.5" y2="736"/>
+    <line class="life" x1="310.5" y1="68" x2="310.5" y2="736"/>
+    <line class="life" x1="509.5" y1="68" x2="509.5" y2="736"/>
+    <line class="life" x1="708.5" y1="68" x2="708.5" y2="736"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M111.5 112L310.5 112" marker-end="url(#ah)"/>
+    <path class="edge" d="M310.5 156L509.5 156" marker-end="url(#ah)"/>
+    <path class="edge" d="M111.5 216L310.5 216" marker-end="url(#ah)"/>
+    <path class="edge" d="M310.5 260L509.5 260" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M509.5 304L111.5 304" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M111.5 348L708.5 348" marker-end="url(#ah)"/>
+    <path class="edge" d="M111.5 392L310.5 392" marker-end="url(#ah)"/>
+    <path class="edge" d="M310.5 436L509.5 436" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M509.5 480L111.5 480" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M111.5 524L708.5 524" marker-end="url(#ah)"/>
+    <path class="edge" d="M111.5 568L310.5 568" marker-end="url(#ah)"/>
+    <path class="edge" d="M310.5 612L509.5 612" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M509.5 656L111.5 656" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M111.5 700L708.5 700" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="20" y="16" width="183" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="183" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-user" x="82" y="34" width="20" height="20"/>
+    <text class="t" x="110" y="49">User</text>
+    <rect x="219" y="16" width="183" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="219" y="16" width="183" height="4" fill="#1565c0" clip-path="url(#c2)"/>
+    <use href="#i-terminal" x="281" y="34" width="20" height="20"/>
+    <text class="t" x="309" y="49">ckms</text>
+    <rect x="418" y="16" width="183" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="418" y="16" width="183" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-kms" x="458" y="34" width="20" height="20"/>
+    <text class="t" x="486" y="49">Eviden KMS</text>
+    <rect x="617" y="16" width="183" height="52" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="617" y="16" width="183" height="4" fill="#6e7781" clip-path="url(#c4)"/>
+    <use href="#i-terminal" x="683" y="34" width="20" height="20"/>
+    <text class="t" x="711" y="49">gpg</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="211.0" y="88" text-anchor="middle">pgp keys create</text>
+    <text class="lbl" x="211.0" y="104" text-anchor="middle">(Ed25519, tag pgp-ci)</text>
+    <circle cx="89.5" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="116" text-anchor="middle">1</text>
+    <text class="lbl" x="410.0" y="148" text-anchor="middle">Create PGPKey</text>
+    <circle cx="288.5" cy="156" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="160" text-anchor="middle">2</text>
+    <text class="lbl" x="211.0" y="192" text-anchor="middle">pgp export</text>
+    <text class="lbl" x="211.0" y="208" text-anchor="middle">(pgp-secret)</text>
+    <circle cx="89.5" cy="216" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="220" text-anchor="middle">3</text>
+    <text class="lbl" x="410.0" y="252" text-anchor="middle">Export</text>
+    <circle cx="288.5" cy="260" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="264" text-anchor="middle">4</text>
+    <text class="lbl" x="211" y="296" text-anchor="middle">transferable secret key</text>
+    <circle cx="531.5" cy="304" r="10" fill="#f14611"/>
+    <text class="num" x="531.5" y="308" text-anchor="middle">5</text>
+    <text class="lbl" x="410.0" y="340" text-anchor="middle">import the exported key</text>
+    <circle cx="89.5" cy="348" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="352" text-anchor="middle">6</text>
+    <text class="lbl" x="211.0" y="384" text-anchor="middle">pgp sign</text>
+    <circle cx="89.5" cy="392" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="396" text-anchor="middle">7</text>
+    <text class="lbl" x="410.0" y="428" text-anchor="middle">Sign</text>
+    <circle cx="288.5" cy="436" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="440" text-anchor="middle">8</text>
+    <text class="lbl" x="211" y="472" text-anchor="middle">detached signature</text>
+    <circle cx="531.5" cy="480" r="10" fill="#f14611"/>
+    <text class="num" x="531.5" y="484" text-anchor="middle">9</text>
+    <text class="lbl" x="410.0" y="516" text-anchor="middle">verify the signature</text>
+    <circle cx="89.5" cy="524" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="528" text-anchor="middle">10</text>
+    <text class="lbl" x="211.0" y="560" text-anchor="middle">pgp encrypt</text>
+    <circle cx="89.5" cy="568" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="572" text-anchor="middle">11</text>
+    <text class="lbl" x="410.0" y="604" text-anchor="middle">Encrypt</text>
+    <circle cx="288.5" cy="612" r="10" fill="#f14611"/>
+    <text class="num" x="288.5" y="616" text-anchor="middle">12</text>
+    <text class="lbl" x="211" y="648" text-anchor="middle">PKESK + SEIPD message</text>
+    <circle cx="531.5" cy="656" r="10" fill="#f14611"/>
+    <text class="num" x="531.5" y="660" text-anchor="middle">13</text>
+    <text class="lbl" x="410.0" y="692" text-anchor="middle">decrypt the message</text>
+    <circle cx="89.5" cy="700" r="10" fill="#f14611"/>
+    <text class="num" x="89.5" y="704" text-anchor="middle">14</text>
+  </g>
+</svg>

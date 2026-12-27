@@ -1,0 +1,42 @@
+name = "Register derives the certificate metadata over supplied values"
+description = """
+Register with a supplied CertificateSubjectCN stores the CN of the certificate, not the supplied one.
+KMIP 2.1 §4.6 Table 40 ("Initially set by: Server ... When implicitly set: Register"), over
+binary TTLV: Register of a certificate (CN=kmipkit leaf) with a supplied
+CertificateSubjectCN = "forged" stores the CN derived from the certificate. Get Attributes
+returns "kmipkit leaf", Locate by "forged" returns no object and Locate by "kmipkit leaf"
+returns the certificate (§6.1.28).
+"""
+wire_format = "binary"
+
+[[steps]]
+operation = "Register"
+request = "step1_register_certificate.json"
+assert_success = true
+
+[steps.capture]
+certificate_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step2_get_attributes.json"
+assert_success = true
+
+[steps.assert_fields]
+CertificateSubjectCN = "kmipkit leaf"
+
+[[steps]]
+operation = "Locate"
+request = "step3_locate_forged_cn.json"
+assert_success = true
+
+[steps.assert_count]
+UniqueIdentifier = 0
+
+[[steps]]
+operation = "Locate"
+request = "step4_locate_real_cn.json"
+assert_success = true
+
+[steps.assert_any_field]
+UniqueIdentifier = "{{certificate_id}}"

@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="232" viewBox="0 0 820 232" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Device enrollment over EST or SCEP, signed by the KMS CA key</title>
+  <desc id="d">A device creates a key pair and a CSR and sends it to the KMS over EST on HTTPS or SCEP on HTTP or HTTPS. The KMS checks the template and signs with the CA key stored in the KMS, and the certificate is returned to the device.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="16" y="52" width="170" height="96" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="336" y="52" width="170" height="96" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="640" y="52" width="164" height="96" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M186 84L336 84" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M186 124L336 124" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M506 100L640 100" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M722 148L722 188Q722 196 714 196L109 196Q101 196 101 188L101 148" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="52" width="170" height="96" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16" y="52" width="170" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="34" y="92" width="20" height="20"/>
+    <text class="t" x="62" y="91">Device</text>
+    <text class="s" x="62" y="107">creates key pair</text>
+    <text class="s" x="62" y="123">and CSR</text>
+    <rect x="336" y="52" width="170" height="96" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="336" y="52" width="170" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="344" y="92" width="20" height="20"/>
+    <text class="t" x="372" y="99">KMS</text>
+    <text class="s" x="372" y="115">checks the template</text>
+    <rect x="640" y="52" width="164" height="96" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="640" y="52" width="164" height="4" fill="#37474f" clip-path="url(#c3)"/>
+    <use href="#i-key" x="652" y="92" width="20" height="20"/>
+    <text class="t" x="680" y="99">CA key</text>
+    <text class="s" x="680" y="115">stored in the KMS</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="204" y="73" width="113" height="22" rx="9"/>
+    <text class="lbl" x="261" y="89" text-anchor="middle" fill="#1a1a1a">EST over HTTPS</text>
+    <rect class="pill" x="208" y="105" width="106" height="38" rx="9"/>
+    <text class="lbl" x="261" y="121" text-anchor="middle" fill="#1a1a1a">SCEP over</text>
+    <text class="lbl" x="261" y="137" text-anchor="middle" fill="#1a1a1a">HTTP or HTTPS</text>
+    <rect class="pill" x="530" y="89" width="85" height="22" rx="9"/>
+    <text class="lbl" x="573" y="105" text-anchor="middle" fill="#1a1a1a">signs with</text>
+    <rect class="pill" x="365" y="185" width="92" height="22" rx="9"/>
+    <text class="lbl" x="411" y="201" text-anchor="middle" fill="#1a1a1a">certificate</text>
+  </g>
+</svg>

@@ -10,13 +10,13 @@ use crate::{
 
 /// The `UntaggedEnumWalker` is used to deserialize a struct as a map of property -> values
 /// It is called by the main deserializer when receiving Visitor requests to `deserialize_struct`
-pub(super) struct UntaggedEnumWalker<'a> {
-    de: &'a mut TtlvDeserializer,
+pub(super) struct UntaggedEnumWalker<'a, 't> {
+    de: &'a mut TtlvDeserializer<'t>,
     completed: bool,
 }
 
-impl<'a> UntaggedEnumWalker<'a> {
-    pub(super) const fn new(de: &'a mut TtlvDeserializer) -> Self {
+impl<'a, 't> UntaggedEnumWalker<'a, 't> {
+    pub(super) const fn new(de: &'a mut TtlvDeserializer<'t>) -> Self {
         UntaggedEnumWalker {
             de,
             completed: false,
@@ -24,7 +24,7 @@ impl<'a> UntaggedEnumWalker<'a> {
     }
 }
 
-impl<'a, 'de: 'a> MapAccess<'de> for UntaggedEnumWalker<'a> {
+impl<'de> MapAccess<'de> for UntaggedEnumWalker<'_, '_> {
     type Error = TtlvError;
 
     #[instrument(level = "trace", skip(self, seed))]
@@ -32,13 +32,11 @@ impl<'a, 'de: 'a> MapAccess<'de> for UntaggedEnumWalker<'a> {
     where
         K: DeserializeSeed<'de>,
     {
+        let at_root = *self.de.at_root.read().context("failed to read at_root")?;
         trace!(
             "Untagged Enum map: next_key_seed: completed?: {}, at root: {}, index: {}, current \
              tag: {:?}",
-            self.completed,
-            *self.de.at_root.read().context("failed to read at_root")?,
-            self.de.child_index,
-            self.de.current.tag
+            self.completed, at_root, self.de.child_index, self.de.current.tag
         );
         if self.completed {
             return Ok(None);
@@ -53,10 +51,10 @@ impl<'a, 'de: 'a> MapAccess<'de> for UntaggedEnumWalker<'a> {
     where
         V: DeserializeSeed<'de>,
     {
+        let at_root = *self.de.at_root.read().context("failed to read at_root")?;
         trace!(
             "Untagged Enum map: next_value_seed: current tag:  {:?}, at root: {}",
-            self.de.current.tag,
-            *self.de.at_root.read().context("failed to read at_root")?
+            self.de.current.tag, at_root
         );
         self.de.map_state = MapAccessState::Value;
         let res = seed.deserialize(&mut *self.de)?;

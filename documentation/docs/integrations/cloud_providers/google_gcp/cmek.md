@@ -1,8 +1,12 @@
+# CMEK (Customer Managed Encryption Keys)
+
 To import a Customer Managed Encryption Key in the Google KMS, follow the
-instructions [on Google documentation](https://cloud.google.com/kms/docs/key-import) related to importing
+instructions [on Google documentation](https://docs.cloud.google.com/kms/docs/importing-a-key) related to importing
 a manually wrapped key.
 
-[TOC]
+![Google CMEK: import job wrapping key, symmetric key wrapped by Eviden KMS](diagrams/cmek_overview.svg)
+
+![Google CMEK: import a symmetric key wrapped by Eviden KMS into Google Cloud KMS](diagrams/cmek_import-flow.svg)
 
 ## Prepare the symmetric key and wrapping key in Google Cloud KMS
 
@@ -79,9 +83,9 @@ The key should now be available in the Google Cloud KMS.
 ## Automated testing
 
 The entire Eviden KMS side of this workflow (steps 2–4) is covered by the
-script `.github/scripts/test_gcp_cmek.sh`. It uses the test wrapping key at
+script `.mise/scripts/test_gcp_cmek.sh`. It uses the test wrapping key at
 `test_data/google_cmek/Import_RSA_AES_WRAP.pem` and can be executed via:
 
 ```shell
-bash .github/scripts/nix.sh --variant non-fips test gcp_cmek
+mise run test:gcp_cmek --variant non-fips
 ```

@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="546" viewBox="0 0 820 546" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">OCSP answer before and after a CA compromise</title>
+  <desc id="d">Before the CA is compromised, an OCSP request for a leaf certificate returns good. The administrator then revokes the CA with reason CA compromise. After that, the same request finds the CA in the Compromised state, which cascades to every certificate it issued, and the KMS answers revoked with reason cACompromise.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="290" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="560" y="16" width="240" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="140" y1="68" x2="140" y2="522"/>
+    <line class="life" x1="410" y1="68" x2="410" y2="522"/>
+    <line class="life" x1="680" y1="68" x2="680" y2="522"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M680 164L410 164" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M410 208L680 208" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M140 268L410 268" marker-end="url(#ah)"/>
+    <path class="edge" d="M680 380L410 380" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 424L438 424Q446 424 446 432L446 438Q446 446 438 446L412 446" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M410 486L680 486" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="390" y="84" width="310" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="390" y="300" width="310" height="32" rx="6" stroke-width="1.2"/>
+    <rect x="20" y="16" width="240" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="240" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-user" x="107" y="34" width="20" height="20"/>
+    <text class="t" x="135" y="49">Admin</text>
+    <rect x="290" y="16" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="290" y="16" width="240" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="358" y="34" width="20" height="20"/>
+    <text class="t" x="386" y="49">Eviden KMS</text>
+    <rect x="560" y="16" width="240" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="560" y="16" width="240" height="4" fill="#1565c0" clip-path="url(#c3)"/>
+    <use href="#i-app" x="617" y="34" width="20" height="20"/>
+    <text class="t" x="645" y="49">Relying Party</text>
+  </g>
+  <g id="labels">
+    <text class="nt" x="545" y="106" text-anchor="middle">Before CA compromise</text>
+    <text class="lbl" x="545.0" y="140" text-anchor="middle">OCSP request for</text>
+    <text class="lbl" x="545.0" y="156" text-anchor="middle">leaf certificate</text>
+    <circle cx="702" cy="164" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="168" text-anchor="middle">1</text>
+    <text class="lbl" x="545.0" y="200" text-anchor="middle">good</text>
+    <circle cx="388" cy="208" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="212" text-anchor="middle">2</text>
+    <text class="lbl" x="275.0" y="244" text-anchor="middle">Revoke CA</text>
+    <text class="lbl" x="275.0" y="260" text-anchor="middle">(reason: CA compromise)</text>
+    <circle cx="118" cy="268" r="10" fill="#f14611"/>
+    <text class="num" x="118" y="272" text-anchor="middle">3</text>
+    <text class="nt" x="545" y="322" text-anchor="middle">After CA compromise</text>
+    <text class="lbl" x="545.0" y="356" text-anchor="middle">OCSP request for the</text>
+    <text class="lbl" x="545.0" y="372" text-anchor="middle">same leaf certificate</text>
+    <circle cx="702" cy="380" r="10" fill="#f14611"/>
+    <text class="num" x="702" y="384" text-anchor="middle">4</text>
+    <text class="lbl" x="454.0" y="428">CA state is Compromised</text>
+    <text class="lbl" x="454.0" y="444">cascade to every certificate it issued</text>
+    <circle cx="388" cy="424" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="428" text-anchor="middle">5</text>
+    <text class="lbl" x="545.0" y="478" text-anchor="middle">revoked (reason: cACompromise)</text>
+    <circle cx="388" cy="486" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="490" text-anchor="middle">6</text>
+  </g>
+</svg>

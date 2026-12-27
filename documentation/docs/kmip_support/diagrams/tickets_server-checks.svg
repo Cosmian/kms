@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="620" viewBox="0 0 820 620" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">What the server checks on a request carrying a ticket</title>
+  <desc id="d">A request with a Ticket credential is rejected by the HTTP middleware if transport authentication failed. Otherwise the ticket must be known, unexpired, issued to this user and of type Login, or the whole message fails with Invalid Ticket. If no requests are left the answer is Usage Limit Exceeded; otherwise one request is consumed and the message is processed.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M300 64L300 104" marker-end="url(#ah)"/>
+    <path class="edge" d="M300 188L300 244" marker-end="url(#ah)"/>
+    <path class="edge" d="M300 356L300 412" marker-end="url(#ah)"/>
+    <path class="edge" d="M300 496L300 552" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 146L530 146" marker-end="url(#ah)"/>
+    <path class="edge" d="M430 300L530 300" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 454L530 454" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="120" y="16" width="360" height="48" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="300" y="45" text-anchor="middle">Request Message with a Ticket credential</text>
+    <polygon points="300,104 410,146 300,188 190,146" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="300" y="143" text-anchor="middle">Transport</text>
+    <text class="lbl" x="300" y="159" text-anchor="middle">authenticated?</text>
+    <polygon points="300,244 430,300 300,356 170,300" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="300" y="289" text-anchor="middle">Known, not expired,</text>
+    <text class="lbl" x="300" y="305" text-anchor="middle">issued to this user,</text>
+    <text class="lbl" x="300" y="321" text-anchor="middle">type Login?</text>
+    <polygon points="300,412 410,454 300,496 190,454" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="300" y="459" text-anchor="middle">Requests left?</text>
+    <rect x="175" y="552" width="250" height="52" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="300" y="575" text-anchor="middle">One request consumed,</text>
+    <text class="t" x="300" y="591" text-anchor="middle">message processed</text>
+    <rect x="530" y="122" width="210" height="48" rx="18" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="635" y="143" text-anchor="middle">Rejected by the</text>
+    <text class="t" x="635" y="159" text-anchor="middle">HTTP middleware</text>
+    <rect x="530" y="272" width="210" height="56" rx="18" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="635" y="297" text-anchor="middle">Invalid Ticket</text>
+    <text class="t" x="635" y="313" text-anchor="middle">whole message fails</text>
+    <rect x="530" y="430" width="210" height="48" rx="18" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="635" y="459" text-anchor="middle">Usage Limit Exceeded</text>
+  </g>
+  <g id="labels">
+    <rect x="282" y="205" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="300" y="221" text-anchor="middle" fill="#1a7f37">yes</text>
+    <rect x="282" y="373" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="300" y="389" text-anchor="middle" fill="#1a7f37">yes</text>
+    <rect x="282" y="513" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="300" y="529" text-anchor="middle" fill="#1a7f37">yes</text>
+    <rect x="455" y="135" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="470" y="151" text-anchor="middle" fill="#cf222e">no</text>
+    <rect x="465" y="289" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="480" y="305" text-anchor="middle" fill="#cf222e">no</text>
+    <rect x="455" y="443" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="470" y="459" text-anchor="middle" fill="#cf222e">no</text>
+  </g>
+</svg>

@@ -1,0 +1,31 @@
+name = "Get RSA public key as X509 (SPKI)"
+description = """
+Non-regression for #1702: Get of a public key with Key Format Type X509 returns the \
+SubjectPublicKeyInfo DER instead of failing.
+"""
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_keypair.json"
+assert_success = true
+[steps.capture]
+private_key_id = "PrivateKeyUniqueIdentifier"
+public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Get"
+request = "step2_get_x509.json"
+assert_success = true
+[steps.assert_fields]
+ObjectType = "PublicKey"
+KeyFormatType = "X509"
+
+[[steps]]
+operation = "Destroy"
+request = "step5_destroy_private.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step6_destroy_public.json"
+assert_success = true

@@ -1,7 +1,9 @@
-use std::{fs::File, io::Write, path::PathBuf};
+use std::path::PathBuf;
 
 use clap::Parser;
-use cosmian_kms_client::{KmsClient, kmip_2_1::requests::encrypt_request, read_bytes_from_file};
+use cosmian_kms_client::{
+    KmsClient, kmip_2_1::requests::encrypt_request, read_bytes_from_file, write_bytes_to_file,
+};
 
 use crate::{
     actions::{console, labels::KEY_ID, shared::get_key_uid},
@@ -52,18 +54,15 @@ impl EncryptAction {
 
         data = encrypt_response
             .data
-            .context("The encrypted data is empty")?;
+            .context("The encrypted data is empty")?
+            .to_vec();
 
         // Write the encrypted file
         let output_file = self
             .output_file
             .clone()
             .unwrap_or_else(|| self.input_file.with_extension("enc"));
-        let mut buffer =
-            File::create(&output_file).with_context(|| "failed to write the encrypted file")?;
-        buffer
-            .write_all(&data)
-            .with_context(|| "failed to write the encrypted file")?;
+        write_bytes_to_file(&data, &output_file)?;
 
         let stdout = format!(
             "The encrypted file is available at {}",

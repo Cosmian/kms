@@ -1,3 +1,5 @@
+# Client-side and application-level encryption
+
 The Eviden KMS is particularly suited for application-level and client-side encryption scenarios, which may require
 high-performance encryption and decryption.
 
@@ -7,7 +9,7 @@ The KMS offers two mechanisms for encrypting and decrypting data:
   parallelization, concurrency, and optimized batching capabilities.
 - by using the `cosmian` CLI client to encrypt and decrypt data locally, including large files.
 
-[TOC]
+![Application and ckms encryption through the KMS Encrypt and Decrypt API](diagrams/client_side_and_application_level_encryption_overview.svg)
 
 ## Calling the KMS API
 
@@ -75,11 +77,15 @@ item 1 length = leb128 encoded length of item 1
 ```
 
 When the server receives an `Encrypt` or `Decrypt` operation and detects the header `0x87 0x87`, it
-attempts to decode the data as a `BulkData` array. If the decoding is unsuccessful, the server
-returns to the standard KMIP protocol (i.e., single item encryption or decryption).
+attempts to decode the data as a `BulkData` array. The decoding succeeds only when the data is
+exactly one complete `BulkData` encoding, with every LEB128 value in its shortest form and no byte
+left after the last item. If the decoding is unsuccessful, the server returns to the standard KMIP
+protocol (i.e., single item encryption or decryption).
 
 If the decoding is successful, the server processes each item in the array as a separate encryption
 or decryption request and re-encodes the results.
+
+![Optimized batching: one Encrypt request carrying a BulkData array](diagrams/client_side_and_application_level_encryption_bulkdata.svg)
 
 When processing symmetric encryption results, the server will first, for each encrypted item,
 concatenate the IV, the ciphertext, and the MAC, and then encode the result as a single item in the
@@ -104,9 +110,9 @@ Hence, to encrypt 5 million messages on 10 core machines, 50 requests of 100,000
 should be sent in parallel. On a standard server CPU, the total processing time should be around 8
 seconds, excluding network latency.
 
-## Using the [KMS CLI](../../kms_clients/index.md) client
+## Using the [KMS CLI](../kms_clients/index.md) client
 
-The [KMS CLI](../../kms_clients/index.md) client can be used to encrypt and decrypt data locally, including large
+The [KMS CLI](../kms_clients/index.md) client can be used to encrypt and decrypt data locally, including large
 files.
 
 Encryption can be performed in two modes:
@@ -120,7 +126,7 @@ Encryption can be performed in two modes:
 ### Server-side encryption and decryption
 
 The file content is sent to the server when using server-side encryption or decryption. To use
-This method uses the `encrypt` or `decrypt` command of the [KMS CLI](../../kms_clients/index.md) client WITHOUT
+This method uses the `encrypt` or `decrypt` command of the [KMS CLI](../kms_clients/index.md) client WITHOUT
 specifying a
 `--key-encryption-algorithm` option.
 
@@ -198,6 +204,8 @@ hybrid encryption scheme with key wrapping:
 - The DEK is server-side encrypted (i.e., wrapped) using the specified
   `--key-encryption-algorithm` for the key encryption mechanism (KEM) and the KMS key encryption
   key (KEK) identified by `--key-id`.
+
+![Client-side encryption: ckms wraps a random DEK with a KMS key](diagrams/client_side_and_application_level_encryption_client-side.svg)
 
 To use this method, use the `encrypt` or `decrypt` command and specify BOTH the
 `--key-encryption-algorithm` and `--data-encryption-algorithm`.

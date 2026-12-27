@@ -1,8 +1,12 @@
+# CSEK (Customer Supplied Encryption Keys)
+
 To use [Customer Supplied Encryption Keys](https://cloud.google.com/docs/security/encryption/customer-supplied-encryption-keys),
 follow the general instructions on
 using [RSA wrapping keys](https://cloud.google.com/compute/docs/disks/customer-supplied-encryption?hl=en#rsa-encryption).
 
-[TOC]
+![Google CSEK: Google certificate imported in Eviden KMS, wrapped CSEK exported](diagrams/csek_overview.svg)
+
+![Google CSEK: wrap a symmetric key with the Google certificate and encode it](diagrams/csek_wrap-flow.svg)
 
 ## Generate a symmetric key in Eviden KMS
 

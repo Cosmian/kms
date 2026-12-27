@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="290" viewBox="0 0 820 290" role="img" aria-labelledby="t d">
+  <title id="t">Locate before and after the attributes index</title>
+  <desc id="d">Before the index, the store filters on part of the attributes and returns up to 1000 candidate objects that the caller filters again. With the index, the store applies every attribute with index probes and returns only the matching objects.</desc>
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .node{stroke-width:1.5}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{fill:none;stroke:#f14611;stroke-width:2}
+    </style>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0 L9 4 L0 8 Z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0 L9 4 L0 8 Z" fill="#f14611"/>
+    </marker>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="130%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5"/>
+      <feOffset dy="1" result="o"/>
+      <feComponentTransfer><feFuncA type="linear" slope=".18"/></feComponentTransfer>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="12" y="12" width="796" height="124" rx="14" fill="#f6f8fa" stroke="#8c959f"/>
+    <rect class="zone" x="12" y="150" width="796" height="128" rx="14" fill="#fff1ec" stroke="#f14611"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M204 80 L252 80" marker-end="url(#ah)"/>
+    <path class="edge" d="M452 80 L500 80" marker-end="url(#ah)"/>
+    <path class="edge" d="M660 80 L688 80" marker-end="url(#ah)"/>
+    <path class="hot" d="M204 220 L252 220" marker-end="url(#ah-hot)"/>
+    <path class="hot" d="M452 220 L500 220" marker-end="url(#ah-hot)"/>
+    <path class="hot" d="M660 220 L688 220" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect class="node" x="40" y="48" width="164" height="64" rx="10" fill="#e8f0fb" stroke="#1565c0" filter="url(#sh)"/>
+    <rect class="node" x="252" y="48" width="200" height="64" rx="10" fill="#e6f3f5" stroke="#2b8a94" filter="url(#sh)"/>
+    <rect class="node" x="500" y="48" width="160" height="64" rx="10" fill="#e8f0fb" stroke="#1565c0" filter="url(#sh)"/>
+    <rect class="node" x="688" y="48" width="104" height="64" rx="10" fill="#fff" stroke="#d0d7de" filter="url(#sh)"/>
+    <rect class="node" x="40" y="188" width="164" height="64" rx="10" fill="#e8f0fb" stroke="#1565c0" filter="url(#sh)"/>
+    <rect class="node" x="252" y="188" width="200" height="64" rx="10" fill="#e6f3f5" stroke="#2b8a94" filter="url(#sh)"/>
+    <rect class="node" x="500" y="188" width="160" height="64" rx="10" fill="#e9f7ec" stroke="#1a7f37" filter="url(#sh)"/>
+    <rect class="node" x="688" y="188" width="104" height="64" rx="10" fill="#fff" stroke="#d0d7de" filter="url(#sh)"/>
+  </g>
+  <g id="labels" class="d">
+    <text class="zl" x="28" y="34" fill="#57606a">BEFORE</text>
+    <text class="zl" x="28" y="172" fill="#f14611">WITH THE INDEX</text>
+    <text class="t" x="122" y="76" text-anchor="middle">Locate request</text>
+    <text class="s" x="122" y="96" text-anchor="middle">all attributes</text>
+    <text class="t" x="352" y="76" text-anchor="middle">Store</text>
+    <text class="s" x="352" y="96" text-anchor="middle">part of the attributes</text>
+    <text class="t" x="580" y="76" text-anchor="middle">Caller filter</text>
+    <text class="s" x="580" y="96" text-anchor="middle">up to 1000 candidates</text>
+    <text class="t" x="740" y="76" text-anchor="middle">Result</text>
+    <text class="s" x="740" y="96" text-anchor="middle">exact rows</text>
+    <text class="t" x="122" y="216" text-anchor="middle">Locate request</text>
+    <text class="s" x="122" y="236" text-anchor="middle">all attributes</text>
+    <text class="t" x="352" y="216" text-anchor="middle">Store</text>
+    <text class="s" x="352" y="236" text-anchor="middle">object_attributes probes</text>
+    <text class="t" x="580" y="216" text-anchor="middle">Matching rows</text>
+    <text class="s" x="580" y="236" text-anchor="middle">only the matches</text>
+    <text class="t" x="740" y="216" text-anchor="middle">Result</text>
+    <text class="s" x="740" y="236" text-anchor="middle">exact rows</text>
+  </g>
+</svg>

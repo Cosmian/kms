@@ -1,0 +1,8 @@
+name = "Negative: Destroy - Item Not Found"
+description = "Tests that Destroy returns Object_Not_Found error as per KMIP spec"
+
+[[steps]]
+operation = "Destroy"
+request = "step1_destroy.json"
+assert_success = false
+assert_error_reason = "Object_Not_Found"

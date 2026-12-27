@@ -1,10 +1,7 @@
 import { ReactNode, useState } from "react";
 import { AuthContext } from "./AuthContextDef.tsx";
 
-export { useAuth } from "./useAuth";
-
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-    const [idToken, setIdToken] = useState<string | null>(null);
     const [userId, setUserId] = useState<string | null>(null);
     const [serverUrl, setServerUrl] = useState<string>("");
 
@@ -17,15 +14,16 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         }
     };
 
+    // POST (not a link): logout changes state and must not be triggerable by a cross-site GET.
+    // A form submission lets the browser follow the server's redirect (to the IdP logout page).
     const logout = () => {
-        setIdToken(null);
-        const kmsUrl = serverUrl + "/ui/logout";
-        window.location.href = kmsUrl;
+        setUserId(null);
+        const form = document.createElement("form");
+        form.method = "POST";
+        form.action = serverUrl + "/ui/logout";
+        document.body.appendChild(form);
+        form.submit();
     };
 
-    return (
-        <AuthContext.Provider value={{ serverUrl, setServerUrl, idToken, setIdToken, userId, setUserId, login, logout }}>
-            {children}
-        </AuthContext.Provider>
-    );
+    return <AuthContext.Provider value={{ serverUrl, setServerUrl, userId, setUserId, login, logout }}>{children}</AuthContext.Provider>;
 };

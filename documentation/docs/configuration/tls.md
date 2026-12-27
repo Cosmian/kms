@@ -1,8 +1,16 @@
+# Enabling TLS
+
 The KMS activates two internal listeners: a socket server and an HTTP server.
 
 The socket server listens to KMIP binary requests on the IANA-registered 5696 port.
 The socket server will only start if the TLS configuration is provided **and** client certificate authentication is
 enabled.
+It accepts at most 1,024 concurrent connections, aborts any TLS handshake not completed within 10 seconds in total
+(however slowly the client sends its bytes), closes a connection that stays idle or stalled for 120 seconds, and
+rejects KMIP messages larger than 64 MiB. Requests being read or processed share a 256 MiB memory budget, reserved
+as their bytes arrive (a slow client holds only what it has sent): a request whose next bytes do not fit is refused
+and its connection closed. KMIP clients that keep a connection
+open between requests must reconnect after an idle period.
 
 The HTTP server listens to KMIP requests on the `/kmip` and `/kmip/2_1` endpoints.
 It also serves the web UI on the `/ui` endpoint.
@@ -11,9 +19,57 @@ The HTTP server is always started, even if the TLS configuration is not provided
 The KMS server should be started using HTTPS when running in a zero-trust environment.
 Check the [running in a zero-trust environment](../installation/marketplace_guide.md) section for more information.
 
-To enable TLS, one can provide certificates on the command line interface.
+![KMIP socket server and HTTP server share the TLS material](diagrams/tls_overview.svg)
 
-### Providing certificates
+## Quick start: the configuration wizard
+
+The fastest way to enable TLS is the built-in interactive wizard:
+
+```bash
+cosmian_kms configure
+```
+
+At step 3/9 the wizard asks whether to enable TLS and then offers two paths:
+
+=== "Generate a self-signed PKI (recommended for quick start)"
+
+    The wizard creates a complete PKI under a directory you choose (default `/etc/cosmian/`):
+
+    | File | Description |
+    |------|-------------|
+    | `ca.crt` | Self-signed CA certificate (RSA-4096, valid 10 years) |
+    | `server.crt` | Server leaf certificate signed by the CA (RSA-2048) |
+    | `server.key` | Server private key (PKCS#8 PEM) |
+    | `client.crt` | Client certificate — distribute to mTLS clients |
+    | `client.key` | Client private key (PKCS#8 PEM) |
+
+    It then asks whether to enable mutual TLS (mTLS) and optionally restricts the
+    cipher suites. The resulting paths are written automatically to the TOML file.
+
+=== "Provide your own certificate paths"
+
+    For **FIPS mode** (default build) the wizard prompts for:
+
+    - Server certificate PEM file (`--tls-cert-file`)
+    - Server private key PEM file (`--tls-key-file`)
+    - Optional chain PEM file (`--tls-chain-file`)
+    - Optional CA certificate for mTLS (`--clients-ca-cert-file`)
+
+    For **non-FIPS mode** you can alternatively supply a PKCS#12 bundle and its password.
+
+At the end the wizard writes the resulting `kms.toml` and prints the start command. See the
+[full wizard reference](server_configuration_file.md#interactive-configuration-wizard) for all
+steps and the self-signed PKI file table.
+
+!!! tip "Obtaining a CA-signed certificate"
+    For production deployments, use certbot or your organisation's PKI to obtain
+    a valid certificate, then point the TOML fields to those files. See the
+    [certificate procedures guide](certificates.md)
+    for step-by-step instructions (certbot, BYO certs, PEM → PKCS#12 conversion).
+
+---
+
+## Providing certificates
 
 The KMS server supports two certificate formats depending on the build variant:
 
@@ -31,7 +87,14 @@ The KMS server supports two certificate formats depending on the build variant:
 When enabling client certificate authentication, the server's authority X509 certificate in PEM format must also be
 provided (for both modes). Multiple CA certificates can be concatenated in a single PEM file to support different certificate authorities.
 
-### Configuration using the TOML configuration file
+## Reference: manual configuration
+
+!!! note
+    The sections below document the raw TOML and CLI options.
+    The `cosmian_kms configure` wizard writes exactly these fields for you — use it
+    to avoid manual editing. See [Quick start: the configuration wizard](#quick-start-the-configuration-wizard) above.
+
+### TOML configuration file
 
 Certificate information must be provided in the `[tls]` section of the TOML configuration file.
 
@@ -81,9 +144,14 @@ clients_ca_cert_file = "[authority cert file]"
 # - For TLS 1.3 (preferred): TLS_AES_256_GCM_SHA384, TLS_AES_128_GCM_SHA256, TLS_CHACHA20_POLY1305_SHA256
 # - For TLS 1.2 (compatibility): TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
 tls_cipher_suites = "[cipher suites]"
+
+# Optional colon-separated list of TLS key-exchange groups, in preference order.
+# If not specified, the OpenSSL default list is used.
+# Example: "X25519MLKEM768:SecP256r1MLKEM768"
+# tls_groups = "[groups]"
 ```
 
-#### Configuring using the command line
+### Command-line flags
 
 Certificate information can be provided using the command line interface.
 
@@ -106,6 +174,11 @@ Certificate information can be provided using the command line interface.
 # If not specified, OpenSSL default cipher suites will be used.
 # Example: "TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256"
 --tls-cipher-suites "[cipher suites]"
+
+# Optional colon-separated list of TLS key-exchange groups, in preference order.
+# If not specified, the OpenSSL default list is used.
+# Example: "X25519MLKEM768:SecP256r1MLKEM768"
+--tls-groups "[groups]"
 ```
 
 !!!info "Generate a PKCS#12 from PEM files"
@@ -120,7 +193,7 @@ openssl pkcs12 -export \
 
 ## Advanced TLS Configuration
 
-### TLS Protocol Versions
+## TLS Protocol Versions
 
 By default, the KMS server accepts both **TLS 1.2 and TLS 1.3** connections.
 Internally it uses the OpenSSL `mozilla_intermediate_v5` profile, which sets TLS 1.2 as
@@ -155,10 +228,18 @@ at least one TLS 1.2 cipher suite:
 
 ---
 
-### TLS Cipher Suites Selection
+## TLS Cipher Suites Selection
 
 The KMS server supports custom TLS cipher suite configuration to meet specific security requirements.
 You can specify which cipher suites to enable using a colon-separated list.
+
+!!! info "ANSSI TLS recommendations"
+    For French regulatory compliance, follow
+    [ANSSI-NT-35 — Recommendations de sécurité relatives à TLS (v1.2, 2020)](https://cyber.gouv.fr/publications/recommandations-de-securite-relatives-a-tls/):
+    §2.1 forbids TLS 1.0 and TLS 1.1; §2.2 requires AEAD cipher suites with ECDHE key exchange —
+    AES-GCM / AES-CCM preferred, ChaCha20-Poly1305 acceptable. TLS 1.3 satisfies these requirements
+    natively. The English edition is also available:
+    [Security Recommendations for TLS (EN, v1.1, 2017)](https://cyber.gouv.fr/publications/security-recommendations-for-tls/).
 
 The cipher suites are automatically categorized into TLS 1.3 and TLS 1.2 suites:
 
@@ -180,7 +261,33 @@ If only TLS 1.2 cipher suites are specified, the server will support TLS 1.2 and
 --tls-cipher-suites "TLS_AES_256_GCM_SHA384:TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384"
 ```
 
-### Multiple Certificate Authorities
+## TLS key-exchange groups
+
+`tls_groups` (`--tls-groups`, `KMS_TLS_GROUPS`) is a colon-separated list of TLS key-exchange groups, in
+preference order, applied to both the HTTPS and the KMIP socket listeners (OpenSSL groups list syntax).
+Use it to require post-quantum hybrid key exchange in TLS 1.3:
+
+```bash
+# Hybrid post-quantum groups only: a TLS 1.3 client that offers none of them cannot connect
+--tls-groups "X25519MLKEM768:SecP256r1MLKEM768"
+
+# Also make TLS 1.3 the minimum version
+--tls-cipher-suites "TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256"
+```
+
+The list does not restrict the DHE key exchange of TLS 1.2. Unless `tls_cipher_suites` lists only TLS 1.3
+suites (which makes TLS 1.3 the minimum, see above), a TLS 1.2 client can still connect with a DHE cipher suite.
+
+- When unset, the OpenSSL default group list applies.
+- An unknown group name makes the server fail at startup.
+- The FIPS build does not offer `x25519`; it offers `secp256r1`, `secp384r1`, `secp521r1`, the `ffdhe*` groups,
+  `MLKEM512`, `MLKEM768`, `MLKEM1024`, and the hybrids `X25519MLKEM768`, `SecP256r1MLKEM768` and
+  `SecP384r1MLKEM1024`. The non-FIPS build also offers `x25519`, `x448` and the brainpool curves.
+
+The `ckms` client has the matching `tls_groups` option, see
+[Configuration file](../kms_clients/configuration.md#advanced-options).
+
+## Multiple Certificate Authorities
 
 The KMS server supports multiple certificate authorities for client certificate validation.
 You can concatenate multiple CA certificates in PEM format into a single file.

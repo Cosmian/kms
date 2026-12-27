@@ -1,0 +1,23 @@
+name = "IBM TS4300 tape library KMIP 2.0 connection check"
+description = "Replays the IBM TS4300 tape library KMIP 2.0 binary connection check (DiscoverVersions → Query incl. Query RNGs); guards #1641 (RNGParameters tag serialization)."
+wire_format = "binary"
+kmip_version = [2, 0]
+
+[[steps]]
+operation = "DiscoverVersions"
+request = "step1_discover_versions.json"
+assert_success = true
+
+[[steps]]
+operation = "Query"
+request = "step2_query.json"
+assert_success = true
+
+[steps.assert_fields]
+RNGAlgorithm = "0x00000003"
+DRBGAlgorithm = "0x00000005"
+CryptographicLength = "256"
+
+# Ping is a KMIP 2.1 operation: it must not be advertised to a KMIP 2.0 client (#1317)
+[steps.assert_none_field]
+Operation = "0x0000003B"

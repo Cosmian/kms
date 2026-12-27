@@ -32,23 +32,17 @@ pub(crate) async fn run_signature_verify(
         SignatureVerify {
             unique_identifier: Some(UniqueIdentifier::TextString(id)),
             cryptographic_parameters,
-            data: None,
             digested_data: Some(data),
             signature_data: Some(signature_data),
-            correlation_value: None,
-            init_indicator: None,
-            final_indicator: None,
+            ..Default::default()
         }
     } else {
         SignatureVerify {
             unique_identifier: Some(UniqueIdentifier::TextString(id)),
             cryptographic_parameters,
             data: Some(data),
-            digested_data: None,
             signature_data: Some(signature_data),
-            correlation_value: None,
-            init_indicator: None,
-            final_indicator: None,
+            ..Default::default()
         }
     };
 

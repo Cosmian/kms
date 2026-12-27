@@ -1,4 +1,8 @@
-#### Specifications
+# Certify
+
+![Certify: five request forms, signer selection and the stored certificate](diagrams/certify_overview.svg)
+
+## Specifications
 
 This request is used to generate a Certificate object for a public key. This request supports the
 certification of a new
@@ -35,16 +39,16 @@ If the information in the Certificate Request conflicts with the attributes spec
 Attributes, then the
 information in the Certificate Request takes precedence.
 
-#### Implementation
+## Implementation
 
-The KMIP implementation does not:
+The KMIP specification leaves several aspects of `Certify` open. In particular, it does not define:
 
-- specify how the signer is selected and whether self-signing is allowed
-- specify how the certificate extensions are provided
-- and only supports Certificate Signing Request (CSR) and certifying public keys
+- how the signer is selected, and whether self-signing is allowed
+- how the X.509 certificate extensions (e.g. `basicConstraints`, `keyUsage`) are provided
+- how the subject name is provided when neither a CSR nor an existing certificate is given
 
-Eviden has extended the specifications and offers 4 possibilities to generate a
-certificate
+Eviden KMS fills these gaps with the conventions below, and offers 4 ways to generate a
+certificate:
 
 1. Providing a Certificate Signing Request (CSR)
 2. Providing a public key id to certify as well as a subject name
@@ -52,20 +56,48 @@ certificate
 4. Generating a keypair then signing the public key to generate a certificate
    specifying a subject name and an algorithm
 
+A managed Certificate Request object cannot be used: Register and Import refuse to store one.
+
+The certificate starts `Pre-Active` unless the Activation Date of the request has passed.
+A Certificate Request Value requires a Certificate Request Type, otherwise the server returns `Invalid_Field`.
+An issuer private key that is not `Active` returns `Invalid_Field`.
+Other object types return `Invalid_Object_Type`.
+A request that breaches the server constraints returns `Constraint_Violation`.
+
 The signer is specified by providing an issuer private key id
 and/or an issuer certificate via the Links in the attributes of the request. If only
 one of this parameter is specified, the other one will be inferred
 from the links of the cryptographic object behind the provided parameter.
 
+The subject name of a certificate built from a public key comes from the request Attributes, given
+either as the standard `Certificate Subject *` attributes (KMIP 2.1 §4.6, e.g. `CertificateSubjectCN`,
+`CertificateSubjectO`, `CertificateSubjectC`) or as the Cosmian `CertificateAttributes` structure, or
+both. The two are merged; the same item with two different values returns `Invalid_Field`. With a
+CSR, the CSR subject wins and the subject attributes of the request are ignored.
+
+Get Attributes of a certificate returns, when they are not stored, the values the server derives
+from the certificate: `X509CertificateIdentifier` (issuer DER + serial number),
+`DigitalSignatureAlgorithm`, the `Certificate Subject *` / `Certificate Issuer *` items, and
+`X509CertificateIssuer` / `X509CertificateSubject` as KMIP 2.1 §4.62 / §4.63 Structures (DER
+Distinguished Name, empty for an empty subject, and the DER `GeneralName` of each Alternative Name). The two Structures are returned over
+binary TTLV only: the JSON endpoints `/kmip/2_1` (used by `ckms` and the Web UI) and `/kmip` leave
+them out, because earlier clients decode these tags as Text Strings.
+
+Register, Import and Certify store these values, except the two Structures (KMIP 2.1 §4.6:
+"Initially set by: Server"). On Register and Certify the server derives them from the certificate
+and ignores values supplied in the request. Import keeps supplied values (§6.1.25), and derives
+only the missing ones; the CA certificates of an imported PKCS#12 always take theirs from
+themselves.
+
 If no signer is provided, the certificate will be self-signed.
-It is not possible to self-sign a CSR.
+A CSR is always signed by an existing issuer: the request is rejected if it carries no issuer link.
 
 When re-certifying a certificate, if no certificate unique identifier is provided,
 the original certificate id will be used and the original certificate will
 be replaced by the new one. In all other cases, a random certificate id
 will be generated.
 
-#### Post-quantum (PQC) certificates
+## Post-quantum (PQC) certificates
 
 The Eviden KMS generates fully standards-compliant X.509 v3 certificates for all
 NIST-standardized post-quantum algorithms:
@@ -82,9 +114,10 @@ NIST-standardized post-quantum algorithms:
 See [Post-Quantum X.509 Certificates](../use_cases/pki.md) for
 detailed usage instructions, OID tables, CLI examples, and cross-algorithm PKI guidance.
 
-#### Supply X509 extensions (optional)
+## Supply X509 extensions (optional)
 
-Specify X509 extensions for a `Certify` operation is possible using the [KMS CLI](../../kms_clients/index.md).
+The KMIP specification does not define how to provide X.509 extensions. Eviden KMS reads them from
+a vendor attribute of the `Certify` request, and the [KMS CLI](../kms_clients/index.md) fills it for you.
 
 The `--certificate-extensions` arg (short version `-e`) expects a path to a configuration file
 written in `ini` format (roughly the same format
@@ -96,15 +129,22 @@ Example of a configuration file containing `v3_ca` parag describing extensions t
 
 ```ini
 [v3_ca]
-basicConstraints=critical,CA:FALSE,pathlen:0
-keyUsage=keyCertSign,digitalSignature
+basicConstraints=critical,CA:FALSE
+keyUsage=digitalSignature,keyEncipherment
 extendedKeyUsage=emailProtection
 crlDistributionPoints=URI:http://cse.example.com/crl.pem
 ```
 
-These extensions are embedded in the `Certify` request within the vendor attributes.
+These extensions are embedded in the `Certify` request within the vendor attributes. This is a KMIP vendor attribute because KMIP 2.1 `Certify` has no field for an X.509 extension file or a requested validity; see [Vendor Attributes](vendor_attributes.md).
 
-Example of the corresponding [KMS CLI](../../kms_clients/index.md) command:
+| KMIP version | Attribute | Value |
+|---|---|---|
+| 2.1 | Vendor Attribute, `VendorIdentification` = `cosmian`, `AttributeName` = `x509-extension` | the extension file content, as a `ByteString` |
+| 1.4 | Custom Attribute named `y-cosmian::x509-extension` (server-defined `y-` name, KMIP 1.4 §3.39) | the extension file content, as a `TextString` (a `ByteString` is also accepted) |
+
+`cosmian` is the default vendor identification of the server.
+
+Example of the corresponding [KMS CLI](../kms_clients/index.md) command:
 
 ```shell
 ckms certificates certify \
@@ -112,19 +152,30 @@ ckms certificates certify \
   -e /some/path/to/ext.cnf
 ```
 
-#### Example - PKCS#10 Certificate Signing Request
+## KMIP 1.4 Certify
+
+`Certify` is also accepted on KMIP 1.4 connections (for example from `ovh/kmip-go` clients).
+The Certificate Request (tag `CertificateRequest`, 0x420018) and its Certificate Request Type are
+optional, as in the specification, and the Unique Identifier may be omitted for a CSR. The issuer
+private key is given as a `PrivateKeyLink` in the Template Attribute, and the extensions in the
+custom attribute above. The subject name is taken from the CSR (the flow covered by the
+integration tests); the KMIP 2.1 `CertificateAttributes` structure has no KMIP 1.4 counterpart.
+
+## Example - PKCS#10 Certificate Signing Request
 
 Certify a PKCS#10 Certificate Signing Request (CSR) with the issuer private key unique identifier
 `854d7914-3b1d-461a-a2dd-7aad27043b56`, and set the certificate requested validity to 365 days and
 the tag to `MyCert`.
 
-The corresponding [KMS CLI](../../kms_clients/index.md) command is:
+![Certify a CSR: ckms request and certificate creation](diagrams/certify_csr-request.svg)
+
+The corresponding [KMS CLI](../kms_clients/index.md) command is:
 
 ```shell
 ckms certificates certify -r my_cert.csr -k 854d7914-3b1d-461a-a2dd-7aad27043b56 -d 365 -t "MyCert"
 ```
 
-Note: the [KMS CLI](../../kms_clients/index.md)ent converts the CSR from PEM TO DER before creating the JSON TTLV and sending
+Note: the [KMS CLI](../kms_clients/index.md)ent converts the CSR from PEM TO DER before creating the JSON TTLV and sending
 it to the
 server.
 
@@ -246,7 +297,7 @@ server.
     }
     ```
 
-#### Example - Public key
+## Example - Public key
 
 Certify a public key with unique id `45e56e67-d813-468f-9116-4d1e611a1828` using the issuer private
 key
@@ -255,7 +306,7 @@ Set the Subject Name of the certificate to `C=FR, ST=IdF, L=Paris, O=AcmeTest, C
 tag to `Bob` and
 the certificate requested validity to 365 days.
 
-The corresponding [KMS CLI](../../kms_clients/index.md) command is
+The corresponding [KMS CLI](../kms_clients/index.md) command is
 
 ```shell
 ckms certificates certify -p 45e56e67-d813-468f-9116-4d1e611a1828 -k 854d7914-3b1d-461a-a2dd-7aad27043b56 \

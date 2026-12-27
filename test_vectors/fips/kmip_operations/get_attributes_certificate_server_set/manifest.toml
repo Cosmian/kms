@@ -1,0 +1,53 @@
+name = "Get Attributes returns the server-set certificate and opaque metadata"
+description = """
+Get Attributes of a registered certificate and opaque object returns the server-set metadata.
+KMIP 2.1 §4.6, §4.22, §4.37, §4.61-§4.63, over binary TTLV: Get Attributes of a registered
+certificate (CN=kmipkit leaf, issued by CN=Vector Test CA, ECDSA with SHA-384, serial
+1A2B3C4D5E6F) returns the X.509 Certificate Identifier, the Digital Signature Algorithm, the
+standard Certificate Subject/Issuer items and the X.509 Certificate Issuer and Subject
+Structures (their Distinguished Name children). A registered Opaque Object has the Opaque Data
+Type of the object (Vendor, 0x80123456).
+"""
+wire_format = "binary"
+
+[[steps]]
+operation = "Register"
+request = "step1_register_certificate.json"
+assert_success = true
+
+[steps.capture]
+certificate_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step2_get_attributes.json"
+assert_success = true
+
+[steps.assert_fields]
+CertificateSerialNumber = "1A2B3C4D5E6F"
+DigitalSignatureAlgorithm = "ECDSAWithSHA384"
+CertificateSubjectCN = "kmipkit leaf"
+CertificateSubjectO = "Cosmian"
+CertificateSubjectC = "FR"
+CertificateIssuerCN = "Vector Test CA"
+
+[steps.assert_count]
+# X.509 Certificate Identifier and X.509 Certificate Issuer
+IssuerDistinguishedName = 2
+SubjectDistinguishedName = 1
+
+[[steps]]
+operation = "Register"
+request = "step3_register_opaque_object.json"
+assert_success = true
+
+[steps.capture]
+opaque_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step4_get_attributes.json"
+assert_success = true
+
+[steps.assert_fields]
+OpaqueDataType = "0x80123456"

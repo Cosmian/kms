@@ -4,6 +4,10 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeAll, vi } from "vitest";
 import initWasm from "../../src/wasm/pkg";
+// Initialise the i18n singleton (en resources) so components using
+// useTranslation() resolve keys instead of returning raw keys. jsdom's
+// navigator.language is "en-US", so tests deterministically render English.
+import "../../src/i18n";
 
 afterEach(() => {
     cleanup();
@@ -100,8 +104,8 @@ vi.stubGlobal(
             });
         }
 
-        if (url.endsWith("/ui/token")) {
-            return new Response(JSON.stringify({ id_token: "dummy", user_id: "dummy" }), {
+        if (url.endsWith("/ui/whoami")) {
+            return new Response(JSON.stringify({ user_id: "dummy" }), {
                 status: 200,
                 headers: { "Content-Type": "application/json" },
             });

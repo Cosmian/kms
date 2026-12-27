@@ -1,6 +1,14 @@
 use std::ffi::{CStr, c_int};
+#[cfg(not(feature = "non-fips"))]
+use std::ffi::{c_char, c_void};
+#[cfg(not(feature = "non-fips"))]
+use std::ptr;
 
 use cosmian_logger::info;
+
+#[cfg(not(feature = "non-fips"))]
+use crate::error::KmsError;
+use crate::result::KResult;
 
 /// Minimum `OpenSSL_version_num()` value that indicates OpenSSL 3.x.
 /// Encoding: `MNNFFPPS` where M=major, NN=minor, etc.
@@ -19,21 +27,20 @@ const OPENSSL_3_0_VERSION_NUMBER: u64 = 0x3000_0000;
 /// # Returns
 ///
 /// Returns a tuple of `(version_string, dir_string, version_number)` where:
-/// - `version_string` is the OpenSSL version text (e.g., "OpenSSL 3.6.2")
+/// - `version_string` is the OpenSSL version text (e.g., "OpenSSL 3.6.5")
 /// - `dir_string` is the OpenSSL installation directory
 /// - `version_number` is the numeric version (e.g., 0x30600000 for version 3.6.0)
 ///
 /// If OpenSSL is not available, returns `("<unavailable>", "<unavailable>", 0)`.
-#[allow(unsafe_code)]
 #[must_use]
+#[expect(
+    unsafe_code,
+    reason = "raw openssl-sys FFI, NULL-checked before dereferencing"
+)]
 pub fn safe_openssl_version_info() -> (String, String, u64) {
-    // SAFETY: `OpenSSL_version_num` returns a plain integer and never
-    // dereferences any pointer, so it is safe to call even when OpenSSL is not
-    // fully initialised.  We call it first as a cheap liveness check.
-    // Note: Returns `c_ulong` which is u32 on Windows and u64 on Unix.
-    // We need `u64::from()` for cross-platform compatibility (widening is safe).
-    #[allow(clippy::useless_conversion)]
-    let num = u64::from(unsafe { openssl_sys::OpenSSL_version_num() });
+    // `version::number()` returns a `c_ulong` (u32 on Windows, u64 on Unix); a value that
+    // does not fit u64 or is 0 means OpenSSL is unavailable.
+    let num = u64::try_from(openssl::version::number()).unwrap_or(0);
     if num == 0 {
         return ("<unavailable>".to_owned(), "<unavailable>".to_owned(), 0);
     }
@@ -88,8 +95,11 @@ pub fn safe_openssl_version_info() -> (String, String, u64) {
 /// ```text
 /// OpenSSL CPU features (x86_64): AES-NI, PCLMULQDQ, AVX, AVX2, SHA, RDRAND
 /// ```
-#[allow(unsafe_code)]
 #[must_use]
+#[expect(
+    unsafe_code,
+    reason = "raw openssl-sys FFI, NULL-checked before dereferencing"
+)]
 pub fn cpu_features_info() -> String {
     // OPENSSL_CPU_INFO = 9; this constant is not yet exposed by openssl-sys.
     const OPENSSL_CPU_INFO_QUERY: c_int = 9;
@@ -302,30 +312,36 @@ fn decode_ppccap(hex: &str) -> String {
 
 /// Initialize OpenSSL providers for test environments.
 ///
-/// In non-FIPS mode with OpenSSL >= 3.0: loads the legacy provider for old PKCS#12 formats.
-/// In non-FIPS mode with OpenSSL < 3.0: loads the default provider.
+/// In non-FIPS mode: loads the legacy provider for old PKCS#12 formats
+/// (falls back to a warning if it can't be loaded — see [`init_openssl_providers`]).
 /// In FIPS mode: no-op (FIPS provider is loaded via openssl.cnf).
 ///
 /// Note: The default provider is already active via openssl.cnf configuration.
 /// This function only adds the legacy provider on top of it.
 #[cfg(feature = "non-fips")]
-#[allow(clippy::missing_panics_doc, clippy::expect_used)]
 pub fn init_openssl_providers_for_tests() {
     use std::sync::OnceLock;
 
+    use cosmian_logger::warn;
     use openssl::provider::Provider;
 
-    // Keep provider alive for program lifetime — it must not be dropped
-    static PROVIDER: OnceLock<Provider> = OnceLock::new();
+    // Keep provider alive for program lifetime — it must not be dropped. `None` means
+    // the legacy provider could not be loaded (see init_openssl_providers) rather than
+    // "not yet initialized".
+    static PROVIDER: OnceLock<Option<Provider>> = OnceLock::new();
 
     PROVIDER.get_or_init(|| {
-        let ossl_number = u64::try_from(openssl::version::number()).unwrap_or(0);
-        if ossl_number >= OPENSSL_3_0_VERSION_NUMBER {
-            // OpenSSL 3.x: load the legacy provider for old PKCS#12 formats
-            Provider::try_load(None, "legacy", true).expect("Failed to load legacy provider")
-        } else {
-            // OpenSSL < 3.0: load the default provider
-            Provider::load(None, "default").expect("Failed to load default provider")
+        // `openssl::provider::Provider` only exists for OpenSSL >= 3: load the legacy
+        // provider for old PKCS#12 formats.
+        match Provider::try_load(None, "legacy", true) {
+            Ok(provider) => Some(provider),
+            Err(e) => {
+                warn!(
+                    "Legacy OpenSSL provider unavailable ({e}); old PKCS#12/RC2 formats \
+                     are unsupported in this test run. All other algorithms are unaffected."
+                );
+                None
+            }
         }
     });
 }
@@ -334,6 +350,92 @@ pub fn init_openssl_providers_for_tests() {
 #[cfg(not(feature = "non-fips"))]
 pub const fn init_openssl_providers_for_tests() {
     // No-op in FIPS mode
+}
+
+/// Resolve a fallible provider-load `result` into the `Option<T>` fallback semantics used by
+/// [`init_openssl_providers`]: a failure is tolerated (returns `Ok(None)`, invoking
+/// `log_warning` once) only when `dlopen_impossible` is `true`; on every other target the
+/// failure is propagated unchanged as `Err`.
+///
+/// Deliberately generic over `T`/`E` (not `Provider`/`ErrorStack`) and free of any `OnceLock`
+/// or real OpenSSL call, so this branching decision — the actual bug surface of the
+/// musl/crt-static fallback — can be unit-tested directly for both outcomes, without needing
+/// a real legacy-provider failure or a musl/crt-static build to reach it. See the `tests`
+/// module below.
+#[cfg(feature = "non-fips")]
+fn resolve_optional_provider<T, E>(
+    result: Result<T, E>,
+    dlopen_impossible: bool,
+    log_warning: impl FnOnce(&E),
+) -> Result<Option<T>, E> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(e) if dlopen_impossible => {
+            log_warning(&e);
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Run `load` at most once and cache its outcome in `cell`; later calls are no-ops.
+///
+/// `Ok(None)` (a tolerated failure, see [`resolve_optional_provider`]) is cached like any
+/// other success so the load is never retried; an `Err` is returned to the caller and
+/// nothing is cached. Generic and `cell`-injected so tests can use a local `OnceLock`.
+#[cfg(feature = "non-fips")]
+fn init_optional_provider_once<T, E>(
+    cell: &std::sync::OnceLock<Option<T>>,
+    load: impl FnOnce() -> Result<Option<T>, E>,
+) -> Result<(), E> {
+    if cell.get().is_none() {
+        drop(cell.set(load()?));
+    }
+    Ok(())
+}
+
+/// Make the FIPS provider the only source of algorithms: default fetch property `fips=yes`, and
+/// refuse to run when the unvalidated `default` provider is also in service.
+///
+/// The `OPENSSL_CONF` of an operator may activate `default`, and nothing else would stop
+/// implicit fetches from resolving to its non-validated implementations (including the DRBG).
+#[cfg(not(feature = "non-fips"))]
+#[expect(
+    unsafe_code,
+    reason = "OpenSSL provider/property queries not wrapped by the openssl crate"
+)]
+fn enforce_fips_provider_only() -> KResult<()> {
+    // SAFETY: a NULL library context selects the default one; no other pointer is passed.
+    let fips_enforced = unsafe {
+        openssl_sys::EVP_default_properties_enable_fips(ptr::null_mut(), 1) == 1
+            && openssl_sys::EVP_default_properties_is_fips_enabled(ptr::null_mut()) == 1
+    };
+    if !fips_enforced {
+        return Err(KmsError::ServerError(
+            "OpenSSL: unable to enforce the `fips=yes` default property".to_owned(),
+        ));
+    }
+    // SAFETY: a NULL library context selects the default one and the name is NUL-terminated.
+    let default_in_service =
+        unsafe { OSSL_PROVIDER_available(ptr::null_mut(), c"default".as_ptr()) } == 1;
+    if default_in_service {
+        return Err(KmsError::ServerError(
+            "OpenSSL: the non-validated `default` provider is active (check OPENSSL_CONF); the \
+             FIPS build must run on the FIPS provider only"
+                .to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+// `OSSL_PROVIDER_available` is not exposed by `openssl-sys`.
+#[cfg(not(feature = "non-fips"))]
+#[expect(
+    unsafe_code,
+    reason = "FFI declaration of a provider API missing from openssl-sys"
+)]
+unsafe extern "C" {
+    fn OSSL_PROVIDER_available(ctx: *mut c_void, name: *const c_char) -> c_int;
 }
 
 /// Initialize OpenSSL providers for production KMS server.
@@ -348,10 +450,16 @@ pub const fn init_openssl_providers_for_tests() {
 /// This function uses `OnceLock` to ensure providers are loaded only once and kept alive
 /// for the lifetime of the program.
 ///
-/// # Errors
-///
-/// Returns an error if the provider fails to load.
-pub fn init_openssl_providers() -> Result<(), openssl::error::ErrorStack> {
+/// Returns an error if the FIPS provider (FIPS mode) or the default provider
+/// (non-FIPS mode, pre-3.0 OpenSSL) fails to load. In FIPS mode it also fails when the
+/// `fips=yes` default property cannot be enforced or when the unvalidated `default` provider is
+/// in service (an `OPENSSL_CONF` activating it): every algorithm must then come from the
+/// validated FIPS module. In non-FIPS mode with OpenSSL >= 3.0, a
+/// *legacy* provider load failure propagates as an error on every target **except** a fully
+/// static musl build (`target_env = "musl"` + `target_feature = "crt-static"`, i.e. the
+/// non-FIPS Alpine `.apk`), where `dlopen` can never succeed and the failure is instead
+/// logged as a warning — see below.
+pub fn init_openssl_providers() -> KResult<()> {
     use std::sync::OnceLock;
 
     use openssl::provider::Provider;
@@ -362,6 +470,7 @@ pub fn init_openssl_providers() -> Result<(), openssl::error::ErrorStack> {
         if PROVIDER.get().is_none() {
             info!("Load FIPS provider");
             let provider = Provider::load(None, "fips")?;
+            enforce_fips_provider_only()?;
             drop(PROVIDER.set(provider));
         }
         Ok(())
@@ -369,21 +478,208 @@ pub fn init_openssl_providers() -> Result<(), openssl::error::ErrorStack> {
 
     #[cfg(feature = "non-fips")]
     {
-        static PROVIDER: OnceLock<Provider> = OnceLock::new();
+        use cosmian_logger::warn;
 
-        if PROVIDER.get().is_none() {
+        // OpenSSL's "legacy" module is a separate shared object loaded via `dlopen`.
+        // That can never succeed on a fully static musl binary (the non-FIPS Alpine
+        // `.apk` package): musl's static libc has no dynamic linker at all, so `dlopen`
+        // always fails there, regardless of `OPENSSL_MODULES`. Every *other* target
+        // (glibc static/dynamic OpenSSL linking, dynamic musl, macOS, …) keeps a working
+        // dynamic linker, so a load failure there is a genuine misconfiguration (e.g. a
+        // broken `OPENSSL_MODULES` path) and must keep failing loudly at startup, as
+        // before — only this exact target combination gets the silent, logged fallback.
+        const LEGACY_PROVIDER_DLOPEN_IMPOSSIBLE: bool =
+            cfg!(all(target_env = "musl", target_feature = "crt-static"));
+
+        // `None` means the legacy provider failed to load on a target where that is
+        // expected (see `LEGACY_PROVIDER_DLOPEN_IMPOSSIBLE` above) rather than "not yet
+        // initialized".
+        static PROVIDER: OnceLock<Option<Provider>> = OnceLock::new();
+
+        Ok(init_optional_provider_once(&PROVIDER, || {
             let ossl_number = u64::try_from(openssl::version::number()).unwrap_or(0);
-            let provider = if ossl_number >= OPENSSL_3_0_VERSION_NUMBER {
-                // OpenSSL 3.x: load the legacy provider for old PKCS#12 formats
+            if ossl_number >= OPENSSL_3_0_VERSION_NUMBER {
+                // OpenSSL 3.x: load the legacy provider for old PKCS#12 formats.
                 info!("Load legacy provider");
-                Provider::try_load(None, "legacy", true)?
+                resolve_optional_provider(
+                    Provider::try_load(None, "legacy", true),
+                    LEGACY_PROVIDER_DLOPEN_IMPOSSIBLE,
+                    |e| {
+                        warn!(
+                            "Legacy OpenSSL provider unavailable ({e}); old PKCS#12/RC2 \
+                             formats are unsupported on this build. All other algorithms \
+                             (including PQC and Covercrypt) are unaffected."
+                        );
+                    },
+                )
             } else {
                 // OpenSSL < 3.0: load the default provider
                 info!("Load default provider");
-                Provider::load(None, "default")?
-            };
-            drop(PROVIDER.set(provider));
+                Ok(Some(Provider::load(None, "default")?))
+            }
+        })?)
+    }
+}
+
+#[cfg(all(test, not(feature = "non-fips")))]
+mod fips_tests {
+    use std::{fs, process::Command, ptr};
+
+    use super::{init_openssl_providers, safe_openssl_version_info};
+
+    const CHILD_ENV: &str = "KMS_TEST_DEFAULT_PROVIDER_ACTIVATED";
+    const CHILD_TEST: &str =
+        "openssl_providers::fips_tests::test_init_refuses_active_default_provider";
+
+    #[test]
+    #[expect(unsafe_code, reason = "queries the OpenSSL default property state")]
+    fn test_init_enforces_fips_default_property() {
+        init_openssl_providers().unwrap();
+        // SAFETY: a NULL library context selects the default one.
+        let enforced =
+            unsafe { openssl_sys::EVP_default_properties_is_fips_enabled(ptr::null_mut()) };
+        assert_eq!(enforced, 1);
+    }
+
+    /// An `OPENSSL_CONF` that activates the unvalidated `default` provider must stop the server.
+    /// The OpenSSL configuration is read once per process, hence the re-executed child.
+    #[test]
+    fn test_init_refuses_active_default_provider() {
+        if std::env::var_os(CHILD_ENV).is_some() {
+            let error = init_openssl_providers().unwrap_err().to_string();
+            assert!(error.contains("`default` provider is active"), "{error}");
+            return;
         }
-        Ok(())
+        // The FIPS module's install status lives next to the configuration in use (the Nix
+        // OpenSSL has no `/usr/local/cosmian/lib/ssl`); the compiled-in OPENSSLDIR is the
+        // fallback when no `OPENSSL_CONF` is set.
+        let (_, version_dir, _) = safe_openssl_version_info();
+        let compiled_in = version_dir
+            .trim_start_matches("OPENSSLDIR: \"")
+            .trim_end_matches('"');
+        let ssl_dir = std::env::var_os("OPENSSL_CONF")
+            .and_then(|conf| {
+                std::path::Path::new(&conf)
+                    .parent()
+                    .map(|dir| dir.display().to_string())
+            })
+            .unwrap_or_else(|| compiled_in.to_owned())
+            // OpenSSL reads backslashes in a `.include` path as escapes: use forward slashes.
+            .replace('\\', "/");
+        let conf = format!(
+            "openssl_conf = openssl_init\n.include {ssl_dir}/fipsmodule.cnf\n[openssl_init]\n\
+             providers = provider_sect\n[provider_sect]\nfips = fips_sect\nbase = base_sect\n\
+             default = default_sect\n[base_sect]\nactivate = 1\n[default_sect]\nactivate = 1\n"
+        );
+        let conf_path =
+            std::env::temp_dir().join(format!("kms-default-active-{}.cnf", std::process::id()));
+        fs::write(&conf_path, conf).unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", CHILD_TEST, "--nocapture"])
+            .env(CHILD_ENV, "1")
+            .env("OPENSSL_CONF", &conf_path)
+            .output()
+            .unwrap();
+        drop(fs::remove_file(&conf_path));
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[cfg(all(test, feature = "non-fips"))]
+mod tests {
+    use super::{init_openssl_providers, resolve_optional_provider};
+
+    /// `init_openssl_providers` must never hard-fail in non-FIPS mode on a normal
+    /// (dynamically-linked) test/dev target, and must be idempotent (safe to call more
+    /// than once — e.g. once per Actix worker thread).
+    ///
+    /// This only exercises the success path (the legacy provider loads fine on a normal
+    /// dev/CI machine); it cannot reach the musl/crt-static fallback branch, nor the
+    /// propagate-the-error branch. Those are covered directly and deterministically by the
+    /// `resolve_optional_provider` tests below instead.
+    #[test]
+    fn test_init_openssl_providers_succeeds_and_is_idempotent() {
+        init_openssl_providers().expect("first call must succeed");
+        init_openssl_providers().expect("second call must also succeed (OnceLock guard)");
+    }
+
+    /// On every target *except* a fully static musl build, a failed load must propagate as
+    /// `Err` rather than being silently swallowed — this is the exact regression finding #1
+    /// of the alpine-branch review fixed (the fallback had no scoping at all).
+    #[test]
+    fn test_resolve_optional_provider_propagates_error_when_dlopen_not_impossible() {
+        let result: Result<u8, &str> = Err("legacy module not found");
+        let mut warned = false;
+        let resolved = resolve_optional_provider(result, false, |_| warned = true);
+        assert_eq!(resolved, Err("legacy module not found"));
+        assert!(
+            !warned,
+            "must not log a reassuring warning when the failure is actually being propagated"
+        );
+    }
+
+    /// On a fully static musl build (`dlopen_impossible = true`), a failed load must be
+    /// tolerated: turned into `Ok(None)` with the warning callback invoked exactly once.
+    #[test]
+    fn test_resolve_optional_provider_falls_back_when_dlopen_impossible() {
+        let result: Result<u8, &str> = Err("legacy module not found");
+        let mut warned = false;
+        let resolved = resolve_optional_provider(result, true, |_| warned = true);
+        assert_eq!(resolved, Ok(None));
+        assert!(warned, "must log a warning when tolerating the failure");
+    }
+
+    /// A successful load must always be returned as `Some(value)`, regardless of
+    /// `dlopen_impossible`, and must never invoke the warning callback.
+    #[test]
+    fn test_resolve_optional_provider_success_ignores_dlopen_impossible_flag() {
+        for dlopen_impossible in [false, true] {
+            let result: Result<u8, &str> = Ok(42);
+            let mut warned = false;
+            let resolved = resolve_optional_provider(result, dlopen_impossible, |_| warned = true);
+            assert_eq!(resolved, Ok(Some(42)));
+            assert!(!warned, "must not warn on a successful load");
+        }
+    }
+
+    /// A failing loader on a dlopen-impossible target must make initialization return
+    /// `Ok(())`, cache the failure as `None`, and never invoke the loader again.
+    #[test]
+    fn test_init_optional_provider_once_caches_tolerated_failure_without_retry() {
+        use std::{cell::Cell, sync::OnceLock};
+
+        use super::init_optional_provider_once;
+
+        let cell: OnceLock<Option<u8>> = OnceLock::new();
+        let calls = Cell::new(0_u32);
+        let failing_loader = || {
+            calls.set(calls.get() + 1);
+            resolve_optional_provider(Err::<u8, _>("legacy module not found"), true, |_| {})
+        };
+
+        assert_eq!(init_optional_provider_once(&cell, failing_loader), Ok(()));
+        assert_eq!(cell.get(), Some(&None), "Err must be cached as None");
+        assert_eq!(init_optional_provider_once(&cell, failing_loader), Ok(()));
+        assert_eq!(calls.get(), 1, "loader must not be retried after caching");
+    }
+
+    /// When the failure is propagated, it is returned and nothing is cached.
+    #[test]
+    fn test_init_optional_provider_once_propagates_error_without_caching() {
+        use std::sync::OnceLock;
+
+        use super::init_optional_provider_once;
+
+        let cell: OnceLock<Option<u8>> = OnceLock::new();
+        let result = init_optional_provider_once(&cell, || {
+            resolve_optional_provider(Err::<u8, _>("boom"), false, |_| {})
+        });
+        assert_eq!(result, Err("boom"));
+        assert!(cell.get().is_none());
     }
 }

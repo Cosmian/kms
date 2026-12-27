@@ -16,19 +16,26 @@ crate/cli/*.sqlite
 http_cache.sqlite
 **/*cosmian-kms*
 **/*cosmian-kms/sqlite-data*
+# Helm chart source is tracked despite the broad runtime-artifact rule above
+!charts/cosmian-kms/
+!charts/cosmian-kms/**
 **/data/private
 **/data/public
 **/data/shared
 result*
-sbom.*
 resources/cli.zip
+/test_reports/
+.*pkcs11-check-**
 .cache
 
 # HSM / Crypto Libraries
 .openssl
-resources/tarballs/openssl-3.1.2.tar.gz
+resources/tarballs/openssl-3.5.9.tar.gz
+resources/tarballs/openssl-3.6.5.tar.gz
 .utimaco
 .softhsm2*
+.idemia-sim*
+.openssl-fips*
 *.xz*
 
 # UI / Node
@@ -48,9 +55,8 @@ ui/test-results
 .claude
 .agent/
 .agents/
-.qwen/
-QWEN.md
-.qwen/
+.qwen/tmp/
+.github/agents/
 
 # Misc
 TODO.md
@@ -61,3 +67,15 @@ run.sh
 
 # Windows (vcpkg OpenSSL)
 vcpkg_installed/
+
+# Linux perf profiling artifacts
+perf.data
+perf.data.old
+target/flamegraphs/
+REVIEW_REPORT*.md
+
+/scripts/
+
+# Review
+/threat-model*
+/review*

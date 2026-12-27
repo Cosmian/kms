@@ -2,6 +2,8 @@
 
 The KMS UI can be white‑labeled at runtime by editing the installed UI static files (no UI rebuild required).
 
+![Branding files on disk are served by the KMS and applied by the Web UI](diagrams/ui_branding_overview.svg)
+
 ## What to change after install
 
 The UI is served under `/ui`, from the UI dist directory on disk.
@@ -42,8 +44,7 @@ Restart the service (or clear browser cache) to see changes.
 
 ## Start from the blank theme
 
-The `blank` theme is a minimal starter template with placeholder assets — copy
-it as your starting point for a new white-label deployment:
+The `blank` theme is a minimal starter template with placeholder assets — copy it as your starting point for a new white-label deployment:
 
 ```bash
 # Copy the blank theme to the installed UI dist directory
@@ -59,13 +60,13 @@ cp /usr/local/cosmian/ui/dist/themes/acme/branding.json /usr/local/cosmian/ui/di
 
 The blank theme ships the following placeholder files:
 
-| File            | Purpose                                      |
-|-----------------|----------------------------------------------|
-| `branding.json` | Full example with every supported field      |
-| `logo-light.svg`| Logo for light-mode header (dark text)      |
-| `logo-dark.svg` | Logo for dark-mode header (white text)      |
-| `favicon.svg`   | Browser tab icon                            |
-| `login-bg.svg`  | Login page background (dark blue gradient)  |
+| File             | Purpose                                    |
+| ---------------- | ------------------------------------------ |
+| `branding.json`  | Full example with every supported field    |
+| `logo-light.svg` | Logo for light-mode header (dark text)     |
+| `logo-dark.svg`  | Logo for dark-mode header (white text)     |
+| `favicon.svg`    | Browser tab icon                           |
+| `login-bg.svg`   | Login page background (dark blue gradient) |
 
 ## `branding.json` schema
 
@@ -112,10 +113,11 @@ Example:
 - The UI fetches `branding.json` on startup and applies title/favicon before React renders.
 - `branding.json` is fetched with cache busting by default.
 
+![Web UI start-up: fetching branding.json and applying the theme](diagrams/ui_branding_startup.svg)
+
 ## About `branding.ts`
 
-The UI branding loader/helpers live in `ui/src/branding.ts`.
-It is a plain TypeScript module (no JSX), so it uses the `.ts` extension rather than `.tsx`.
+The UI branding loader/helpers live in `ui/src/branding.ts`. It is a plain TypeScript module (no JSX), so it uses the `.ts` extension rather than `.tsx`.
 
 ## Upgrade behavior
 

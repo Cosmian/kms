@@ -1,0 +1,12 @@
+---
+name: Github cache cleanup
+
+on: workflow_dispatch
+
+jobs:
+  cleanup:
+    permissions:
+      actions: write
+      contents: read
+    uses: Cosmian/reusable_workflows/.github/workflows/cleanup_cache.yml@689d88c8cc4078f3cd5323b0d03aaf3f7abe4cfe # develop
+    secrets: inherit

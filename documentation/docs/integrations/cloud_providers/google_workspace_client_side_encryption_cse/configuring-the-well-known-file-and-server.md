@@ -2,6 +2,8 @@
 
 General configuration instructions for Google client-side encryption is available at [this url](https://support.google.com/a/answer/10743588) in paragraph _(Option 1) To connect to your IdP using a `.well-known` file_
 
+![Serving the .well-known file for Google Workspace CSE](diagrams/configuring-the-well-known-file-and-server_overview.svg)
+
 ## Using Google as an Identity Provider
 
 To use Google as an Identity Provider, you first need to create a dedicated client ID in the Google Cloud Console. Detailed instructions are available on the page referenced above in the section entitled _Create-a-client-id-for-google-identity_.
@@ -14,8 +16,8 @@ Once created the Client ID should look like this
 ![Create Client ID](./images/oauth-client-id-created-in-the-console.png)
 
 !!! warning
-    Do not forget to add <http://localhost:17899/authorization> in the Authorized redirect URIs list.
-    It will allow the [KMS CLI](../../../../kms_clients/index.md) to authenticate with Google.
+    Do not forget to add `http://localhost:17899/authorization` in the Authorized redirect URIs list.
+    It will allow the [KMS CLI](../../../kms_clients/index.md) to authenticate with Google.
 
 The list of URLs for _Authorized origins_ and _Authorized redirect_ are available in the Google documentation above, in paragraph _Create a client ID for Google identity_.
 
@@ -130,7 +132,7 @@ sudo snap install --classic certbot
 sudo ln -s /snap/bin/certbot /usr/bin/certbot
 ```
 
-General instructions on installing `certbot` are available at [this URL](https://certbot.eff.org/lets-encrypt/ubuntufocal-nginx).
+General instructions on installing `certbot` are available at [this URL](https://certbot.eff.org/).
 
 Get a certificate and configure `nginx`
 

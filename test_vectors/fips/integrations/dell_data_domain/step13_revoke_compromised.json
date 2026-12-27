@@ -1,0 +1,25 @@
+{
+  "tag": "Revoke",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{rotated_key_id}}"
+    },
+    {
+      "tag": "RevocationReason",
+      "value": [
+        {
+          "tag": "RevocationReasonCode",
+          "type": "Enumeration",
+          "value": "KeyCompromise"
+        },
+        {
+          "tag": "CompromiseOccurrenceDate",
+          "type": "DateTime",
+          "value": "2024-01-01T00:00:00Z"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "tag": "Locate",
+  "value": [
+    {
+      "tag": "MaximumItems",
+      "type": "Integer",
+      "value": 1
+    },
+    {
+      "tag": "Attribute",
+      "value": [
+        {
+          "tag": "AttributeName",
+          "type": "TextString",
+          "value": "Name"
+        },
+        {
+          "tag": "AttributeValue",
+          "value": [
+            {
+              "tag": "NameValue",
+              "type": "TextString",
+              "value": "VAST_EKM_00000000-0000-4000-8000-000000000001_KEY_2_00000000-0000-5000-8000-000000000002_0"
+            },
+            {
+              "tag": "NameType",
+              "type": "Enumeration",
+              "value": "UninterpretedTextString"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,114 +1,211 @@
-use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::{ErrorReason, RNGAlgorithm, State},
-    kmip_2_1::{
-        KmipOperation,
-        extra::tagging::VENDOR_ATTR_TAG,
-        kmip_attributes::Attributes,
-        kmip_data_structures::{KeyMaterial, KeyValue},
-        kmip_objects::{Object, PrivateKey, PublicKey, SecretData, SymmetricKey},
-        kmip_operations::{GetAttributes, GetAttributesResponse},
-        kmip_types::{
-            AttributeReference, CryptographicAlgorithm, KeyFormatType, LinkType,
-            RandomNumberGenerator, Tag, UniqueIdentifier, VendorAttribute,
-            VendorAttributeReference,
+use cosmian_kms_server_database::reexport::{
+    cosmian_kmip::{
+        kmip_0::kmip_types::{ErrorReason, X509CertificateIdentifier},
+        kmip_2_1::{
+            KmipOperation,
+            extra::tagging::VENDOR_ATTR_TAG,
+            kmip_attributes::Attributes,
+            kmip_data_structures::{KeyMaterial, KeyValue},
+            kmip_objects::{
+                Certificate, Object, PGPKey, PrivateKey, PublicKey, SecretData, SplitKey,
+                SymmetricKey,
+            },
+            kmip_operations::{GetAttributes, GetAttributesResponse},
+            kmip_types::{
+                AttributeReference, CryptographicAlgorithm, KeyFormatType, LinkType, Tag,
+                UniqueIdentifier, VendorAttribute, VendorAttributeReference, X509CertificateIssuer,
+                X509CertificateSubject,
+            },
         },
     },
+    cosmian_kms_interfaces::ObjectWithMetadata,
 };
 use cosmian_logger::{debug, trace};
-use openssl::sha;
+use openssl::{nid::Nid, sha, x509::X509};
 use strum::IntoEnumIterator;
-use time::OffsetDateTime;
+use x509_cert::{
+    der::{Decode, Encode},
+    ext::pkix::{IssuerAltName, SubjectAltName, name::GeneralName},
+};
 
 use crate::{
-    core::{KMS, retrieve_object_utils::retrieve_object_for_operation},
+    core::{
+        KMS,
+        operations::algorithm_policy::digital_signature_algorithm_of,
+        retrieve_object_utils::retrieve_object_for_operation,
+        uid_utils::{ObjectHandle, from_request},
+    },
     error::KmsError,
-    result::{KResult, KResultHelper},
+    middlewares::UserId,
+    result::KResult,
 };
 
 pub(crate) async fn get_attributes(
     kms: &KMS,
     request: GetAttributes,
-    user: &str,
+    user: &UserId,
 ) -> KResult<GetAttributesResponse> {
-    trace!("{request}");
+    trace!("GetAttributes request");
 
-    // There must be an identifier unless operating in a vector scenario where the
-    // test omits UniqueIdentifier immediately after creation (AX-M-1-21 pattern).
-    // In that case, fallback to the most recently created accessible object for the user.
-    let mut implicit_uid_buf: Option<String> = None; // preferred owned by user
-    let implicit_uid_any_buf: Option<String> = None; // fallback if ownership not matched
-    let uid_or_tags: &str = if let Some(uid) = request.unique_identifier.as_ref() {
-        uid.as_str()
-            .context("Get Attributes: the unique identifier must be a string")?
-    } else {
-        // Fallback: retrieve objects and deterministically pick the most recently touched object
-        // (prefer owned by user). This aligns with vector semantics when UIDs are omitted.
-        let mut best_user: Option<(String, Option<OffsetDateTime>)> = None;
-        let mut best_any: Option<(String, Option<OffsetDateTime>)> = None;
-        for (id, owm) in kms.database.retrieve_objects("*").await? {
-            let attrs = owm.attributes();
-            let ts = attrs
-                .last_change_date
-                .or(attrs.initial_date)
-                .or(attrs.original_creation_date);
-            if owm.owner() == user {
-                match &best_user {
-                    None => best_user = Some((id.clone(), ts)),
-                    Some((best_id, best_ts)) => {
-                        let replace = match (ts, *best_ts) {
-                            (Some(a), Some(b)) => a > b || (a == b && id > *best_id),
-                            (Some(_), None) => true,
-                            (None, None) => id > *best_id,
-                            (None, Some(_)) => false,
-                        };
-                        if replace {
-                            best_user = Some((id.clone(), ts));
-                        }
-                    }
-                }
-            }
-            match &best_any {
-                None => best_any = Some((id.clone(), ts)),
-                Some((best_id, best_ts)) => {
-                    let replace = match (ts, *best_ts) {
-                        (Some(a), Some(b)) => a > b || (a == b && id > *best_id),
-                        (Some(_), None) => true,
-                        (None, None) => id > *best_id,
-                        (None, Some(_)) => false,
-                    };
-                    if replace {
-                        best_any = Some((id.clone(), ts));
-                    }
-                }
-            }
-        }
-        let chosen = best_user.or(best_any).map(|(id, _)| id);
-        if let Some(id) = chosen {
-            implicit_uid_buf = Some(id);
-        }
-        implicit_uid_buf
-            .as_deref()
-            .or(implicit_uid_any_buf.as_deref())
-            .ok_or_else(|| {
-                KmsError::Kmip21Error(
-                    ErrorReason::Item_Not_Found,
-                    "Get Attributes: no objects available for implicit selection".to_owned(),
-                )
-            })?
-    };
+    // KMIP 2.1 §6.1.20: an omitted Unique Identifier means the ID Placeholder, which the
+    // message layer has already substituted; if it is still absent there is no placeholder.
+    let object_handle: ObjectHandle<'_> = from_request(
+        Some(
+            request
+                .unique_identifier
+                .as_ref()
+                .ok_or(KmsError::UnsupportedPlaceholder)?,
+        ),
+        "Get Attributes",
+    )?;
 
     let owm = Box::pin(retrieve_object_for_operation(
-        uid_or_tags,
+        object_handle,
         KmipOperation::GetAttributes,
         kms,
         user,
     ))
     .await?;
-    trace!(
-        "Get Attributes: Retrieved object for get attributes: {}",
-        owm.object()
-    );
+    trace!("Retrieved object for GetAttributes");
+    let req_attributes = request.attribute_reference.unwrap_or_default();
+    // KMIP 2.1 §6.1.20: the same Attribute Reference SHALL NOT be repeated.
+    for (i, reference) in req_attributes.iter().enumerate() {
+        if req_attributes.iter().take(i).any(|r| r == reference) {
+            return Err(KmsError::Kmip21Error(
+                ErrorReason::Invalid_Field,
+                "Get Attributes: duplicate Attribute Reference".to_owned(),
+            ));
+        }
+    }
+    let attributes = Box::pin(collect_attributes(kms, &owm, req_attributes)).await?;
+    trace!("Returning object attributes");
+    Ok(GetAttributesResponse {
+        unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
+        attributes,
+    })
+}
 
+/// The name entry of each standard Certificate Subject/Issuer item, in the order of
+/// `Attributes::certificate_names` (KMIP 2.1 §4.6).
+const CERTIFICATE_NAME_ITEMS: [Nid; 12] = [
+    Nid::COMMONNAME,
+    Nid::ORGANIZATIONNAME,
+    Nid::ORGANIZATIONALUNITNAME,
+    Nid::PKCS9_EMAILADDRESS,
+    Nid::COUNTRYNAME,
+    Nid::STATEORPROVINCENAME,
+    Nid::LOCALITYNAME,
+    Nid::USERID,
+    Nid::SERIALNUMBER,
+    Nid::TITLE,
+    Nid::DOMAINCOMPONENT,
+    Nid::DNQUALIFIER,
+];
+
+/// KMIP 2.1 §4.6, §4.22, §4.61: the metadata the server SHALL set on a certificate and stores
+/// (so that Locate matches it), filled from `x509` where absent: supplied values win (§6.1.25).
+/// Register, Import and Certify call it; Get Attributes calls it again for rows stored before.
+pub(crate) fn set_certificate_metadata(attributes: &mut Attributes, x509: &X509) -> KResult<()> {
+    let (subject, issuer) = (x509.subject_name(), x509.issuer_name());
+    if attributes.x_509_certificate_identifier.is_none() {
+        attributes.x_509_certificate_identifier = Some(X509CertificateIdentifier {
+            issuer_distinguished_name: issuer.to_der()?,
+            certificate_serial_number: x509.serial_number().to_bn()?.to_vec(),
+        });
+    }
+    if attributes.digital_signature_algorithm.is_none() {
+        attributes.digital_signature_algorithm =
+            digital_signature_algorithm_of(x509.signature_algorithm().object().nid());
+    }
+    let entries = [subject, issuer]
+        .into_iter()
+        .flat_map(|name| CERTIFICATE_NAME_ITEMS.map(|nid| name.entries_by_nid(nid).next()));
+    for ((_, value), entry) in attributes.certificate_names_mut().into_iter().zip(entries) {
+        // shortcut: the items are multi-instance (§4.6 Table 40); only the first entry of each is
+        // reported, as the attribute fields are single-valued.
+        if value.is_none()
+            && let Some(Ok(text)) = entry.map(|e| e.data().to_string())
+        {
+            *value = Some(text);
+        }
+    }
+    Ok(())
+}
+
+/// Drop the certificate metadata [`set_certificate_metadata`] derives, so that it is derived again.
+pub(crate) fn clear_certificate_metadata(attributes: &mut Attributes) {
+    for (_, value) in attributes.certificate_names_mut() {
+        *value = None;
+    }
+    attributes.x_509_certificate_identifier = None;
+    attributes.digital_signature_algorithm = None;
+}
+
+/// [`set_certificate_metadata`] ignoring any supplied value: every item describes `x509` itself.
+pub(crate) fn reset_certificate_metadata(attributes: &mut Attributes, x509: &X509) -> KResult<()> {
+    clear_certificate_metadata(attributes);
+    set_certificate_metadata(attributes, x509)
+}
+
+/// [`set_certificate_metadata`] plus the response-only X.509 Certificate Issuer/Subject
+/// Structures (§4.62, §4.63), derived from the certificate DER on read.
+fn fill_certificate_metadata(attributes: &mut Attributes, der: &[u8]) -> KResult<()> {
+    let x509 = X509::from_der(der)?;
+    set_certificate_metadata(attributes, &x509)?;
+    let (subject, issuer) = (x509.subject_name(), x509.issuer_name());
+    // OpenSSL accepts encodings the stricter `x509-cert` parser refuses: the alternative names of
+    // such a certificate are left out rather than failing Get Attributes.
+    let tbs = x509_cert::Certificate::from_der(der)
+        .inspect_err(|e| debug!("alternative names not reported: {e}"))
+        .ok()
+        .map(|certificate| certificate.tbs_certificate);
+    let issuer_alternative_name = tbs
+        .as_ref()
+        .and_then(|tbs| tbs.get::<IssuerAltName>().ok().flatten())
+        .map(|(_, names)| names.0);
+    let subject_alternative_name = tbs
+        .as_ref()
+        .and_then(|tbs| tbs.get::<SubjectAltName>().ok().flatten())
+        .map(|(_, names)| names.0);
+    attributes.x_509_certificate_issuer_structure = Some(X509CertificateIssuer {
+        issuer_distinguished_name: issuer.to_der()?,
+        issuer_alternative_name: der_items(issuer_alternative_name)?,
+    });
+    // §4.63 Table 155: the Subject Distinguished Name "MAY be the empty string"; the Subject
+    // Alternative Name is then REQUIRED.
+    attributes.x_509_certificate_subject_structure = Some(X509CertificateSubject {
+        subject_distinguished_name: if subject.entries().next().is_some() {
+            subject.to_der()?
+        } else {
+            Vec::new()
+        },
+        subject_alternative_name: der_items(subject_alternative_name)?,
+    });
+    Ok(())
+}
+
+/// The DER encoding of each `GeneralName` of an alternative name extension (none when absent).
+fn der_items(names: Option<Vec<GeneralName>>) -> KResult<Vec<Vec<u8>>> {
+    names
+        .unwrap_or_default()
+        .iter()
+        .map(|name| {
+            name.to_der().map_err(|e| {
+                KmsError::Certificate(format!("alternative name cannot be encoded: {e}"))
+            })
+        })
+        .collect()
+}
+
+/// The attributes of `owm` named by `req_attributes` (all of them when empty), as Get
+/// Attributes reports them: stored values plus the server-derived ones (Digest of a symmetric
+/// key, Short Unique Identifier, Sensitive/Extractable defaults, ...). Export returns the same
+/// set (KMIP 2.1 §6.1.18: "All of the object's Attributes").
+pub(crate) async fn collect_attributes(
+    kms: &KMS,
+    owm: &ObjectWithMetadata,
+    mut req_attributes: Vec<AttributeReference>,
+) -> KResult<Attributes> {
     let attributes = match owm.object() {
         Object::Certificate { .. } | Object::OpaqueObject { .. } => {
             // KMIP Attributes retrieved from the dedicated column `Attributes`
@@ -118,14 +215,17 @@ pub(crate) async fn get_attributes(
         Object::PrivateKey(PrivateKey { key_block })
         | Object::PublicKey(PublicKey { key_block })
         | Object::SymmetricKey(SymmetricKey { key_block })
+        | Object::PGPKey(PGPKey { key_block, .. })
         | Object::SecretData(SecretData { key_block, .. }) => {
             if let Some(KeyValue::Structure {
                 attributes: Some(attributes),
                 ..
             }) = key_block.key_value.as_ref()
             {
-                let mut attributes = attributes.clone();
-                attributes.merge(owm.attributes(), false);
+                let mut attributes = Attributes::clone(attributes);
+                // The attributes column is updated on every change (e.g. Re-Key retiring a
+                // generation); the copy inside the key block can be stale, so the column wins.
+                attributes.merge(owm.attributes(), true);
                 // Filter out internal vendor tag here as well to avoid leaking into comparisons
                 if let Some(vendor_attributes) = attributes.vendor_attributes.as_mut() {
                     vendor_attributes.retain(|va| {
@@ -139,6 +239,17 @@ pub(crate) async fn get_attributes(
                 attributes
             } else {
                 let mut a = owm.attributes().to_owned();
+                // A key wrapped at rest has no readable key-value attributes: the key block still
+                // carries the algorithm, length and format.
+                if a.cryptographic_algorithm.is_none() {
+                    a.cryptographic_algorithm = key_block.cryptographic_algorithm;
+                }
+                if a.cryptographic_length.is_none() {
+                    a.cryptographic_length = key_block.cryptographic_length;
+                }
+                if a.key_format_type.is_none() {
+                    a.key_format_type = Some(key_block.key_format_type);
+                }
                 if let Some(vendor_attributes) = a.vendor_attributes.as_mut() {
                     vendor_attributes.retain(|va| {
                         !(va.vendor_identification == kms.vendor_id()
@@ -151,17 +262,67 @@ pub(crate) async fn get_attributes(
                 a
             }
         }
-        Object::CertificateRequest { .. } | Object::PGPKey { .. } | Object::SplitKey { .. } => {
+        // Defensive overlay: SplitKey crypto metadata (algorithm, length, format type) IS stored
+        // in the Attributes table at creation time (see create_split_key.rs). However, as a
+        // fallback for imported SplitKey objects or attributes cleared by DeleteAttribute, we
+        // read the values from the key_block when the stored Attributes are missing them.
+        // This ensures the KMIP contract — Managed Objects SHALL have CryptographicAlgorithm and
+        // CryptographicLength as server-set attributes — is always fulfilled.
+        Object::SplitKey(SplitKey { key_block, .. }) => {
+            let mut a = owm.attributes().to_owned();
+            // Overlay key_block crypto metadata if not already in stored attrs.
+            if a.cryptographic_algorithm.is_none() {
+                a.cryptographic_algorithm = key_block.cryptographic_algorithm;
+            }
+            if a.cryptographic_length.is_none() {
+                a.cryptographic_length = key_block.cryptographic_length;
+            }
+            if a.key_format_type.is_none() {
+                a.key_format_type = Some(key_block.key_format_type);
+            }
+            // Strip internal tag vendor attribute before returning.
+            if let Some(vendor_attributes) = a.vendor_attributes.as_mut() {
+                vendor_attributes.retain(|va| {
+                    !(va.vendor_identification == kms.vendor_id()
+                        && va.attribute_name == VENDOR_ATTR_TAG)
+                });
+                if vendor_attributes.is_empty() {
+                    a.vendor_attributes = None;
+                }
+            }
+            a
+        }
+        Object::CertificateRequest { .. } => {
             return Err(KmsError::InvalidRequest(format!(
-                "get: unsupported object type for {uid_or_tags}",
+                "get: unsupported object type for {}",
+                owm.id()
             )));
         }
     };
 
-    trace!("Get Attributes: Attributes: {}", attributes);
+    // The server-wide KEK that wraps objects at rest is an internal detail, not an attribute the
+    // client asked for (Export strips this link too); a user-chosen wrapping key stays visible.
+    let mut attributes = attributes;
+    if let Object::Certificate(Certificate {
+        certificate_value, ..
+    }) = owm.object()
+    {
+        // A stored certificate OpenSSL no longer parses keeps its stored attributes, as before
+        // this metadata was derived, rather than failing Get Attributes and Export.
+        if let Err(e) = fill_certificate_metadata(&mut attributes, certificate_value) {
+            debug!("certificate metadata of {} not derived: {e}", owm.id());
+        }
+    }
+    if let Some(kek) = &kms.params.key_wrapping_key
+        && attributes
+            .get_link(LinkType::WrappingKeyLink)
+            .is_some_and(|link| link.to_string() == *kek)
+    {
+        attributes.remove_link(LinkType::WrappingKeyLink);
+    }
 
-    let mut req_attributes = request.attribute_reference.unwrap_or_default();
-    trace!("Get Attributes: Requested attributes: {req_attributes:?}");
+    trace!("Retrieved object attributes");
+    trace!("Processing requested attribute references");
 
     // Pre-compute effective cryptographic length for this object when possible.
     // Prefer the attribute if set; otherwise derive from KeyBlock length for symmetric keys.
@@ -196,14 +357,11 @@ pub(crate) async fn get_attributes(
     if req_attributes.is_empty() {
         // Standard attributes: include VendorExtension so vendor-defined attributes are returned by default.
         // Exclude only Tag::Tag to avoid injecting server-specific tagging unless explicitly requested.
-        let mut all_tags = Vec::new();
-        for tag in Tag::iter() {
-            if tag != Tag::Tag {
-                all_tags.push(tag);
-            }
-        }
-
-        req_attributes.extend(all_tags.iter().map(|t| AttributeReference::Standard(*t)));
+        req_attributes.extend(
+            Tag::iter()
+                .filter(|&t| t != Tag::Tag)
+                .map(AttributeReference::Standard),
+        );
     }
 
     // request selected attributes
@@ -274,6 +432,9 @@ pub(crate) async fn get_attributes(
                 Tag::Description => {
                     attributes.description.clone_into(&mut res.description);
                 }
+                Tag::Comment => {
+                    attributes.comment.clone_into(&mut res.comment);
+                }
                 Tag::AlwaysSensitive => {
                     // If AlwaysSensitive is not explicitly set, default to current Sensitive value
                     // and finally default to false when both are absent.
@@ -320,19 +481,9 @@ pub(crate) async fn get_attributes(
                     res.cryptographic_length = effective_cryptographic_length;
                 }
                 Tag::CryptographicParameters => {
-                    // Do not return CryptographicParameters for RSA keys to align with
-                    // AKLC vector expectations. Only include when the effective
-                    // cryptographic algorithm is not RSA or is unspecified.
-                    match attributes.cryptographic_algorithm {
-                        Some(CryptographicAlgorithm::RSA) => {
-                            // Suppress for RSA
-                            res.cryptographic_parameters = None;
-                        }
-                        _ => {
-                            res.cryptographic_parameters
-                                .clone_from(&attributes.cryptographic_parameters);
-                        }
-                    }
+                    attributes
+                        .cryptographic_parameters
+                        .clone_into(&mut res.cryptographic_parameters);
                 }
                 Tag::CryptographicUsageMask => {
                     res.cryptographic_usage_mask = attributes.cryptographic_usage_mask;
@@ -345,16 +496,7 @@ pub(crate) async fn get_attributes(
                     res.deactivation_date = attributes.deactivation_date;
                 }
                 Tag::DestroyDate => {
-                    // If DestroyDate is not set but the object is in a Destroyed state,
-                    // return UNIX_EPOCH to align with vector expectations.
-                    res.destroy_date = attributes.destroy_date.or_else(|| {
-                        let st = owm.state();
-                        if st == State::Destroyed || st == State::Destroyed_Compromised {
-                            Some(time::OffsetDateTime::UNIX_EPOCH)
-                        } else {
-                            None
-                        }
-                    });
+                    res.destroy_date = attributes.destroy_date;
                 }
                 Tag::Digest => {
                     // Prefer any stored Digest attribute; if absent, compute for symmetric keys.
@@ -383,11 +525,11 @@ pub(crate) async fn get_attributes(
                             _ => None,
                         };
                         if let Some(dv) = computed {
-                            res.digest = Some(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::Digest {
+                            res.digest = Some(vec![cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::Digest {
                                 hashing_algorithm: HashingAlgorithm::SHA256,
                                 digest_value: Some(dv),
                                 key_format_type: Some(KeyFormatType::Raw),
-                            });
+                            }]);
                         }
                     }
                 }
@@ -399,26 +541,37 @@ pub(crate) async fn get_attributes(
                     res.initial_date = attributes.initial_date;
                 }
                 Tag::KeyFormatType => {
-                    // Normalize returned KeyFormatType for profile expectations
-                    // - Transparent RSA formats -> PKCS1
-                    // - TransparentSymmetricKey -> Raw (default for symmetric keys)
-                    // - SymmetricKey with None -> default to Raw
-                    // - PrivateKey/PublicKey with None -> default to PKCS1
-                    res.key_format_type = match attributes.key_format_type {
-                        Some(
-                            KeyFormatType::TransparentRSAPrivateKey
-                            | KeyFormatType::TransparentRSAPublicKey,
-                        ) => Some(KeyFormatType::PKCS1),
-                        Some(KeyFormatType::TransparentSymmetricKey) => Some(KeyFormatType::Raw),
-                        None => match owm.object() {
-                            Object::SymmetricKey(_) => Some(KeyFormatType::Raw),
-                            Object::PrivateKey(_) | Object::PublicKey(_) => {
-                                Some(KeyFormatType::PKCS1)
+                    // Stored attribute, else the key block format; transparent RSA, RSA PKCS#8
+                    // (the unwrapped storage form) and transparent symmetric formats are
+                    // reported as the default format a Get produces (KMIP 2.1 §4.26 Table 81:
+                    // PKCS#1 for RSA keys, Raw for symmetric keys).
+                    let unwrapped_rsa_key = match owm.object() {
+                        Object::PrivateKey(PrivateKey { key_block })
+                        | Object::PublicKey(PublicKey { key_block }) => {
+                            key_block.key_wrapping_data.is_none()
+                                && key_block.cryptographic_algorithm
+                                    == Some(CryptographicAlgorithm::RSA)
+                        }
+                        _ => false,
+                    };
+                    res.key_format_type = attributes
+                        .key_format_type
+                        .or_else(|| match owm.object() {
+                            Object::SymmetricKey(SymmetricKey { key_block })
+                            | Object::PrivateKey(PrivateKey { key_block })
+                            | Object::PublicKey(PublicKey { key_block })
+                            | Object::SecretData(SecretData { key_block, .. }) => {
+                                Some(key_block.key_format_type)
                             }
                             _ => None,
-                        },
-                        other => other,
-                    };
+                        })
+                        .map(|kft| match kft {
+                            KeyFormatType::TransparentRSAPrivateKey
+                            | KeyFormatType::TransparentRSAPublicKey => KeyFormatType::PKCS1,
+                            KeyFormatType::PKCS8 if unwrapped_rsa_key => KeyFormatType::PKCS1,
+                            KeyFormatType::TransparentSymmetricKey => KeyFormatType::Raw,
+                            other => other,
+                        });
                 }
                 Tag::LastChangeDate => {
                     res.last_change_date = attributes.last_change_date;
@@ -444,8 +597,7 @@ pub(crate) async fn get_attributes(
                     attributes.name.clone_into(&mut res.name);
                 }
                 Tag::LeaseTime => {
-                    // Default LeaseTime to 3600 seconds when not set
-                    res.lease_time = attributes.lease_time.or(Some(3600));
+                    res.lease_time = attributes.lease_time;
                 }
                 Tag::NeverExtractable => {
                     // Default to false when unspecified for vector compatibility
@@ -468,22 +620,16 @@ pub(crate) async fn get_attributes(
                 Tag::ProtectStopDate => {
                     res.protect_stop_date = attributes.protect_stop_date;
                 }
+                Tag::ProtectionStorageMask => {
+                    res.protection_storage_masks = attributes.protection_storage_masks.clone();
+                }
                 Tag::QuantumSafe => {
                     res.quantum_safe = attributes.quantum_safe;
                 }
                 Tag::RandomNumberGenerator => {
-                    // Return a deterministic RNG profile to satisfy KMIP vectors.
-                    // ANSI X9.31 with AES-256 as per AKLC-M-1-21 expected values.
-                    res.random_number_generator = Some(RandomNumberGenerator {
-                        rng_algorithm: RNGAlgorithm::ANSI_X931,
-                        cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
-                        cryptographic_length: Some(256),
-                        hashing_algorithm: None,
-                        drbg_algorithm: None,
-                        recommended_curve: None,
-                        fips186_variation: None,
-                        prediction_resistance: None,
-                    });
+                    attributes
+                        .random_number_generator
+                        .clone_into(&mut res.random_number_generator);
                 }
                 Tag::RevocationReason => {
                     attributes
@@ -510,16 +656,23 @@ pub(crate) async fn get_attributes(
                     res.state = attributes.state;
                 }
                 Tag::UniqueIdentifier => {
-                    attributes
-                        .unique_identifier
-                        .clone_into(&mut res.unique_identifier);
+                    // Always authoritative: use the stored object UID from the database row
+                    // rather than the embedded attribute value. The embedded value may be a
+                    // stale random UUID for re-keyed objects created before the `finalize`
+                    // fix stamped the correct new UID into the key material attributes.
+                    res.unique_identifier = Some(UniqueIdentifier::TextString(owm.id().to_owned()));
                 }
                 Tag::ShortUniqueIdentifier => {
-                    // Ensure presence: if absent, return an empty string
-                    res.short_unique_identifier = attributes
-                        .short_unique_identifier
-                        .clone()
-                        .or_else(|| Some(String::new()));
+                    // KMIP 2.1 §4.56: always has a value, SHOULD be the SHA-256 of the Unique
+                    // Identifier; derived when not stored (hex: the Rust type is a String).
+                    res.short_unique_identifier = Some(
+                        attributes
+                            .short_unique_identifier
+                            .clone()
+                            .unwrap_or_else(|| {
+                                hex::encode(openssl::sha::sha256(owm.id().as_bytes()))
+                            }),
+                    );
                 }
                 Tag::VendorExtension => {
                     if let Some(vendor_attributes) = attributes.vendor_attributes.clone() {
@@ -538,6 +691,72 @@ pub(crate) async fn get_attributes(
                         }
                     }
                 }
+                Tag::CertificateType => res
+                    .certificate_type
+                    .clone_from(&attributes.certificate_type),
+                Tag::DigitalSignatureAlgorithm => {
+                    res.digital_signature_algorithm
+                        .clone_from(&attributes.digital_signature_algorithm);
+                }
+                Tag::KeyValueLocation => {
+                    res.key_value_location
+                        .clone_from(&attributes.key_value_location);
+                }
+                Tag::KeyValuePresent => res
+                    .key_value_present
+                    .clone_from(&attributes.key_value_present),
+                Tag::NISTKeyType => res.nist_key_type.clone_from(&attributes.nist_key_type),
+                Tag::ObjectGroupMember => {
+                    res.object_group_member
+                        .clone_from(&attributes.object_group_member);
+                }
+                Tag::OpaqueDataType => res
+                    .opaque_data_type
+                    .clone_from(&attributes.opaque_data_type),
+                Tag::PKCS12FriendlyName => {
+                    attributes
+                        .pkcs_12_friendly_name
+                        .clone_into(&mut res.pkcs_12_friendly_name);
+                }
+                Tag::ProtectionLevel => res
+                    .protection_level
+                    .clone_from(&attributes.protection_level),
+                Tag::ProtectionPeriod => res
+                    .protection_period
+                    .clone_from(&attributes.protection_period),
+                Tag::UsageLimits => res.usage_limits.clone_from(&attributes.usage_limits),
+                Tag::X509CertificateIdentifier => {
+                    res.x_509_certificate_identifier
+                        .clone_from(&attributes.x_509_certificate_identifier);
+                }
+                // The KMIP Structure of a certificate replaces the historical Text String form
+                Tag::X509CertificateIssuer => {
+                    if attributes.x_509_certificate_issuer_structure.is_some() {
+                        res.x_509_certificate_issuer_structure
+                            .clone_from(&attributes.x_509_certificate_issuer_structure);
+                    } else {
+                        attributes
+                            .x_509_certificate_issuer
+                            .clone_into(&mut res.x_509_certificate_issuer);
+                    }
+                }
+                Tag::X509CertificateSubject => {
+                    if attributes.x_509_certificate_subject_structure.is_some() {
+                        res.x_509_certificate_subject_structure
+                            .clone_from(&attributes.x_509_certificate_subject_structure);
+                    } else {
+                        attributes
+                            .x_509_certificate_subject
+                            .clone_into(&mut res.x_509_certificate_subject);
+                    }
+                }
+                Tag::RotateAutomatic => res.rotate_automatic = attributes.rotate_automatic,
+                Tag::RotateDate => res.rotate_date = attributes.rotate_date,
+                Tag::RotateGeneration => res.rotate_generation = attributes.rotate_generation,
+                Tag::RotateInterval => res.rotate_interval = attributes.rotate_interval,
+                Tag::RotateLatest => res.rotate_latest = attributes.rotate_latest,
+                Tag::RotateName => res.rotate_name.clone_from(&attributes.rotate_name),
+                Tag::RotateOffset => res.rotate_offset = attributes.rotate_offset,
                 Tag::Tag => {
                     if !tags_already_set {
                         let tags = kms.database.retrieve_tags(owm.id()).await?;
@@ -546,8 +765,21 @@ pub(crate) async fn get_attributes(
                     }
                 }
                 x => {
-                    // we ignore Tags which do not match to attributes
-                    trace!("Ignoring tag {x:?} which does not match to an attribute");
+                    let value = attributes
+                        .certificate_names()
+                        .into_iter()
+                        .find_map(|(tag, value)| (tag == x).then(|| value.clone()));
+                    if let Some(value) = value {
+                        for (tag, target) in res.certificate_names_mut() {
+                            if tag == x {
+                                *target = value;
+                                break;
+                            }
+                        }
+                    } else {
+                        // we ignore Tags which do not match to attributes
+                        trace!("Ignoring tag {x:?} which does not match to an attribute");
+                    }
                 }
             },
         }
@@ -558,9 +790,6 @@ pub(crate) async fn get_attributes(
         owm.id(),
         res.get_tags(kms.vendor_id())
     );
-    trace!("Get Attributes: Response: {}", res);
-    Ok(GetAttributesResponse {
-        unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
-        attributes: res,
-    })
+
+    Ok(res)
 }

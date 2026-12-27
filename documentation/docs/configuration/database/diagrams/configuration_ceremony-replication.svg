@@ -1,0 +1,219 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="1144" viewBox="0 0 820 1144" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Crypto Officer ceremony activation replicated across regions</title>
+  <desc id="d">Alice activates the ceremony in region A with her shares; KMS A validates them, seals the record with local CeremonyKeys and stores it in PostgreSQL A, which replicates it to PostgreSQL B. On region B the sealed record is unsealed: if the ceremony_secret is identical she is authorized as Crypto Officer, otherwise the GCM check fails safe and she is treated as Operator.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+      .nt{font-size:12.5px;fill:#57606a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="21" y="16" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="185" y="16" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="349" y="16" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="513" y="16" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="677" y="16" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c6">
+      <rect x="21" y="1056" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c7">
+      <rect x="185" y="1056" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c8">
+      <rect x="349" y="1056" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c9">
+      <rect x="513" y="1056" width="122" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c10">
+      <rect x="677" y="1056" width="122" height="72" rx="10"/>
+    </clipPath>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect x="27" y="780" width="766" height="222" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M27 780h39.2v14l-8 8h-31.2z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <line x1="27" y1="892" x2="793" y2="892" stroke="#8c959f" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <line class="life" x1="82" y1="88" x2="82" y2="1032"/>
+    <line class="life" x1="246" y1="88" x2="246" y2="1032"/>
+    <line class="life" x1="410" y1="88" x2="410" y2="1032"/>
+    <line class="life" x1="574" y1="88" x2="574" y2="1032"/>
+    <line class="life" x1="738" y1="88" x2="738" y2="1032"/>
+    <line class="life" x1="82" y1="1032" x2="82" y2="1056"/>
+    <line class="life" x1="246" y1="1032" x2="246" y2="1056"/>
+    <line class="life" x1="410" y1="1032" x2="410" y2="1056"/>
+    <line class="life" x1="574" y1="1032" x2="574" y2="1056"/>
+    <line class="life" x1="738" y1="1032" x2="738" y2="1056"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M82 184L246 184" marker-end="url(#ah)"/>
+    <path class="edge" d="M246 348L410 348" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M246 408L82 408" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M410 468L574 468" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M82 580L738 580" marker-end="url(#ah)"/>
+    <path class="edge" d="M738 656L574 656" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M574 700L738 700" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M738 868L82 868" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M738 972L82 972" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="43.1" y="104" width="241.8" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="260" y="216" width="288" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="260" y="268" width="340.8" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="62" y="500" width="696" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="383.2" y="732" width="340.8" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="508.6" y="804" width="215.4" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="350.2" y="908" width="373.8" height="32" rx="6" stroke-width="1.2"/>
+    <rect x="21" y="16" width="122" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="21" y="16" width="122" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-user" x="72" y="33" width="20" height="20"/>
+    <text class="t" x="82" y="70" text-anchor="middle">Alice</text>
+    <rect x="185" y="16" width="122" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="185" y="16" width="122" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="236" y="25" width="20" height="20"/>
+    <text class="t" x="246" y="62" text-anchor="middle">KMS Region A</text>
+    <text class="s" x="246" y="78" text-anchor="middle">(Leader)</text>
+    <rect x="349" y="16" width="122" height="72" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="349" y="16" width="122" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <use href="#i-db" x="400" y="33" width="20" height="20"/>
+    <text class="t" x="410" y="70" text-anchor="middle">PostgreSQL A</text>
+    <rect x="513" y="16" width="122" height="72" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="513" y="16" width="122" height="4" fill="#2b8a94" clip-path="url(#c4)"/>
+    <use href="#i-db" x="564" y="33" width="20" height="20"/>
+    <text class="t" x="574" y="70" text-anchor="middle">PostgreSQL B</text>
+    <rect x="677" y="16" width="122" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="677" y="16" width="122" height="4" fill="#f14611" clip-path="url(#c5)"/>
+    <use href="#i-kms" x="728" y="25" width="20" height="20"/>
+    <text class="t" x="738" y="62" text-anchor="middle">KMS Region B</text>
+    <text class="s" x="738" y="78" text-anchor="middle">(Follower)</text>
+    <rect x="21" y="1056" width="122" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="21" y="1056" width="122" height="4" fill="#1565c0" clip-path="url(#c6)"/>
+    <use href="#i-user" x="72" y="1073" width="20" height="20"/>
+    <text class="t" x="82" y="1110" text-anchor="middle">Alice</text>
+    <rect x="185" y="1056" width="122" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="185" y="1056" width="122" height="4" fill="#f14611" clip-path="url(#c7)"/>
+    <use href="#i-kms" x="236" y="1065" width="20" height="20"/>
+    <text class="t" x="246" y="1102" text-anchor="middle">KMS Region A</text>
+    <text class="s" x="246" y="1118" text-anchor="middle">(Leader)</text>
+    <rect x="349" y="1056" width="122" height="72" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="349" y="1056" width="122" height="4" fill="#2b8a94" clip-path="url(#c8)"/>
+    <use href="#i-db" x="400" y="1073" width="20" height="20"/>
+    <text class="t" x="410" y="1110" text-anchor="middle">PostgreSQL A</text>
+    <rect x="513" y="1056" width="122" height="72" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="513" y="1056" width="122" height="4" fill="#2b8a94" clip-path="url(#c9)"/>
+    <use href="#i-db" x="564" y="1073" width="20" height="20"/>
+    <text class="t" x="574" y="1110" text-anchor="middle">PostgreSQL B</text>
+    <rect x="677" y="1056" width="122" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="677" y="1056" width="122" height="4" fill="#f14611" clip-path="url(#c10)"/>
+    <use href="#i-kms" x="728" y="1065" width="20" height="20"/>
+    <text class="t" x="738" y="1102" text-anchor="middle">KMS Region B</text>
+    <text class="s" x="738" y="1118" text-anchor="middle">(Follower)</text>
+  </g>
+  <g id="labels">
+    <rect x="560" y="617" width="191" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="564" y="601" width="184" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="362" y="429" width="260" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="78" y="369" width="171" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="239" y="319" width="178" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="191" y="303" width="274" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="68" y="155" width="191" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <rect x="62" y="139" width="205" height="20" rx="6" fill="#fff" fill-opacity=".92"/>
+    <text class="nt" x="164" y="126" text-anchor="middle">Leader Region Ceremony Activation</text>
+    <text class="lbl" x="164.0" y="154" text-anchor="middle">POST /access/crypto_officer/</text>
+    <text class="lbl" x="164.0" y="170" text-anchor="middle">ceremony/activate (Shares)</text>
+    <circle cx="60" cy="184" r="10" fill="#f14611"/>
+    <text class="num" x="60" y="188" text-anchor="middle">1</text>
+    <text class="nt" x="404" y="238" text-anchor="middle">Validate shares &amp; reconstruct master key</text>
+    <text class="nt" x="430" y="290" text-anchor="middle">AES-256-GCM seal record using local CeremonyKeys</text>
+    <text class="lbl" x="328.0" y="318" text-anchor="middle">INSERT INTO crypto_officer_activations</text>
+    <text class="lbl" x="328.0" y="334" text-anchor="middle">(user_id, sealed_record)</text>
+    <circle cx="224" cy="348" r="10" fill="#f14611"/>
+    <text class="num" x="224" y="352" text-anchor="middle">2</text>
+    <text class="lbl" x="164.0" y="384" text-anchor="middle">200 OK (Alice is active</text>
+    <text class="lbl" x="164.0" y="400" text-anchor="middle">CO in Region A)</text>
+    <circle cx="268" cy="408" r="10" fill="#f14611"/>
+    <text class="num" x="268" y="412" text-anchor="middle">3</text>
+    <text class="lbl" x="492.0" y="444" text-anchor="middle">Replicate crypto_officer_activations</text>
+    <text class="lbl" x="492.0" y="460" text-anchor="middle">row (Spock)</text>
+    <circle cx="388" cy="468" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="472" text-anchor="middle">4</text>
+    <text class="nt" x="410" y="522" text-anchor="middle">Role Evaluation on Follower Region</text>
+    <text class="lbl" x="410.0" y="556" text-anchor="middle">GET /kmip/2_1 (Locate / Export /</text>
+    <text class="lbl" x="410.0" y="572" text-anchor="middle">CO-gated operation)</text>
+    <circle cx="60" cy="580" r="10" fill="#f14611"/>
+    <text class="num" x="60" y="584" text-anchor="middle">5</text>
+    <text class="lbl" x="656.0" y="616" text-anchor="middle">SELECT sealed_record FROM</text>
+    <text class="lbl" x="656.0" y="632" text-anchor="middle">crypto_officer_activations</text>
+    <text class="lbl" x="656.0" y="648" text-anchor="middle">WHERE user_id = Alice</text>
+    <circle cx="760" cy="656" r="10" fill="#f14611"/>
+    <text class="num" x="760" y="660" text-anchor="middle">6</text>
+    <text class="lbl" x="656.0" y="692" text-anchor="middle">sealed_record</text>
+    <circle cx="552" cy="700" r="10" fill="#f14611"/>
+    <text class="num" x="552" y="704" text-anchor="middle">7</text>
+    <text class="nt" x="554" y="754" text-anchor="middle">Unseal sealed_record using Region B CeremonyKeys</text>
+    <text class="nt" x="616" y="826" text-anchor="middle">GCM tag verified successfully</text>
+    <text class="lbl" x="410.0" y="860" text-anchor="middle">Authorized as Crypto Officer</text>
+    <circle cx="760" cy="868" r="10" fill="#f14611"/>
+    <text class="num" x="760" y="872" text-anchor="middle">8</text>
+    <text class="nt" x="537" y="930" text-anchor="middle">GCM tag verification fails -&gt; Fails Secure (warn log)</text>
+    <text class="lbl" x="410.0" y="964" text-anchor="middle">Treated as Operator (Not CO)</text>
+    <circle cx="760" cy="972" r="10" fill="#f14611"/>
+    <text class="num" x="760" y="976" text-anchor="middle">9</text>
+    <text class="zl" x="35" y="796">ALT</text>
+    <text class="s" x="74.2" y="796">[ceremony_secret identical across regions]</text>
+    <text class="s" x="35" y="908">[ceremony_secret differs (Misconfiguration)]</text>
+  </g>
+</svg>

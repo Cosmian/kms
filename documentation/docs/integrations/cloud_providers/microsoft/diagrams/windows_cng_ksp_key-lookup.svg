@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="144" viewBox="0 0 640 144" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Windows CNG KSP key lookup: OpenKey finds the KMS UUID by tag</title>
+  <desc id="d">OpenKey looks up the KMS UUID by the tag cng-ksp::name, then allocates a CngKeyCtx for the handle.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="16" y="16" width="608" height="112" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="28" y="36" fill="#f14611">KEY LOOKUP</text>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M200 76L400 76" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="40" y="48" width="160" height="56" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="120" y="81" text-anchor="middle">OpenKey</text>
+    <rect x="400" y="48" width="184" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="492" y="81" text-anchor="middle">allocate CngKeyCtx</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="223" y="57" width="154" height="38" rx="9"/>
+    <text class="lbl" x="300" y="73" text-anchor="middle" fill="#1a1a1a">look up KMS UUID</text>
+    <text class="lbl" x="300" y="89" text-anchor="middle" fill="#1a1a1a">by tag cng-ksp::name</text>
+  </g>
+</svg>

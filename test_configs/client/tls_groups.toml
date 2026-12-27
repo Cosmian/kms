@@ -1,0 +1,8 @@
+# Test KMS client — HTTPS with an explicit TLS supported-groups list (hybrid PQC group).
+# Loader: unit test `test_http_client_config_deserializes_tls_groups`
+# (crate/clients/client/src/http_client/tests.rs); never contacts a server.
+vendor_id = "cosmian"
+
+[http_config]
+server_url = "https://localhost:9998"
+tls_groups = "X25519MLKEM768"

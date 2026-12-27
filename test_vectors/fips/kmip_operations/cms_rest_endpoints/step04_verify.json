@@ -1,0 +1,9 @@
+{
+  "path": "/v1/cms/verify",
+  "content_type": "application/json",
+  "body": [
+    {
+      "text": "{\"cms\":\"{{signed}}\",\"ca_certificate_id\":\"cms-vector-cert\"}"
+    }
+  ]
+}

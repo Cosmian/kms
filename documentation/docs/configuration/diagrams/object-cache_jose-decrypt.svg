@@ -1,0 +1,296 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="1672" viewBox="0 0 960 1672" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">JOSE decrypt: object retrieval, unwrap and CEK caching</title>
+  <desc id="d">JOSE /decrypt calls retrieve_object_for_operation, which reads the wrapped object from the ObjectCache or the database, then get_unwrapped returns the unwrapped key from the UnwrappedCache or through a KEK unwrap in Crypto. JOSE then converts the key to OpenSSL, RSA-decrypts the encrypted key to a CEK, AES-GCM decrypts the ciphertext, and caches the CEK in the UnwrappedCache.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .nt{font-size:12.5px;fill:#57606a}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="12" y="16" width="108" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="130" y="16" width="108" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="249" y="16" width="108" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="367" y="16" width="108" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="485" y="16" width="108" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c6">
+      <rect x="603" y="16" width="108" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c7">
+      <rect x="722" y="16" width="108" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c8">
+      <rect x="840" y="16" width="108" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c9">
+      <rect x="12" y="1588" width="108" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c10">
+      <rect x="130" y="1588" width="108" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c11">
+      <rect x="249" y="1588" width="108" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c12">
+      <rect x="367" y="1588" width="108" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c13">
+      <rect x="485" y="1588" width="108" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c14">
+      <rect x="603" y="1588" width="108" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c15">
+      <rect x="722" y="1588" width="108" height="68" rx="10"/>
+    </clipPath>
+    <clipPath id="c16">
+      <rect x="840" y="1588" width="108" height="68" rx="10"/>
+    </clipPath>
+  </defs>
+  <g id="zones">
+    <rect x="18" y="200" width="924" height="304" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M18 200h39.2v14l-8 8h-31.2z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <line x1="18" y1="304" x2="942" y2="304" stroke="#8c959f" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <rect x="18" y="602" width="924" height="442" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M18 602h39.2v14l-8 8h-31.2z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <line x1="18" y1="758" x2="942" y2="758" stroke="#8c959f" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <line class="life" x1="66" y1="84" x2="66" y2="1564"/>
+    <line class="life" x1="184.286" y1="84" x2="184.286" y2="1564"/>
+    <line class="life" x1="302.571" y1="84" x2="302.571" y2="1564"/>
+    <line class="life" x1="420.857" y1="84" x2="420.857" y2="1564"/>
+    <line class="life" x1="539.143" y1="84" x2="539.143" y2="1564"/>
+    <line class="life" x1="657.429" y1="84" x2="657.429" y2="1564"/>
+    <line class="life" x1="775.714" y1="84" x2="775.714" y2="1564"/>
+    <line class="life" x1="894" y1="84" x2="894" y2="1564"/>
+    <line class="life" x1="66" y1="1564" x2="66" y2="1588"/>
+    <line class="life" x1="184.286" y1="1564" x2="184.286" y2="1588"/>
+    <line class="life" x1="302.571" y1="1564" x2="302.571" y2="1588"/>
+    <line class="life" x1="420.857" y1="1564" x2="420.857" y2="1588"/>
+    <line class="life" x1="539.143" y1="1564" x2="539.143" y2="1588"/>
+    <line class="life" x1="657.429" y1="1564" x2="657.429" y2="1588"/>
+    <line class="life" x1="775.714" y1="1564" x2="775.714" y2="1588"/>
+    <line class="life" x1="894" y1="1564" x2="894" y2="1588"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M66 128L184.286 128" marker-end="url(#ah)"/>
+    <path class="edge" d="M184.286 172L302.571 172" marker-end="url(#ah)"/>
+    <path class="edge" d="M302.571 236L420.857 236" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M420.857 280L302.571 280" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M302.571 332L420.857 332" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M420.857 376L302.571 376" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M302.571 420L330.571 420Q338.571 420 338.571 428L338.571 434Q338.571 442 330.571 442L304.571 442" marker-end="url(#ah)"/>
+    <path class="edge" d="M302.571 474L420.857 474" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M302.571 530L184.286 530" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M184.286 574L539.143 574" marker-end="url(#ah)"/>
+    <path class="edge" d="M539.143 638L657.429 638" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M657.429 682L539.143 682" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M539.143 786L657.429 786" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M657.429 830L539.143 830" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M539.143 874L775.714 874" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M775.714 970L539.143 970" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M539.143 1014L657.429 1014" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M539.143 1070L184.286 1070" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M184.286 1114L212.286 1114Q220.286 1114 220.286 1122L220.286 1128Q220.286 1136 212.286 1136L186.286 1136" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M184.286 1168L66 1168" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M66 1212L894 1212" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M894 1256L66 1256" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M66 1300L894 1300" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M894 1344L66 1344" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M66 1388L894 1388" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M894 1432L66 1432" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M66 1476L657.429 1476" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect class="note" x="553.143" y="714" width="83.4" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="789.714" y="906" width="90" height="32" rx="6" stroke-width="1.2"/>
+    <rect class="note" x="46" y="1508" width="631.429" height="32" rx="6" stroke-width="1.2"/>
+    <rect x="12" y="16" width="108" height="68" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="16" width="108" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <text class="t" x="66" y="49" text-anchor="middle">JOSE</text>
+    <text class="t" x="66" y="65" text-anchor="middle">/decrypt</text>
+    <rect x="130" y="16" width="108" height="68" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="130" y="16" width="108" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <text class="t" x="184" y="41" text-anchor="middle">retrieve_</text>
+    <text class="t" x="184" y="57" text-anchor="middle">object_for_</text>
+    <text class="t" x="184" y="73" text-anchor="middle">operation</text>
+    <rect x="249" y="16" width="108" height="68" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="249" y="16" width="108" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <text class="t" x="303" y="57" text-anchor="middle">Database</text>
+    <rect x="367" y="16" width="108" height="68" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="367" y="16" width="108" height="4" fill="#2b8a94" clip-path="url(#c4)"/>
+    <text class="t" x="421" y="49" text-anchor="middle">Object</text>
+    <text class="t" x="421" y="65" text-anchor="middle">Cache</text>
+    <rect x="485" y="16" width="108" height="68" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="485" y="16" width="108" height="4" fill="#f14611" clip-path="url(#c5)"/>
+    <text class="t" x="539" y="49" text-anchor="middle">get_</text>
+    <text class="t" x="539" y="65" text-anchor="middle">unwrapped()</text>
+    <rect x="603" y="16" width="108" height="68" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="603" y="16" width="108" height="4" fill="#2b8a94" clip-path="url(#c6)"/>
+    <text class="t" x="657" y="49" text-anchor="middle">Unwrapped</text>
+    <text class="t" x="657" y="65" text-anchor="middle">Cache</text>
+    <rect x="722" y="16" width="108" height="68" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="722" y="16" width="108" height="4" fill="#37474f" clip-path="url(#c7)"/>
+    <text class="t" x="776" y="57" text-anchor="middle">Crypto</text>
+    <rect x="840" y="16" width="108" height="68" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="840" y="16" width="108" height="4" fill="#6e7781" clip-path="url(#c8)"/>
+    <text class="t" x="894" y="57" text-anchor="middle">OpenSSL</text>
+    <rect x="12" y="1588" width="108" height="68" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="1588" width="108" height="4" fill="#1565c0" clip-path="url(#c9)"/>
+    <text class="t" x="66" y="1621" text-anchor="middle">JOSE</text>
+    <text class="t" x="66" y="1637" text-anchor="middle">/decrypt</text>
+    <rect x="130" y="1588" width="108" height="68" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="130" y="1588" width="108" height="4" fill="#f14611" clip-path="url(#c10)"/>
+    <text class="t" x="184" y="1613" text-anchor="middle">retrieve_</text>
+    <text class="t" x="184" y="1629" text-anchor="middle">object_for_</text>
+    <text class="t" x="184" y="1645" text-anchor="middle">operation</text>
+    <rect x="249" y="1588" width="108" height="68" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="249" y="1588" width="108" height="4" fill="#2b8a94" clip-path="url(#c11)"/>
+    <text class="t" x="303" y="1629" text-anchor="middle">Database</text>
+    <rect x="367" y="1588" width="108" height="68" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="367" y="1588" width="108" height="4" fill="#2b8a94" clip-path="url(#c12)"/>
+    <text class="t" x="421" y="1621" text-anchor="middle">Object</text>
+    <text class="t" x="421" y="1637" text-anchor="middle">Cache</text>
+    <rect x="485" y="1588" width="108" height="68" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="485" y="1588" width="108" height="4" fill="#f14611" clip-path="url(#c13)"/>
+    <text class="t" x="539" y="1621" text-anchor="middle">get_</text>
+    <text class="t" x="539" y="1637" text-anchor="middle">unwrapped()</text>
+    <rect x="603" y="1588" width="108" height="68" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="603" y="1588" width="108" height="4" fill="#2b8a94" clip-path="url(#c14)"/>
+    <text class="t" x="657" y="1621" text-anchor="middle">Unwrapped</text>
+    <text class="t" x="657" y="1637" text-anchor="middle">Cache</text>
+    <rect x="722" y="1588" width="108" height="68" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="722" y="1588" width="108" height="4" fill="#37474f" clip-path="url(#c15)"/>
+    <text class="t" x="776" y="1629" text-anchor="middle">Crypto</text>
+    <rect x="840" y="1588" width="108" height="68" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="840" y="1588" width="108" height="4" fill="#6e7781" clip-path="url(#c16)"/>
+    <text class="t" x="894" y="1629" text-anchor="middle">OpenSSL</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="125.14285714285714" y="104" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">retrieve_object_for_operation</text>
+    <text class="lbl" x="125.14285714285714" y="114" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">(kid, Decrypt)</text>
+    <circle cx="44" cy="128" r="10" fill="#f14611"/>
+    <text class="num" x="44" y="132" text-anchor="middle">1</text>
+    <text class="lbl" x="243.42857142857142" y="158" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">retrieve_objects(kid)</text>
+    <circle cx="162.29" cy="172" r="10" fill="#f14611"/>
+    <text class="num" x="162.29" y="176" text-anchor="middle">2</text>
+    <text class="lbl" x="361.71428571428567" y="228" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">get(kid)</text>
+    <text class="lbl" x="361.71428571428567" y="272" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">cached (wrapped)</text>
+    <circle cx="442.86" cy="280" r="10" fill="#f14611"/>
+    <text class="num" x="442.86" y="284" text-anchor="middle">4</text>
+    <text class="lbl" x="361.71428571428567" y="324" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">get(kid)</text>
+    <text class="lbl" x="361.71428571428567" y="368" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">None</text>
+    <circle cx="442.86" cy="376" r="10" fill="#f14611"/>
+    <text class="num" x="442.86" y="380" text-anchor="middle">6</text>
+    <text class="lbl" x="346.57142857142856" y="424" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">fetch from SQLite or Postgres</text>
+    <circle cx="280.57" cy="420" r="10" fill="#f14611"/>
+    <text class="num" x="280.57" y="424" text-anchor="middle">7</text>
+    <text class="lbl" x="361.71428571428567" y="466" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">insert(kid, owm)</text>
+    <circle cx="280.57" cy="474" r="10" fill="#f14611"/>
+    <text class="num" x="280.57" y="478" text-anchor="middle">8</text>
+    <text class="zl" x="26" y="216">ALT</text>
+    <text class="s" x="65.2" y="216" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">[ObjectCache hit]</text>
+    <circle cx="280.57" cy="236" r="10" fill="#f14611"/>
+    <text class="num" x="280.57" y="240" text-anchor="middle">3</text>
+    <text class="s" x="26" y="320" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">[ObjectCache miss]</text>
+    <circle cx="280.57" cy="332" r="10" fill="#f14611"/>
+    <text class="num" x="280.57" y="336" text-anchor="middle">5</text>
+    <text class="lbl" x="243.42857142857142" y="522" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">owm (wrapped)</text>
+    <circle cx="324.57" cy="530" r="10" fill="#f14611"/>
+    <text class="num" x="324.57" y="534" text-anchor="middle">9</text>
+    <text class="lbl" x="361.71428571428567" y="566" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">get_unwrapped(kid, wrapped_obj, user)</text>
+    <circle cx="162.29" cy="574" r="10" fill="#f14611"/>
+    <text class="num" x="162.29" y="578" text-anchor="middle">10</text>
+    <text class="lbl" x="598.2857142857142" y="624" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">peek(kid, wrapped_obj)</text>
+    <text class="lbl" x="598.2857142857142" y="668" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Some(unwrapped_obj)</text>
+    <circle cx="679.43" cy="682" r="10" fill="#f14611"/>
+    <text class="num" x="679.43" y="686" text-anchor="middle">12</text>
+    <text class="nt" x="595" y="736" text-anchor="middle">No crypto</text>
+    <text class="lbl" x="598.2857142857142" y="772" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">peek(kid, wrapped_obj)</text>
+    <text class="lbl" x="598.2857142857142" y="822" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">None</text>
+    <circle cx="679.43" cy="830" r="10" fill="#f14611"/>
+    <text class="num" x="679.43" y="834" text-anchor="middle">14</text>
+    <text class="lbl" x="657.4285714285713" y="866" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">unwrap_object(wrapped_obj)</text>
+    <circle cx="517.14" cy="874" r="10" fill="#f14611"/>
+    <text class="num" x="517.14" y="878" text-anchor="middle">15</text>
+    <text class="nt" x="835" y="928" text-anchor="middle">KEK unwrap</text>
+    <text class="lbl" x="657.4285714285713" y="956" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">unwrapped Object</text>
+    <circle cx="797.71" cy="970" r="10" fill="#f14611"/>
+    <text class="num" x="797.71" y="974" text-anchor="middle">16</text>
+    <text class="lbl" x="598.2857142857142" y="1000" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">insert(kid, wrapped_obj, unwrapped_obj)</text>
+    <circle cx="517.14" cy="1014" r="10" fill="#f14611"/>
+    <text class="num" x="517.14" y="1018" text-anchor="middle">17</text>
+    <text class="zl" x="26" y="618">ALT</text>
+    <text class="s" x="65.2" y="618" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">[UnwrappedCache hit]</text>
+    <circle cx="517.14" cy="638" r="10" fill="#f14611"/>
+    <text class="num" x="517.14" y="642" text-anchor="middle">11</text>
+    <text class="s" x="26" y="774" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">[UnwrappedCache miss]</text>
+    <circle cx="517.14" cy="786" r="10" fill="#f14611"/>
+    <text class="num" x="517.14" y="790" text-anchor="middle">13</text>
+    <text class="lbl" x="361.71428571428567" y="1062" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">unwrapped Object</text>
+    <circle cx="561.14" cy="1070" r="10" fill="#f14611"/>
+    <text class="num" x="561.14" y="1074" text-anchor="middle">18</text>
+    <text class="lbl" x="228.28571428571428" y="1112" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">owm.set_object(unwrapped)</text>
+    <circle cx="162.29" cy="1114" r="10" fill="#f14611"/>
+    <text class="num" x="162.29" y="1118" text-anchor="middle">19</text>
+    <text class="lbl" x="125.14285714285714" y="1154" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">owm with plaintext key</text>
+    <circle cx="206.29" cy="1168" r="10" fill="#f14611"/>
+    <text class="num" x="206.29" y="1172" text-anchor="middle">20</text>
+    <text class="lbl" x="480.0" y="1204" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">kmip_private_key_to_openssl(owm.object())</text>
+    <circle cx="44" cy="1212" r="10" fill="#f14611"/>
+    <text class="num" x="44" y="1216" text-anchor="middle">21</text>
+    <text class="lbl" x="480.0" y="1248" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">OpenSSL PKey Private</text>
+    <circle cx="916" cy="1256" r="10" fill="#f14611"/>
+    <text class="num" x="916" y="1260" text-anchor="middle">22</text>
+    <text class="lbl" x="480.0" y="1292" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">RSA private decrypt(encrypted_key)</text>
+    <circle cx="44" cy="1300" r="10" fill="#f14611"/>
+    <text class="num" x="44" y="1304" text-anchor="middle">23</text>
+    <text class="lbl" x="480.0" y="1336" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">CEK (Content Encryption Key)</text>
+    <circle cx="916" cy="1344" r="10" fill="#f14611"/>
+    <text class="num" x="916" y="1348" text-anchor="middle">24</text>
+    <text class="lbl" x="480.0" y="1380" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">AES-GCM decrypt(ciphertext, CEK)</text>
+    <circle cx="44" cy="1388" r="10" fill="#f14611"/>
+    <text class="num" x="44" y="1392" text-anchor="middle">25</text>
+    <text class="lbl" x="480.0" y="1424" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">plaintext</text>
+    <circle cx="916" cy="1432" r="10" fill="#f14611"/>
+    <text class="num" x="916" y="1436" text-anchor="middle">26</text>
+    <text class="lbl" x="361.7142857142857" y="1468" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">insert_cek(sha256(encrypted_key), cek)</text>
+    <circle cx="44" cy="1476" r="10" fill="#f14611"/>
+    <text class="num" x="44" y="1480" text-anchor="middle">27</text>
+    <text class="nt" x="362" y="1530" text-anchor="middle">CEK cached in UnwrappedCache for subsequent decrypt calls</text>
+  </g>
+</svg>

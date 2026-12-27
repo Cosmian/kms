@@ -1,0 +1,49 @@
+name = "Destroy a Key Pair by Tags"
+description = "Revokes then destroys both keys of a key pair through their shared tag (the cascade from the private key already destroys the public key), checks both are Destroyed, then checks a second destroy by the same tags fails"
+non_fips = true
+
+# A key created first gives a unique tag value: vectors share one server, never use a fixed tag.
+[[steps]]
+operation = "Create"
+request = "step1_create_tag_key.json"
+assert_success = true
+
+[steps.capture]
+tag_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step2_create_keypair_tagged.json"
+assert_success = true
+
+[steps.capture]
+private_key_id = "PrivateKeyUniqueIdentifier"
+public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Revoke"
+request = "step3_revoke_by_tags.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step4_destroy_by_tags.json"
+assert_success = true
+
+[[steps]]
+operation = "Get"
+request = "step5_get_private.json"
+assert_success = false
+assert_error_reason = "Object_Destroyed"
+
+[[steps]]
+operation = "Get"
+request = "step6_get_public.json"
+assert_success = false
+assert_error_reason = "Object_Destroyed"
+
+[[steps]]
+operation = "Destroy"
+request = "step7_destroy_again_by_tags.json"
+assert_success = false
+assert_error_reason = "Object_Destroyed"

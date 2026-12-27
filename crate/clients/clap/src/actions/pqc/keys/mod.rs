@@ -7,8 +7,10 @@ use self::{
 };
 use crate::{
     actions::shared::{
-        ActivateKeyAction, ExportSecretDataOrKeyAction, ImportSecretDataOrKeyAction,
-        UnwrapSecretDataOrKeyAction, WrapSecretDataOrKeyAction,
+        ActivateKeyAction, DisableKeyAction, EnableKeyAction, ExportSecretDataOrKeyAction,
+        GetRotationPolicyAction, ImportSecretDataOrKeyAction, ReKeyKeyPairAction,
+        SetRotationPolicyAction, UnwrapSecretDataOrKeyAction, WrapSecretDataOrKeyAction,
+        dispatch_run,
     },
     error::result::KmsCliResult,
 };
@@ -21,6 +23,8 @@ pub(crate) mod revoke_key;
 #[derive(Subcommand)]
 pub enum KeysCommands {
     Activate(ActivateKeyAction),
+    Disable(DisableKeyAction),
+    Enable(EnableKeyAction),
     Create(CreatePqcKeyPairAction),
     Export(ExportSecretDataOrKeyAction),
     Import(ImportSecretDataOrKeyAction),
@@ -28,34 +32,32 @@ pub enum KeysCommands {
     Unwrap(UnwrapSecretDataOrKeyAction),
     Revoke(RevokeKeyAction),
     Destroy(DestroyKeyAction),
+    ReKey(ReKeyKeyPairAction),
+    SetRotationPolicy(SetRotationPolicyAction),
+    GetRotationPolicy(GetRotationPolicyAction),
 }
 
 impl KeysCommands {
     pub async fn process(&self, kms_rest_client: KmsClient) -> KmsCliResult<()> {
-        match self {
-            Self::Activate(action) => {
-                action.run(kms_rest_client).await?;
-            }
-            Self::Create(action) => {
-                action.run(kms_rest_client).await?;
-            }
-            Self::Export(action) => {
-                action.run(kms_rest_client).await?;
-            }
-            Self::Import(action) => {
-                action.run(kms_rest_client).await?;
-            }
-            Self::Wrap(action) => {
-                action.run(kms_rest_client).await?;
-            }
-            Self::Unwrap(action) => Box::pin(action.run(kms_rest_client)).await?,
-            Self::Revoke(action) => {
-                action.run(kms_rest_client).await?;
-            }
-            Self::Destroy(action) => {
-                action.run(kms_rest_client).await?;
-            }
-        }
+        dispatch_run!(
+            self,
+            kms_rest_client,
+            [
+                Activate,
+                Disable,
+                Enable,
+                Create,
+                Export,
+                Import,
+                Wrap,
+                Revoke,
+                Destroy,
+                ReKey,
+                SetRotationPolicy,
+                GetRotationPolicy
+            ],
+            boxed: [Unwrap]
+        );
         Ok(())
     }
 }

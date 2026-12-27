@@ -1,6 +1,7 @@
 use std::fmt::Display;
 
 use clap::Args;
+use clap_config_fallback::ConfigArgs;
 use serde::{Deserialize, Serialize};
 
 use super::tls_config::TlsConfig;
@@ -11,8 +12,8 @@ const DEFAULT_HOSTNAME: &str = "127.0.0.1";
 #[cfg(not(target_os = "windows"))]
 const DEFAULT_HOSTNAME: &str = "0.0.0.0";
 
-#[derive(Args, Clone, Deserialize, Serialize)]
-#[serde(default)]
+#[derive(Args, ConfigArgs, Clone, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct HttpConfig {
     /// The KMS HTTP server port
     #[clap(long, env = "KMS_PORT", default_value_t = DEFAULT_PORT, verbatim_doc_comment)]
@@ -33,6 +34,15 @@ pub struct HttpConfig {
     #[clap(long, env = "KMS_RATE_LIMIT_PER_SECOND", verbatim_doc_comment)]
     pub rate_limit_per_second: Option<u32>,
 
+    /// Allow starting without any authentication method on a non-loopback address. Development only.
+    #[clap(
+        long,
+        env = "KMS_INSECURE_ALLOW_UNAUTHENTICATED",
+        default_value_t = false,
+        verbatim_doc_comment
+    )]
+    pub insecure_allow_unauthenticated: bool,
+
     /// Comma-separated list of origins allowed to make cross-origin requests to the KMIP API.
     /// Required for any Web UI deployment: the browser Fetch API sends an `Origin` header on
     /// every POST request — even when the page is served by the KMS itself — and actix-cors
@@ -48,6 +58,29 @@ pub struct HttpConfig {
         verbatim_doc_comment
     )]
     pub cors_allowed_origins: Option<Vec<String>>,
+
+    /// Number of actix-web HTTP worker threads.
+    /// Defaults to the number of logical CPUs. On I/O-heavy workloads (e.g. `PostgreSQL` backend)
+    /// setting this to `2 * <number of CPU cores>` improves throughput by keeping more Tokio
+    /// threads busy while others are waiting on network I/O.
+    /// Can also be set via the `TOKIO_WORKER_THREADS` environment variable (Tokio runtime),
+    /// but this flag controls only the actix-web application workers.
+    #[clap(long, env = "KMS_HTTP_WORKERS", verbatim_doc_comment)]
+    pub http_workers: Option<usize>,
+
+    /// Enable the `GET /.well-known/jwks.json` endpoint.
+    ///
+    /// When set, the server exposes all public keys with the `Verify` usage mask as a
+    /// RFC 7517 JSON Web Key Set. Defaults to `false`; set to `true` to enable public key
+    /// discovery for JWT verification.
+    #[clap(
+        long,
+        env = "KMS_JWKS_ENABLED",
+        default_value_t = false,
+        verbatim_doc_comment
+    )]
+    #[serde(skip)]
+    pub jwks_enabled: bool,
 }
 
 impl HttpConfig {
@@ -76,6 +109,9 @@ impl Display for HttpConfig {
         if let Some(ref origins) = self.cors_allowed_origins {
             write!(f, " (cors_allowed_origins: {})", origins.join(", "))?;
         }
+        if let Some(w) = self.http_workers {
+            write!(f, " (http_workers: {w})")?;
+        }
         Ok(())
     }
 }
@@ -93,7 +129,10 @@ impl Default for HttpConfig {
             hostname: DEFAULT_HOSTNAME.to_owned(),
             api_token_id: None,
             rate_limit_per_second: None,
+            insecure_allow_unauthenticated: false,
             cors_allowed_origins: None,
+            http_workers: None,
+            jwks_enabled: false,
         }
     }
 }

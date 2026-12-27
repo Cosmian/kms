@@ -1,0 +1,114 @@
+name = "Keyset Locate by Structured Rotate Name (binary TTLV)"
+description = """
+Regression for #1645: KMIP 2.1 binary TTLV carrying the Rotate Name Structure (§4.53:
+Rotate Name Value + Rotate Name Type). Create with the Structure, then Locate by Structure
+(exactly one hit, the unnamed key is not returned), by value only (§6.1.28 partial structure),
+by type only (every named key, §6.1.28), by an absent name and by Rotate Name Type URI (no hit).
+A URI Rotate Name is refused on write with Feature_Not_Supported and a Rotate Name without
+value with Invalid_Attribute_Value. GetAttributes returns the Structure.
+"""
+wire_format = "binary"
+
+[[steps]]
+operation = "Create"
+request = "step01_create_keyset.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Create"
+request = "step02_create_other.json"
+assert_success = true
+[steps.capture]
+other_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Locate"
+request = "step03_locate_structure.json"
+assert_success = true
+[steps.assert_fields]
+UniqueIdentifier = "{{key_id}}"
+[steps.assert_none_field]
+UniqueIdentifier = "{{other_id}}"
+[steps.assert_count]
+UniqueIdentifier = 1
+
+[[steps]]
+operation = "Locate"
+request = "step04_locate_value_only.json"
+assert_success = true
+[steps.assert_fields]
+UniqueIdentifier = "{{key_id}}"
+[steps.assert_count]
+UniqueIdentifier = 1
+
+[[steps]]
+operation = "Locate"
+request = "step05_locate_absent_name.json"
+assert_success = true
+assert_fields_absent = ["UniqueIdentifier"]
+
+[[steps]]
+operation = "Locate"
+request = "step06_locate_uri_type.json"
+assert_success = true
+assert_fields_absent = ["UniqueIdentifier"]
+
+[[steps]]
+operation = "Locate"
+request = "step07_locate_type_only.json"
+assert_success = true
+# KMIP 2.1 §6.1.28: a filter may omit Rotate Name Value; every named key matches. Other vectors
+# share the server, so only membership is asserted. The ObjectType in the request is what lets
+# Redis-findex (no index entry for a type-only filter) answer.
+[steps.assert_any_field]
+UniqueIdentifier = "{{key_id}}"
+[steps.assert_none_field]
+UniqueIdentifier = "{{other_id}}"
+
+[[steps]]
+operation = "Locate"
+request = "step08_locate_type_only_uri.json"
+assert_success = true
+assert_fields_absent = ["UniqueIdentifier"]
+
+[[steps]]
+operation = "Create"
+request = "step09_create_uri.json"
+assert_success = false
+assert_error_reason = "Feature_Not_Supported"
+
+[[steps]]
+operation = "Create"
+request = "step10_create_without_value.json"
+assert_success = false
+assert_error_reason = "Invalid_Attribute_Value"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step11_get_attributes.json"
+assert_success = true
+[steps.assert_fields]
+RotateNameValue = "test-keyset-locate-structured"
+RotateNameType = "UninterpretedTextString"
+
+[[steps]]
+operation = "Revoke"
+request = "step12_revoke_keyset.json"
+assert_success = true
+
+[[steps]]
+operation = "Revoke"
+request = "step13_revoke_other.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step14_destroy_keyset.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step15_destroy_other.json"
+assert_success = true

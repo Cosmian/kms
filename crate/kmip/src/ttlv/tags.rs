@@ -16,7 +16,6 @@ pub(super) const BYTE_LIKE_TAGS: &[&str] = &[
     "derivation_data",
     "initialization_vector",
     // Other byte-like fields encountered across requests/responses
-    "VendorExtension",
     "CertificateValue",
     "OpaqueDataValue",
     "DigestValue",
@@ -27,13 +26,17 @@ pub(super) const BYTE_LIKE_TAGS: &[&str] = &[
     "SignatureData",
     "DigestedData",
     "CertificateRequestValue",
+    // KMIP 1.x name of the Certify CSR tag (0x420018)
+    "CertificateRequest",
     "IssuerDistinguishedName",
+    "SubjectDistinguishedName",
     "CertificateSerialNumber",
     "TicketValue",
     "Data",
     "AttestationMeasurement",
     "AttestationAssertion",
     "ServerHashedPassword",
+    "HashedPassword",
     // Accept both official and commonly cased forms
     "MACData",
     "MacData",

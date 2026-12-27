@@ -1,4 +1,4 @@
-use std::{fs::File, io::prelude::*, path::PathBuf};
+use std::path::PathBuf;
 
 use clap::Parser;
 use cosmian_kms_client::{
@@ -6,6 +6,7 @@ use cosmian_kms_client::{
     cosmian_kmip::kmip_2_1::{kmip_operations::Encrypt, kmip_types::UniqueIdentifier},
     read_bytes_from_file,
     reexport::cosmian_kms_client_utils::rsa_utils::{HashFn, RsaEncryptionAlgorithm},
+    write_bytes_to_file,
 };
 use zeroize::Zeroizing;
 
@@ -75,8 +76,9 @@ impl EncryptCertificateAction {
 
         let encrypt_request = Encrypt {
             unique_identifier: Some(UniqueIdentifier::TextString(id.clone())),
-            data: Some(data),
-            authenticated_encryption_additional_data,
+            data: Some(data.into()),
+            authenticated_encryption_additional_data: authenticated_encryption_additional_data
+                .map(Into::into),
             cryptographic_parameters,
             ..Encrypt::default()
         };
@@ -97,11 +99,7 @@ impl EncryptCertificateAction {
             .output_file
             .clone()
             .unwrap_or_else(|| self.input_file.with_extension("enc"));
-        let mut buffer =
-            File::create(&output_file).with_context(|| "failed to write the encrypted file")?;
-        buffer
-            .write_all(&ciphertext)
-            .with_context(|| "failed to write the encrypted file")?;
+        write_bytes_to_file(&ciphertext, &output_file)?;
 
         console::Stdout::new(&format!(
             "The encrypted file is available at {}",

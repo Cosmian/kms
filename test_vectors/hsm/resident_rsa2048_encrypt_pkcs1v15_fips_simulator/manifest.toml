@@ -1,0 +1,45 @@
+name = "HSM Resident: RSA-2048 PKCS#1 v1.5 encrypt refused by a FIPS-level Idemia simulator"
+description = """
+Counterpart of resident_rsa2048_encrypt_pkcs1v15 for the Idemia simulator in SECURITY_LEVEL=FIPS
+(HSM_SECURITY_LEVEL=FIPS), whose FIPS profile rejects raw CKM_RSA_PKCS at use. Creates an RSA-2048
+keypair on the HSM, then checks that RSA-PKCS#1v1.5 encryption is delegated to the HSM and refused
+by it, and that the keypair is still destroyable.
+Selected by test_vec_hsm_resident_rsa2048_encrypt_pkcs1v15 in place of the round-trip vector.
+"""
+server_type = "hsm_kek"
+requires_env = ["HSM_SLOT_ID"]
+backends = ["sqlite"]
+
+# Cleanup: destroy keys from any prior run (may not exist)
+custom_test = true
+[[steps]]
+operation = "Destroy"
+request = "step4_destroy_sk.json"
+allow_failure = true
+
+[[steps]]
+operation = "Destroy"
+request = "step5_destroy_pk.json"
+allow_failure = true
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_keypair.json"
+assert_success = true
+
+[[steps]]
+operation = "Encrypt"
+request = "step2_encrypt.json"
+assert_success = false
+assert_error_reason = "General_Failure"
+assert_error_contains = "CKR_MECHANISM_INVALID"
+
+[[steps]]
+operation = "Destroy"
+request = "step4_destroy_sk.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step5_destroy_pk.json"
+assert_success = true

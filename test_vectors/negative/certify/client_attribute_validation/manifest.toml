@@ -1,0 +1,47 @@
+name = "Negative: Certify - client attributes validated like Create"
+description = """
+Non-regression for #1784: Certify validates the client attributes with the same check as Create,
+CreateKeyPair and DeriveKey. A `_`-prefixed tag, an empty tag and a server-owned custom attribute
+(`x-cosmian-split-key-source`) are refused; a user tag is accepted.
+"""
+non_fips = true
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_ca_keypair.json"
+assert_success = true
+
+[steps.capture]
+ca_private_key_id = "PrivateKeyUniqueIdentifier"
+ca_public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Activate"
+request = "step2_activate_ca_private_key.json"
+assert_success = true
+
+[[steps]]
+operation = "Certify (system tag)"
+request = "step3_certify_system_tag.json"
+assert_success = false
+assert_error_reason = "Feature_Not_Supported"
+assert_error_contains = "user tags cannot start with _"
+
+[[steps]]
+operation = "Certify (empty tag)"
+request = "step4_certify_empty_tag.json"
+assert_success = false
+assert_error_reason = "Feature_Not_Supported"
+assert_error_contains = "tags cannot be empty"
+
+[[steps]]
+operation = "Certify (server-owned custom attribute)"
+request = "step5_certify_server_owned_attribute.json"
+assert_success = false
+assert_error_reason = "Invalid_Field"
+assert_error_contains = "is server-owned and cannot be set by a client"
+
+[[steps]]
+operation = "Certify (user tag)"
+request = "step6_certify_user_tag.json"
+assert_success = true

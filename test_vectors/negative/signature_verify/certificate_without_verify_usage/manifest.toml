@@ -1,0 +1,35 @@
+name = "Negative: Signature Verify - Certificate without the Verify usage"
+description = "KMIP 2.1 §6.1.56: a Certificate is a Signature Verify object type, so one whose Cryptographic Usage Mask lacks Verify is refused with Incompatible_Cryptographic_Usage_Mask, not Invalid_Object_Type (#1686)"
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_keypair.json"
+assert_success = true
+
+[steps.capture]
+private_key_id = "PrivateKeyUniqueIdentifier"
+public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Activate"
+request = "step2_activate_private.json"
+assert_success = true
+
+[[steps]]
+operation = "Certify"
+request = "step3_certify.json"
+assert_success = true
+
+[steps.capture]
+cert_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "SetAttribute"
+request = "step4_set_usage_mask_encrypt.json"
+assert_success = true
+
+[[steps]]
+operation = "SignatureVerify"
+request = "step5_signatureverify.json"
+assert_success = false
+assert_error_reason = "Incompatible_Cryptographic_Usage_Mask"

@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="320" viewBox="0 0 820 320" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Synology DSM encrypts NAS volumes with keys held in Eviden KMS</title>
+  <desc id="d">A Synology NAS running DSM 7.1 or later connects to the KMIP socket server of the Eviden KMS (non-FIPS build) over KMIP 1.2 on TCP/TLS, port 5696, with mutual certificates. The volume key is stored as a 32-byte SecretData object in the KMS key store. A clients CA signs the NAS certificate and is trusted by the KMS through clients_ca_cert_file.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="100" width="190" height="96" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="352" y="84" width="204" height="96" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="596" y="84" width="186" height="96" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-cert" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="11" rx="1.5"/>
+        <path d="M7 8h8M7 11h4"/>
+        <circle cx="17" cy="15.5" r="2.6"/>
+        <path d="M16 17.8l-.9 3.2 1.9-1 1.9 1-.9-3.2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="330" y="16" width="474" height="236" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="342" y="36" fill="#f14611">EVIDEN KMS (NON-FIPS BUILD)</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M210 132L352 132" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M556 132L596 132" marker-end="url(#ah)"/>
+    <path class="edge" d="M115 248L115 196" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M210 276L446 276Q454 276 454 268L454 180" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="20" y="100" width="190" height="96" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="100" width="190" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="55.4" y="115" width="20" height="20"/>
+    <text class="t" x="83.4" y="130">Synology NAS</text>
+    <text class="s" x="115" y="147" text-anchor="middle">DSM 7.1 and above</text>
+    <text class="s" x="115" y="163" text-anchor="middle">Encryption Key Manager</text>
+    <text class="s" x="115" y="179" text-anchor="middle">encrypted volumes</text>
+    <rect x="352" y="84" width="204" height="96" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="352" y="84" width="204" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="371.6" y="107" width="20" height="20"/>
+    <text class="t" x="399.6" y="122">KMIP socket server</text>
+    <text class="s" x="454" y="139" text-anchor="middle">port 5696, TLS (PKCS#12)</text>
+    <text class="s" x="454" y="155" text-anchor="middle">client certificate required</text>
+    <rect x="596" y="84" width="186" height="96" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="596" y="84" width="186" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <use href="#i-db" x="640.8" y="107" width="20" height="20"/>
+    <text class="t" x="668.8" y="122">Key store</text>
+    <text class="s" x="689" y="139" text-anchor="middle">AES-256 volume keys</text>
+    <text class="s" x="689" y="155" text-anchor="middle">SecretData, 32 bytes</text>
+    <rect x="20" y="248" width="190" height="56" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-cert" x="63" y="257" width="20" height="20"/>
+    <text class="t" x="91" y="272">Clients CA</text>
+    <text class="s" x="115" y="289" text-anchor="middle">signs the NAS certificate</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="230.15" y="113" width="105.7" height="38" rx="9"/>
+    <text class="lbl" x="283" y="130" text-anchor="middle" fill="#1a1a1a">KMIP 1.2</text>
+    <text class="lbl" x="283" y="146" text-anchor="middle" fill="#1a1a1a">TCP/TLS, mTLS</text>
+    <rect class="pill" x="255" y="265" width="154" height="22" rx="9"/>
+    <text class="lbl" x="332" y="282" text-anchor="middle" fill="#1a1a1a">clients_ca_cert_file</text>
+    <rect class="pill" x="44.9" y="211" width="140.2" height="22" rx="9"/>
+    <text class="lbl" x="115" y="228" text-anchor="middle" fill="#1a1a1a">client certificate</text>
+  </g>
+</svg>

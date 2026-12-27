@@ -1,0 +1,106 @@
+name = "Dell SAN arrays (PowerStore / PowerMax / Unity XT) KTP Key Lifecycle"
+description = """
+Derived from Dell KTP log excerpts and D@RE white papers; NOT a production wire capture. \
+It does NOT prove acceptance by KTP's vendor allow-list: KTP compares the Query \
+Vendor Identification (Eviden KMS answers "cosmian") against Dell's list and refuses \
+unknown vendors, so Dell E-Lab qualification is still required. \
+Models the array KEK ("ignition key") push and boot-time fetch, and PowerMax per-drive DEKs: \
+Query (server information) → Register AES-256 KEK → Activate → Locate by Name → Get \
+(byte-identical key material) → Create DEK → Activate → Get → Revoke (CessationOfOperation) → \
+Destroy (drive replaced) → Revoke + Destroy KEK. \
+Every request carries Username and Password credentials, as KTP always sends both. \
+KMIP protocol 1.2 is an assumption: Dell does not publish the client version.
+"""
+wire_format = "binary"
+kmip_version = [1, 2]
+
+# KTP compares VendorIdentification against Dell's allow-list
+[[steps]]
+operation = "Query"
+request = "step01_query_vendor.json"
+raw_request = true
+assert_success = true
+[steps.assert_fields]
+VendorIdentification = "cosmian"
+
+# Array pushes its KEK (Unity ignition key / PowerStore cluster KEK)
+[[steps]]
+operation = "Register"
+request = "step02_register_kek.json"
+raw_request = true
+assert_success = true
+[steps.capture]
+kek_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Activate"
+request = "step03_activate_kek.json"
+raw_request = true
+assert_success = true
+
+# Boot-time lookup
+[[steps]]
+operation = "Locate"
+request = "step04_locate_kek.json"
+raw_request = true
+assert_success = true
+[steps.assert_any_field]
+UniqueIdentifier = "{{kek_id}}"
+
+# Ignition key must come back byte-identical
+[[steps]]
+operation = "Get"
+request = "step05_get_kek.json"
+raw_request = true
+assert_success = true
+[steps.assert_fields]
+KeyMaterial = "000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F"
+
+# PowerMax: one DEK per drive
+[[steps]]
+operation = "Create"
+request = "step06_create_drive_dek.json"
+raw_request = true
+assert_success = true
+[steps.capture]
+dek_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Activate"
+request = "step07_activate_dek.json"
+raw_request = true
+assert_success = true
+
+[[steps]]
+operation = "Get"
+request = "step08_get_dek.json"
+raw_request = true
+assert_success = true
+[steps.assert_fields]
+CryptographicLength = "256"
+
+# Drive replaced
+[[steps]]
+operation = "Revoke"
+request = "step09_revoke_dek.json"
+raw_request = true
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step10_destroy_dek.json"
+raw_request = true
+assert_success = true
+
+# Cleanup
+[[steps]]
+operation = "Revoke"
+request = "step11_revoke_kek.json"
+raw_request = true
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step12_destroy_kek.json"
+raw_request = true
+assert_success = true

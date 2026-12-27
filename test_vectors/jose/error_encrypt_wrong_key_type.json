@@ -1,0 +1,17 @@
+{
+  "_comment": "Encrypt with wrong key type (RSA key for direct AES-GCM) must fail — the caller owns the key, so the server reports Invalid_Object_Type, mapped to 422 crypto_failure",
+  "type": "expect_error",
+  "endpoint": "/v1/crypto/encrypt",
+  "setup_key": {
+    "kty": "RSA",
+    "alg": "RS256"
+  },
+  "body": {
+    "kid": "$KID",
+    "alg": "dir",
+    "enc": "A256GCM",
+    "data": "dGVzdA"
+  },
+  "expected_status": 422,
+  "expected_error": "crypto_failure"
+}

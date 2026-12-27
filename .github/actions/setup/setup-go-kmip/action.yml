@@ -1,0 +1,13 @@
+---
+name: Setup Go (kmip-go toolchain)
+description: >
+  Install the Go version pinned in .mise/scripts/kmip-go/go.mod (the Go tools built by the PKI
+  interop scripts, and govulncheck). Requires a prior checkout.
+
+runs:
+  using: composite
+  steps:
+    - name: Install Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: .mise/scripts/kmip-go/go.mod

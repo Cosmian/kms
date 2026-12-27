@@ -1,4 +1,8 @@
-#### Specification
+# Create Key Pair
+
+![Create Key Pair: attribute checks, two linked keys and the stored objects](diagrams/create_key_pair_overview.svg)
+
+## Specification
 
 This operation requests the server to generate a new public/private key pair and register the two corresponding new
 Managed Cryptographic Objects.
@@ -15,11 +19,30 @@ the Public Key, the server SHALL create a Link attribute of Link Type Private Ke
 response contains the Unique Identifiers of both created objects. The ID Placeholder value SHALL be set to the Unique
 Identifier of the Private Key.
 
-#### Implementation
+## Implementation
 
 Please see the [supported objects](./objects.md) for the list of key pairs that can be created with this operation.
 
-#### Example - X25519 Key Pair
+The Cryptographic Algorithm, Cryptographic Length, Cryptographic Domain Parameters (curve) and Cryptographic
+Parameters may be set in the Common, Private Key or Public Key Attributes. A per-key value overrides the common one.
+Both keys must end up with identical values, otherwise the server returns `Invalid_Attribute`.
+An invalid RSA length returns `Invalid_Attribute_Value`.
+A request that breaches the server constraints returns `Constraint_Violation`.
+
+For `EC`, `ECDH` and `ECDSA` key pairs, the curve is chosen the same way in FIPS and non-FIPS builds:
+
+| Request | Curve |
+|---|---|
+| Recommended Curve set | that curve |
+| no curve, Cryptographic Length 224 / 256 / 521 | `P224` / `P256` / `P521` |
+| no curve, any other or no length | `P384` |
+
+`P384` is the default because NSA CNSA 1.0 ([RFC 9151](https://www.rfc-editor.org/rfc/rfc9151)) requires it for
+ECDH and ECDSA, and `ckms` and the Web UI use it too. Asymmetric (ECDH) `DeriveKey` only supports X25519 keys
+(non-FIPS builds): set the Recommended Curve to `CURVE25519` to create them. A curve chosen by the server is checked
+against the KMIP algorithm policy.
+
+## Example - X25519 Key Pair
 
 Creating an X25519 key pair with the tag `MyECKeyPair`.
 
@@ -31,10 +54,10 @@ Please note:
 - The `CryptographicAlgorithm` is set to `ECDH`.
 - The `RecommendedCurve` is set to `CURVE25519`.
 
-Corresponding [KMS CLI](../../kms_clients/index.md) command:
+Corresponding [KMS CLI](../kms_clients/index.md) command:
 
 ```shell
-ckms ec keys create
+ckms ec keys create --curve x25519
 ```
 
 === "Request"
@@ -138,18 +161,18 @@ ckms ec keys create
         {
           "tag": "PublicKeyUniqueIdentifier",
           "type": "TextString",
-          "value": "52573030-0fed-4c67-b311-ceac944b2afc"
+          "value": "1ac18648-ab17-4755-97a3-7a24b8198b97_pk"
         }
       ]
     }
     ```
 
-#### Example -Covercrypt Master Key Pair
+## Example -Covercrypt Master Key Pair
 
 Creating a Covercrypt master key pair with the following access structure specifications which is hex-encoded before being
 added to the KMIP request.
 
-**Note**: it is much easier to use the [KMS CLI](../../kms_clients/index.md) to create Covercrypt master keys where a simple
+**Note**: it is much easier to use the [KMS CLI](../kms_clients/index.md) to create Covercrypt master keys where a simple
 specification file can be used. Use the [debug mode](./json_ttlv_api.md) to get the hex-encoded access structure from the
 specifications.
 
@@ -245,7 +268,7 @@ The access structure to hex-encode to the call will be:
 }
 ```
 
-Corresponding [KMS CLI](../../kms_clients/index.md) command:
+Corresponding [KMS CLI](../kms_clients/index.md) command:
 
 ```shell
 ckms cc keys create-master-key-pair -s access_structure_specifications.json
@@ -346,7 +369,7 @@ ckms cc keys create-master-key-pair -s access_structure_specifications.json
         {
           "tag": "PublicKeyUniqueIdentifier",
           "type": "TextString",
-          "value": "0fd1f684-156c-4ca6-adc2-0a6f4b620463"
+          "value": "b652a48a-a48c-4dc1-bd7e-cf0e5126b7b9_pk"
         }
       ]
     }

@@ -1,0 +1,80 @@
+{
+  "tag": "RequestMessage",
+  "value": [
+    {
+      "tag": "RequestHeader",
+      "value": [
+        {
+          "tag": "ProtocolVersion",
+          "value": [
+            {
+              "tag": "ProtocolVersionMajor",
+              "type": "Integer",
+              "value": 1
+            },
+            {
+              "tag": "ProtocolVersionMinor",
+              "type": "Integer",
+              "value": 2
+            }
+          ]
+        },
+        {
+          "tag": "Authentication",
+          "value": [
+            {
+              "tag": "Credential",
+              "value": [
+                {
+                  "tag": "CredentialType",
+                  "type": "Enumeration",
+                  "value": "UsernameAndPassword"
+                },
+                {
+                  "tag": "CredentialValue",
+                  "value": [
+                    {
+                      "tag": "Username",
+                      "type": "TextString",
+                      "value": "dell-array-serial"
+                    },
+                    {
+                      "tag": "Password",
+                      "type": "TextString",
+                      "value": "kmip-password"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "tag": "BatchCount",
+          "type": "Integer",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "tag": "BatchItem",
+      "value": [
+        {
+          "tag": "Operation",
+          "type": "Enumeration",
+          "value": "Activate"
+        },
+        {
+          "tag": "RequestPayload",
+          "value": [
+            {
+              "tag": "UniqueIdentifier",
+              "type": "TextString",
+              "value": "{{kek_id}}"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

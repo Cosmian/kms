@@ -1,62 +1,99 @@
-use cosmian_kms_server_database::reexport::{
-    cosmian_kmip,
-    cosmian_kmip::kmip_2_1::{
+use cosmian_kms_server_database::reexport::cosmian_kmip::{
+    kmip_0::kmip_types::ErrorReason,
+    kmip_2_1::{
+        kmip_attributes::Attributes,
         kmip_objects::ObjectType,
         kmip_operations::{Create, CreateResponse},
         kmip_types::UniqueIdentifier,
     },
 };
-use cosmian_logger::{info, trace};
+use cosmian_logger::{debug, trace};
 use uuid::Uuid;
 
+use super::{
+    attributes::policy::{
+        check_attributes_rotate_name_type, check_hsm_creation_dates, reject_hsm_rotation_attributes,
+    },
+    key_ops::ObjectLifecycleExt,
+    pgp_ops,
+};
 use crate::{
-    core::{KMS, retrieve_object_utils::user_has_permission, wrapping::wrap_and_cache},
+    core::{KMS, uid_utils::ObjectHandle, wrapping::wrap_and_cache},
     error::KmsError,
     kms_bail,
+    middlewares::UserId,
     result::KResult,
 };
 
-pub(crate) async fn create(
+/// KMIP 2.1 §4.14: Cryptographic Domain Parameters applies to Public/Private Keys only;
+/// setting it on a Symmetric Key or Secret Data is an `Invalid_Attribute`.
+pub(super) fn reject_inapplicable_attributes(
+    operation: &str,
+    object_type: ObjectType,
+    attributes: &Attributes,
+) -> KResult<()> {
+    if matches!(
+        object_type,
+        ObjectType::SymmetricKey | ObjectType::SecretData
+    ) && attributes.cryptographic_domain_parameters.is_some()
+    {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Attribute,
+            format!(
+                "{operation}: attribute Cryptographic Domain Parameters does not apply to \
+                 object type {object_type}"
+            )
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) async fn create(kms: &KMS, request: Create, owner: &UserId) -> KResult<CreateResponse> {
+    Box::pin(create_with_system_tags(kms, request, owner, &[])).await
+}
+
+/// Internal `Create` entry point that atomically attaches server-owned system tags alongside
+/// validated user tags in the same database creation transaction.
+pub(crate) async fn create_with_system_tags(
     kms: &KMS,
     request: Create,
-    owner: &str,
-    privileged_users: Option<Vec<String>>,
+    owner: &UserId,
+    system_tags: &[&str],
 ) -> KResult<CreateResponse> {
-    trace!("{request}");
-    if request.protection_storage_masks.is_some() {
-        kms_bail!(KmsError::UnsupportedPlaceholder)
-    }
+    trace!("Create request");
+    KMS::reject_protection_storage_masks(request.protection_storage_masks.is_some())?;
+    kms.enforce_create_permission(owner).await?;
+    // System tags (`_` prefix) are the server's: a user-supplied one could forge the KV store's
+    // `_kv::` tags (see the Import path, which strips them).
+    super::attributes::policy::check_generation_attributes(kms.vendor_id(), &request.attributes)?;
+    check_attributes_rotate_name_type("Create", &request.attributes)?;
+    reject_inapplicable_attributes("Create", request.object_type, &request.attributes)?;
 
-    // To create an object, check that the user has `Create` access right
-    // The `Create` right implicitly grants permission for Create, Import, and Register operations.
-    if let Some(users) = privileged_users.clone() {
-        let has_permission = user_has_permission(
-            owner,
-            None,
-            &cosmian_kmip::kmip_2_1::KmipOperation::Create,
-            kms,
-        )
-        .await?;
-
-        if !has_permission && !users.iter().any(|u| u == owner) {
-            kms_bail!(KmsError::Unauthorized(
-                "User does not have create access-right.".to_owned()
-            ))
+    let (unique_identifier, mut object, mut tags) = match &request.object_type {
+        ObjectType::SymmetricKey => kms.create_symmetric_key_and_tags(&request)?,
+        ObjectType::PrivateKey => kms.create_private_key_and_tags(&request, owner).await?,
+        ObjectType::SecretData => kms.create_secret_data_and_tags(&request)?,
+        ObjectType::PGPKey => {
+            // OpenPGP key generation is CPU-bound (RSA prime search). Run it on the blocking
+            // pool: on the HTTP worker thread it would stall every other connection served by
+            // that worker until their request head times out with `408 Request Timeout`.
+            let vendor_id = kms.vendor_id().to_owned();
+            let create_request = request.clone();
+            let rng = kms.rng.clone();
+            tokio::task::spawn_blocking(move || {
+                pgp_ops::create_pgp_key_and_tags(&vendor_id, &create_request, &rng)
+            })
+            .await
+            .map_err(|e| KmsError::Default(format!("OpenPGP key generation task failed: {e}")))??
         }
-    }
-
-    let (unique_identifier, mut object, tags) = match &request.object_type {
-        ObjectType::SymmetricKey => KMS::create_symmetric_key_and_tags(kms.vendor_id(), &request)?,
-        ObjectType::PrivateKey => {
-            kms.create_private_key_and_tags(&request, owner, privileged_users)
-                .await?
-        }
-        ObjectType::SecretData => KMS::create_secret_data_and_tags(kms.vendor_id(), &request)?,
         _ => {
-            kms_bail!(KmsError::NotSupported(format!(
-                "This server does not yet support creation of: {}",
-                request.object_type
-            )))
+            kms_bail!(KmsError::Kmip21Error(
+                ErrorReason::Invalid_Object_Type,
+                format!(
+                    "Create is not valid for object type: {}",
+                    request.object_type
+                )
+            ))
         }
     };
 
@@ -74,7 +111,7 @@ pub(crate) async fn create(
         let protection_period_present = attrs.protection_period.is_some();
         if qs && (protection_level_present || protection_period_present) {
             kms_bail!(KmsError::Kmip21Error(
-                cosmian_kmip::kmip_0::kmip_types::ErrorReason::General_Failure,
+                ErrorReason::General_Failure,
                 "NOT_SAFE".to_owned(),
             ));
         }
@@ -86,21 +123,72 @@ pub(crate) async fn create(
     );
 
     // Set lifecycle attributes and copy them before the key gets wrapped
-    let attributes = super::key_ops::setup_object_lifecycle(
-        &mut object,
-        request.object_type,
-        request.attributes.activation_date,
-    )?;
+    let attributes =
+        object.setup_with_lifecycle(request.object_type, request.attributes.activation_date)?;
+    let mut attributes = attributes;
+    super::attributes::policy::check_chacha20_iv_length_valid(&object, &attributes)?;
 
+    // The server SHALL create the AlwaysSensitive attribute at creation time
+    // (KMIP 2.1 §4.3): it is True iff the object is created Sensitive.
+    attributes.initialize_always_sensitive();
+    attributes.reset_usage_limits_count();
+    attributes.initialize_never_extractable();
+    if let Ok(object_attributes) = object.attributes_mut() {
+        object_attributes.always_sensitive = attributes.always_sensitive;
+        object_attributes.never_extractable = attributes.never_extractable;
+        object_attributes
+            .usage_limits
+            .clone_from(&attributes.usage_limits);
+    }
+
+    // HSM keys get keyset membership and a rotation schedule only through SetAttribute after
+    // creation (the UID is an opaque PKCS#11 handle), so rotation attributes are refused
+    // rather than silently dropped. SQL keys: if rotate_name is present, the UID must equal it.
+    let uid_str = unique_identifier.as_str().ok_or_else(|| {
+        KmsError::InvalidRequest("Create: unique_identifier must be a TextString".to_owned())
+    })?;
+    if ObjectHandle::from(uid_str).is_hsm() {
+        reject_hsm_rotation_attributes("Create", &request.attributes)?;
+        check_hsm_creation_dates(
+            kms,
+            "Create",
+            uid_str,
+            request.attributes.activation_date,
+            request.attributes.deactivation_date,
+        )
+        .await?;
+    } else if let Some(rotate_name) = &request.attributes.rotate_name {
+        if rotate_name.value() != Some(uid_str) {
+            return Err(KmsError::InvalidRequest(format!(
+                "Create: rotate_name ('{rotate_name}') must equal the key's unique_identifier \
+                 ('{uid_str}') — set the key ID to the keyset name at creation time"
+            )));
+        }
+        // Initialise keyset metadata: generation 0, the current (only) member.
+        attributes.rotate_generation = Some(0);
+        attributes.rotate_latest = Some(true);
+    }
+
+    if !system_tags.is_empty() {
+        tags.extend(system_tags.iter().map(|t| (*t).to_owned()));
+        attributes.set_tags(kms.vendor_id(), &tags)?;
+        if let Ok(object_attributes) = object.attributes_mut() {
+            object_attributes.set_tags(kms.vendor_id(), &tags)?;
+        }
+    }
+
+    let object_type = object.object_type();
     trace!(
         "Creating object of type {:?} with UID {} and attributes {}",
-        &object.object_type(),
-        &unique_identifier,
-        &attributes,
+        &object_type, &unique_identifier, &attributes,
     );
     // Wrap the object if requested by the user or on the server params
     Box::pin(wrap_and_cache(kms, owner, &unique_identifier, &mut object)).await?;
+    // If the object was wrapped, record the WrappingKeyLink in the stored attributes
+    // so KMIP GetAttributes returns it correctly (KMIP 2.1 §4.31 Link).
+    object.copy_wrapping_key_link_to(&mut attributes);
 
+    kms.constraints.check(object_type, &attributes)?;
     // create the object in the database
     let uid = kms
         .database
@@ -112,11 +200,11 @@ pub(crate) async fn create(
             &tags,
         )
         .await?;
-    info!(
+    debug!(
         uid = uid,
-        user = owner,
+        user = owner.as_str(),
         "Created Object of type {:?}",
-        &object.object_type(),
+        &object_type,
     );
 
     Ok(CreateResponse {

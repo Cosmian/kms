@@ -1,13 +1,14 @@
 use cosmian_kmip::kmip_0::kmip_types::State;
 use cosmian_kms_client::{
-    cosmian_kmip::kmip_2_1::kmip_operations::Get,
+    cosmian_kmip::{kmip_0::kmip_types::RevocationReasonCode, kmip_2_1::kmip_operations::Get},
     reexport::cosmian_kms_client_utils::create_utils::SymmetricAlgorithm,
 };
 use test_kms_server::start_default_test_kms_server;
 
 use crate::{
-    actions::symmetric::keys::{
-        create_key::CreateKeyAction, destroy_key::DestroyKeyAction, revoke_key::RevokeKeyAction,
+    actions::{
+        shared::{RevokeKeyAction, RevokeReasonArgs},
+        symmetric::keys::{create_key::CreateKeyAction, destroy_key::DestroyKeyAction},
     },
     error::result::KmsCliResult,
 };
@@ -37,7 +38,10 @@ async fn test_count_active_keys() -> KmsCliResult<()> {
 
     // Revoke then destroy the first key
     RevokeKeyAction {
-        revocation_reason: "test revoke".to_string(),
+        reason: RevokeReasonArgs {
+            revocation_reason: "test revoke".to_owned(),
+            reason_code: RevocationReasonCode::Unspecified,
+        },
         key_id: Some(first_uid.clone()),
         tags: None,
     }
@@ -64,10 +68,7 @@ async fn test_count_active_keys() -> KmsCliResult<()> {
         // Try to get this specific key by UID
         let get_req = Get {
             unique_identifier: Some(uid.clone()),
-            key_format_type: None,
-            key_wrap_type: None,
-            key_compression_type: None,
-            key_wrapping_specification: None,
+            ..Default::default()
         };
 
         if client.get(get_req).await.is_ok() {
@@ -109,7 +110,10 @@ async fn test_revoked_keys_not_active() -> KmsCliResult<()> {
 
     // Revoke all keys with the tag in a single operation
     RevokeKeyAction {
-        revocation_reason: "test revoke all".to_string(),
+        reason: RevokeReasonArgs {
+            revocation_reason: "test revoke all".to_owned(),
+            reason_code: RevocationReasonCode::Unspecified,
+        },
         key_id: None,
         tags: Some(vec![test_tag]),
     }
@@ -122,20 +126,16 @@ async fn test_revoked_keys_not_active() -> KmsCliResult<()> {
     for uid in &created_uids {
         let get_req = Get {
             unique_identifier: Some(uid.clone()),
-            key_format_type: None,
-            key_wrap_type: None,
-            key_compression_type: None,
-            key_wrapping_specification: None,
+            ..Default::default()
         };
 
         if let Ok(get_response) = client.get(get_req).await {
             // Check if the key's state is Active
-            if let Ok(attrs) = get_response.object.attributes() {
-                if let Some(key_state) = attrs.state {
-                    if key_state == State::Active {
-                        active_count += 1;
-                    }
-                }
+            if let Ok(attrs) = get_response.object.attributes()
+                && let Some(key_state) = attrs.state
+                && key_state == State::Active
+            {
+                active_count += 1;
             }
         }
     }

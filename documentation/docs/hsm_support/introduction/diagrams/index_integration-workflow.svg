@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="488" viewBox="0 0 820 488" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Two KMS instances and three applications: the HSM wraps the KMS keys</title>
+  <desc id="d">Applications 1 to 3 send encrypt and decrypt requests to two Eviden KMS instances, each with its own database of wrapped keys. Both KMS instances call the HSM to wrap and unwrap their keys; unwrapped keys are then cached in KMS memory and the cache eviction time is configurable.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <g id="zones">
+    <rect class="note" x="20" y="372" width="780" height="96" rx="6" stroke-width="1.2"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M360 68V96Q360 104 352 104H218Q210 104 210 112V140" marker-start="url(#ah)" marker-end="url(#ah)"/>
+    <path class="edge" d="M460 68V96Q460 104 468 104H582Q590 104 590 112V140" marker-start="url(#ah)" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M110 166H90" marker-start="url(#ah)" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M710 166H730" marker-start="url(#ah)" marker-end="url(#ah)"/>
+    <path class="edge" d="M210 192V300" marker-start="url(#ah)" marker-end="url(#ah)"/>
+    <path class="edge" d="M540 192V300" marker-start="url(#ah)" marker-end="url(#ah)"/>
+    <path class="edge" d="M700 192V300" marker-start="url(#ah)" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="300" y="16" width="220" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="110" y="140" width="200" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="470" y="140" width="240" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="10" y="140" width="80" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="730" y="140" width="80" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="110" y="300" width="200" height="40" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="450" y="300" width="150" height="40" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="640" y="300" width="150" height="40" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+  </g>
+  <g id="labels">
+    <text class="t" x="410" y="39" text-anchor="middle">HSM</text>
+    <text class="s" x="410" y="56" text-anchor="middle">holds the wrapping key</text>
+    <text class="t" x="210" y="171" text-anchor="middle">Eviden KMS 1</text>
+    <text class="t" x="590" y="171" text-anchor="middle">Eviden KMS 2</text>
+    <text class="t" x="50" y="163" text-anchor="middle">DB</text>
+    <text class="s" x="50" y="180" text-anchor="middle">key A</text>
+    <text class="t" x="770" y="163" text-anchor="middle">DB</text>
+    <text class="s" x="770" y="180" text-anchor="middle">keys B, C</text>
+    <text class="t" x="210" y="325" text-anchor="middle">Application 1</text>
+    <text class="t" x="525" y="325" text-anchor="middle">Application 2</text>
+    <text class="t" x="715" y="325" text-anchor="middle">Application 3</text>
+    <rect class="pill" x="232" y="95" width="106" height="18" rx="9"/>
+    <text class="lbl" x="285" y="108" text-anchor="middle">Wrap / unwrap</text>
+    <rect class="pill" x="471" y="95" width="106" height="18" rx="9"/>
+    <text class="lbl" x="524" y="108" text-anchor="middle">Wrap / unwrap</text>
+    <rect class="pill" x="146" y="237" width="128" height="18" rx="9"/>
+    <text class="lbl" x="210" y="250" text-anchor="middle">Encrypt / decrypt</text>
+    <rect class="pill" x="476" y="237" width="128" height="18" rx="9"/>
+    <text class="lbl" x="540" y="250" text-anchor="middle">Encrypt / decrypt</text>
+    <rect class="pill" x="636" y="237" width="128" height="18" rx="9"/>
+    <text class="lbl" x="700" y="250" text-anchor="middle">Encrypt / decrypt</text>
+    <text class="s" x="34" y="394">1. KMS keys are created wrapped by the HSM master key and stored wrapped in the KMS database.</text>
+    <text class="s" x="34" y="412">2. On an encrypt or decrypt request, the KMS unwraps the key with the HSM and performs the operation.</text>
+    <text class="s" x="34" y="430">3. The unwrapped key is cached in the KMS memory: later requests skip the HSM.</text>
+    <text class="s" x="34" y="448">4. The cache eviction time is configurable (unwrapped_cache_max_age).</text>
+  </g>
+</svg>

@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="1034" viewBox="0 0 820 1034" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">ECDH key encryption key: neither the key nor T crosses the channel in clear</title>
+  <desc id="d">At wrap the KMS reads kek_pk, derives T from an ephemeral key and stores e_pk and wk. At a cache miss it generates a second ephemeral key; the HSM derives T_s from e_pk and a wrapping key K from the new ephemeral point, and returns T_s AES-KW wrapped under K. The KMS derives K, recovers T and unwraps the object.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .phase{stroke:#8c959f;stroke-dasharray:6 4;stroke-width:1.2}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="64.5" y="16" width="145" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="345" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="618" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <line class="life" x1="683" y1="68" x2="683" y2="1022"/>
+    <line class="life" x1="410" y1="68" x2="410" y2="1022"/>
+    <line class="life" x1="137" y1="68" x2="137" y2="1022"/>
+    <line class="phase" x1="16" y1="104" x2="804" y2="104"/>
+    <rect class="pill" x="16" y="93" width="315.2" height="22" rx="11"/>
+    <line class="phase" x1="16" y1="360" x2="804" y2="360"/>
+    <rect class="pill" x="16" y="349" width="266" height="22" rx="11"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M410 160H683" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M683 204H410" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M410 256H446Q454 256 454 264V272Q454 280 446 280H410" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 324H137" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 416H137" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M137 460H410" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M410 504H446Q454 504 454 512V520Q454 528 446 528H410" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 556H683" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M683 600H410" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M410 652H683" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M683 786H410" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M410 838H446Q454 838 454 846V854Q454 862 446 862H410" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 914H446Q454 914 454 922V930Q454 938 446 938H410" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="64.5" y="16" width="145" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="64.5" y="16" width="145" height="4" fill="#2b8a94" clip-path="url(#c1)"/>
+    <use href="#i-db" x="78.4" y="34" width="20" height="20"/>
+    <rect x="345" y="16" width="130" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="345" y="16" width="130" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="359" y="34" width="20" height="20"/>
+    <rect x="618" y="16" width="130" height="52" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="618" y="16" width="130" height="4" fill="#37474f" clip-path="url(#c3)"/>
+    <use href="#i-hsm" x="658.6" y="34" width="20" height="20"/>
+    <rect x="300" y="676" width="500" height="68" rx="6" class="note" stroke-width="1.2"/>
+    <rect x="40" y="962" width="740" height="44" rx="6" class="note" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="t" x="150" y="47" text-anchor="middle">KMS database</text>
+    <text class="t" x="423" y="47" text-anchor="middle">Eviden KMS</text>
+    <text class="t" x="696" y="47" text-anchor="middle">HSM</text>
+    <text class="zl" x="26" y="108">WRAP: NOTHING SECRET REACHES THE HSM</text>
+    <text class="lbl" x="546.5" y="152" text-anchor="middle">Read kek_pk</text>
+    <circle cx="388" cy="160" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="164" text-anchor="middle">1</text>
+    <text class="lbl" x="546.5" y="196" text-anchor="middle">kek_pk</text>
+    <circle cx="705" cy="204" r="10" fill="#f14611"/>
+    <text class="num" x="705" y="208" text-anchor="middle">2</text>
+    <text class="lbl" x="466" y="264">e, e_pk; T = KDF(ECDH(e, kek_pk));</text>
+    <text xml:space="preserve" class="lbl" x="466" y="280">wk = KWP<tspan dy="4">T</tspan><tspan dy="-4">(object)</tspan></text>
+    <circle cx="388" cy="256" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="260" text-anchor="middle">3</text>
+    <text class="lbl" x="273.5" y="316" text-anchor="middle">Store e_pk ‖ wk</text>
+    <circle cx="432" cy="324" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="328" text-anchor="middle">4</text>
+    <text class="zl" x="26" y="364">UNWRAP: FIRST USE, THEN CACHED</text>
+    <text class="lbl" x="273.5" y="408" text-anchor="middle">Fetch the wrapped key</text>
+    <circle cx="432" cy="416" r="10" fill="#f14611"/>
+    <text class="num" x="432" y="420" text-anchor="middle">5</text>
+    <text class="lbl" x="273.5" y="452" text-anchor="middle">e_pk ‖ wk</text>
+    <circle cx="115" cy="460" r="10" fill="#f14611"/>
+    <text class="num" x="115" y="464" text-anchor="middle">6</text>
+    <text class="lbl" x="466" y="520">Generate eph, eph_pk</text>
+    <circle cx="388" cy="504" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="508" text-anchor="middle">7</text>
+    <text class="lbl" x="546.5" y="548" text-anchor="middle">Read kek_pk</text>
+    <circle cx="388" cy="556" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="560" text-anchor="middle">8</text>
+    <text class="lbl" x="546.5" y="592" text-anchor="middle">kek_pk</text>
+    <circle cx="705" cy="600" r="10" fill="#f14611"/>
+    <text class="num" x="705" y="604" text-anchor="middle">9</text>
+    <text class="lbl" x="546.5" y="628" text-anchor="middle">e_pk, eph_pk,</text>
+    <text xml:space="preserve" class="lbl" x="546.5" y="644" text-anchor="middle">SharedInfo<tspan dy="4">w</tspan><tspan dy="-4">, SharedInfo</tspan><tspan dy="4">t</tspan></text>
+    <circle cx="388" cy="652" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="656" text-anchor="middle">10</text>
+    <text xml:space="preserve" class="s" x="550" y="695" text-anchor="middle">T<tspan dy="4">s</tspan><tspan dy="-4"> = KDF(ECDH(kek, e_pk)) (C_DeriveKey)</tspan></text>
+    <text class="s" x="550" y="715" text-anchor="middle">K = KDF(ECDH(kek, eph_pk)) (C_DeriveKey)</text>
+    <text xml:space="preserve" class="s" x="550" y="731" text-anchor="middle">r = KW<tspan dy="4">K</tspan><tspan dy="-4">(T</tspan><tspan dy="4">s</tspan><tspan dy="-4">) (C_WrapKey)</tspan></text>
+    <text xml:space="preserve" class="lbl" x="546.5" y="778" text-anchor="middle">r = KW<tspan dy="4">K</tspan><tspan dy="-4">(T</tspan><tspan dy="4">s</tspan><tspan dy="-4">)</tspan></text>
+    <circle cx="705" cy="786" r="10" fill="#f14611"/>
+    <text class="num" x="705" y="790" text-anchor="middle">11</text>
+    <text class="lbl" x="466" y="846">K = KDF(ECDH(eph, kek_pk)),</text>
+    <text xml:space="preserve" class="lbl" x="466" y="862">T = KW<tspan dy="-5">−1</tspan><tspan dy="9">K</tspan><tspan dy="-4">(r)</tspan></text>
+    <circle cx="388" cy="838" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="842" text-anchor="middle">12</text>
+    <text xml:space="preserve" class="lbl" x="466" y="922">object = KWP<tspan dy="-5">−1</tspan><tspan dy="9">T</tspan><tspan dy="-4">(wk),</tspan></text>
+    <text class="lbl" x="466" y="942">then cache</text>
+    <circle cx="388" cy="914" r="10" fill="#f14611"/>
+    <text class="num" x="388" y="918" text-anchor="middle">13</text>
+    <text class="s" x="410" y="981" text-anchor="middle">Protects against an observer of the KMS-HSM channel, not against someone who</text>
+    <text class="s" x="410" y="997" text-anchor="middle">substitutes the ephemeral public key: the TLS channel to the HSM covers that.</text>
+  </g>
+</svg>

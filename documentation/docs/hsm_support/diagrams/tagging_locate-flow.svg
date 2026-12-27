@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="744" viewBox="0 0 820 744" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">HSM tag lookup: Locate, C_FindObjects, label decoding and tag filter</title>
+  <desc id="d">A ckms client sends a KMIP Locate with tags bench and disk to the HsmStore. The store calls C_FindObjects on the HSM slot, which returns raw CKA_LABEL bytes. Each label is decoded to an id and a tag set and checked by the tag filter with a subset test. The match hsm::0::key-1 goes back to the store and its UniqueIdentifier to the client.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="370" y="16" width="260" height="88" rx="14" fill="#e8f0fb" stroke="#1565c0"/>
+    <text class="zl" x="382" y="36" fill="#1565c0">KMS CLIENT / CKMS</text>
+    <rect class="zone" x="16" y="152" width="788" height="328" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="28" y="172" fill="#f14611">EVIDEN KMS SERVER</text>
+    <rect class="zone" x="16" y="504" width="788" height="224" rx="14" fill="#eceff1" stroke="#37474f"/>
+    <text class="zl" x="540" y="524" fill="#37474f">PKCS#11 HSM TOKEN</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M430 96L430 200" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M570 200L570 96" marker-end="url(#ah-open)"/>
+    <path class="edge hot" d="M500 248L500 544" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M380 568L163 568Q155 568 155 560L155 456" marker-end="url(#ah)"/>
+    <path class="edge" d="M270 340L584 340" marker-end="url(#ah)"/>
+    <path class="edge" d="M270 384L584 384" marker-end="url(#ah)"/>
+    <path class="edge" d="M270 428L584 428" marker-end="url(#ah)"/>
+    <path class="edge" d="M684 312L684 232Q684 224 676 224L600 224" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="394" y="44" width="212" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-terminal" x="427" y="60" width="20" height="20"/>
+    <text class="t" x="455" y="67">KMIP Locate</text>
+    <text class="s" x="455" y="83">tag: [bench, disk]</text>
+    <rect x="400" y="200" width="200" height="48" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-kms" x="456" y="214" width="20" height="20"/>
+    <text class="t" x="484" y="229">HsmStore</text>
+    <rect x="40" y="312" width="230" height="144" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="155" y="389" text-anchor="middle">deserialize_tagged_label()</text>
+    <rect x="584" y="312" width="200" height="144" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="684" y="381" text-anchor="middle">Tag Filter</text>
+    <text class="s" x="684" y="397" text-anchor="middle">tags.is_subset(key_tags)</text>
+    <rect x="380" y="544" width="240" height="48" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-hsm" x="440" y="558" width="20" height="20"/>
+    <text class="t" x="468" y="573">Slot Objects</text>
+    <rect x="40" y="624" width="230" height="88" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="155" y="649" text-anchor="middle">Object 1</text>
+    <text class="s" x="155" y="665" text-anchor="middle">CKA_LABEL:</text>
+    <text class="s" x="155" y="681" text-anchor="middle">[cosmian-kms-tags-v1,</text>
+    <text class="s" x="155" y="697" text-anchor="middle">[bench, disk], key-1]</text>
+    <rect x="295" y="624" width="230" height="88" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="410" y="649" text-anchor="middle">Object 2</text>
+    <text class="s" x="410" y="665" text-anchor="middle">CKA_LABEL:</text>
+    <text class="s" x="410" y="681" text-anchor="middle">[cosmian-kms-tags-v1,</text>
+    <text class="s" x="410" y="697" text-anchor="middle">[bench], key-2]</text>
+    <rect x="550" y="624" width="230" height="88" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="665" y="657" text-anchor="middle">Object 3 (Legacy)</text>
+    <text class="s" x="665" y="673" text-anchor="middle">CKA_LABEL:</text>
+    <text class="s" x="665" y="689" text-anchor="middle">legacy-key-3</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="374" y="117" width="113" height="22" rx="9"/>
+    <text class="lbl" x="430" y="133" text-anchor="middle" fill="#1a1a1a">POST /kmip/2_1</text>
+    <rect class="pill" x="498" y="109" width="145" height="38" rx="9"/>
+    <text class="lbl" x="570" y="125" text-anchor="middle" fill="#1a1a1a">UniqueIdentifier:</text>
+    <text class="lbl" x="570" y="141" text-anchor="middle" fill="#1a1a1a">hsm::0::key-1</text>
+    <rect class="pill" x="447" y="279" width="106" height="22" rx="9"/>
+    <text class="lbl" x="500" y="295" text-anchor="middle" fill="#1a1a1a">C_FindObjects</text>
+    <rect class="pill" x="210" y="549" width="115" height="38" rx="9"/>
+    <text class="lbl" x="268" y="565" text-anchor="middle" fill="#1a1a1a">Raw CKA_LABEL</text>
+    <text class="lbl" x="268" y="581" text-anchor="middle" fill="#1a1a1a">bytes</text>
+    <rect class="pill" x="284" y="321" width="147" height="38" rx="9"/>
+    <text class="lbl" x="358" y="337" text-anchor="middle" fill="#1a1a1a">id: key-1,</text>
+    <text class="lbl" x="358" y="353" text-anchor="middle" fill="#1a1a1a">tags: {bench, disk}</text>
+    <rect class="pill" x="305" y="365" width="106" height="38" rx="9"/>
+    <text class="lbl" x="358" y="381" text-anchor="middle" fill="#1a1a1a">id: key-2,</text>
+    <text class="lbl" x="358" y="397" text-anchor="middle" fill="#1a1a1a">tags: {bench}</text>
+    <rect class="pill" x="292" y="409" width="133" height="38" rx="9"/>
+    <text class="lbl" x="358" y="425" text-anchor="middle" fill="#1a1a1a">id: legacy-key-3,</text>
+    <text class="lbl" x="358" y="441" text-anchor="middle" fill="#1a1a1a">tags: {}</text>
+    <rect class="pill" x="631" y="249" width="106" height="38" rx="9"/>
+    <text class="lbl" x="684" y="265" text-anchor="middle" fill="#1a1a1a">Match:</text>
+    <text class="lbl" x="684" y="281" text-anchor="middle" fill="#1a1a1a">hsm::0::key-1</text>
+  </g>
+</svg>

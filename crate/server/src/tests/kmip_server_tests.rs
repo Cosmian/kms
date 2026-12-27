@@ -1,22 +1,18 @@
-#![allow(clippy::unwrap_in_result)]
-
-use std::sync::Arc;
-
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        kmip_0::kmip_types::{CryptographicUsageMask, KeyWrapType},
+        kmip_0::kmip_types::{CryptographicUsageMask, ErrorReason, KeyWrapType, State},
         kmip_2_1::{
             extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
             kmip_attributes::Attributes,
             kmip_data_structures::{KeyBlock, KeyValue, KeyWrappingData},
             kmip_objects::{Object, ObjectType, PrivateKey, PublicKey, SymmetricKey},
-            kmip_operations::{Get, Import, Register},
+            kmip_operations::{CreateKeyPair, Get, GetAttributes, Import, Register},
             kmip_types::{
-                CryptographicAlgorithm, KeyFormatType, LinkType, LinkedObjectIdentifier,
-                RecommendedCurve, UniqueIdentifier, WrappingMethod,
+                CryptographicAlgorithm, CryptographicDomainParameters, KeyFormatType, LinkType,
+                LinkedObjectIdentifier, RecommendedCurve, UniqueIdentifier, WrappingMethod,
             },
             requests::{
-                create_ec_key_pair_request, create_symmetric_key_kmip_object,
+                EcKeyUsage, create_ec_key_pair_request, create_symmetric_key_kmip_object,
                 get_ec_private_key_request, get_ec_public_key_request,
                 symmetric_key_create_request,
             },
@@ -29,22 +25,18 @@ use cosmian_kms_server_database::reexport::{
 };
 use cosmian_logger::trace;
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
 use crate::{
-    config::ServerParams,
-    core::KMS,
     error::KmsError,
+    middlewares::UserId,
     result::{KResult, KResultHelper},
-    tests::test_utils::https_clap_config,
+    tests::test_utils::test_kms,
 };
 
 #[tokio::test]
 async fn test_curve_25519_key_pair() -> KResult<()> {
-    let clap_config = https_clap_config();
-
-    let kms = Arc::new(KMS::instantiate(Arc::new(ServerParams::try_from(clap_config)?)).await?);
-    let owner = "eyJhbGciOiJSUzI1Ni";
+    let kms = test_kms().await?;
+    let owner = UserId::from("eyJhbGciOiJSUzI1Ni");
 
     // request key pair creation
     let request = create_ec_key_pair_request(
@@ -52,10 +44,11 @@ async fn test_curve_25519_key_pair() -> KResult<()> {
         None,
         EMPTY_TAGS,
         RecommendedCurve::CURVE25519,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )?;
-    let response = kms.create_key_pair(request, owner, None).await?;
+    let response = kms.create_key_pair(request, &owner).await?;
     // check that the private and public keys exist
     // check secret key
     let sk_response = kms
@@ -66,7 +59,7 @@ async fn test_curve_25519_key_pair() -> KResult<()> {
                     .as_str()
                     .context("no string for the private_key_unique_identifier")?,
             ),
-            owner,
+            &owner,
         )
         .await?;
     let sk_uid = sk_response
@@ -122,7 +115,7 @@ async fn test_curve_25519_key_pair() -> KResult<()> {
                     .as_str()
                     .context("no string for the public_key_unique_identifier")?,
             ),
-            owner,
+            &owner,
         )
         .await?;
     let pk = &pk_response.object;
@@ -186,7 +179,7 @@ async fn test_curve_25519_key_pair() -> KResult<()> {
         },
         object: pk.clone(),
     };
-    let new_uid = kms.import(request, owner, None).await?.unique_identifier;
+    let new_uid = kms.import(request, &owner).await?.unique_identifier;
     // update
 
     let request = Import {
@@ -200,7 +193,7 @@ async fn test_curve_25519_key_pair() -> KResult<()> {
         },
         object: pk,
     };
-    let update_response = kms.import(request, owner, None).await?;
+    let update_response = kms.import(request, &owner).await?;
     assert_eq!(new_uid, update_response.unique_identifier);
     Ok(())
 }
@@ -209,10 +202,8 @@ async fn test_curve_25519_key_pair() -> KResult<()> {
 async fn test_import_wrapped_symmetric_key() -> KResult<()> {
     cosmian_logger::log_init(None);
 
-    let clap_config = https_clap_config();
-
-    let kms = Arc::new(KMS::instantiate(Arc::new(ServerParams::try_from(clap_config)?)).await?);
-    let owner = "eyJhbGciOiJSUzI1Ni";
+    let kms = test_kms().await?;
+    let owner = UserId::from("eyJhbGciOiJSUzI1Ni");
 
     let wrapped_symmetric_key = [0_u8; 32];
     let aesgcm_nonce = [0_u8; 12];
@@ -221,9 +212,11 @@ async fn test_import_wrapped_symmetric_key() -> KResult<()> {
         key_block: KeyBlock {
             key_format_type: KeyFormatType::TransparentSymmetricKey,
             key_compression_type: None,
-            key_value: Some(KeyValue::ByteString(Zeroizing::from(
-                wrapped_symmetric_key.to_vec(),
-            ))),
+            key_value: Some(KeyValue::ByteString(
+                cosmian_kms_server_database::reexport::cosmian_kmip::SensitiveBytes::from(
+                    wrapped_symmetric_key.to_vec(),
+                ),
+            )),
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
             cryptographic_length: Some(i32::try_from(wrapped_symmetric_key.len())? * 8),
             key_wrapping_data: Some(KeyWrappingData {
@@ -252,7 +245,7 @@ async fn test_import_wrapped_symmetric_key() -> KResult<()> {
     };
 
     trace!("request: {}", request);
-    let response = kms.import(request, owner, None).await?;
+    let response = kms.import(request, &owner).await?;
     trace!("response: {}", response);
 
     Ok(())
@@ -262,10 +255,8 @@ async fn test_import_wrapped_symmetric_key() -> KResult<()> {
 async fn test_create_transparent_symmetric_key() -> KResult<()> {
     cosmian_logger::log_init(None);
 
-    let clap_config = https_clap_config();
-
-    let kms = Arc::new(KMS::instantiate(Arc::new(ServerParams::try_from(clap_config)?)).await?);
-    let owner = "eyJhbGciOiJSUzI1Ni";
+    let kms = test_kms().await?;
+    let owner = UserId::from("eyJhbGciOiJSUzI1Ni");
 
     let request = symmetric_key_create_request(
         VENDOR_ID_COSMIAN,
@@ -278,13 +269,13 @@ async fn test_create_transparent_symmetric_key() -> KResult<()> {
     )?;
 
     trace!("request: {}", request);
-    let response = kms.create(request, owner, None).await?;
+    let response = kms.create(request, &owner).await?;
     trace!("response: {}", response);
 
     // Get symmetric key without specifying key format type
     //
     let request = Get::new(response.unique_identifier, false, None, None);
-    let response = kms.get(request, owner).await?;
+    let response = kms.get(request, &owner).await?;
     assert_eq!(
         KeyFormatType::Raw,
         response.object.key_block()?.key_format_type
@@ -306,7 +297,7 @@ async fn test_create_transparent_symmetric_key() -> KResult<()> {
         None,
         Some(KeyFormatType::TransparentSymmetricKey),
     );
-    let response = kms.get(request, owner).await?;
+    let response = kms.get(request, &owner).await?;
     assert_eq!(
         KeyFormatType::TransparentSymmetricKey,
         response.object.key_block()?.key_format_type
@@ -319,10 +310,8 @@ async fn test_create_transparent_symmetric_key() -> KResult<()> {
 async fn test_database_user_tenant() -> KResult<()> {
     cosmian_logger::log_init(None);
 
-    let clap_config = https_clap_config();
-
-    let kms = Arc::new(KMS::instantiate(Arc::new(ServerParams::try_from(clap_config)?)).await?);
-    let owner = "eyJhbGciOiJSUzI1Ni";
+    let kms = test_kms().await?;
+    let owner = UserId::from("eyJhbGciOiJSUzI1Ni");
 
     // request key pair creation
     let request = create_ec_key_pair_request(
@@ -330,10 +319,11 @@ async fn test_database_user_tenant() -> KResult<()> {
         None,
         EMPTY_TAGS,
         RecommendedCurve::CURVE25519,
+        EcKeyUsage::SignAndKeyAgreement,
         false,
         None,
     )?;
-    let response = kms.create_key_pair(request, owner, None).await?;
+    let response = kms.create_key_pair(request, &owner).await?;
 
     // check that we can get the private and public key
     // check secret key
@@ -344,7 +334,7 @@ async fn test_database_user_tenant() -> KResult<()> {
                 .as_str()
                 .context("no string for the private_key_unique_identifier")?,
         ),
-        owner,
+        &owner,
     )
     .await?;
 
@@ -356,12 +346,12 @@ async fn test_database_user_tenant() -> KResult<()> {
                 .as_str()
                 .context("no string for the public_key_unique_identifier")?,
         ),
-        owner,
+        &owner,
     )
     .await?;
 
     // request with an invalid `owner` but with the same `uid` and assert we don't get any key
-    let owner = "invalid_owner";
+    let owner = UserId::from("invalid_owner");
     // check public key
     let sk_response = kms
         .get(
@@ -371,7 +361,7 @@ async fn test_database_user_tenant() -> KResult<()> {
                     .as_str()
                     .context("no string for the private_key_unique_identifier")?,
             ),
-            owner,
+            &owner,
         )
         .await;
     sk_response.unwrap_err();
@@ -384,7 +374,7 @@ async fn test_database_user_tenant() -> KResult<()> {
                     .as_str()
                     .context("no string for the public_key_unique_identifier")?,
             ),
-            owner,
+            &owner,
         )
         .await;
     pk_response.unwrap_err();
@@ -396,10 +386,8 @@ async fn test_database_user_tenant() -> KResult<()> {
 async fn test_register_operation() -> KResult<()> {
     cosmian_logger::log_init(None);
 
-    let clap_config = https_clap_config();
-
-    let kms = Arc::new(KMS::instantiate(Arc::new(ServerParams::try_from(clap_config)?)).await?);
-    let owner = "eyJhbGciOiJSUzI1Ni";
+    let kms = test_kms().await?;
+    let owner = UserId::from("eyJhbGciOiJSUzI1Ni");
 
     let sym_key = create_symmetric_key_kmip_object(
         VENDOR_ID_COSMIAN,
@@ -435,7 +423,7 @@ async fn test_register_operation() -> KResult<()> {
     };
 
     trace!("request: {}", request);
-    let register_response = kms.register(request, owner, None).await?;
+    let register_response = kms.register(request, &owner).await?;
     trace!("response: {}", register_response);
 
     let uid = register_response.unique_identifier;
@@ -449,7 +437,7 @@ async fn test_register_operation() -> KResult<()> {
     }
 
     let get_request = Get::new(uid.clone(), false, None, None);
-    let get_response = kms.get(get_request, owner).await?;
+    let get_response = kms.get(get_request, &owner).await?;
     let key_block: &KeyBlock = get_response.object.key_block()?;
 
     assert_eq!(key_block.key_format_type, KeyFormatType::Raw);
@@ -471,5 +459,183 @@ async fn test_register_operation() -> KResult<()> {
     );
     assert_eq!(retrieved_attributes.object_type, attributes.object_type);
 
+    Ok(())
+}
+
+/// KMIP 2.1 §6.1.43: Register sets the Initial Date to the current time, whatever the client
+/// supplied.
+#[tokio::test]
+async fn test_register_initial_date_is_now() -> KResult<()> {
+    cosmian_logger::log_init(None);
+    let kms = test_kms().await?;
+    let owner = UserId::from("eyJhbGciOiJSUzI1Ni");
+
+    let before = time::OffsetDateTime::now_utc() - time::Duration::minutes(1);
+    let request = Register {
+        object_type: ObjectType::SymmetricKey,
+        attributes: Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            cryptographic_length: Some(256),
+            key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
+            object_type: Some(ObjectType::SymmetricKey),
+            initial_date: Some(time::OffsetDateTime::UNIX_EPOCH),
+            ..Attributes::default()
+        },
+        object: create_symmetric_key_kmip_object(
+            VENDOR_ID_COSMIAN,
+            &[7; 32],
+            &Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                ..Default::default()
+            },
+        )?,
+        protection_storage_masks: None,
+    };
+    let uid = kms.register(request, &owner).await?.unique_identifier;
+
+    let attributes = kms
+        .get_attributes(GetAttributes::from(uid.to_string()), &owner)
+        .await?
+        .attributes;
+    let initial_date = attributes
+        .initial_date
+        .ok_or_else(|| KmsError::ServerError("Initial Date should be set".to_owned()))?;
+    assert!(
+        initial_date >= before,
+        "Initial Date must be the current time"
+    );
+    Ok(())
+}
+
+/// KMIP 2.1 §6.1.25: Import keeps the supplied State, rejects an Object Type that does not
+/// match the object, and refuses to overwrite an existing object unless Replace Existing is set.
+#[tokio::test]
+async fn test_import_state_object_type_and_duplicate() -> KResult<()> {
+    cosmian_logger::log_init(None);
+    let kms = test_kms().await?;
+    let owner = UserId::from("eyJhbGciOiJSUzI1Ni");
+
+    let key = || {
+        create_symmetric_key_kmip_object(
+            VENDOR_ID_COSMIAN,
+            &[9; 32],
+            &Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                ..Default::default()
+            },
+        )
+    };
+    let uid = Uuid::new_v4().to_string();
+    let import = |object_type, state| -> KResult<Import> {
+        Ok(Import {
+            unique_identifier: UniqueIdentifier::TextString(uid.clone()),
+            object_type,
+            replace_existing: None,
+            key_wrap_type: None,
+            attributes: Attributes {
+                object_type: Some(ObjectType::SymmetricKey),
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                cryptographic_length: Some(256),
+                key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
+                state,
+                ..Attributes::default()
+            },
+            object: key()?,
+        })
+    };
+
+    // The Object Type must match the object.
+    let err = kms
+        .import(import(ObjectType::SecretData, None)?, &owner)
+        .await
+        .expect_err("a mismatching Object Type must be refused");
+    assert!(matches!(err, KmsError::InconsistentOperation(_)), "{err}");
+
+    // A supplied State is kept (no Activation Date would otherwise make it Pre-Active).
+    kms.import(
+        import(ObjectType::SymmetricKey, Some(State::Deactivated))?,
+        &owner,
+    )
+    .await?;
+    let attributes = kms
+        .get_attributes(GetAttributes::from(uid.clone()), &owner)
+        .await?
+        .attributes;
+    assert_eq!(attributes.state, Some(State::Deactivated));
+
+    // Importing over an existing object without Replace Existing fails.
+    let err = kms
+        .import(import(ObjectType::SymmetricKey, None)?, &owner)
+        .await
+        .expect_err("an existing object must not be overwritten");
+    assert!(
+        matches!(
+            err,
+            KmsError::Kmip21Error(ErrorReason::Object_Already_Exists, _)
+        ),
+        "{err}"
+    );
+    Ok(())
+}
+
+/// KMIP 2.1 §6.1.9: Private/Public Key Attributes carry the curve, and inconsistent values
+/// for the two keys are refused.
+#[tokio::test]
+async fn test_create_key_pair_per_key_curve() -> KResult<()> {
+    cosmian_logger::log_init(None);
+    let kms = test_kms().await?;
+    let owner = UserId::from("eyJhbGciOiJSUzI1Ni");
+
+    let per_key = |curve| Attributes {
+        cryptographic_domain_parameters: Some(CryptographicDomainParameters {
+            qlength: None,
+            recommended_curve: Some(curve),
+        }),
+        ..Attributes::default()
+    };
+    let request = |private_curve, public_curve| CreateKeyPair {
+        common_attributes: Some(Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::ECDSA),
+            ..Attributes::default()
+        }),
+        private_key_attributes: Some(per_key(private_curve)),
+        public_key_attributes: Some(per_key(public_curve)),
+        ..CreateKeyPair::default()
+    };
+
+    let response = kms
+        .create_key_pair(
+            request(RecommendedCurve::P256, RecommendedCurve::P256),
+            &owner,
+        )
+        .await?;
+    let attributes = kms
+        .get_attributes(
+            GetAttributes::from(response.private_key_unique_identifier.to_string()),
+            &owner,
+        )
+        .await?
+        .attributes;
+    assert_eq!(
+        attributes
+            .cryptographic_domain_parameters
+            .and_then(|p| p.recommended_curve),
+        Some(RecommendedCurve::P256)
+    );
+
+    let err = kms
+        .create_key_pair(
+            request(RecommendedCurve::P256, RecommendedCurve::P384),
+            &owner,
+        )
+        .await
+        .expect_err("different curves for the two keys must be refused");
+    assert!(
+        matches!(
+            err,
+            KmsError::Kmip21Error(ErrorReason::Invalid_Attribute, _)
+        ),
+        "{err}"
+    );
     Ok(())
 }

@@ -3,18 +3,20 @@
   "build": {
     "variant": "fips",
     "derivation": "kms-cli-fips-dynamic-openssl",
-    "output_path": "/nix/store/dw8mw0h7lqnb9lgslq48xg03dajij6rl-cosmian-kms-cli-dynamic-5.23.0",
-    "timestamp": "2026-05-29T11:56:28Z",
+    "output_path": "/nix/store/d846mvc21j945fid435dvkg2rw9z9l5z-cosmian-kms-cli-dynamic-5.31.0",
+    "sbomnix_target": "/nix/store/d846mvc21j945fid435dvkg2rw9z9l5z-cosmian-kms-cli-dynamic-5.31.0",
+    "timestamp": "2026-12-27T01:27:33Z",
     "generator": {
       "tool": "sbomnix",
-      "version": "v1.7.4"
+      "version": "v1.8.0"
     }
   },
   "component_count": 1,
-  "vulnerability_count": 0,
+  "vulnerability_count": 6,
   "notes": [
     "OpenSSL is dynamically linked in the binary",
     "All dependencies are from Nix store with pinned versions",
-    "SBOM reflects the exact Nix build output (derivation closure)"
+    "SBOM reflects the exact Nix build output (derivation closure)",
+    "sbomnix used store-path target with --exclude-meta; heuristic CPE matching retained; full CPE coverage via enrich_cpe.py"
   ]
 }

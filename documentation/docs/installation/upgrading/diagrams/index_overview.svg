@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="376" viewBox="0 0 820 376" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Upgrade procedure: backup, stop, upgrade, verify, roll back</title>
+  <desc id="d">Read the release page, check the source version, take a cold backup, stop every node, upgrade the server, ckms and packages together and start the server so the database migrates at startup, then run the verify list. To go back, restore the backup and the pre-upgrade kms.toml and start the old binary.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="290" y="152" width="240" height="72" rx="10"/>
+    </clipPath>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="9"/>
+        <path d="M12 7v5l3.2 2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M264 52H290" marker-end="url(#ah)"/>
+    <path class="edge" d="M530 52H556" marker-end="url(#ah)"/>
+    <path class="edge" d="M676 88V152" marker-end="url(#ah)"/>
+    <path class="edge" d="M556 188H530" marker-end="url(#ah)"/>
+    <path class="edge" d="M290 188H264" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M144 224V288" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="24" y="16" width="240" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="40" y="34" width="20" height="20"/>
+    <text class="t" x="68" y="49">Read the release page</text>
+    <text class="s" x="68" y="65">apply its What to do column</text>
+    <rect x="290" y="16" width="240" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-gear" x="306" y="34" width="20" height="20"/>
+    <text class="t" x="334" y="49">Check the source version</text>
+    <text class="s" x="334" y="65">supported source versions</text>
+    <rect x="556" y="16" width="240" height="72" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-db" x="572" y="26" width="20" height="20"/>
+    <text class="t" x="600" y="41">Take a cold backup</text>
+    <text class="s" x="600" y="57">server stopped: cp -a sqlite_path,</text>
+    <text class="s" x="600" y="73">or the backend dump tool</text>
+    <rect x="556" y="152" width="240" height="72" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-server" x="572" y="162" width="20" height="20"/>
+    <text class="t" x="600" y="177">Stop every node</text>
+    <text class="s" x="600" y="193">do not run two versions</text>
+    <text class="s" x="600" y="209">against one database</text>
+    <rect x="290" y="152" width="240" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="290" y="152" width="240" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="306" y="156" width="20" height="20"/>
+    <text class="t" x="334" y="171">Upgrade and start</text>
+    <text class="s" x="334" y="187">server, ckms and packages</text>
+    <text class="s" x="334" y="203">together; the database</text>
+    <text class="s" x="334" y="219">migrates at startup</text>
+    <rect x="24" y="152" width="240" height="72" rx="10" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-shield" x="40" y="162" width="20" height="20"/>
+    <text class="t" x="68" y="177">Verify the upgrade</text>
+    <text class="s" x="68" y="193">run the verify list of</text>
+    <text class="s" x="68" y="209">the release page</text>
+    <rect x="24" y="288" width="240" height="72" rx="10" fill="#fff8c5" stroke="#d4a72c" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-clock" x="40" y="298" width="20" height="20"/>
+    <text class="t" x="68" y="313">To go back</text>
+    <text class="s" x="68" y="329">restore the backup and kms.toml,</text>
+    <text class="s" x="68" y="345">start the old binary</text>
+  </g>
+  <g id="labels">
+    <circle cx="24" cy="16" r="10" fill="#f14611"/>
+    <text class="num" x="24" y="20" text-anchor="middle">1</text>
+    <circle cx="290" cy="16" r="10" fill="#f14611"/>
+    <text class="num" x="290" y="20" text-anchor="middle">2</text>
+    <circle cx="556" cy="16" r="10" fill="#f14611"/>
+    <text class="num" x="556" y="20" text-anchor="middle">3</text>
+    <circle cx="556" cy="152" r="10" fill="#f14611"/>
+    <text class="num" x="556" y="156" text-anchor="middle">4</text>
+    <circle cx="290" cy="152" r="10" fill="#f14611"/>
+    <text class="num" x="290" y="156" text-anchor="middle">5</text>
+    <circle cx="24" cy="152" r="10" fill="#f14611"/>
+    <text class="num" x="24" y="156" text-anchor="middle">6</text>
+  </g>
+</svg>

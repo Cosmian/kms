@@ -3,6 +3,8 @@
 Eviden maintains a [Python UDF library](https://github.com/Cosmian/cosmian_kms_python_udf) that enables efficient,
 large-scale cryptographic operations with the Eviden KMS.
 
+![Data platforms use the Python UDF library to encrypt and decrypt with the Eviden KMS](diagrams/index_overview.svg)
+
 ## Purpose and Applications
 
 These User Defined Functions (UDFs) are designed specifically for:

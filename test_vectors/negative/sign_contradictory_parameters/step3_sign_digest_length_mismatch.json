@@ -1,0 +1,25 @@
+{
+  "tag": "Sign",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{private_key_id}}"
+    },
+    {
+      "tag": "CryptographicParameters",
+      "value": [
+        {
+          "tag": "HashingAlgorithm",
+          "type": "Enumeration",
+          "value": "SHA384"
+        }
+      ]
+    },
+    {
+      "tag": "DigestedData",
+      "type": "ByteString",
+      "value": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  ]
+}

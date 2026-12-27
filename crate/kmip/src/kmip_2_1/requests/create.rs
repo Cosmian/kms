@@ -1,19 +1,53 @@
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
 use crate::{
     KmipError,
     kmip_0::kmip_types::{CryptographicUsageMask, SecretDataType},
     kmip_2_1::{
-        extra::tagging::{SYSTEM_TAG_SECRET_DATA, SYSTEM_TAG_SYMMETRIC_KEY},
+        extra::{
+            VENDOR_ATTR_PGP_USER_ID,
+            tagging::{SYSTEM_TAG_SECRET_DATA, SYSTEM_TAG_SYMMETRIC_KEY},
+        },
         kmip_attributes::Attributes,
         kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
         kmip_objects::{Object, ObjectType, SecretData, SymmetricKey},
         kmip_operations::Create,
-        kmip_types::{CryptographicAlgorithm, KeyFormatType, UniqueIdentifier},
+        kmip_types::{
+            CryptographicAlgorithm, KeyFormatType, UniqueIdentifier, VendorAttributeValue,
+        },
     },
     time_normalize,
 };
+
+/// Default usage mask of a created symmetric key: HMAC (and SHA-3 used as HMAC) keys also get
+/// `MACGenerate | MACVerify`, which the MAC and MAC Verify operations require.
+fn symmetric_key_default_usage_mask(
+    cryptographic_algorithm: CryptographicAlgorithm,
+) -> CryptographicUsageMask {
+    let mask = CryptographicUsageMask::Encrypt
+        | CryptographicUsageMask::Decrypt
+        | CryptographicUsageMask::WrapKey
+        | CryptographicUsageMask::UnwrapKey
+        | CryptographicUsageMask::KeyAgreement;
+    match cryptographic_algorithm {
+        CryptographicAlgorithm::HMACSHA1
+        | CryptographicAlgorithm::HMACSHA224
+        | CryptographicAlgorithm::HMACSHA256
+        | CryptographicAlgorithm::HMACSHA384
+        | CryptographicAlgorithm::HMACSHA512
+        | CryptographicAlgorithm::HMACSHA3224
+        | CryptographicAlgorithm::HMACSHA3256
+        | CryptographicAlgorithm::HMACSHA3384
+        | CryptographicAlgorithm::HMACSHA3512
+        | CryptographicAlgorithm::SHA3224
+        | CryptographicAlgorithm::SHA3256
+        | CryptographicAlgorithm::SHA3384
+        | CryptographicAlgorithm::SHA3512 => {
+            mask | CryptographicUsageMask::MACGenerate | CryptographicUsageMask::MACVerify
+        }
+        _ => mask,
+    }
+}
 
 /// Create a symmetric key for the given algorithm
 pub fn create_symmetric_key_kmip_object(
@@ -103,9 +137,9 @@ pub fn create_symmetric_key_kmip_object(
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
                 key_material: KeyMaterial::TransparentSymmetricKey {
-                    key: Zeroizing::from(key_bytes.to_vec()),
+                    key: key_bytes.into(),
                 },
-                attributes: Some(attributes),
+                attributes: Some(Box::new(attributes)),
             }),
             cryptographic_length,
             key_wrapping_data: None,
@@ -128,13 +162,7 @@ pub fn symmetric_key_create_request<T: IntoIterator<Item = impl AsRef<str>>>(
         cryptographic_algorithm: Some(cryptographic_algorithm),
         cryptographic_length,
         cryptographic_parameters: None,
-        cryptographic_usage_mask: Some(
-            CryptographicUsageMask::Encrypt
-                | CryptographicUsageMask::Decrypt
-                | CryptographicUsageMask::WrapKey
-                | CryptographicUsageMask::UnwrapKey
-                | CryptographicUsageMask::KeyAgreement,
-        ),
+        cryptographic_usage_mask: Some(symmetric_key_default_usage_mask(cryptographic_algorithm)),
         key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
         object_type: Some(ObjectType::SymmetricKey),
         unique_identifier: key_id,
@@ -191,8 +219,8 @@ pub fn create_secret_data_kmip_object(
             key_format_type: KeyFormatType::Raw,
             key_compression_type: None,
             key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(Zeroizing::from(secret_bytes.to_vec())),
-                attributes: Some(attributes),
+                key_material: KeyMaterial::ByteString(secret_bytes.into()),
+                attributes: Some(Box::new(attributes)),
             }),
             key_wrapping_data: None,
             cryptographic_algorithm: None,
@@ -210,9 +238,6 @@ pub fn secret_data_create_request<T: IntoIterator<Item = impl AsRef<str>>>(
     wrap_key_id: Option<&String>,
 ) -> Result<Create, KmipError> {
     let mut attributes = Attributes {
-        cryptographic_algorithm: None,
-        cryptographic_length: None,
-        cryptographic_parameters: None,
         cryptographic_usage_mask: Some(
             CryptographicUsageMask::DeriveKey
                 | CryptographicUsageMask::KeyAgreement
@@ -270,6 +295,64 @@ pub fn create_derivation_object_request(object_type: ObjectType) -> Result<Creat
 
     Ok(Create {
         object_type,
+        attributes,
+        protection_storage_masks: None,
+    })
+}
+
+/// Parameters shared by the creation requests of an `OpenPGP` key: the vendor
+/// identifier, the tags, the sensitivity and the optional wrapping key.
+pub struct PgpKeyCreateCommon<'a, T> {
+    /// Vendor identifier used to name the vendor attributes
+    pub vendor_id: &'a str,
+    /// Tags to associate with the key
+    pub tags: T,
+    /// Whether the key must be created as sensitive (not extractable)
+    pub sensitive: bool,
+    /// Identifier of the key used to wrap the created key, if any
+    pub wrap_key_id: Option<&'a String>,
+}
+
+/// Build a `Create` request for an `OpenPGP` key (`ObjectType::PGPKey`).
+///
+/// `algorithm` must be `CryptographicAlgorithm::RSA` or `CryptographicAlgorithm::Ed25519`;
+/// the server rejects anything else. For RSA, `cryptographic_length` must be 2048, 3072
+/// or 4096. `user_id` populates the `pgp-user-id` vendor attribute.
+pub fn pgp_key_create_request<T: IntoIterator<Item = impl AsRef<str>>>(
+    key_id: Option<UniqueIdentifier>,
+    algorithm: CryptographicAlgorithm,
+    cryptographic_length: Option<i32>,
+    user_id: Option<&str>,
+    common: PgpKeyCreateCommon<'_, T>,
+) -> Result<Create, KmipError> {
+    let mut attributes = Attributes {
+        object_type: Some(ObjectType::PGPKey),
+        cryptographic_algorithm: Some(algorithm),
+        cryptographic_length,
+        cryptographic_usage_mask: Some(
+            CryptographicUsageMask::Sign
+                | CryptographicUsageMask::Verify
+                | CryptographicUsageMask::Encrypt
+                | CryptographicUsageMask::Decrypt,
+        ),
+        activation_date: Some(time_normalize()?),
+        sensitive: common.sensitive.then_some(true),
+        unique_identifier: key_id,
+        ..Attributes::default()
+    };
+    attributes.set_tags(common.vendor_id, common.tags)?;
+    if let Some(user_id) = user_id {
+        attributes.set_vendor_attribute(
+            common.vendor_id,
+            VENDOR_ATTR_PGP_USER_ID,
+            VendorAttributeValue::TextString(user_id.to_owned()),
+        );
+    }
+    if let Some(wrap_key_id) = common.wrap_key_id {
+        attributes.set_wrapping_key_id(common.vendor_id, wrap_key_id);
+    }
+    Ok(Create {
+        object_type: ObjectType::PGPKey,
         attributes,
         protection_storage_masks: None,
     })

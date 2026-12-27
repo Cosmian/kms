@@ -47,7 +47,7 @@ test.describe("Certificate certify – generate key pair (self-signed)", () => {
     });
 
     test("self-signed NIST P-256", async ({ page }) => {
-        const id = await createCertificate(page, "NIST P-256");
+        const id = await createCertificate(page, "NIST P-256 (legacy)");
         expect(id).toMatch(/[0-9a-f-]{36}/i);
     });
 
@@ -182,16 +182,19 @@ test.describe("Certificate certify – existing public key", () => {
 test.describe("Certificate certify – re-certify", () => {
     test("re-certify an existing certificate renews it", async ({ page }) => {
         // Create a base certificate first
-        const originalId = await createCertificate(page, "NIST P-256");
+        const originalId = await createCertificate(page, "NIST P-256 (legacy)");
 
-        // Re-certify it
+        // Re-certify it — calls the dedicated KMIP ReCertify operation (Option 3),
+        // which issues a brand-new certificate with a fresh UID.
         await gotoAndWait(page, "/ui/certificates/certs/certify");
         await page.getByText("3. Certificate ID to Re-certify").click();
         await page.fill('input[placeholder="Enter certificate ID to re-certify"]', originalId);
         const text = await submitAndWaitForResponse(page);
-        expect(text).toMatch(/certificate successfully created/i);
+        expect(text).toMatch(/certificate successfully re-certified/i);
         const newId = extractUuid(text);
         expect(newId).not.toBeNull();
+        // ReCertify must produce a new UID, not overwrite the original.
+        expect(newId).not.toBe(originalId);
     });
 });
 
@@ -322,7 +325,7 @@ test.describe("Certificate certify – optional certificate ID", () => {
 
         await page.getByText("4. Generate New Keypair").click();
         await page.fill('input[placeholder="CN=John Doe,OU=Org Unit,O=Org Name,L=City,ST=State,C=US"]', "CN=Custom ID Cert,O=Cosmian");
-        await selectOption(page, "cert-algorithm-select", "NIST P-256");
+        await selectOption(page, "cert-algorithm-select", "NIST P-256 (legacy)");
         const text = await submitAndWaitForResponse(page);
         expect(text).toMatch(/certificate successfully created/i);
         const returnedId = extractUuid(text);
@@ -345,7 +348,7 @@ test.describe("Certificate certify – issuer field clearing", () => {
         await gotoAndWait(page, "/ui/certificates/certs/certify");
         await page.getByText("4. Generate New Keypair").click();
         await page.fill('input[placeholder="CN=John Doe,OU=Org Unit,O=Org Name,L=City,ST=State,C=US"]', "CN=Cleared Issuer,O=Cosmian");
-        await selectOption(page, "cert-algorithm-select", "NIST P-256");
+        await selectOption(page, "cert-algorithm-select", "NIST P-256 (legacy)");
 
         // Fill issuer fields (simulating user entering then changing mind)
         const issuerPrivKeyInput = page.locator('input[placeholder="Enter issuer private key ID"]');
@@ -383,7 +386,7 @@ test.describe("Certificate certify – issuer field clearing", () => {
         await gotoAndWait(page, "/ui/certificates/certs/certify");
         await page.getByText("4. Generate New Keypair").click();
         await page.fill('input[placeholder="CN=John Doe,OU=Org Unit,O=Org Name,L=City,ST=State,C=US"]', "CN=Leaf after clear,O=Cosmian");
-        await selectOption(page, "cert-algorithm-select", "NIST P-256");
+        await selectOption(page, "cert-algorithm-select", "NIST P-256 (legacy)");
 
         const issuerPrivKeyInput = page.locator('input[placeholder="Enter issuer private key ID"]');
         const issuerCertInput = page.locator('input[placeholder="Enter issuer certificate ID"]');
@@ -419,7 +422,7 @@ test.describe("Certificate certify – issuer field clearing", () => {
         // Switch back to Generate Keypair — fields should now be cleared
         await page.getByText("4. Generate New Keypair").click();
         await page.fill('input[placeholder="CN=John Doe,OU=Org Unit,O=Org Name,L=City,ST=State,C=US"]', "CN=Method Switch,O=Cosmian");
-        await selectOption(page, "cert-algorithm-select", "NIST P-256");
+        await selectOption(page, "cert-algorithm-select", "NIST P-256 (legacy)");
 
         // Submit: issuer fields were cleared by the method switch, so this is self-signed
         const text = await submitAndWaitForResponse(page);
@@ -430,7 +433,7 @@ test.describe("Certificate certify – issuer field clearing", () => {
         await gotoAndWait(page, "/ui/certificates/certs/certify");
         await page.getByText("4. Generate New Keypair").click();
         await page.fill('input[placeholder="CN=John Doe,OU=Org Unit,O=Org Name,L=City,ST=State,C=US"]', "CN=Whitespace Issuer,O=Cosmian");
-        await selectOption(page, "cert-algorithm-select", "NIST P-256");
+        await selectOption(page, "cert-algorithm-select", "NIST P-256 (legacy)");
 
         // Fill issuer fields with whitespace only
         await page.locator('input[placeholder="Enter issuer private key ID"]').fill("   ");

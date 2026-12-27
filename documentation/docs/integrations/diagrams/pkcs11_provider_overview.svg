@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="244" viewBox="0 0 820 244" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">PKCS#11 applications load libcosmian_pkcs11, which uses keys managed by the KMS</title>
+  <desc id="d">Applications such as Veracrypt, LUKS, Cryhod, Oracle Database TDE, OpenSSH and GnuPG load the libcosmian_pkcs11 provider through PKCS#11. The library forwards operations to the Eviden KMS over KMIP and writes its log to cosmian-pkcs11.log.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="300" y="20" width="232" height="111" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="616" y="20" width="188" height="79" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M216 75L300 75" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M532 75L616 75" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M416 131L416 152" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="20" width="200" height="111" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="27" y="33" width="20" height="20"/>
+    <text class="t" x="53" y="49">PKCS#11 applications</text>
+    <text class="s" x="116" y="67" text-anchor="middle">Veracrypt, LUKS, Cryhod</text>
+    <text class="s" x="116" y="83" text-anchor="middle">Oracle Database TDE</text>
+    <text class="s" x="116" y="99" text-anchor="middle">OpenSSH</text>
+    <text class="s" x="116" y="115" text-anchor="middle">GnuPG (gnupg-pkcs11-scd)</text>
+    <rect x="300" y="20" width="232" height="111" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="300" y="20" width="232" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-key" x="338" y="35" width="20" height="20"/>
+    <text class="t" x="364" y="51">libcosmian_pkcs11</text>
+    <text class="s" x="416" y="69" text-anchor="middle">.so, .dylib or .dll</text>
+    <text class="s" x="416" y="85" text-anchor="middle">Cryptoki v2.40 function list</text>
+    <text class="s" x="416" y="101" text-anchor="middle">v3.0 interface discovery</text>
+    <text class="s" x="416" y="117" text-anchor="middle">CKM_AES_GCM, CMAC, GMAC</text>
+    <rect x="616" y="20" width="188" height="79" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="616" y="20" width="188" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="659" y="35" width="20" height="20"/>
+    <text class="t" x="685" y="51">Eviden KMS</text>
+    <text class="s" x="710" y="69" text-anchor="middle">manages the keys</text>
+    <text class="s" x="710" y="85" text-anchor="middle">KMIP operations</text>
+    <rect x="300" y="152" width="232" height="77" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="372" y="165" width="20" height="20"/>
+    <text class="t" x="398" y="181">Log file</text>
+    <text class="s" x="416" y="199" text-anchor="middle">~/.cosmian/cosmian-pkcs11.log</text>
+    <text class="s" x="416" y="215" text-anchor="middle">level set by an env variable</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="225" y="64" width="66" height="22" rx="9"/>
+    <text class="lbl" x="258" y="80" text-anchor="middle" fill="#1a1a1a">PKCS#11</text>
+    <rect class="pill" x="551" y="64" width="45" height="22" rx="9"/>
+    <text class="lbl" x="574" y="80" text-anchor="middle" fill="#1a1a1a">KMIP</text>
+  </g>
+</svg>

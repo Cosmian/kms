@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+#MISE description="Ingest a KMS JSONL audit file into an ephemeral OpenSearch container and verify compatibility"
+#USAGE flag "-v --variant <variant>" env="VARIANT" help="FIPS variant" default="non-fips" {
+#USAGE   choices "fips" "non-fips"
+#USAGE }
+#USAGE flag "-f --file <file>" env="AUDIT_FILE" help="Path to the KMS JSONL audit file (auto-generated if omitted)"
+set -euo pipefail
+source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
+source "${MISE_CONFIG_ROOT}/.mise/lib/audit_compat.sh"
+if [ "${CI:-}" != true ]; then
+  docker_ready || skip_test "Docker is not running"
+fi
+
+print_header "OpenSearch audit JSONL compatibility test"
+
+audit_compat_require_common_cmds "OpenSearch"
+
+REPO_ROOT="$(get_repo_root)"
+if [ -n "${usage_file:-}" ]; then
+  AUDIT_FILE="${usage_file}"
+else
+  AUDIT_FILE="$(mktemp -t kms-audit-live-opensearch-XXXXXX.jsonl)"
+  print_status "No --file specified: generating live KMS audit fixture at ${AUDIT_FILE}..."
+  mise run test:obs:audit-fixture --output "${AUDIT_FILE}"
+fi
+OPENSEARCH_HOST=127.0.0.1
+COMPOSE_PROJECT="kms-audit-opensearch-$$"
+audit_compat_compose_cleanup_trap "${REPO_ROOT}" "${COMPOSE_PROJECT}" audit-opensearch
+
+print_status "Starting ephemeral OpenSearch service via docker compose (--profile audit-opensearch)"
+audit_compat_compose "${REPO_ROOT}" "${COMPOSE_PROJECT}" audit-opensearch up -d --wait opensearch
+
+# Docker picks an ephemeral host port so parallel runs and the filebeat elasticsearch service never collide.
+OPENSEARCH_PORT="$(audit_compat_compose "${REPO_ROOT}" "${COMPOSE_PROJECT}" audit-opensearch port opensearch 9200 | head -n1 | sed 's/.*://')"
+[ -n "${OPENSEARCH_PORT}" ] || print_error "Could not resolve published OpenSearch port"
+
+PYTHON_BIN=$(audit_compat_python "${REPO_ROOT}")
+
+"${PYTHON_BIN}" "${REPO_ROOT}/.mise/scripts/test/obs/validate_audit_compat.py" \
+  --backend opensearch \
+  --file "${AUDIT_FILE}" \
+  --fields-file "${REPO_ROOT}/.mise/scripts/test/obs/fixtures/schemas/kms-audit-fields.json" \
+  --mapping-file "${REPO_ROOT}/.mise/scripts/test/obs/fixtures/schemas/kms-audit-mapping.json" \
+  --host "${OPENSEARCH_HOST}" \
+  --port "${OPENSEARCH_PORT}"
+
+print_success "OpenSearch audit JSONL compatibility test passed"

@@ -13,7 +13,6 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
 use uuid::Uuid;
 
 use crate::{
-    config::ServerParams,
     core::KMS,
     error::KmsError,
     result::KResult,
@@ -22,7 +21,7 @@ use crate::{
             EMPTY_TAGS, create_kek, delete_key, export_object, hsm_clap_config, revoke_key,
             send_message,
         },
-        test_utils::get_tmp_sqlite_path,
+        test_utils::{get_tmp_sqlite_path, test_kms_with_config},
     },
 };
 
@@ -38,7 +37,7 @@ pub(super) async fn test_wrapped_symmetric_dek() -> KResult<()> {
         return Err(KmsError::Default("Missing KEK".to_owned()));
     };
 
-    let kms = Arc::new(KMS::instantiate(Arc::new(ServerParams::try_from(clap_config)?)).await?);
+    let kms = test_kms_with_config(clap_config).await?;
 
     create_kek(&kek_uid, &owner, &kms).await?;
 
@@ -60,7 +59,7 @@ pub(super) async fn test_wrapped_symmetric_dek() -> KResult<()> {
     let mut clap_config = hsm_clap_config(&owner, Some(kek_uuid))?;
     clap_config.db.sqlite_path = sqlite_path.clone();
 
-    let kms = Arc::new(KMS::instantiate(Arc::new(ServerParams::try_from(clap_config)?)).await?);
+    let kms = test_kms_with_config(clap_config).await?;
 
     // Encrypt with the DEK - unwrapping the DEK reloaded from the DB
     let data = b"hello world";
@@ -81,7 +80,7 @@ pub(super) async fn test_wrapped_symmetric_dek() -> KResult<()> {
     let Some(kek_uid) = clap_config.key_encryption_key.clone() else {
         return Err(KmsError::Default("Missing KEK".to_owned()));
     };
-    let kms = Arc::new(KMS::instantiate(Arc::new(ServerParams::try_from(clap_config)?)).await?);
+    let kms = test_kms_with_config(clap_config).await?;
 
     let exported = export_object(&kms, &owner, &dek_uid).await?;
     assert_eq!(exported.object_type(), ObjectType::SymmetricKey);
@@ -111,8 +110,12 @@ async fn create_symmetric_dek(
         false,
         Some(&kek_uid.to_owned()),
     )?;
-    let response =
-        send_message(kms.clone(), owner, vec![Operation::Create(create_request)]).await?;
+    let response = send_message(
+        kms.clone(),
+        owner,
+        vec![Operation::Create(Box::new(create_request))],
+    )
+    .await?;
     let Operation::CreateResponse(create_response) = &response[0] else {
         return Err(KmsError::ServerError("invalid response".to_owned()));
     };
@@ -123,7 +126,7 @@ async fn create_symmetric_dek(
     Ok(())
 }
 
-async fn symmetric_encrypt(
+pub(super) async fn symmetric_encrypt(
     dek_uid: &str,
     owner: &str,
     kms: &Arc<KMS>,
@@ -159,14 +162,17 @@ async fn symmetric_encrypt(
         UniqueIdentifier::TextString(dek_uid.to_owned())
     );
     Ok([
-        response.i_v_counter_nonce.unwrap_or_default(),
-        response.data.unwrap_or_default(),
-        response.authenticated_encryption_tag.unwrap_or_default(),
+        response.i_v_counter_nonce.unwrap_or_default().to_vec(),
+        response.data.unwrap_or_default().to_vec(),
+        response
+            .authenticated_encryption_tag
+            .unwrap_or_default()
+            .to_vec(),
     ]
     .concat())
 }
 
-async fn symmetric_decrypt(
+pub(super) async fn symmetric_decrypt(
     dek_uid: &str,
     owner: &str,
     kms: &Arc<KMS>,

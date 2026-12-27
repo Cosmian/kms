@@ -1,21 +1,41 @@
+use std::sync::Arc;
+
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{ErrorReason, State},
-        kmip_2_1::KmipOperation,
+        kmip_2_1::{
+            KmipOperation, kmip_attributes::Attributes, kmip_objects::ObjectType,
+            kmip_types::LinkType,
+        },
         time_normalize,
     },
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
 use cosmian_logger::{trace, warn};
+use time::OffsetDateTime;
 
 use crate::{
-    core::{KMS, uid_utils::has_prefix},
+    config::HsmInstanceParams,
+    core::{
+        KMS, certificate::linked_id_str, operations::disable_key::disabled_error,
+        uid_utils::ObjectHandle,
+    },
     error::KmsError,
+    middlewares::UserId,
     result::KResult,
 };
 
-// TODO This function should probably not be a free-standing function KMS side,
-// and should be refactored as part of the Database,
+/// Whether `user` administers the HSM instance routed by `prefix`. Administration never carries
+/// over to another instance: the admin lists are per instance.
+pub(crate) fn is_hsm_admin_of(
+    hsm_instances: &[HsmInstanceParams],
+    prefix: &str,
+    user: &str,
+) -> bool {
+    hsm_instances
+        .iter()
+        .any(|inst| inst.prefix == prefix && inst.admin.iter().any(|a| a == "*" || a == user))
+}
 
 /// Retrieve a single object for a given operation type
 /// or the Get operation if not found.
@@ -25,18 +45,55 @@ use crate::{
 ///
 /// This function assumes that if the user can `Get` the object,
 /// it can then also perform any other operation with it.
+///
+/// A due time-based lifecycle transition (KMIP 2.1 §4.57) is persisted first; the returned
+/// object is then a fresh store snapshot whose state and version match that write.
 pub(crate) async fn retrieve_object_for_operation(
-    uid_or_tags: &str,
+    object_handle: ObjectHandle<'_>,
     operation_type: KmipOperation,
     kms: &KMS,
-    user: &str,
-) -> KResult<ObjectWithMetadata> {
+    user: &UserId,
+) -> KResult<Arc<ObjectWithMetadata>> {
+    retrieve_object(object_handle, operation_type, kms, user, false).await
+}
+
+/// [`retrieve_object_for_operation`] for the Timestamping Authority itself: the only caller
+/// allowed to `Sign` with the key reserved by `[tsp]` (see [`ensure_not_reserved_for_tsa`]).
+pub(crate) async fn retrieve_tsa_signing_key(
+    object_handle: ObjectHandle<'_>,
+    kms: &KMS,
+    user: &UserId,
+) -> KResult<Arc<ObjectWithMetadata>> {
+    retrieve_object(object_handle, KmipOperation::Sign, kms, user, true).await
+}
+
+async fn retrieve_object(
+    object_handle: ObjectHandle<'_>,
+    operation_type: KmipOperation,
+    kms: &KMS,
+    user: &UserId,
+    tsa: bool,
+) -> KResult<Arc<ObjectWithMetadata>> {
+    // The handle can be a literal PKCS#12 password (see `resolve_pkcs12_password`): log its size only.
     trace!(
-        "uid_or_tags: {uid_or_tags:?}, user: {user}, \
-         operation_type: {operation_type:?}"
+        "object_handle: <{} chars>, user: {user}, operation_type: {operation_type:?}",
+        object_handle.as_str().len()
     );
 
-    for owm in kms.database.retrieve_objects(uid_or_tags).await?.values() {
+    let mut candidates = kms
+        .database
+        .retrieve_objects(object_handle)
+        .await?
+        .into_values();
+    // A snapshot re-read after persisting an automatic lifecycle transition is re-validated next.
+    let mut refreshed_owm: Option<Arc<ObjectWithMetadata>> = None;
+    // A disabled match is skipped like an unauthorized one; refused only if no other candidate fits.
+    let mut disabled_refusal: Option<KmsError> = None;
+    while let Some((mut owm, refreshed)) = refreshed_owm
+        .take()
+        .map(|owm| (owm, true))
+        .or_else(|| candidates.next().map(|owm| (owm, false)))
+    {
         trace!("Checking key with ID: {}", owm.id());
         let state = owm.state();
         // Allow retrieval based on state and operation semantics.
@@ -62,6 +119,8 @@ pub(crate) async fn retrieve_object_for_operation(
                     // ("cannot be activated") rather than Object_Not_Found; allow retrieval
                     // so activate.rs can emit the correct lifecycle error.
                     | KmipOperation::Activate
+                    // Validate reports a revoked certificate as Invalid (KMIP 2.1 §6.1.58)
+                    | KmipOperation::Validate
             ),
             State::Destroyed | State::Destroyed_Compromised => {
                 // KMIP profiles expect Get on a destroyed object to return OperationFailed / ObjectDestroyed
@@ -71,9 +130,14 @@ pub(crate) async fn retrieve_object_for_operation(
                 // Similarly, Activate on a destroyed object must return Wrong_Key_Lifecycle_State
                 // ("cannot be activated") rather than Object_Not_Found; allow retrieval so activate.rs
                 // can emit the correct lifecycle error.
+                // Export of a destroyed object succeeds without key material (KMIP 2.1 §6.1.18).
                 matches!(
                     operation_type,
-                    KmipOperation::Get | KmipOperation::GetAttributes | KmipOperation::Activate
+                    KmipOperation::Get
+                        | KmipOperation::Export
+                        | KmipOperation::GetAttributes
+                        | KmipOperation::Activate
+                        | KmipOperation::Validate
                 )
             }
         };
@@ -84,70 +148,85 @@ pub(crate) async fn retrieve_object_for_operation(
             continue;
         }
 
-        if user_has_permission(user, Some(owm), &operation_type, kms).await? {
+        if user_has_permission(user, Some(owm.as_ref()), &operation_type, kms).await? {
             trace!(
                 "User {user} has permission for operation {operation_type:?} on object {}",
                 owm.id()
             );
-            let mut owm = owm.to_owned();
+            // Checked once the caller is known to be authorized: refusing before would reveal
+            // which key the TSA uses.
+            if !tsa {
+                ensure_not_reserved_for_tsa(kms, &owm, operation_type).await?;
+            }
+            // Administrative disable (kill-switch): once the caller is known to be authorized,
+            // refuse every operation but attribute reads/writes and lifecycle changes, so an
+            // officer can still inspect, enable, revoke or destroy the object. Fail closed:
+            // an operation not listed here is refused.
+            if owm.is_disabled()
+                && !matches!(
+                    operation_type,
+                    KmipOperation::GetAttributes
+                        | KmipOperation::AddAttribute
+                        | KmipOperation::ModifyAttribute
+                        | KmipOperation::SetAttribute
+                        | KmipOperation::DeleteAttribute
+                        | KmipOperation::Activate
+                        | KmipOperation::Revoke
+                        | KmipOperation::Destroy
+                )
+            {
+                disabled_refusal.get_or_insert_with(|| disabled_error(owm.id()));
+                continue;
+            }
             // Compute effective state with lifecycle precedence:
             // - If the DB marks the object as Destroyed / Destroyed_Compromised / Compromised / Deactivated,
             //   NEVER override it with attribute-level values.
             // - Otherwise (Active/PreActive), prefer attribute PreActive when present to satisfy
             //   profile vectors that keep objects PreActive until explicit Activate.
-            let attr_state = owm.attributes().state;
-            let effective_state = match state {
-                State::Destroyed
-                | State::Destroyed_Compromised
-                | State::Compromised
-                | State::Deactivated
-                | State::Active => state, // never downgrade Active to PreActive
-                State::PreActive => attr_state.unwrap_or(State::PreActive),
-            };
-            // Synchronize both external attributes and embedded object attributes to effective state
-            owm.attributes_mut().state = Some(effective_state);
-            if let Ok(ref mut attributes) = owm.object_mut().attributes_mut() {
-                attributes.state = Some(effective_state);
+            let effective_state =
+                ObjectWithMetadata::stored_state_precedence(state, owm.attributes().state);
+            // Synchronize both external attributes and embedded object attributes to effective state.
+            // Only copy-on-write when something actually differs (cached objects are shared).
+            let embedded_differs = owm
+                .object()
+                .attributes()
+                .is_ok_and(|attributes| attributes.state != Some(effective_state));
+            if owm.attributes().state != Some(effective_state) || embedded_differs {
+                let owm = Arc::make_mut(&mut owm);
+                owm.attributes_mut().state = Some(effective_state);
+                if let Ok(attributes) = owm.object_mut().attributes_mut() {
+                    attributes.state = Some(effective_state);
+                }
             }
 
-            // KMIP 2.1 Auto-activation: Automatically activate PreActive objects when activation_date has passed
-            // This ensures the database state stays synchronized with the object's actual lifecycle state
-            if effective_state == State::PreActive {
-                // Check if activation_date is set and has passed
-                let activation_date = owm.attributes().activation_date.or_else(|| {
-                    // Fallback to object's attributes if not in metadata
-                    owm.object()
-                        .attributes()
-                        .ok()
-                        .and_then(|attrs| attrs.activation_date)
-                });
-
-                if let Some(activation_date) = activation_date {
-                    let now = time_normalize()?;
-                    if activation_date <= now {
-                        // Activation date has passed, automatically transition to Active
-                        trace!(
-                            "Auto-activating object {} (activation_date {} <= now {})",
-                            owm.id(),
-                            activation_date,
-                            now
+            // KMIP 2.1 §4.57 time-based transitions. A refreshed snapshot already carries the
+            // transition persisted on its first pass, so it is never transitioned again.
+            // Activate performs PreActive → Active itself and must still see PreActive.
+            if !refreshed
+                && operation_type != KmipOperation::Activate
+                && let Some(target) = due_lifecycle_transition(&owm, effective_state)?
+            {
+                trace!(
+                    "Auto-transitioning object {} from {effective_state} to {target}",
+                    owm.id()
+                );
+                match kms.database.update_state(owm.id(), target).await {
+                    // `update_state` bumped the stored version: re-read a coherent snapshot
+                    // (state, attributes, version) so a caller's optimistic lock matches the
+                    // store, and re-validate it from the top. Gone meanwhile → not found.
+                    Ok(()) => {
+                        refreshed_owm = kms.database.retrieve_object_arc(owm.id()).await?;
+                        continue;
+                    }
+                    Err(e) => {
+                        warn!(
+                            "Failed to persist automatic transition of object {} to {target}: {e}",
+                            owm.id()
                         );
-
-                        // Update state in both the object attributes and metadata
-                        owm.attributes_mut().state = Some(State::Active);
-                        if let Ok(ref mut attributes) = owm.object_mut().attributes_mut() {
-                            attributes.state = Some(State::Active);
-                        }
-
-                        // Persist the state change to database
-                        // Note: We do this synchronously to ensure consistency, but log errors
-                        // rather than failing the retrieval if the update fails
-                        if let Err(e) = kms.database.update_state(owm.id(), State::Active).await {
-                            warn!(
-                                "Failed to persist auto-activation of object {}: {}",
-                                owm.id(),
-                                e
-                            );
+                        let owm_mut = Arc::make_mut(&mut owm);
+                        owm_mut.attributes_mut().state = Some(target);
+                        if let Ok(attributes) = owm_mut.object_mut().attributes_mut() {
+                            attributes.state = Some(target);
                         }
                     }
                 }
@@ -169,17 +248,17 @@ pub(crate) async fn retrieve_object_for_operation(
                     | KmipOperation::DeleteAttribute
                     | KmipOperation::Activate
             );
-            if !skip_unwrap {
-                if let Some(defaults) = &kms.params.default_unwrap_types {
-                    if defaults.contains(&owm.object().object_type())
-                        && state != State::Destroyed
-                        && state != State::Destroyed_Compromised
-                    {
-                        let unwrapped_object =
-                            kms.get_unwrapped(owm.id(), owm.object(), user).await?;
-                        owm.set_object(unwrapped_object);
-                    }
-                }
+            if !skip_unwrap
+                && let Some(defaults) = &kms.params.default_unwrap_types
+                && defaults.contains(&owm.object().object_type())
+                // An hsm-bound object can only be unwrapped inside an HSM: the default never applies.
+                && !owm.attributes().is_hsm_bound(kms.vendor_id())
+                && state != State::Destroyed
+                && state != State::Destroyed_Compromised
+            {
+                let unwrapped_object =
+                    Box::pin(kms.get_unwrapped(owm.id(), owm.object(), user)).await?;
+                Arc::make_mut(&mut owm).set_object(unwrapped_object);
             }
 
             return Ok(owm);
@@ -190,10 +269,124 @@ pub(crate) async fn retrieve_object_for_operation(
         );
     }
 
-    Err(KmsError::Kmip21Error(
-        ErrorReason::Object_Not_Found,
-        format!("object not found for identifier {uid_or_tags}"),
-    ))
+    Err(disabled_refusal.unwrap_or_else(|| {
+        KmsError::Kmip21Error(
+            ErrorReason::Object_Not_Found,
+            format!("object not found for identifier {object_handle}"),
+        )
+    }))
+}
+
+/// RFC 3161 §2.1: the TSA key is used exclusively for time-stamp tokens. While `tsp_enabled`,
+/// refuse `Sign` and `Decrypt` (the RSA private-key operation is a signature over chosen bytes)
+/// and unwrapping with the TSA private key, whatever the caller's rights; the TSA signs through
+/// `routes::tsp`, which does not go through this check.
+///
+/// # Errors
+/// `InvalidRequest` when `object` is the reserved key and `operation` is `Sign` or `Decrypt`.
+pub(crate) async fn ensure_not_reserved_for_tsa(
+    kms: &KMS,
+    object: &ObjectWithMetadata,
+    operation: KmipOperation,
+) -> KResult<()> {
+    if matches!(operation, KmipOperation::Sign | KmipOperation::Decrypt) {
+        ensure_tsa_key_is_not_exported(kms, object).await?;
+    }
+    Ok(())
+}
+
+/// The reserved TSA private key never leaves the KMS: while `tsp_enabled`, refuse `Get`/`Export`
+/// of its material (plain, wrapped, or inside a PKCS#12) and the PKCS#7 export of the
+/// certificate, which is signed with it, whatever the caller's rights. Anyone able to read the
+/// key could forge time-stamp tokens offline with any `genTime`. The TSA certificate and the
+/// public key are not affected.
+///
+/// # Errors
+/// `InvalidRequest` when `object` is the reserved key.
+///
+/// The reserved key is the one named by `tsp_signing_key_uid`, the private key linked from the
+/// TSA certificate that UID names, or a private key whose own `CertificateLink` names it. The
+/// certificate's `PrivateKeyLink` is the link the TSA itself follows and does not change when
+/// the certificate is renewed, unlike the key's `CertificateLink`.
+pub(crate) async fn ensure_tsa_key_is_not_exported(
+    kms: &KMS,
+    object: &ObjectWithMetadata,
+) -> KResult<()> {
+    let tsp = &kms.params.tsp;
+    let Some(uid) = tsp.signing_key_uid.as_deref().filter(|_| tsp.enabled) else {
+        return Ok(());
+    };
+    if object.object().object_type() != ObjectType::PrivateKey {
+        return Ok(());
+    }
+    // Compare with the stored identifiers: the lookup of the configured UID may be
+    // case-insensitive (database collation) where `==` is not.
+    let configured = kms.database.retrieve_object_arc(uid).await?;
+    let tsa_uid = configured.as_ref().map_or(uid, |c| c.id());
+    let key_names_the_tsa_certificate = || {
+        object
+            .attributes()
+            .get_link(LinkType::CertificateLink)
+            .is_some_and(|link| linked_id_str(&link) == tsa_uid)
+    };
+    let certificate_names_the_key = || {
+        configured
+            .as_ref()
+            .filter(|c| c.object().object_type() == ObjectType::Certificate)
+            .and_then(|c| c.attributes().get_link(LinkType::PrivateKeyLink))
+            .is_some_and(|link| linked_id_str(&link) == object.id())
+    };
+    let reserved =
+        object.id() == tsa_uid || key_names_the_tsa_certificate() || certificate_names_the_key();
+    if reserved {
+        return Err(KmsError::InvalidRequest(format!(
+            "key {} is reserved for the Timestamping Authority (tsp_enabled)",
+            object.id()
+        )));
+    }
+    Ok(())
+}
+
+/// KMIP 2.1 §4.57 time-based transition due on an object in `state`: `PreActive` → Active once
+/// its Activation Date has passed (transition 4), chained with Active → Deactivated once its
+/// Deactivation Date has passed (transition 6). Dates come from the external attributes, then
+/// from the embedded object attributes. Returns the target state, if it differs from `state`.
+fn due_lifecycle_transition(owm: &ObjectWithMetadata, state: State) -> KResult<Option<State>> {
+    let date = |get: fn(&Attributes) -> Option<OffsetDateTime>| {
+        get(owm.attributes()).or_else(|| owm.object().attributes().ok().and_then(get))
+    };
+    lifecycle_transition(
+        state,
+        date(|a| a.activation_date),
+        date(|a| a.deactivation_date),
+    )
+}
+
+/// [`due_lifecycle_transition`] from the dates alone, for callers that only hold attributes
+/// (Locate). `Active` and `PreActive` are the only states with a time-based transition.
+pub(crate) fn lifecycle_transition(
+    state: State,
+    activation_date: Option<OffsetDateTime>,
+    deactivation_date: Option<OffsetDateTime>,
+) -> KResult<Option<State>> {
+    let (activation, deactivation) = match state {
+        State::PreActive => (activation_date, deactivation_date),
+        State::Active => (None, deactivation_date),
+        _ => return Ok(None),
+    };
+    if activation.is_none() && deactivation.is_none() {
+        return Ok(None);
+    }
+    let now = time_normalize()?;
+    let active = state == State::Active || activation.is_some_and(|d| d <= now);
+    let target = if active && deactivation.is_some_and(|d| d <= now) {
+        State::Deactivated
+    } else if active {
+        State::Active
+    } else {
+        state
+    };
+    Ok((target != state).then_some(target))
 }
 
 /// Check if a user has permission to perform an operation on an object.
@@ -209,7 +402,7 @@ pub(crate) async fn retrieve_object_for_operation(
 ///  * `Ok(true)` if the user has permission to perform the operation on the object.
 ///  * `Ok(false)` if the user does not have permission to perform the operation on the object.
 pub(crate) async fn user_has_permission(
-    user: &str,
+    user: &UserId,
     owm: Option<&ObjectWithMetadata>,
     operation_type: &KmipOperation,
     kms: &KMS,
@@ -220,16 +413,21 @@ pub(crate) async fn user_has_permission(
         None => "*",
     };
 
-    // HSM keys: admins have full access to all keys in their HSM instance(s).
-    if has_prefix(id).is_some() {
-        let is_hsm_admin = kms
-            .params
-            .hsm_instances
-            .iter()
-            .any(|inst| inst.admin.iter().any(|a| a == "*" || a == user));
-        if is_hsm_admin {
-            return Ok(true);
-        }
+    // CryptoOfficer bypass: if the user is an active CryptoOfficer, grant access to
+    // all non-HSM objects. HSM-backed keys are governed by the HSM admin rules below
+    // and are therefore excluded from this bypass.
+    if !ObjectHandle::from(id).is_hsm() && kms.is_crypto_officer(user).await? {
+        warn!(
+            "CRYPTO_OFFICER_ACCESS: crypto officer {user} bypassed normal permission check on {id} for {operation_type:?}"
+        );
+        return Ok(true);
+    }
+
+    // HSM keys: admins have full access to all keys of their own HSM instance(s) only.
+    if let Some(prefix) = ObjectHandle::from(id).hsm_prefix()
+        && is_hsm_admin_of(&kms.params.hsm_instances, prefix, user)
+    {
+        return Ok(true);
     }
 
     let permissions = kms
@@ -247,7 +445,7 @@ pub(crate) async fn user_has_permission(
     // HSM keys: each operation must be explicitly granted — no generic Get wildcard.
     // Exception: Get and Export are semantically equivalent (both read key material),
     // so holding either permission grants access for both operations.
-    if has_prefix(id).is_some() {
+    if ObjectHandle::from(id).is_hsm() {
         if permissions.contains(operation_type) {
             return Ok(true);
         }
@@ -260,4 +458,191 @@ pub(crate) async fn user_has_permission(
     }
 
     Ok(permissions.contains(operation_type) || permissions.contains(&KmipOperation::Get))
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result-returning tests assert with assert!/assert_eq!"
+)]
+mod tests {
+    use std::collections::HashSet;
+
+    use cosmian_kms_server_database::reexport::{
+        cosmian_kmip::{
+            kmip_0::kmip_types::State,
+            kmip_2_1::{
+                KmipOperation, kmip_attributes::Attributes, kmip_types::CryptographicAlgorithm,
+                requests::create_symmetric_key_kmip_object,
+            },
+            time_normalize,
+        },
+        cosmian_kms_interfaces::AtomicOperation,
+    };
+    use time::Duration;
+
+    use super::{is_hsm_admin_of, retrieve_object_for_operation};
+    use crate::{
+        config::HsmInstanceParams, core::uid_utils::ObjectHandle, error::KmsError,
+        middlewares::UserId, result::KResult, tests::test_utils::test_kms,
+    };
+
+    /// A time-based transition persisted during retrieval bumps the stored version: the
+    /// returned object must be the refreshed store snapshot (persisted state, current
+    /// version), so a version-guarded write by the caller does not conflict with the
+    /// retrieval's own write. Covers transition 4, transition 6, and both chained.
+    #[tokio::test]
+    async fn test_auto_transition_returns_refreshed_snapshot() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("retrieve_refresh_owner@example.com");
+        let past = time_normalize()? - Duration::hours(1);
+        let cases = [
+            (State::PreActive, Some(past), None, State::Active),
+            (State::Active, None, Some(past), State::Deactivated),
+            (State::PreActive, Some(past), Some(past), State::Deactivated),
+        ];
+        for (stored_state, activation_date, deactivation_date, expected) in cases {
+            let attributes = Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                state: Some(stored_state),
+                activation_date,
+                deactivation_date,
+                ..Attributes::default()
+            };
+            let object = create_symmetric_key_kmip_object("x-vendor", &[7_u8; 32], &attributes)?;
+            let uid = kms
+                .database
+                .create(None, &owner, &object, &attributes, &HashSet::new())
+                .await?;
+
+            let owm = retrieve_object_for_operation(
+                ObjectHandle::from(uid.as_str()),
+                KmipOperation::GetAttributes,
+                &kms,
+                &owner,
+            )
+            .await?;
+
+            let stored = kms
+                .database
+                .retrieve_object(&uid)
+                .await?
+                .expect("object must still exist");
+            let case = format!("{stored_state} → {expected}");
+            assert_eq!(stored.state(), expected, "{case}: transition persisted");
+            assert_eq!(owm.state(), expected, "{case}: returned state");
+            assert_eq!(owm.attributes().state, Some(expected), "{case}: attributes");
+            assert!(owm.version().is_some(), "{case}: SQLite tracks versions");
+            assert_eq!(owm.version(), stored.version(), "{case}: returned version");
+        }
+        Ok(())
+    }
+
+    /// `Activate` must see a `PreActive` object even when its `ActivationDate` has passed,
+    /// otherwise the explicit Activate would be rejected as Active → Active.
+    #[tokio::test]
+    async fn test_activate_retrieval_skips_auto_transition() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("retrieve_activate_owner@example.com");
+        let attributes = Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            state: Some(State::PreActive),
+            activation_date: Some(time_normalize()? - Duration::hours(1)),
+            ..Attributes::default()
+        };
+        let object = create_symmetric_key_kmip_object("x-vendor", &[7_u8; 32], &attributes)?;
+        let uid = kms
+            .database
+            .create(None, &owner, &object, &attributes, &HashSet::new())
+            .await?;
+        let owm = retrieve_object_for_operation(
+            ObjectHandle::from(uid.as_str()),
+            KmipOperation::Activate,
+            &kms,
+            &owner,
+        )
+        .await?;
+        assert_eq!(owm.state(), State::PreActive);
+        Ok(())
+    }
+
+    /// The refresh must not weaken the optimistic lock: a write landing after the
+    /// refreshed snapshot was read still rejects a writer holding that snapshot's version.
+    #[tokio::test]
+    async fn test_auto_transition_refresh_keeps_optimistic_lock() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("retrieve_refresh_lock_owner@example.com");
+        let attributes = Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            state: Some(State::Active),
+            deactivation_date: Some(time_normalize()? - Duration::hours(1)),
+            ..Attributes::default()
+        };
+        let object = create_symmetric_key_kmip_object("x-vendor", &[7_u8; 32], &attributes)?;
+        let uid = kms
+            .database
+            .create(None, &owner, &object, &attributes, &HashSet::new())
+            .await?;
+        let owm = retrieve_object_for_operation(
+            ObjectHandle::from(uid.as_str()),
+            KmipOperation::GetAttributes,
+            &kms,
+            &owner,
+        )
+        .await?;
+        let version = owm.version().expect("SQLite tracks versions");
+
+        // Concurrent writer lands after the refresh.
+        kms.database
+            .update_object(&uid, owm.object(), owm.attributes(), None)
+            .await?;
+
+        let mut stale_attributes = owm.attributes().clone();
+        stale_attributes.rotate_interval = Some(42);
+        let err = kms
+            .database
+            .atomic(
+                &owner,
+                &[AtomicOperation::UpdateObjectIfVersion((
+                    uid.clone(),
+                    owm.object().clone(),
+                    stale_attributes,
+                    None,
+                    version,
+                ))],
+            )
+            .await
+            .expect_err("a write holding the pre-concurrent-write version must be rejected");
+        let err = KmsError::from(err);
+        assert!(matches!(err, KmsError::Conflict(_)), "{err:?}");
+        let stored = kms
+            .database
+            .retrieve_object(&uid)
+            .await?
+            .expect("object must still exist");
+        assert_ne!(stored.attributes().rotate_interval, Some(42));
+        assert_eq!(stored.version(), Some(version + 1));
+        Ok(())
+    }
+
+    #[test]
+    fn hsm_admin_is_scoped_to_its_own_instance() {
+        let instance = |prefix: &str, admin: &str| HsmInstanceParams {
+            model: "m".to_owned(),
+            admin: vec![admin.to_owned()],
+            slot_passwords: std::collections::HashMap::new(),
+            prefix: prefix.to_owned(),
+        };
+        let instances = [
+            instance("hsm::a", "alice"),
+            instance("hsm::b", "carol"),
+            instance("hsm::w", "*"),
+        ];
+        assert!(is_hsm_admin_of(&instances, "hsm::a", "alice"));
+        assert!(!is_hsm_admin_of(&instances, "hsm::b", "alice"));
+        assert!(is_hsm_admin_of(&instances, "hsm::w", "anyone"));
+        assert!(!is_hsm_admin_of(&instances, "hsm::a", "carol"));
+        assert!(!is_hsm_admin_of(&instances, "hsm::a", "bob"));
+        assert!(!is_hsm_admin_of(&instances, "hsm::c", "alice"));
+    }
 }

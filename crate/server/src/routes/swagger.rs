@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use actix_web::{HttpResponse, get, web::Data};
 use clap::crate_version;
 
@@ -7,7 +5,7 @@ use crate::{core::KMS, result::KResult};
 
 /// Serve the raw `OpenAPI` 3.1 schema (YAML) with the server URL and version injected dynamically.
 #[get("/openapi.yaml")]
-pub(crate) async fn get_openapi_yaml(kms: Data<Arc<KMS>>) -> KResult<HttpResponse> {
+pub(crate) async fn get_openapi_yaml(kms: Data<KMS>) -> KResult<HttpResponse> {
     const SCHEMA: &str = include_str!("../../documentation/openapi.yaml");
 
     // When a public URL is explicitly configured, replace the relative `url: /`
@@ -72,7 +70,7 @@ pub(crate) async fn get_swagger_ui() -> KResult<HttpResponse> {
             SwaggerUIBundle({\n\
               url: \"/openapi.yaml\",\n\
               dom_id: \"#swagger-ui\",\n\
-              presets: [SwaggerUIBundle.presets.apis, SwaggerUIBundle.SwaggerUIStandalonePreset],\n\
+              presets: [SwaggerUIBundle.presets.apis],\n\
               layout: \"BaseLayout\",\n\
               deepLinking: true,\n\
               displayRequestDuration: true,\n\

@@ -1,15 +1,23 @@
 use ckms::reexport::cosmian_kms_cli_actions::reexport::cosmian_kmip::kmip_2_1::kmip_objects::Object;
 use cosmian_pkcs11_module::{ModuleError, ModuleResult, traits::DataObject};
-use sha3::Digest;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{error::Pkcs11Error, kms_object::KmsObject, pkcs11_error};
 
 /// A PKCS11 data object is a `DataObject` that wraps data from a KMS object
-#[derive(Debug)]
 pub(crate) struct Pkcs11DataObject {
     remote_id: String,
     value: Zeroizing<Vec<u8>>,
+}
+
+/// Prints only the length of `value`, never its bytes.
+impl std::fmt::Debug for Pkcs11DataObject {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Pkcs11DataObject")
+            .field("remote_id", &self.remote_id)
+            .field("value_len", &self.value.len())
+            .finish()
+    }
 }
 
 impl TryFrom<KmsObject> for Pkcs11DataObject {
@@ -40,16 +48,6 @@ impl DataObject for Pkcs11DataObject {
 
     fn application(&self) -> Vec<u8> {
         b"Cosmian KMS PKCS11 provider".to_vec()
-    }
-
-    fn data_hash(&self) -> Vec<u8> {
-        // This is a hash of key material which may be leaked by the application
-        // We need pre-image and collision resistance.
-        // => use a cryptographic SHA3-256 hash
-        let mut hasher = sha3::Sha3_256::new();
-        hasher.update(self.value.as_slice());
-        let result = hasher.finalize();
-        result.to_vec()
     }
 }
 

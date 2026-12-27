@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="492" viewBox="0 0 820 492" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Audit event queueing and the failure mode when the queue is full</title>
+  <desc id="d">A client sends a request and the KMS executes the operation, then queues the audit event. When the event is queued the response is returned and the writer persists the event later. When the queue is full or the writer has stopped, continue mode keeps serving and drops the event, while reject mode returns HTTP 503.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .bad{fill:#cf222e}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="20" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="226.7" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="433.3" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="640" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-cache" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M13.5 3L5.5 13.5h6L10.5 21l8-10.5h-6z"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect x="8" y="220" width="804" height="248" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M8 220h37.2v13l-8 8h-29.2z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <line x1="8" y1="332" x2="812" y2="332" stroke="#8c959f" stroke-width="1.2" stroke-dasharray="6 4"/>
+    <line class="life" x1="100" y1="68" x2="100" y2="480"/>
+    <line class="life" x1="306.7" y1="68" x2="306.7" y2="480"/>
+    <line class="life" x1="513.3" y1="68" x2="513.3" y2="480"/>
+    <line class="life" x1="720" y1="68" x2="720" y2="480"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M100 112L304.7 112" marker-end="url(#ah)"/>
+    <path class="edge" d="M306.7 138L334.7 138Q342.7 138 342.7 146L342.7 152Q342.7 160 334.7 160L308.7 160" marker-end="url(#ah)"/>
+    <path class="edge" d="M306.7 204L511.3 204" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M306.7 256L102 256" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M513.3 316L718 316" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M306.7 392L102 392" marker-end="url(#ah-open)"/>
+    <path class="edge ret" d="M306.7 452L102 452" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="20" y="16" width="160" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="20" y="16" width="160" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-app" x="64.2" y="32" width="20" height="20"/>
+    <text class="t" x="90.2" y="47">Client</text>
+    <rect x="226.7" y="16" width="160" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="226.7" y="16" width="160" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="255.7" y="32" width="20" height="20"/>
+    <text class="t" x="281.7" y="47">Eviden KMS</text>
+    <rect x="433.3" y="16" width="160" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="433.3" y="16" width="160" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-cache" x="458.5" y="32" width="20" height="20"/>
+    <text class="t" x="484.5" y="47">Audit queue</text>
+    <rect x="640" y="16" width="160" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="640" y="16" width="160" height="4" fill="#2b8a94" clip-path="url(#c4)"/>
+    <use href="#i-db" x="657.6" y="32" width="20" height="20"/>
+    <text class="t" x="683.6" y="47">Audit backend</text>
+  </g>
+  <g id="labels">
+    <text class="lbl" x="203.3" y="104" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">KMIP request</text>
+    <circle cx="78" cy="112" r="10" fill="#f14611"/>
+    <text class="num" x="78" y="116" text-anchor="middle">1</text>
+    <text class="lbl" x="350.7" y="150" text-anchor="start">Execute the operation</text>
+    <circle cx="284.7" cy="138" r="10" fill="#f14611"/>
+    <text class="num" x="284.7" y="142" text-anchor="middle">2</text>
+    <text class="lbl" x="410" y="196" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Queue the audit event</text>
+    <circle cx="284.7" cy="204" r="10" fill="#f14611"/>
+    <text class="num" x="284.7" y="208" text-anchor="middle">3</text>
+    <text class="lbl" x="203.3" y="248" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Response</text>
+    <text class="lbl" x="616.7" y="292" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">Write the event</text>
+    <text class="lbl" x="616.7" y="308" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">(after the response)</text>
+    <circle cx="491.3" cy="316" r="10" fill="#f14611"/>
+    <text class="num" x="491.3" y="320" text-anchor="middle">5</text>
+    <text class="lbl" x="203.3" y="368" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">continue: normal response</text>
+    <text class="lbl" x="203.3" y="384" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">event dropped, error logged</text>
+    <circle cx="328.7" cy="392" r="10" fill="#f14611"/>
+    <text class="num" x="328.7" y="396" text-anchor="middle">6</text>
+    <text class="lbl bad" x="203.3" y="428" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">reject: HTTP 503</text>
+    <text class="lbl bad" x="203.3" y="444" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">operation already executed</text>
+    <circle cx="328.7" cy="452" r="10" fill="#f14611"/>
+    <text class="num" x="328.7" y="456" text-anchor="middle">7</text>
+    <text class="zl" x="16" y="235">ALT</text>
+    <text class="s" x="53.2" y="235" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">[event queued]</text>
+    <circle cx="328.7" cy="256" r="10" fill="#f14611"/>
+    <text class="num" x="328.7" y="260" text-anchor="middle">4</text>
+    <text class="s" x="16" y="347" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">[queue full or writer stopped]</text>
+  </g>
+</svg>

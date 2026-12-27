@@ -4,16 +4,22 @@ use cosmian_kms_client::KmsClient;
 use self::{
     certify::CertifyAction, decrypt_certificate::DecryptCertificateAction,
     destroy_certificate::DestroyCertificateAction, encrypt_certificate::EncryptCertificateAction,
-    export_certificate::ExportCertificateAction, import_certificate::ImportCertificateAction,
+    export_certificate::ExportCertificateAction, generate_crl::GenerateCrlAction,
+    generate_csr::GenerateCsrAction, import_certificate::ImportCertificateAction,
     revoke_certificate::RevokeCertificateAction, validate_certificate::ValidateCertificatesAction,
 };
-use crate::{actions::shared::ActivateKeyAction, error::result::KmsCliResult};
+use crate::{
+    actions::shared::{ActivateKeyAction, SetRotationPolicyAction},
+    error::result::KmsCliResult,
+};
 
 pub(crate) mod certify;
 pub(crate) mod decrypt_certificate;
 pub(crate) mod destroy_certificate;
 pub(crate) mod encrypt_certificate;
 pub(crate) mod export_certificate;
+pub(crate) mod generate_crl;
+pub(crate) mod generate_csr;
 pub(crate) mod import_certificate;
 pub(crate) mod revoke_certificate;
 pub(crate) mod validate_certificate;
@@ -26,9 +32,13 @@ pub enum CertificatesCommands {
     Decrypt(DecryptCertificateAction),
     Encrypt(EncryptCertificateAction),
     Export(ExportCertificateAction),
+    GenerateCrl(GenerateCrlAction),
+    GenerateCsr(GenerateCsrAction),
     Import(ImportCertificateAction),
     Revoke(RevokeCertificateAction),
     Destroy(DestroyCertificateAction),
+    /// Set the automatic rotation policy on a certificate (interval, offset, keyset name).
+    SetRotationPolicy(SetRotationPolicyAction),
     Validate(ValidateCertificatesAction),
 }
 
@@ -70,6 +80,12 @@ impl CertificatesCommands {
                 action.run(kms_rest_client).await?;
                 Ok(())
             }
+            Self::GenerateCrl(action) => {
+                action.run(kms_rest_client).await?;
+                Ok(())
+            }
+            Self::GenerateCsr(action) => action.run(kms_rest_client).await,
+            Self::SetRotationPolicy(action) => action.run(kms_rest_client).await,
             Self::Validate(action) => {
                 action.run(kms_rest_client).await?;
                 Ok(())

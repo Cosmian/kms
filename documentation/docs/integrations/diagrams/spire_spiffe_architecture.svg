@@ -1,0 +1,157 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="528" viewBox="0 0 820 528" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">SPIRE with Eviden KMS: plugins, Vault-compatible API and storage</title>
+  <desc id="d">The SPIRE Server runs a KeyManager plugin (hashicorp_vault) and an UpstreamAuthority plugin (vault). Both log in with AppRole through the KMS auth proxy, which forwards to auth-verifier. The KeyManager creates keys and signs digests on the KMS transit engine with an X-Vault-Token; the UpstreamAuthority sends CSRs to the PKI engine. Both engines store KMIP objects. SPIRE issues SVIDs to the SPIRE Agent, which serves workloads over the Workload API.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="410" y="52" width="188" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="410" y="152" width="188" height="56" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="410" y="244" width="188" height="72" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-cert" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="11" rx="1.5"/>
+        <path d="M7 8h8M7 11h4"/>
+        <circle cx="17" cy="15.5" r="2.6"/>
+        <path d="M16 17.8l-.9 3.2 1.9-1 1.9 1-.9-3.2"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="16" y="16" width="248" height="320" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
+    <text class="zl" x="28" y="36" fill="#6e7781">SPIRE SERVER</text>
+    <rect class="zone" x="394" y="16" width="220" height="400" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="406" y="36" fill="#f14611">EVIDEN KMS (VAULT_ADDR)</text>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M248 88L410 88" marker-end="url(#ah)"/>
+    <path class="edge" d="M248 124L322 124Q330 124 330 132L330 164Q330 172 338 172L410 172" marker-end="url(#ah)"/>
+    <path class="edge" d="M248 240L322 240Q330 240 330 232L330 196Q330 188 338 188L410 188" marker-end="url(#ah)"/>
+    <path class="edge" d="M248 280L410 280" marker-end="url(#ah)"/>
+    <path class="edge" d="M598 100L602 100Q606 100 606 108L606 364Q606 372 602 372L598 372" marker-end="url(#ah)"/>
+    <path class="edge" d="M504 316L504 344" marker-end="url(#ah)"/>
+    <path class="edge" d="M598 180H601a5 5 0 0 1 10 0H680" marker-end="url(#ah)"/>
+    <path class="edge" d="M140 336L140 456" marker-end="url(#ah)"/>
+    <path class="edge" d="M248 484L394 484" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="32" y="40" width="216" height="96" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="130" y="43" width="20" height="20"/>
+    <text class="t" x="140" y="80" text-anchor="middle">KeyManager plugin</text>
+    <text class="s" x="140" y="96" text-anchor="middle">hashicorp_vault</text>
+    <text class="s" x="140" y="112" text-anchor="middle">(stores and uses</text>
+    <text class="s" x="140" y="128" text-anchor="middle">CA + JWT keys)</text>
+    <rect x="32" y="232" width="216" height="96" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-cert" x="130" y="235" width="20" height="20"/>
+    <text class="t" x="140" y="272" text-anchor="middle">UpstreamAuthority plugin</text>
+    <text class="s" x="140" y="288" text-anchor="middle">vault</text>
+    <text class="s" x="140" y="304" text-anchor="middle">(gets intermediate</text>
+    <text class="s" x="140" y="320" text-anchor="middle">CA signed)</text>
+    <rect x="410" y="52" width="188" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="410" y="52" width="188" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <text class="t" x="504" y="79" text-anchor="middle">/v1/transit/*</text>
+    <text class="s" x="504" y="95" text-anchor="middle">Transit engine</text>
+    <text class="s" x="504" y="111" text-anchor="middle">(key create, sign)</text>
+    <rect x="410" y="152" width="188" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="410" y="152" width="188" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <text class="t" x="504" y="179" text-anchor="middle">/v1/auth/*</text>
+    <text class="s" x="504" y="195" text-anchor="middle">auth proxy</text>
+    <rect x="410" y="244" width="188" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="410" y="244" width="188" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <text class="t" x="504" y="271" text-anchor="middle">/v1/pki/*</text>
+    <text class="s" x="504" y="287" text-anchor="middle">PKI engine</text>
+    <text class="s" x="504" y="303" text-anchor="middle">(sign-intermediate)</text>
+    <rect x="410" y="344" width="188" height="56" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-db" x="411" y="362" width="20" height="20"/>
+    <text class="t" x="439" y="369">KMIP objects</text>
+    <text class="s" x="439" y="385">SPIRE keys + root CA key</text>
+    <rect x="680" y="144" width="124" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="742" y="169" text-anchor="middle">auth-verifier</text>
+    <text class="s" x="742" y="185" text-anchor="middle">(AppRole,</text>
+    <text class="s" x="742" y="201" text-anchor="middle">token lifecycle)</text>
+    <rect x="32" y="456" width="216" height="56" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-server" x="84" y="474" width="20" height="20"/>
+    <text class="t" x="112" y="489">SPIRE Agent</text>
+    <rect x="394" y="456" width="220" height="56" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="456" y="474" width="20" height="20"/>
+    <text class="t" x="484" y="489">Workloads</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="276" y="61" width="106" height="54" rx="9"/>
+    <text class="lbl" x="329" y="77" text-anchor="middle" fill="#1a1a1a">X-Vault-Token</text>
+    <text class="lbl" x="329" y="93" text-anchor="middle" fill="#1a1a1a">create key,</text>
+    <text class="lbl" x="329" y="109" text-anchor="middle" fill="#1a1a1a">sign digest</text>
+    <rect class="pill" x="277" y="137" width="106" height="22" rx="9"/>
+    <text class="lbl" x="330" y="153" text-anchor="middle" fill="#1a1a1a">AppRole login</text>
+    <rect class="pill" x="277" y="203" width="106" height="22" rx="9"/>
+    <text class="lbl" x="330" y="219" text-anchor="middle" fill="#1a1a1a">AppRole login</text>
+    <rect class="pill" x="276" y="261" width="106" height="38" rx="9"/>
+    <text class="lbl" x="329" y="277" text-anchor="middle" fill="#1a1a1a">X-Vault-Token</text>
+    <text class="lbl" x="329" y="293" text-anchor="middle" fill="#1a1a1a">CSR</text>
+    <rect class="pill" x="620" y="169" width="50" height="22" rx="9"/>
+    <text class="lbl" x="645" y="185" text-anchor="middle" fill="#1a1a1a">proxy</text>
+    <rect class="pill" x="115" y="385" width="50" height="22" rx="9"/>
+    <text class="lbl" x="140" y="401" text-anchor="middle" fill="#1a1a1a">SVIDs</text>
+    <rect class="pill" x="272" y="473" width="99" height="22" rx="9"/>
+    <text class="lbl" x="321" y="489" text-anchor="middle" fill="#1a1a1a">Workload API</text>
+  </g>
+</svg>

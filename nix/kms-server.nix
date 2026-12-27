@@ -4,8 +4,8 @@
   lib ? pkgs.lib,
   # Optional external overrides; if null, will be constructed from nix/openssl.nix
   openssl36 ? null,
-  openssl312 ? null,
-  # Provide a rustPlatform that uses the desired Rust (e.g., 1.91.0) but
+  opensslFips ? null,
+  # Provide a rustPlatform that uses the desired Rust (e.g., 1.97.0) but
   # links against pkgs234 (glibc 2.34) on Linux for Rocky Linux 9 compatibility.
   rustPlatform ? pkgs.rustPlatform,
   # KMS version (from Cargo.toml)
@@ -23,7 +23,7 @@ let
       pkgs234
       lib
       openssl36
-      openssl312
+      opensslFips
       static
       features
       ;
@@ -32,52 +32,38 @@ let
     isFips
     baseVariant
     openssl36_
-    openssl312_
+    opensslFips_
     opensslLink
     mkFilteredSrc
+    opensslEnv
+    installFipsProvider
+    installNonFipsProviders
     ;
 
   variant = "${baseVariant}${if static then "-static-openssl" else "-dynamic-openssl"}";
 
-  # Expected deterministic sha256 of the final installed binary (cosmian_kms)
-  # Naming convention (matches repository files):
+  # Binary hash naming convention (matches repository files):
   #   cosmian-kms-server.<fips|non-fips>.<static-openssl|dynamic-openssl>.<arch>.<os>.sha256
-
-  # Pre-compute all platform-specific expected hash file paths at Nix evaluation time.
-  # If the file exists and contains a non-zero hash, it will be embedded in the
-  # installCheckPhase shell script for mandatory comparison.
+  # The hash is written to $out/bin/ during installCheckPhase so that
+  # the packaging script can copy it into nix/expected-hashes/ for cross-run tracking.
+  # NOTE: reading these hash files back into the Nix derivation at eval time (to enforce
+  # determinism inside installCheckPhase) was removed because it made the derivation hash
+  # depend on nix/expected-hashes/ contents.  When the packaging script writes the hash
+  # after the first `nix-build`, subsequent `nix-build` calls within the same CI step
+  # (deb → rpm → pkcs11-zip) saw a changed source, triggered a full rebuild, and produced
+  # a different binary on bistable non-deterministic builds — causing a hash mismatch on
+  # every other invocation.  Hash enforcement is now handled solely by enforce_binary_hash()
+  # in .mise/scripts/package/package_common.sh.
   linkTag = if static then "static-openssl" else "dynamic-openssl";
-  expectedHashDir = ./expected-hashes;
-
-  # Helper: read & trim a hash file, returning null when absent or placeholder (all zeros).
-  readHashFile =
-    name:
-    let
-      path = expectedHashDir + "/${name}";
-    in
-    if builtins.pathExists path then
-      let
-        raw = builtins.readFile path;
-        trimmed = lib.replaceStrings [ "\n" "\r" " " "\t" ] [ "" "" "" "" ] raw;
-        isPlaceholder = builtins.match "^0+$" trimmed != null;
-      in
-      if trimmed != "" && !isPlaceholder then trimmed else null
-    else
-      null;
-
-  # Pre-read expected hashes for every arch+os combination this derivation supports.
-  # Only the matching platform will actually use its value at build time.
-  expectedHash_x86_64_linux = readHashFile "cosmian-kms-server.${baseVariant}.${linkTag}.x86_64.linux.sha256";
-  expectedHash_aarch64_linux = readHashFile "cosmian-kms-server.${baseVariant}.${linkTag}.aarch64.linux.sha256";
-  expectedHash_x86_64_darwin = readHashFile "cosmian-kms-server.${baseVariant}.${linkTag}.x86_64.darwin.sha256";
-  expectedHash_arm64_darwin = readHashFile "cosmian-kms-server.${baseVariant}.${linkTag}.arm64.darwin.sha256";
-
-  # Compute the actual hash file path for writing during build
 
   filteredSrc = mkFilteredSrc [
-    "nix/expected-hashes"
     "test_data"
+    "test_vectors"
+    "test_configs"
     "documentation"
+    # Run (with the library it sources) by crate/server/src/tests/pgedge_failover_tests.rs in the static checkPhase.
+    ".mise/scripts/ops/promote_region.sh"
+    ".mise/lib/common.sh"
   ];
 
   installCheckPhase = ''
@@ -143,7 +129,11 @@ let
       echo "$ACTUAL" > "$out/bin/cosmian_kms.sha256"
       echo "Binary hash: $ACTUAL (saved to $out/bin/cosmian_kms.sha256)"
 
-      # Determine expected hash (resolved at Nix evaluation time from nix/expected-hashes/)
+      # Write the binary hash for the packaging script to pick up.
+      # Hash enforcement (determinism gate) is handled by enforce_binary_hash() in
+      # .mise/scripts/package/package_common.sh — reading it back here at Nix eval
+      # time would bake the hash into the derivation, causing a new store path on
+      # every subsequent nix-build call within the same CI step (deb→rpm→pkcs11-zip).
       ARCH_LINUX="$(uname -m)"
       case "$ARCH_LINUX" in
         x86_64) ARCH_TAG="x86_64" ;;
@@ -151,33 +141,8 @@ let
         *) ARCH_TAG="$ARCH_LINUX" ;;
       esac
       HASH_FILENAME="cosmian-kms-server.${baseVariant}.${linkTag}.$ARCH_TAG.linux.sha256"
-
-      # Pick the expected hash for the current architecture
-      EXPECTED=""
-      case "$ARCH_LINUX" in
-        x86_64)  EXPECTED="${toString expectedHash_x86_64_linux}" ;;
-        aarch64) EXPECTED="${toString expectedHash_aarch64_linux}" ;;
-      esac
-
-      if [ -n "$EXPECTED" ]; then
-        if [ "$ACTUAL" = "$EXPECTED" ]; then
-          echo "Deterministic hash check PASSED: $ACTUAL"
-        else
-          echo "ERROR: Deterministic hash MISMATCH!"
-          echo "  Expected: $EXPECTED"
-          echo "  Actual:   $ACTUAL"
-          echo "  File:     nix/expected-hashes/$HASH_FILENAME"
-          echo ""
-          echo "If this is an intentional change, update the expected hash:"
-          echo "  echo '$ACTUAL' > nix/expected-hashes/$HASH_FILENAME"
-          exit 1
-        fi
-      else
-        echo "NOTE: No expected hash file for $HASH_FILENAME — skipping enforcement (bootstrap mode)"
-      fi
-
       echo "$ACTUAL" > "$out/bin/$HASH_FILENAME"
-      echo "Expected hash file saved to: $out/bin/$HASH_FILENAME"
+      echo "Binary hash saved to: $out/bin/$HASH_FILENAME"
       echo "To update repository, copy this file to: nix/expected-hashes/$HASH_FILENAME"
     elif [ "$(uname)" = "Darwin" ]; then
       # macOS-specific checks
@@ -200,36 +165,12 @@ let
       echo "$ACTUAL" > "$out/bin/cosmian_kms.sha256"
       echo "Binary hash: $ACTUAL (saved to $out/bin/cosmian_kms.sha256)"
 
-      # Determine expected hash (resolved at Nix evaluation time from nix/expected-hashes/)
+      # Write the binary hash for the packaging script to pick up.
+      # See Linux section comment above for why hash enforcement was moved out of Nix.
       ARCH="$(uname -m)"
       HASH_FILENAME="cosmian-kms-server.${baseVariant}.${linkTag}.$ARCH.darwin.sha256"
-
-      # Pick the expected hash for the current architecture
-      EXPECTED=""
-      case "$ARCH" in
-        x86_64)       EXPECTED="${toString expectedHash_x86_64_darwin}" ;;
-        arm64|aarch64) EXPECTED="${toString expectedHash_arm64_darwin}" ;;
-      esac
-
-      if [ -n "$EXPECTED" ]; then
-        if [ "$ACTUAL" = "$EXPECTED" ]; then
-          echo "Deterministic hash check PASSED: $ACTUAL"
-        else
-          echo "ERROR: Deterministic hash MISMATCH!"
-          echo "  Expected: $EXPECTED"
-          echo "  Actual:   $ACTUAL"
-          echo "  File:     nix/expected-hashes/$HASH_FILENAME"
-          echo ""
-          echo "If this is an intentional change, update the expected hash:"
-          echo "  echo '$ACTUAL' > nix/expected-hashes/$HASH_FILENAME"
-          exit 1
-        fi
-      else
-        echo "NOTE: No expected hash file for $HASH_FILENAME — skipping enforcement (bootstrap mode)"
-      fi
-
       echo "$ACTUAL" > "$out/bin/$HASH_FILENAME"
-      echo "Expected hash file saved to: $out/bin/$HASH_FILENAME"
+      echo "Binary hash saved to: $out/bin/$HASH_FILENAME"
       echo "To update repository, copy this file to: nix/expected-hashes/$HASH_FILENAME"
     fi
 
@@ -239,8 +180,8 @@ let
     # At runtime, we override it with OPENSSL_CONF environment variable to use /usr/local/cosmian/lib/ssl
     # Full FIPS validation happens in smoke test with proper environment variables set
     ${lib.optionalString (static && pkgs.stdenv.isLinux) ''
-      strings "$BIN" | grep -q "OpenSSL 3.6.2" || { echo "ERROR: Binary not statically linked against OpenSSL 3.6.2"; exit 1; }
-      echo "Binary validation OK (OpenSSL 3.6.2 statically linked)"
+      strings "$BIN" | grep -q "OpenSSL ${openssl36_.version}" || { echo "ERROR: Binary not statically linked against OpenSSL ${openssl36_.version}"; exit 1; }
+      echo "Binary validation OK (OpenSSL ${openssl36_.version} statically linked)"
     ''}
     ${lib.optionalString (static && pkgs.stdenv.isDarwin) ''
       echo "Skipping static OpenSSL string check on macOS (validation handled via FIPS modules and runtime tests)"
@@ -314,10 +255,12 @@ rustPlatform.buildRustPackage rec {
   );
 
   # Environment for openssl-sys to pick our OpenSSL
-  OPENSSL_DIR = opensslLink;
-  OPENSSL_LIB_DIR = "${opensslLink}/lib";
-  OPENSSL_INCLUDE_DIR = "${opensslLink}/include";
-  OPENSSL_NO_VENDOR = 1;
+  inherit (opensslEnv)
+    OPENSSL_DIR
+    OPENSSL_LIB_DIR
+    OPENSSL_INCLUDE_DIR
+    OPENSSL_NO_VENDOR
+    ;
 
   # Custom build/install to re-link the final binary with the system dynamic
   # loader only for the main artifact (avoids impacting build scripts),
@@ -359,39 +302,19 @@ rustPlatform.buildRustPackage rec {
         cp -R "${ui}/dist/"* "$out/usr/local/cosmian/ui/dist/"
       ''}
 
-    ${lib.optionalString isFips ''
-      mkdir -p "$out/usr/local/cosmian/lib"
-      # Use OpenSSL 3.1.2 for FIPS provider and configs
-      cp -r "${openssl312_}/usr/local/cosmian/lib/ossl-modules" "$out/usr/local/cosmian/lib/"
-      cp -r "${openssl312_}/usr/local/cosmian/lib/ssl" "$out/usr/local/cosmian/lib/"
-    ''}
+    ${lib.optionalString isFips installFipsProvider}
 
-    ${lib.optionalString (!isFips && static) ''
-      # Non-FIPS static: ship OpenSSL 3.6.2 provider modules (legacy, default)
-      # and a non-FIPS openssl.cnf that activates default+legacy (not fips) providers.
-      # This is needed for PKCS#12 parsing and other legacy algorithms at runtime.
-      mkdir -p "$out/usr/local/cosmian/lib/ossl-modules"
-      mkdir -p "$out/usr/local/cosmian/lib/ssl"
-      if [ -d "${openssl36_}/usr/local/cosmian/lib/ossl-modules" ]; then
-        cp -r "${openssl36_}/usr/local/cosmian/lib/ossl-modules/"* "$out/usr/local/cosmian/lib/ossl-modules/" 2>/dev/null || true
-      elif [ -d "${openssl36_}/lib/ossl-modules" ]; then
-        cp -r "${openssl36_}/lib/ossl-modules/"* "$out/usr/local/cosmian/lib/ossl-modules/" 2>/dev/null || true
-      fi
-      # Ship non-FIPS openssl.cnf (generated by openssl.nix with enableLegacy)
-      if [ -f "${openssl36_}/usr/local/cosmian/lib/ssl/openssl.cnf" ]; then
-        cp "${openssl36_}/usr/local/cosmian/lib/ssl/openssl.cnf" "$out/usr/local/cosmian/lib/ssl/"
-      fi
-    ''}
+    ${lib.optionalString (!isFips && static) installNonFipsProviders}
 
       ${lib.optionalString (!static) ''
         # Dynamic linkage variant: ship libssl and libcrypto
         mkdir -p "$out/usr/local/cosmian/lib"
-        # For FIPS dynamic builds, use OpenSSL 3.1.2 to match the FIPS provider version
-        # For non-FIPS dynamic builds, use OpenSSL 3.6.2
+        # For FIPS dynamic builds, use the FIPS provider's OpenSSL to match the provider version
+        # For non-FIPS dynamic builds, use the main OpenSSL
         ${
           if isFips then
             ''
-              opensslSrc="${openssl312_}"
+              opensslSrc="${opensslFips_}"
             ''
           else
             ''
@@ -413,7 +336,7 @@ rustPlatform.buildRustPackage rec {
             fi
           done
         fi
-        # For non-FIPS dynamic builds, also include provider modules from OpenSSL 3.6.2 (e.g., legacy)
+        # For non-FIPS dynamic builds, also include provider modules from the main OpenSSL (e.g., legacy)
         ${lib.optionalString (!isFips) ''
           mkdir -p "$out/usr/local/cosmian/lib/ossl-modules"
           if [ -d "${openssl36_}/usr/local/cosmian/lib/ossl-modules" ]; then
@@ -421,7 +344,7 @@ rustPlatform.buildRustPackage rec {
           elif [ -d "${openssl36_}/lib/ossl-modules" ]; then
             cp -r "${openssl36_}/lib/ossl-modules" "$out/usr/local/cosmian/lib/"
           else
-            echo "WARNING: OpenSSL 3.6.2 ossl-modules directory not found; legacy provider may be missing"
+            echo "WARNING: OpenSSL ${openssl36_.version} ossl-modules directory not found; legacy provider may be missing"
           fi
         ''}
       ''}
@@ -431,7 +354,7 @@ rustPlatform.buildRustPackage rec {
       KMS Server ${variant} (${if static then "static" else "dynamic"} OpenSSL)
       Version: ${version}
       OpenSSL (link): ${opensslLink}
-      ${lib.optionalString isFips "FIPS provider: from OpenSSL 3.1.2 (usr/local/cosmian/lib)"}
+      ${lib.optionalString isFips "FIPS provider: from OpenSSL ${opensslFips_.version} (usr/local/cosmian/lib)"}
       EOF
   '';
 
@@ -516,27 +439,22 @@ rustPlatform.buildRustPackage rec {
         export RUST_BACKTRACE=1
       ''
       + (
-        if isFips then
-          ''
-            # FIPS: tests use the 3.1.2 provider
-            export OPENSSL_DIR="${openssl312_}"
-            export OPENSSL_LIB_DIR="${openssl312_}/lib"
-            export OPENSSL_INCLUDE_DIR="${openssl312_}/include"
-            export OPENSSL_CONF="${openssl312_}/ssl/openssl.cnf"
-            export OPENSSL_MODULES="${openssl312_}/lib/ossl-modules"
-          ''
-        else
-          ''
-            # Non-FIPS: the binary needs the legacy provider at runtime.
-            # Point OPENSSL_CONF/MODULES to the Nix-store copy so legacy.so
-            # is found (compiled-in OPENSSLDIR=/usr/local/cosmian/… doesn't
-            # exist in the sandbox).
-            export OPENSSL_DIR="${openssl36_}"
-            export OPENSSL_LIB_DIR="${openssl36_}/lib"
-            export OPENSSL_INCLUDE_DIR="${openssl36_}/include"
-            export OPENSSL_CONF="${openssl36_}/ssl/openssl.cnf"
-            export OPENSSL_MODULES="${openssl36_}/lib/ossl-modules"
-          ''
+        let
+          # FIPS: tests use the CMVP-validated provider.
+          # Non-FIPS: the binary needs the legacy provider at runtime. Point OPENSSL_CONF/MODULES
+          # to the Nix-store copy so legacy.so is found (compiled-in OPENSSLDIR=/usr/local/cosmian/…
+          # doesn't exist in the sandbox).
+          ossl = if isFips then opensslFips_ else openssl36_;
+        in
+        ''
+          export OPENSSL_DIR="${ossl}"
+          export OPENSSL_LIB_DIR="${ossl}/lib"
+          export OPENSSL_INCLUDE_DIR="${ossl}/include"
+          export OPENSSL_CONF="${ossl}/ssl/openssl.cnf"
+          export OPENSSL_MODULES="${ossl}/lib/ossl-modules"
+          # The CMC, CMS and TSA tests run the `openssl` command.
+          export PATH="${ossl}/bin:$PATH"
+        ''
       )
       + ''
         export OPENSSL_NO_VENDOR=1

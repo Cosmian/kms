@@ -1,15 +1,63 @@
-import { Button, Card, Col, Form, Input, Modal, Row, Select, Space, Table, Tag, Tooltip } from "antd";
-import type { TableColumnsType } from "antd";
+import { Button, Card, Col, Form, Input, Modal, Row, Select, Space, Table, TableColumnsType, Tag, Tooltip, Typography } from "antd";
 import React, { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useAuth } from "../../contexts/useAuth";
 import HashMapDisplay from "./HashMapDisplay";
-import { AuthMethod, fetchAuthMethod, getNoTTLVRequest, sendKmipRequest } from "../../utils/utils";
+import { getNoTTLVRequest, sendKmipRequest } from "../../utils/utils";
+import { getTags } from "../../utils/azureByok";
+import { extractHsmLabel, withoutHsmLabel } from "../../utils/hsmLabel";
 import * as wasm from "../../wasm/pkg";
 
 const formatUnixDate = (unixMs: number): string => {
     const d = new Date(unixMs);
     return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 };
+
+/** Structured outcome of a Locate run — rendered through i18n (avoids string-splicing display text). */
+type LocateResult = { kind: "located"; count: number } | { kind: "message"; text: string } | { kind: "error"; text: string };
+
+/** Attribute keys fetched for every located row — sourced from WASM (single source of truth).
+ *  Lazily initialised on first access so the WASM module is guaranteed to be
+ *  ready (eager module-level evaluation can race with async WASM loading). */
+let _enrichAttributeKeysCache: string[] | null = null;
+
+/** Hardcoded fallback for enrich attribute keys when WASM is not available.
+ *  Must stay in sync with `LOCATE_ENRICH_ATTRIBUTE_KEYS` in
+ *  `crate/clients/client_utils/src/attributes_utils.rs`. */
+const ENRICH_ATTRIBUTE_KEYS_FALLBACK: string[] = [
+    "object_type",
+    "state",
+    "tags",
+    "user_tags",
+    "cryptographic_algorithm",
+    "cryptographic_length",
+    "key_format_type",
+    "public_key_id",
+    "private_key_id",
+    "certificate_id",
+    "initial_date",
+    "activation_date",
+    "original_creation_date",
+    "rotate_date",
+    "rotate_name",
+    "rotate_interval",
+    "rotate_offset",
+    "rotate_generation",
+];
+
+function getEnrichAttributeKeys(): string[] {
+    if (_enrichAttributeKeysCache === null || _enrichAttributeKeysCache.length === 0) {
+        try {
+            const keys = wasm.get_locate_enrich_attribute_keys();
+            if (Array.isArray(keys) && keys.length > 0) {
+                _enrichAttributeKeysCache = keys as string[];
+            }
+        } catch {
+            // WASM not ready yet; will retry on next call
+        }
+    }
+    return _enrichAttributeKeysCache && _enrichAttributeKeysCache.length > 0 ? _enrichAttributeKeysCache : ENRICH_ATTRIBUTE_KEYS_FALLBACK;
+}
 
 interface LocateObjectRow {
     object_id: string;
@@ -27,16 +75,33 @@ interface LocateFormData {
     publicKeyId?: string;
     privateKeyId?: string;
     certificateId?: string;
+    vendorAttributes?: string[];
+    dateRanges?: string[];
     state?: string;
 }
 
 type AlgoOption = { value: string; label: string };
 
+// Avoid issuing one Get request per Locate result at once.
+const LOCATE_ENRICH_CONCURRENCY = 8;
+const LOCATE_ENRICH_DEFAULT_PAGE_SIZE = 50;
+const LOCATE_REQUEST_TIMEOUT_MS = 30_000;
+
+export const mapWithLocateConcurrency = async <Input, Output>(items: Input[], map: (item: Input) => Promise<Output>): Promise<Output[]> => {
+    const results: Output[] = [];
+    for (let index = 0; index < items.length; index += LOCATE_ENRICH_CONCURRENCY) {
+        const batch = await Promise.all(items.slice(index, index + LOCATE_ENRICH_CONCURRENCY).map(map));
+        results.push(...batch);
+    }
+    return results;
+};
+
 const LocateForm: React.FC = () => {
-    const NO_FILTER: AlgoOption = { value: "", label: "— No filter —" };
+    const { t } = useTranslation(["locate", "common"]);
+    const NO_FILTER: AlgoOption = { value: "", label: t("noFilter") };
     const [form] = Form.useForm<LocateFormData>();
     const [isLoading, setIsLoading] = useState(false);
-    const [res, setRes] = useState<string | undefined>(undefined);
+    const [result, setResult] = useState<LocateResult | undefined>(undefined);
     const [cryptoAlgorithms, setCryptoAlgorithms] = useState<AlgoOption[]>([]);
     const [keyFormatTypes, setKeyFormatTypes] = useState<AlgoOption[]>([]);
     const [objectTypes, setObjectTypes] = useState<AlgoOption[]>([]);
@@ -71,53 +136,72 @@ const LocateForm: React.FC = () => {
         // If s already a textual state (possibly with hyphen), return as-is
         return s;
     };
-    // Details modal removed; tags are shown inline
-    const { idToken, serverUrl } = useAuth();
-    const [authMethod, setAuthMethod] = useState<AuthMethod>("None");
+    // Lifecycle state names are kept in English internally (they participate in
+    // filtering/sorting); only the rendered text is translated.
+    const STATE_DISPLAY_KEYS: Record<string, string> = {
+        "Pre-Active": "state.preActive",
+        Active: "state.active",
+        Deactivated: "state.deactivated",
+        Compromised: "state.compromised",
+        Destroyed: "state.destroyed",
+        "Destroyed Compromised": "state.destroyedCompromised",
+        Archived: "state.archived",
+        Unknown: "state.unknown",
+    };
+    const stateDisplay = (state?: string): string => {
+        if (!state) return t("state.unknown");
+        const key = STATE_DISPLAY_KEYS[state];
+        return key ? t(key) : state;
+    };
+    const { serverUrl } = useAuth();
     const responseRef = useRef<HTMLDivElement>(null);
     const [detailsVisible, setDetailsVisible] = useState<boolean>(false);
     const [detailsData, setDetailsData] = useState<Map<string, unknown> | undefined>(undefined);
+    const hsmLabel = detailsData ? extractHsmLabel(detailsData) : undefined;
     const [detailsForId, setDetailsForId] = useState<string | undefined>(undefined);
     const [actionLoadingId, setActionLoadingId] = useState<string | undefined>(undefined);
 
     useEffect(() => {
-        if (res && responseRef.current) {
+        if (result && responseRef.current) {
             responseRef.current.scrollIntoView({ behavior: "smooth" });
         }
-    }, [res]);
+    }, [result]);
 
     useEffect(() => {
-        (async () => {
-            try {
-                const method = await fetchAuthMethod(serverUrl);
-                setAuthMethod(method);
-            } catch {
-                /* ignore */
-            }
-        })();
         try {
-            const algos = wasm.get_crypto_algorithms() as unknown as AlgoOption[];
+            const algos = wasm.get_crypto_algorithms() as AlgoOption[];
             if (Array.isArray(algos)) setCryptoAlgorithms(algos);
         } catch {
             /* ignore if WASM not ready */
         }
         try {
-            const kf = wasm.get_key_format_types() as unknown as AlgoOption[];
+            const kf = wasm.get_key_format_types() as AlgoOption[];
             if (Array.isArray(kf)) setKeyFormatTypes(kf);
         } catch {
             /* ignore if WASM not ready */
         }
         try {
-            const ot = wasm.get_object_types() as unknown as AlgoOption[];
+            const ot = wasm.get_object_types() as AlgoOption[];
             if (Array.isArray(ot)) setObjectTypes(ot);
         } catch {
             /* ignore if WASM not ready */
         }
         try {
-            const os = wasm.get_object_states() as unknown as AlgoOption[];
+            const os = wasm.get_object_states() as AlgoOption[];
             if (Array.isArray(os)) setObjectStates(os);
         } catch {
             /* ignore if WASM not ready */
+        }
+        // Eagerly populate the enrich-attribute-keys cache so the Locate results
+        // table can resolve Type, Algorithm, Length, and Format columns on the
+        // first search without racing with WASM initialisation.
+        try {
+            const keys = wasm.get_locate_enrich_attribute_keys();
+            if (Array.isArray(keys) && keys.length > 0) {
+                _enrichAttributeKeysCache = keys as string[];
+            }
+        } catch {
+            /* ignore if WASM not ready; fallback constant will be used */
         }
     }, [serverUrl]);
 
@@ -130,50 +214,38 @@ const LocateForm: React.FC = () => {
         return (parsed || {}) as Record<string, unknown>;
     };
 
-    // Utility: enrich a list of UIDs via KMIP Get
-    const enrichUids = async (uids: string[], idToken: string | null, serverUrl: string): Promise<LocatedRow[]> => {
-        const rows = await Promise.all(
-            uids.map(async (uid) => {
-                try {
-                    const getReq = wasm.get_attributes_ttlv_request(uid);
-                    const getRespStr = await sendKmipRequest(getReq, idToken, serverUrl);
-                    if (getRespStr) {
-                        const parsed = await wasm.parse_get_attributes_ttlv_response(getRespStr, [
-                            "object_type",
-                            "state",
-                            "tags",
-                            "user_tags",
-                            "cryptographic_algorithm",
-                            "cryptographic_length",
-                            "key_format_type",
-                            "public_key_id",
-                            "private_key_id",
-                            "certificate_id",
-                        ]);
-                        const m = extractMeta(parsed);
-                        // HSM keys are always Active; use that as default when state is missing
-                        const isHsm = /^hsm[0-9]*::/.test(uid);
-                        return {
-                            object_id: uid,
-                            attributes: { ObjectType: m["object_type"] as string | undefined },
-                            state: stateEnumToName(m["state"]) || (isHsm ? "Active" : undefined),
-                            meta: m,
-                        } as LocatedRow;
-                    }
-                } catch (e) {
-                    console.error(`Error fetching Get for ${uid}:`, e);
+    const enrichVisibleRows = async (rows: LocatedRow[]): Promise<void> => {
+        const pending = rows.filter((row) => row.meta === undefined);
+        if (pending.length === 0) return;
+
+        const enriched = await mapWithLocateConcurrency(pending, async (row) => {
+            try {
+                const request = wasm.get_attributes_ttlv_request(row.object_id);
+                const response = await sendKmipRequest(request, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
+                if (response) {
+                    const meta = extractMeta(await wasm.parse_get_attributes_ttlv_response(response, getEnrichAttributeKeys()));
+                    return {
+                        ...row,
+                        attributes: { ObjectType: meta["object_type"] as string | undefined },
+                        state: stateEnumToName(meta["state"]) || row.state,
+                        meta,
+                    } as LocatedRow;
                 }
-                // Fallback: HSM keys default to Active
-                return { object_id: uid, state: /^hsm[0-9]*::/.test(uid) ? "Active" : undefined } as LocatedRow;
-            }),
-        );
-        return rows;
+            } catch (error) {
+                if (!(error instanceof DOMException && error.name === "AbortError")) {
+                    console.error(`Error fetching Get for ${row.object_id}:`, error);
+                }
+            }
+            return row;
+        });
+        const byId = new Map(enriched.map((row) => [row.object_id, row]));
+        setObjects((current) => current?.map((row) => byId.get(row.object_id) || row));
     };
 
     // Utility: build state lookup from /access/owned
-    const getOwnedStateMap = async (idToken: string | null, serverUrl: string): Promise<Map<string, string>> => {
+    const getOwnedStateMap = async (serverUrl: string): Promise<Map<string, string>> => {
         const stateById = new Map<string, string>();
-        const owned = await getNoTTLVRequest("/access/owned", idToken, serverUrl);
+        const owned = await getNoTTLVRequest("/access/owned", serverUrl);
         if (Array.isArray(owned)) {
             (owned as Array<{ object_id: string; state?: unknown }>).forEach((o) => {
                 if (o.object_id) {
@@ -186,9 +258,9 @@ const LocateForm: React.FC = () => {
     };
 
     // Utility: supplement missing state from owned
-    const supplementStateFromOwned = async (rows: LocatedRow[], idToken: string | null, serverUrl: string): Promise<LocatedRow[]> => {
+    const supplementStateFromOwned = async (rows: LocatedRow[], serverUrl: string): Promise<LocatedRow[]> => {
         try {
-            const stateById = await getOwnedStateMap(idToken, serverUrl);
+            const stateById = await getOwnedStateMap(serverUrl);
             return rows.map((row) => ({
                 ...row,
                 state: row.state || stateEnumToName(stateById.get(row.object_id)),
@@ -204,42 +276,40 @@ const LocateForm: React.FC = () => {
         cryptographicAlgorithm: string | undefined,
         keyFormatType: string | undefined,
         objectType: string | undefined,
-        idToken: string | null,
         serverUrl: string,
     ): Promise<string[]> => {
-        const req = wasm.locate_ttlv_request(
-            values.tags,
-            cryptographicAlgorithm,
-            values.cryptographicLength,
-            keyFormatType,
-            objectType,
-            values.publicKeyId,
-            values.privateKeyId,
-            values.certificateId,
-        );
-        const respStr = await sendKmipRequest(req, idToken, serverUrl);
+        const req = wasm.locate_ttlv_request({
+            tags: values.tags,
+            cryptographic_algorithm: cryptographicAlgorithm,
+            cryptographic_length: values.cryptographicLength,
+            key_format_type: keyFormatType,
+            object_type: objectType,
+            public_key_id: values.publicKeyId,
+            private_key_id: values.privateKeyId,
+            certificate_id: values.certificateId,
+            vendor_attributes: values.vendorAttributes,
+            date_ranges: values.dateRanges,
+        });
+        const respStr = await sendKmipRequest(req, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
         if (!respStr) return [];
         const resp = await wasm.parse_locate_ttlv_response(respStr);
         return Array.isArray(resp.UniqueIdentifier) ? (resp.UniqueIdentifier as string[]) : [];
     };
 
     // Owned-fallback without criteria
-    const ownedFallbackNoCriteria = async (idToken: string | null, serverUrl: string): Promise<LocatedRow[]> => {
-        const owned = await getNoTTLVRequest("/access/owned", idToken, serverUrl);
-        const ids: string[] = Array.isArray(owned) ? (owned as Array<{ object_id: string }>).map((o) => o.object_id).filter(Boolean) : [];
-        const enriched = await enrichUids(ids, idToken, serverUrl);
-        return supplementStateFromOwned(enriched, idToken, serverUrl);
+    const ownedFallbackNoCriteria = async (serverUrl: string): Promise<LocatedRow[]> => {
+        const owned = await getNoTTLVRequest("/access/owned", serverUrl);
+        if (!Array.isArray(owned)) return [];
+        return (owned as Array<{ object_id?: string; state?: unknown }>)
+            .filter((object): object is { object_id: string; state?: unknown } => Boolean(object.object_id))
+            .map((object) => ({ object_id: object.object_id, state: stateEnumToName(object.state) }));
     };
 
     const onFinish = async (values: LocateFormData) => {
         setIsLoading(true);
-        setRes(undefined);
+        setResult(undefined);
         setObjects(undefined);
         try {
-            if (authMethod === "JWT" && !idToken) {
-                setRes("Authentication required: please log in to search.");
-                return;
-            }
             // unauthenticated attempt allowed only when auth method is None
             const norm = (s?: string) => (s && s.trim() !== "" ? s : undefined);
             const keyFormatType = norm(values.keyFormatType);
@@ -254,7 +324,7 @@ const LocateForm: React.FC = () => {
             // /access/owned may not list them on older servers.
             if (stateVal) {
                 try {
-                    const owned = await getNoTTLVRequest("/access/owned", idToken, serverUrl);
+                    const owned = await getNoTTLVRequest("/access/owned", serverUrl);
                     type OwnedEntry = { object_id?: string; state?: unknown };
                     const ownedList: OwnedEntry[] = Array.isArray(owned) ? (owned as OwnedEntry[]) : [];
                     const mappedOwnedRaw = ownedList.map((o) => ({ id: o.object_id, state: stateEnumToName(o.state) }));
@@ -270,50 +340,40 @@ const LocateForm: React.FC = () => {
                         objectType ||
                         values.publicKeyId ||
                         values.privateKeyId ||
-                        values.certificateId,
+                        values.certificateId ||
+                        values.vendorAttributes?.length ||
+                        values.dateRanges?.length,
                     );
 
                     // Always run KMIP Locate to capture HSM keys that may not appear in /access/owned
-                    const locatedIds = await runKmipLocate(values, cryptographicAlgorithm, keyFormatType, objectType, idToken, serverUrl);
+                    const locatedIds = await runKmipLocate(values, cryptographicAlgorithm, keyFormatType, objectType, serverUrl);
                     // HSM keys from Locate are always Active; include them even if not in owned set
                     const hsmLocatedIds = locatedIds.filter((id) => /^hsm[0-9]*::/.test(id));
                     const ownedIds = new Set(ownedFiltered.map((o) => o.id));
 
                     if (!hasOtherCriteria) {
                         // Enrich state-only results so Type and Key Format Type are available
-                        const enriched = await Promise.all(
-                            ownedFiltered.map(async (o) => {
-                                const uid = o.id;
-                                try {
-                                    const getReq = wasm.get_attributes_ttlv_request(uid);
-                                    const getRespStr = await sendKmipRequest(getReq, idToken, serverUrl);
-                                    if (getRespStr) {
-                                        const parsed = await wasm.parse_get_attributes_ttlv_response(getRespStr, [
-                                            "object_type",
-                                            "state",
-                                            "tags",
-                                            "user_tags",
-                                            "cryptographic_algorithm",
-                                            "cryptographic_length",
-                                            "key_format_type",
-                                            "public_key_id",
-                                            "private_key_id",
-                                            "certificate_id",
-                                        ]);
-                                        const m = extractMeta(parsed);
-                                        return {
-                                            object_id: uid,
-                                            attributes: { ObjectType: m["object_type"] as string | undefined },
-                                            state: o.state || stateEnumToName(m["state"]),
-                                            meta: m,
-                                        } as LocatedRow;
-                                    }
-                                } catch (e) {
-                                    console.error(`Error fetching Get for ${uid}:`, e);
+                        const enriched = await mapWithLocateConcurrency(ownedFiltered, async (o) => {
+                            const uid = o.id;
+                            try {
+                                const getReq = wasm.get_attributes_ttlv_request(uid);
+                                const getRespStr = await sendKmipRequest(getReq, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
+                                if (getRespStr) {
+                                    const parsed = await wasm.parse_get_attributes_ttlv_response(getRespStr, getEnrichAttributeKeys());
+                                    const m = extractMeta(parsed);
+                                    return {
+                                        object_id: uid,
+                                        attributes: { ObjectType: m["object_type"] as string | undefined },
+                                        state: o.state || stateEnumToName(m["state"]),
+                                        meta: m,
+                                    } as LocatedRow;
                                 }
-                                return { object_id: uid, state: o.state } as LocatedRow;
-                            }),
-                        );
+                            } catch (e) {
+                                if (e instanceof DOMException && e.name === "AbortError") throw e;
+                                console.error(`Error fetching Get for ${uid}:`, e);
+                            }
+                            return { object_id: uid, state: o.state } as LocatedRow;
+                        });
                         // Merge owned-by-state entries with HSM keys from Locate
                         // (HSM keys are always Active, so they match if target is Active)
                         const isActiveTarget = target === normalizeState("Active");
@@ -325,7 +385,7 @@ const LocateForm: React.FC = () => {
                             }
                         }
                         setObjects(enriched);
-                        setRes(`${enriched.length} Object(s) located.`);
+                        setResult({ kind: "located", count: enriched.length });
                         return;
                     }
 
@@ -340,7 +400,6 @@ const LocateForm: React.FC = () => {
                                 cryptographicAlgorithm,
                                 undefined,
                                 objectType,
-                                idToken,
                                 serverUrl,
                             );
                             intersection = fbIds.filter((id) => ownedIds.has(id) || /^hsm[0-9]*::/.test(id));
@@ -350,38 +409,26 @@ const LocateForm: React.FC = () => {
                     }
 
                     // Enrich only intersection
-                    let enriched = await Promise.all(
-                        intersection.map(async (uid: string) => {
-                            try {
-                                const getReq = wasm.get_attributes_ttlv_request(uid);
-                                const getRespStr = await sendKmipRequest(getReq, idToken, serverUrl);
-                                if (getRespStr) {
-                                    const parsed = await wasm.parse_get_attributes_ttlv_response(getRespStr, [
-                                        "object_type",
-                                        "state",
-                                        "tags",
-                                        "user_tags",
-                                        "cryptographic_algorithm",
-                                        "cryptographic_length",
-                                        "key_format_type",
-                                        "public_key_id",
-                                        "private_key_id",
-                                        "certificate_id",
-                                    ]);
-                                    const m = extractMeta(parsed);
-                                    return {
-                                        object_id: uid,
-                                        attributes: { ObjectType: m["object_type"] as string | undefined },
-                                        state: stateEnumToName(m["state"]) || stateVal,
-                                        meta: m,
-                                    } as LocatedRow;
-                                }
-                            } catch (e) {
-                                console.error(`Error fetching Get for ${uid}:`, e);
+                    let enriched = await mapWithLocateConcurrency(intersection, async (uid: string) => {
+                        try {
+                            const getReq = wasm.get_attributes_ttlv_request(uid);
+                            const getRespStr = await sendKmipRequest(getReq, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
+                            if (getRespStr) {
+                                const parsed = await wasm.parse_get_attributes_ttlv_response(getRespStr, getEnrichAttributeKeys());
+                                const m = extractMeta(parsed);
+                                return {
+                                    object_id: uid,
+                                    attributes: { ObjectType: m["object_type"] as string | undefined },
+                                    state: stateEnumToName(m["state"]) || stateVal,
+                                    meta: m,
+                                } as LocatedRow;
                             }
-                            return { object_id: uid, state: /^hsm[0-9]*::/.test(uid) ? "Active" : stateVal } as LocatedRow;
-                        }),
-                    );
+                        } catch (e) {
+                            if (e instanceof DOMException && e.name === "AbortError") throw e;
+                            console.error(`Error fetching Get for ${uid}:`, e);
+                        }
+                        return { object_id: uid, state: /^hsm[0-9]*::/.test(uid) ? "Active" : stateVal } as LocatedRow;
+                    });
                     // Enforce KFT filter client-side if provided
                     if (keyFormatType) {
                         const target = normalizeKeyFormatType(keyFormatType);
@@ -391,13 +438,13 @@ const LocateForm: React.FC = () => {
                         });
                     }
                     setObjects(enriched);
-                    setRes(`${enriched.length} Object(s) located.`);
+                    setResult({ kind: "located", count: enriched.length });
                     return;
                 } catch {
                     // Fall back to Locate below
                 }
             }
-            const idsGeneral = await runKmipLocate(values, cryptographicAlgorithm, keyFormatType, objectType, idToken, serverUrl);
+            const idsGeneral = await runKmipLocate(values, cryptographicAlgorithm, keyFormatType, objectType, serverUrl);
             if (idsGeneral.length) {
                 const mapped: LocatedRow[] = idsGeneral.map((uuid: string) => ({
                     object_id: uuid,
@@ -408,79 +455,21 @@ const LocateForm: React.FC = () => {
 
                 setObjects(mapped);
 
-                // Enrich each object with Type and State using KMIP Get
-                try {
-                    const enriched = await enrichUids(
-                        mapped.map((r) => r.object_id),
-                        idToken,
-                        serverUrl,
-                    );
-
-                    // If no additional criteria and state is 'All', display enriched results directly
-                    const hasOtherCriteria = Boolean(
-                        (values.tags && values.tags.length) ||
-                        values.cryptographicAlgorithm ||
-                        values.cryptographicLength != null ||
-                        values.keyFormatType ||
-                        values.objectType ||
-                        values.publicKeyId ||
-                        values.privateKeyId ||
-                        values.certificateId,
-                    );
-                    if (!hasOtherCriteria && !stateVal) {
-                        // Merge state labels from owned list for display, without filtering
-                        const merged = await supplementStateFromOwned(enriched, idToken, serverUrl);
-                        setObjects(
-                            merged.map((row) => ({
-                                ...row,
-                                state: row.state || (row.object_id.startsWith("hsm::") ? "Active" : undefined),
-                            })),
-                        );
-                        setRes(`${merged.length} Object(s) located.`);
-                        return;
-                    }
-                    // Try to supplement state from non-TTLV owned list when available
-                    try {
-                        let merged = await supplementStateFromOwned(enriched, idToken, serverUrl);
-                        // State filter if requested
-                        if (stateVal) {
-                            const target = normalizeState(stateVal);
-                            merged = merged.filter((r) => normalizeState(r.state) === target);
-                        }
-                        // Enforce KFT filter if provided
-                        if (keyFormatType) {
-                            const targetKft = normalizeKeyFormatType(keyFormatType);
-                            merged = merged.filter((r) => {
-                                const v = r.meta?.["key_format_type"] as string | undefined;
-                                return v ? normalizeKeyFormatType(v) === targetKft : false;
-                            });
-                        }
-                        // Do not re-filter by tags/criteria; Locate already applied them
-
-                        setObjects(merged);
-                        setRes(`${merged.length} Object(s) located.`);
-                    } catch {
-                        // If owned endpoint not available, keep KMIP-only enrichment
-                        let filtered = enriched;
-                        if (stateVal) {
-                            const target = normalizeState(stateVal);
-                            filtered = filtered.filter((r) => normalizeState(r.state) === target);
-                        }
-                        if (keyFormatType) {
-                            const targetKft = normalizeKeyFormatType(keyFormatType);
-                            filtered = filtered.filter((r) => {
-                                const v = r.meta?.["key_format_type"] as string | undefined;
-                                return v ? normalizeKeyFormatType(v) === targetKft : false;
-                            });
-                        }
-                        // Do not re-filter by tags/criteria; Locate already applied them
-
-                        setObjects(filtered);
-                        setRes(`${filtered.length} Object(s) located.`);
-                    }
-                } catch {
-                    /* ignore */
+                // Resolve attributes only for the visible table page. A full Locate can
+                // return hundreds of objects, so fetching every object at once can stall KMS.
+                let merged = await supplementStateFromOwned(mapped, serverUrl);
+                if (stateVal) {
+                    const target = normalizeState(stateVal);
+                    merged = merged.filter((row) => normalizeState(row.state) === target);
                 }
+                const displayed = merged.map((row) => ({
+                    ...row,
+                    state: row.state || (row.object_id.startsWith("hsm::") ? "Active" : undefined),
+                }));
+                setObjects(displayed);
+                void enrichVisibleRows(displayed.slice(0, LOCATE_ENRICH_DEFAULT_PAGE_SIZE));
+                setResult({ kind: "located", count: displayed.length });
+                return;
             } else {
                 // No KMIP Locate results with no filters: fallback to /access/owned for a basic listing
                 const noCriteria = !(
@@ -492,13 +481,15 @@ const LocateForm: React.FC = () => {
                     values.publicKeyId ||
                     values.privateKeyId ||
                     values.certificateId ||
+                    values.vendorAttributes?.length ||
+                    values.dateRanges?.length ||
                     stateVal
                 );
                 if (noCriteria) {
                     try {
-                        const merged = await ownedFallbackNoCriteria(idToken, serverUrl);
+                        const merged = await ownedFallbackNoCriteria(serverUrl);
                         setObjects(merged);
-                        setRes(`${merged.length} Object(s) located.`);
+                        setResult({ kind: "located", count: merged.length });
                         return;
                     } catch {
                         /* owned fallback failed */
@@ -507,57 +498,51 @@ const LocateForm: React.FC = () => {
                 // No results returned by Locate: if Key Format Type filter is set, try fallback client-side filtering
                 if (keyFormatType) {
                     try {
-                        const fallbackReq = wasm.locate_ttlv_request(
-                            values.tags,
-                            cryptographicAlgorithm,
-                            values.cryptographicLength,
-                            undefined,
-                            objectType,
-                            values.publicKeyId,
-                            values.privateKeyId,
-                            values.certificateId,
-                        );
-                        const fallbackStr = await sendKmipRequest(fallbackReq, idToken, serverUrl);
+                        const fallbackReq = wasm.locate_ttlv_request({
+                            tags: values.tags,
+                            cryptographic_algorithm: cryptographicAlgorithm,
+                            cryptographic_length: values.cryptographicLength,
+                            object_type: objectType,
+                            public_key_id: values.publicKeyId,
+                            private_key_id: values.privateKeyId,
+                            certificate_id: values.certificateId,
+                            vendor_attributes: values.vendorAttributes,
+                            date_ranges: values.dateRanges,
+                        });
+                        const fallbackStr = await sendKmipRequest(fallbackReq, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
                         if (fallbackStr) {
                             const fb = await wasm.parse_locate_ttlv_response(fallbackStr);
                             const ids: string[] = Array.isArray(fb.UniqueIdentifier) ? fb.UniqueIdentifier : [];
                             const target = normalizeKeyFormatType(keyFormatType);
-                            const enriched = await Promise.all(
-                                ids.map(async (uid: string) => {
-                                    try {
-                                        const getReq = wasm.get_attributes_ttlv_request(uid);
-                                        const getRespStr = await sendKmipRequest(getReq, idToken, serverUrl);
-                                        if (getRespStr) {
-                                            const parsed = await wasm.parse_get_attributes_ttlv_response(getRespStr, [
-                                                "object_type",
-                                                "state",
-                                                "tags",
-                                                "user_tags",
-                                                "cryptographic_algorithm",
-                                                "cryptographic_length",
-                                                "key_format_type",
-                                            ]);
-                                            const m = extractMeta(parsed);
-                                            return {
-                                                object_id: uid,
-                                                attributes: { ObjectType: m["object_type"] as string | undefined },
-                                                state: stateEnumToName(m["state"]),
-                                                meta: m,
-                                            } as LocatedRow;
-                                        }
-                                    } catch (e) {
-                                        console.error(`Error fetching Get for ${uid}:`, e);
+                            const enriched = await mapWithLocateConcurrency(ids, async (uid: string) => {
+                                try {
+                                    const getReq = wasm.get_attributes_ttlv_request(uid);
+                                    const getRespStr = await sendKmipRequest(getReq, serverUrl, {
+                                        timeoutMs: LOCATE_REQUEST_TIMEOUT_MS,
+                                    });
+                                    if (getRespStr) {
+                                        const parsed = await wasm.parse_get_attributes_ttlv_response(getRespStr, getEnrichAttributeKeys());
+                                        const m = extractMeta(parsed);
+                                        return {
+                                            object_id: uid,
+                                            attributes: { ObjectType: m["object_type"] as string | undefined },
+                                            state: stateEnumToName(m["state"]),
+                                            meta: m,
+                                        } as LocatedRow;
                                     }
-                                    return { object_id: uid } as LocatedRow;
-                                }),
-                            );
+                                } catch (e) {
+                                    if (e instanceof DOMException && e.name === "AbortError") throw e;
+                                    console.error(`Error fetching Get for ${uid}:`, e);
+                                }
+                                return { object_id: uid } as LocatedRow;
+                            });
                             let filtered = enriched.filter((row) => {
                                 const v = row.meta?.["key_format_type"] as string | undefined;
                                 return v ? normalizeKeyFormatType(v) === target : false;
                             });
                             // Merge state from owned endpoint to avoid 'Unknown'
                             try {
-                                const owned = await getNoTTLVRequest("/access/owned", idToken, serverUrl);
+                                const owned = await getNoTTLVRequest("/access/owned", serverUrl);
                                 const stateById = new Map<string, string>();
                                 if (Array.isArray(owned)) {
                                     (owned as Array<{ object_id: string; state?: unknown }>).forEach((o) => {
@@ -580,7 +565,7 @@ const LocateForm: React.FC = () => {
                                 filtered = filtered.filter((r) => normalizeState(r.state) === targetState);
                             }
                             setObjects(filtered);
-                            setRes(`${filtered.length} Object(s) located.`);
+                            setResult({ kind: "located", count: filtered.length });
                             return;
                         }
                     } catch (e) {
@@ -589,15 +574,15 @@ const LocateForm: React.FC = () => {
                 }
                 // Still nothing: show explicit 0 objects
                 setObjects([]);
-                setRes("0 Object(s) located.");
+                setResult({ kind: "located", count: 0 });
             }
             // set by post-filtering to reflect visible rows
         } catch (e) {
             const msg = String(e || "");
             if (msg.startsWith("401:") || msg.startsWith("403:")) {
-                setRes("Authentication required or forbidden. Please log in or check permissions.");
+                setResult({ kind: "message", text: t("authRequired") });
             } else {
-                setRes(`Error locating object: ${e}`);
+                setResult({ kind: "error", text: t("errorLocatingObject", { error: String(e) }) });
             }
         } finally {
             setIsLoading(false);
@@ -608,18 +593,31 @@ const LocateForm: React.FC = () => {
         setActionLoadingId(uid);
         try {
             const getReq = wasm.get_attributes_ttlv_request(uid);
-            const getRespStr = await sendKmipRequest(getReq, idToken, serverUrl);
+            const getRespStr = await sendKmipRequest(getReq, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
             if (getRespStr) {
                 const parsed = await wasm.parse_get_attributes_ttlv_response(getRespStr, []);
-                if (parsed instanceof Map) {
-                    setDetailsData(parsed);
-                } else if (parsed && typeof parsed === "object") {
-                    // Convert record to Map
-                    const m = new Map<string, unknown>(Object.entries(parsed as Record<string, unknown>));
-                    setDetailsData(m);
-                } else {
-                    setDetailsData(new Map());
+                const m: Map<string, unknown> =
+                    parsed instanceof Map
+                        ? parsed
+                        : parsed && typeof parsed === "object"
+                          ? new Map<string, unknown>(Object.entries(parsed as Record<string, unknown>))
+                          : new Map();
+                // GetAttributes without a reference omits the tags; an HSM key keeps them in its CKA_LABEL.
+                if (extractHsmLabel(m) !== undefined) {
+                    try {
+                        const tagsResp = await sendKmipRequest(wasm.get_attributes_ttlv_request_with_options(uid, true), serverUrl, {
+                            timeoutMs: LOCATE_REQUEST_TIMEOUT_MS,
+                        });
+                        if (tagsResp) {
+                            const tagAttrs = await wasm.parse_get_attributes_ttlv_response(tagsResp, ["vendor_attributes"]);
+                            const tags = getTags(tagAttrs);
+                            if (tags.length) m.set("Tag", tags);
+                        }
+                    } catch {
+                        /* the modal still opens with the attributes when the tags cannot be fetched */
+                    }
                 }
+                setDetailsData(m);
                 setDetailsForId(uid);
                 setDetailsVisible(true);
             }
@@ -630,22 +628,32 @@ const LocateForm: React.FC = () => {
         }
     };
 
+    const handleActivate = async (uid: string) => {
+        if (!uid) return;
+        setActionLoadingId(uid);
+        try {
+            const req = wasm.activate_ttlv_request(uid);
+            await sendKmipRequest(req, serverUrl);
+            await handleRefreshRow(uid);
+            setResult({ kind: "message", text: t("actionCompleted") });
+        } catch {
+            /* ignore */
+        } finally {
+            setActionLoadingId(undefined);
+        }
+    };
+
     // Optional TTLV helpers for actions (best-effort; may depend on WASM exports)
     const handleRevoke = async (uid: string) => {
         if (!uid) return;
-        const ok = window.confirm("Revoke this object? This will set its state to Revoked/Compromised as per policy.");
+        const ok = window.confirm(t("revokeConfirm"));
         if (!ok) return;
         setActionLoadingId(uid);
         try {
-            const w: any = wasm as any; // eslint-disable-line @typescript-eslint/no-explicit-any
-            if (typeof w.revoke_ttlv_request === "function") {
-                const req = w.revoke_ttlv_request(uid, "User-initiated revoke");
-                await sendKmipRequest(req, idToken, serverUrl);
-                await handleRefreshRow(uid);
-                setRes((prev) => (prev ? String(prev).replace(/\d+ Object\(s\) located\./, "Action completed.") : "Action completed."));
-            } else {
-                console.warn("revoke_ttlv_request not available in WASM package");
-            }
+            const req = wasm.revoke_ttlv_request(uid, "User-initiated revoke", "unspecified");
+            await sendKmipRequest(req, serverUrl);
+            await handleRefreshRow(uid);
+            setResult({ kind: "message", text: t("actionCompleted") });
         } catch {
             /* ignore */
         } finally {
@@ -655,19 +663,14 @@ const LocateForm: React.FC = () => {
 
     const handleDestroy = async (uid: string) => {
         if (!uid) return;
-        const ok = window.confirm("Destroy this object? This operation is irreversible.");
+        const ok = window.confirm(t("destroyConfirm"));
         if (!ok) return;
         setActionLoadingId(uid);
         try {
-            const w: any = wasm as any; // eslint-disable-line @typescript-eslint/no-explicit-any
-            if (typeof w.destroy_ttlv_request === "function") {
-                const req = w.destroy_ttlv_request(uid, true);
-                await sendKmipRequest(req, idToken, serverUrl);
-                setObjects((prev) => (prev ? prev.filter((r) => r.object_id !== uid) : prev));
-                setRes("Object destroyed.");
-            } else {
-                /* destroy_ttlv_request not available in WASM package */
-            }
+            const req = wasm.destroy_ttlv_request(uid, true);
+            await sendKmipRequest(req, serverUrl);
+            setObjects((prev) => (prev ? prev.filter((r) => r.object_id !== uid) : prev));
+            setResult({ kind: "message", text: t("objectDestroyed") });
         } catch {
             /* ignore */
         } finally {
@@ -678,7 +681,7 @@ const LocateForm: React.FC = () => {
     const handleRefreshRow = async (uid: string) => {
         try {
             const getReq = wasm.get_attributes_ttlv_request(uid);
-            const getRespStr = await sendKmipRequest(getReq, idToken, serverUrl);
+            const getRespStr = await sendKmipRequest(getReq, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
             if (getRespStr) {
                 const parsed = await wasm.parse_get_attributes_ttlv_response(getRespStr, ["object_type", "state", "key_format_type"]);
                 const meta =
@@ -706,76 +709,88 @@ const LocateForm: React.FC = () => {
 
     return (
         <div className="p-6">
-            <h1 className="text-2xl font-bold mb-6">Locate Cryptographic Objects</h1>
+            <h1 className="text-2xl font-bold mb-6">{t("title")}</h1>
 
             <div className="mb-8 space-y-2">
-                <p>Search for cryptographic objects in the KMS using various criteria.</p>
+                <p>{t("intro")}</p>
             </div>
 
             <Form form={form} onFinish={onFinish} layout="vertical">
                 <Space direction="vertical" size="middle" style={{ display: "flex" }}>
                     <Card>
-                        <h3 className="text-m font-bold mb-4">Basic Search Criteria</h3>
+                        <h3 className="text-m font-bold mb-4">{t("basicSearchCriteria")}</h3>
                         <Row gutter={[16, 16]}>
                             <Col xs={24} sm={12} md={12} lg={12} xl={6}>
-                                <Form.Item name="tags" label="Tags" help="User tags or system tags to locate the object">
-                                    <Select mode="tags" placeholder="Enter tags" open={false} suffixIcon={null} />
+                                <Form.Item name="tags" label={t("common:tags")} help={t("tagsHelp")}>
+                                    <Select mode="tags" placeholder={t("common:enterTags")} open={false} suffixIcon={null} />
                                 </Form.Item>
                             </Col>
                             <Col xs={24} sm={12} md={12} lg={12} xl={6}>
-                                <Form.Item
-                                    name="cryptographicAlgorithm"
-                                    label="Cryptographic Algorithm"
-                                    help="Algorithm used by the cryptographic object"
-                                >
-                                    <Select options={[NO_FILTER, ...cryptoAlgorithms]} allowClear placeholder="Select algorithm" />
+                                <Form.Item name="cryptographicAlgorithm" label={t("cryptoAlgorithm")} help={t("cryptoAlgorithmHelp")}>
+                                    <Select options={[NO_FILTER, ...cryptoAlgorithms]} allowClear placeholder={t("selectAlgorithm")} />
                                 </Form.Item>
                             </Col>
                             <Col xs={24} sm={12} md={12} lg={12} xl={6}>
-                                <Form.Item name="cryptographicLength" label="Cryptographic Length" help="Key size in bits">
-                                    <Input type="number" placeholder="Enter length in bits" min={0} />
+                                <Form.Item name="cryptographicLength" label={t("cryptoLength")} help={t("cryptoLengthHelp")}>
+                                    <Input type="number" placeholder={t("enterLengthInBits")} min={0} />
                                 </Form.Item>
                             </Col>
                             <Col xs={24} sm={12} md={12} lg={12} xl={6}>
-                                <Form.Item name="state" label="State" help="Lifecycle state of the object">
-                                    <Select allowClear placeholder="Select state" options={[NO_FILTER, ...objectStates]} />
+                                <Form.Item name="state" label={t("common:state")} help={t("common:state")}>
+                                    <Select allowClear placeholder={t("selectState")} options={[NO_FILTER, ...objectStates]} />
                                 </Form.Item>
                             </Col>
                         </Row>
                     </Card>
 
                     <Card>
-                        <h3 className="text-m font-bold mb-4">Object Type and Format</h3>
+                        <h3 className="text-m font-bold mb-4">{t("objectTypeAndFormat")}</h3>
                         <Row gutter={[16, 16]}>
                             <Col xs={24} sm={12} md={12} lg={12} xl={12}>
-                                <Form.Item name="objectType" label="Object Type" help="Type of cryptographic object">
-                                    <Select options={[NO_FILTER, ...objectTypes]} allowClear placeholder="Select object type" />
+                                <Form.Item name="objectType" label={t("common:objectType")} help={t("objectTypeHelp")}>
+                                    <Select options={[NO_FILTER, ...objectTypes]} allowClear placeholder={t("selectObjectType")} />
                                 </Form.Item>
                             </Col>
                             <Col xs={24} sm={12} md={12} lg={12} xl={12}>
-                                <Form.Item name="keyFormatType" label="Key Format Type" help="Format used to store the key">
-                                    <Select options={[NO_FILTER, ...keyFormatTypes]} allowClear placeholder="Select key format" />
+                                <Form.Item name="keyFormatType" label={t("keyFormatType")} help={t("keyFormatTypeHelp")}>
+                                    <Select options={[NO_FILTER, ...keyFormatTypes]} allowClear placeholder={t("selectKeyFormat")} />
                                 </Form.Item>
                             </Col>
                         </Row>
                     </Card>
 
                     <Card>
-                        <h3 className="text-m font-bold mb-4">Linked Objects</h3>
+                        <h3 className="text-m font-bold mb-4">{t("linkedObjects")}</h3>
                         <Row gutter={[16, 16]}>
                             <Col xs={24} sm={12} md={12} lg={8} xl={8}>
-                                <Form.Item name="publicKeyId" label="Public Key ID" help="Find objects linked to this public key">
-                                    <Input placeholder="Enter public key ID" />
+                                <Form.Item name="publicKeyId" label={t("publicKeyId")} help={t("publicKeyIdHelp")}>
+                                    <Input placeholder={t("enterPublicKeyId")} />
                                 </Form.Item>
                             </Col>
                             <Col xs={24} sm={12} md={12} lg={8} xl={8}>
-                                <Form.Item name="privateKeyId" label="Private Key ID" help="Find objects linked to this private key">
-                                    <Input placeholder="Enter private key ID" />
+                                <Form.Item name="privateKeyId" label={t("privateKeyId")} help={t("privateKeyIdHelp")}>
+                                    <Input placeholder={t("enterPrivateKeyId")} />
                                 </Form.Item>
                             </Col>
                             <Col xs={24} sm={12} md={12} lg={8} xl={8}>
-                                <Form.Item name="certificateId" label="Certificate ID" help="Find objects linked to this certificate">
-                                    <Input placeholder="Enter certificate ID" />
+                                <Form.Item name="certificateId" label={t("certificateId")} help={t("certificateIdHelp")}>
+                                    <Input placeholder={t("enterCertificateId")} />
+                                </Form.Item>
+                            </Col>
+                        </Row>
+                    </Card>
+
+                    <Card>
+                        <h3 className="text-m font-bold mb-4">{t("attributeFilters")}</h3>
+                        <Row gutter={[16, 16]}>
+                            <Col xs={24} md={12}>
+                                <Form.Item name="vendorAttributes" label={t("vendorAttributes")} help={t("vendorAttributesHelp")}>
+                                    <Select mode="tags" placeholder={t("enterVendorAttributes")} open={false} suffixIcon={null} />
+                                </Form.Item>
+                            </Col>
+                            <Col xs={24} md={12}>
+                                <Form.Item name="dateRanges" label={t("dateRanges")} help={t("dateRangesHelp")}>
+                                    <Select mode="tags" placeholder={t("enterDateRanges")} open={false} suffixIcon={null} />
                                 </Form.Item>
                             </Col>
                         </Row>
@@ -789,73 +804,104 @@ const LocateForm: React.FC = () => {
                             className="w-full text-white font-medium"
                             data-testid="submit-btn"
                         >
-                            Search Objects
+                            {t("searchObjects")}
                         </Button>
                     </Form.Item>
                 </Space>
             </Form>
-            {res && (
+            {result && (
                 <div ref={responseRef} data-testid="response-output">
-                    <Card title="Locate response">
+                    <Card title={t("responseTitle")}>
                         <Space direction="vertical" size="middle" style={{ display: "flex" }}>
-                            <div className="font-bold">{res}</div>
+                            <div className="font-bold">
+                                {result.kind === "located" ? t("objectsLocated", { count: result.count }) : result.text}
+                            </div>
 
                             <Table<LocateObjectRow>
                                 dataSource={objects || []}
                                 rowKey="object_id"
                                 pagination={{
-                                    defaultPageSize: 10,
+                                    defaultPageSize: 50,
                                     showSizeChanger: true,
-                                    pageSizeOptions: [10, 20, 50, 100],
+                                    pageSizeOptions: [50, 100, 500, 1000],
                                 }}
+                                onChange={(pagination) => {
+                                    const current = pagination.current || 1;
+                                    const pageSize = pagination.pageSize || LOCATE_ENRICH_DEFAULT_PAGE_SIZE;
+                                    const start = (current - 1) * pageSize;
+                                    void enrichVisibleRows((objects || []).slice(start, start + pageSize));
+                                }}
+                                scroll={{ x: "max-content" }}
                                 className="border rounded"
                                 columns={
                                     [
                                         {
-                                            title: "Object UID",
+                                            title: "UID",
                                             dataIndex: "object_id",
                                             key: "object_id",
+                                            sorter: (a: LocateObjectRow, b: LocateObjectRow) => a.object_id.localeCompare(b.object_id),
                                         },
                                         {
-                                            title: "Type",
+                                            title: t("colType"),
                                             key: "attributes.ObjectType",
                                             sorter: (a: LocateObjectRow, b: LocateObjectRow) =>
                                                 (a.attributes?.ObjectType ?? "").localeCompare(b.attributes?.ObjectType ?? ""),
                                             filters: [
-                                                ...objectTypes.map((t) => ({ text: t.label, value: t.value })),
-                                                { text: "N/A", value: "N/A" },
+                                                ...objectTypes.map((opt) => ({ text: opt.label, value: opt.value })),
+                                                { text: t("common:na"), value: "N/A" },
                                             ],
                                             // OpaqueObject among probably others are not keys and have no KeyFormatType so N/A is a catch-all handled separately
                                             onFilter: (value: React.Key | boolean, record: LocateObjectRow) => {
                                                 return record.attributes?.ObjectType === value;
                                             },
-                                            render: (record: LocateObjectRow) => record.attributes?.ObjectType || "N/A",
+                                            render: (record: LocateObjectRow) => record.attributes?.ObjectType || t("common:na"),
                                         },
                                         {
-                                            title: "Key Format Type",
+                                            title: t("colAlgorithm"),
+                                            key: "cryptographic_algorithm",
+                                            sorter: (a: LocateObjectRow, b: LocateObjectRow) =>
+                                                ((a.meta?.cryptographic_algorithm as string | undefined) ?? "").localeCompare(
+                                                    (b.meta?.cryptographic_algorithm as string | undefined) ?? "",
+                                                ),
+                                            render: (record: LocateObjectRow) =>
+                                                (record.meta?.cryptographic_algorithm as string | undefined) || t("common:na"),
+                                        },
+                                        {
+                                            title: t("colLength"),
+                                            key: "cryptographic_length",
+                                            sorter: (a: LocateObjectRow, b: LocateObjectRow) =>
+                                                ((a.meta?.cryptographic_length as number | undefined) ?? 0) -
+                                                ((b.meta?.cryptographic_length as number | undefined) ?? 0),
+                                            render: (record: LocateObjectRow) => {
+                                                const len = record.meta?.cryptographic_length as number | undefined;
+                                                return len != null ? t("bits", { len }) : t("common:na");
+                                            },
+                                        },
+                                        {
+                                            title: t("colFormat"),
                                             key: "key_format_type",
                                             sorter: (a: LocateObjectRow, b: LocateObjectRow) =>
                                                 (a.meta?.key_format_type ?? "").localeCompare(b.meta?.key_format_type ?? ""),
                                             filters: [
-                                                ...keyFormatTypes.map((k) => ({ text: k.label, value: k.value })),
-                                                { text: "N/A", value: "N/A" },
+                                                ...keyFormatTypes.map((opt) => ({ text: opt.label, value: opt.value })),
+                                                { text: t("common:na"), value: "N/A" },
                                             ],
                                             onFilter: (value: React.Key | boolean, record: LocateObjectRow) => {
                                                 const v = record.meta?.key_format_type as string | undefined;
                                                 if (value === "N/A") return !v;
                                                 return v ? normalizeKeyFormatType(v) === normalizeKeyFormatType(String(value)) : false;
                                             },
-                                            render: (record: LocateObjectRow) => record.meta?.key_format_type || "N/A",
+                                            render: (record: LocateObjectRow) => record.meta?.key_format_type || t("common:na"),
                                         },
                                         {
-                                            title: "State",
+                                            title: t("common:state"),
                                             dataIndex: "state",
                                             key: "state",
                                             sorter: (a: LocateObjectRow, b: LocateObjectRow) =>
                                                 (a.state ?? "").localeCompare(b.state ?? ""),
                                             filters: [
-                                                ...objectStates.map((s) => ({ text: s.label, value: s.value })),
-                                                { text: "Unknown", value: "Unknown" },
+                                                ...objectStates.map((opt) => ({ text: opt.label, value: opt.value })),
+                                                { text: t("state.unknown"), value: "Unknown" },
                                             ],
                                             onFilter: (value: React.Key | boolean, record: LocateObjectRow) => {
                                                 if (value === "Unknown") return !record.state;
@@ -863,25 +909,25 @@ const LocateForm: React.FC = () => {
                                             },
                                             render: (state?: string) => (
                                                 <Space size={4}>
-                                                    <Tag color={state === "Active" ? "green" : "orange"}>{state || "Unknown"}</Tag>
+                                                    <Tag color={state === "Active" ? "green" : "orange"}>{stateDisplay(state)}</Tag>
                                                 </Space>
                                             ),
                                         },
                                         {
-                                            title: "Date",
+                                            title: t("colDate"),
                                             key: "date",
                                             sorter: (a: LocateObjectRow, b: LocateObjectRow) => {
-                                                const da = (a.meta?.["rotate_date"] ??
-                                                    a.meta?.["initial_date"] ??
-                                                    a.meta?.["activation_date"] ??
-                                                    a.meta?.["original_creation_date"]) as number | undefined;
-                                                const db = (b.meta?.["rotate_date"] ??
-                                                    b.meta?.["initial_date"] ??
-                                                    b.meta?.["activation_date"] ??
-                                                    b.meta?.["original_creation_date"]) as number | undefined;
-                                                return (da ?? 0) - (db ?? 0);
+                                                const getDate = (row: LocateObjectRow) => {
+                                                    const rotateDate = row.meta?.["rotate_date"] as number | undefined;
+                                                    const initialDate = row.meta?.["initial_date"] as number | undefined;
+                                                    const activationDate = row.meta?.["activation_date"] as number | undefined;
+                                                    const originalCreationDate = row.meta?.["original_creation_date"] as number | undefined;
+                                                    return rotateDate ?? initialDate ?? activationDate ?? originalCreationDate;
+                                                };
+                                                const da = getDate(a) ?? 0;
+                                                const db = getDate(b) ?? 0;
+                                                return da - db;
                                             },
-                                            defaultSortOrder: "descend" as const,
                                             render: (row: LocateObjectRow) => {
                                                 const rotateDate = row.meta?.["rotate_date"] as number | undefined;
                                                 const initialDate = row.meta?.["initial_date"] as number | undefined;
@@ -891,7 +937,7 @@ const LocateForm: React.FC = () => {
                                                 if (!dateValue) {
                                                     if (/^hsm[0-9]*::/.test(row.object_id)) {
                                                         return (
-                                                            <Tooltip title="HSM-resident keys have no creation date stored in the PKCS#11 token">
+                                                            <Tooltip title={t("hsmNoDate")}>
                                                                 <span style={{ color: "#bbb", fontSize: "12px" }}>HSM</span>
                                                             </Tooltip>
                                                         );
@@ -899,12 +945,12 @@ const LocateForm: React.FC = () => {
                                                     return <span style={{ color: "#bbb" }}>—</span>;
                                                 }
                                                 const label = rotateDate
-                                                    ? "Last rotation"
+                                                    ? t("lastRotation")
                                                     : initialDate
-                                                      ? "Created"
+                                                      ? t("created")
                                                       : activationDate
-                                                        ? "Activated"
-                                                        : "Created";
+                                                        ? t("activated")
+                                                        : t("created");
                                                 return (
                                                     <Tooltip title={`${label}: ${formatUnixDate(dateValue)}`}>
                                                         <span style={{ fontSize: "12px", whiteSpace: "nowrap" }}>
@@ -916,16 +962,26 @@ const LocateForm: React.FC = () => {
                                             },
                                         },
                                         {
-                                            title: "Actions",
+                                            title: t("colActions"),
                                             key: "actions",
                                             render: (row: LocateObjectRow) => (
                                                 <Space size="small">
+                                                    {normalizeState(row.state) === "preactive" && (
+                                                        <Button
+                                                            size="small"
+                                                            type="primary"
+                                                            onClick={() => handleActivate(row.object_id)}
+                                                            loading={actionLoadingId === row.object_id}
+                                                        >
+                                                            {t("common:activate")}
+                                                        </Button>
+                                                    )}
                                                     <Button
                                                         size="small"
                                                         onClick={() => handleRevoke(row.object_id)}
                                                         loading={actionLoadingId === row.object_id}
                                                     >
-                                                        Revoke
+                                                        {t("common:revoke")}
                                                     </Button>
                                                     <Button
                                                         danger
@@ -933,14 +989,14 @@ const LocateForm: React.FC = () => {
                                                         onClick={() => handleDestroy(row.object_id)}
                                                         loading={actionLoadingId === row.object_id}
                                                     >
-                                                        Destroy
+                                                        {t("common:destroy")}
                                                     </Button>
                                                     <Button
                                                         size="small"
                                                         onClick={() => handleShowDetails(row.object_id)}
                                                         loading={actionLoadingId === row.object_id}
                                                     >
-                                                        Details
+                                                        {t("details")}
                                                     </Button>
                                                 </Space>
                                             ),
@@ -953,14 +1009,25 @@ const LocateForm: React.FC = () => {
                 </div>
             )}
             <Modal
-                title={detailsForId ? `Attributes for ${detailsForId}` : "Attributes"}
+                title={detailsForId ? t("attributesFor", { id: detailsForId }) : t("attributes")}
                 open={detailsVisible}
                 onCancel={() => setDetailsVisible(false)}
-                footer={<Button onClick={() => setDetailsVisible(false)}>Close</Button>}
+                footer={<Button onClick={() => setDetailsVisible(false)}>{t("close")}</Button>}
             >
-                {detailsData && detailsData.size ? <HashMapDisplay data={detailsData} /> : <div>No attributes found.</div>}
+                {hsmLabel !== undefined && (
+                    <p data-testid="locate-details-hsm-label">
+                        <strong>{t("hsmLabel")}</strong>:{" "}
+                        <Typography.Text code copyable>
+                            {hsmLabel}
+                        </Typography.Text>
+                    </p>
+                )}
+                {detailsData && detailsData.size ? (
+                    <HashMapDisplay data={hsmLabel === undefined ? detailsData : withoutHsmLabel(detailsData)} />
+                ) : (
+                    <div>{t("noAttributesFound")}</div>
+                )}
             </Modal>
-            {/* Details modal no longer used after replacing Actions with Tags */}
         </div>
     );
 };

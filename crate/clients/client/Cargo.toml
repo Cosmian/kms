@@ -19,29 +19,42 @@ workspace = true
 doctest = false
 
 [features]
-non-fips = ["cosmian_kms_client_utils/non-fips"]
+non-fips = [
+    "cosmian_kms_crypto/non-fips",
+    "cosmian_kms_client_utils/non-fips",
+    "cosmian_kms_client_utils/openpgp-export",
+]
 
 [dependencies]
-actix-web = { workspace = true, features = ["macros"] }
+base64 = { workspace = true }
+bytes = { workspace = true }
 cosmian_crypto_core = { workspace = true }
-cosmian_kms_client_utils = { path = "../client_utils", version = "5.23.0" }
+cosmian_kms_crypto = { workspace = true }
+cosmian_kms_client_utils = { workspace = true }
 cosmian_logger = { workspace = true }
 der = { workspace = true, features = ["std"] }
-oauth2 = { version = "5.0", features = ["reqwest"], default-features = false }
-pem = { workspace = true }
-reqwest = { workspace = true, features = [
-  "json",
-  "rustls-tls",
-  "native-tls",
-  "socks",
+http = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true, features = ["client", "http1", "http2", "server"] }
+hyper-openssl = { workspace = true, features = ["client-legacy"] }
+hyper-util = { workspace = true, features = [
+  "client-legacy",
+  "client-proxy",
+  "tokio",
+  "http1",
   "http2",
 ] }
+openssl = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+serde_urlencoded = { workspace = true }
+tempfile = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["rt"] }
+tokio = { workspace = true, features = ["rt", "net", "time", "sync"] }
+tower-service = { workspace = true }
 tracing = { workspace = true }
-url = { workspace = true }
+url = { workspace = true, features = ["serde"] }
+zeroize = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = [
@@ -49,5 +62,7 @@ tokio = { workspace = true, features = [
   "rt-multi-thread",
   "macros",
   "time",
+  "net",
+  "io-util",
 ] }
 toml = { workspace = true }

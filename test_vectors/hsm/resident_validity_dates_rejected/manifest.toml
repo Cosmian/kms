@@ -1,0 +1,58 @@
+name = "Negative: HSM Key Validity Dates Rejected"
+description = """
+On an HSM that cannot store CKA_START_DATE / CKA_END_DATE (SoftHSM2 and the other models listed \
+in requires_hsm_models) an HSM key is always Active, so an Activation or Deactivation Date set on \
+it (Deactivation Date: Feature_Not_Supported; Activation Date: Wrong_Key_Lifecycle_State), or a \
+Deactivation Date requested at creation (Feature_Not_Supported), is refused instead of \
+being accepted and never enforced. Tokens that store dates enforce them: that is covered by the \
+fake-HSM tests and the real-HSM rotation tests.
+"""
+server_type = "hsm"
+requires_env = ["HSM_SLOT_ID"]
+requires_hsm_models = ["softhsm2", "other", "crypt2pay", "idemia_sphere", "aws_cloudhsm", "azure_cloud_hsm", "gcp_cloud_hsm"]
+backends = ["sqlite"]
+
+# Pre-cleanup
+[[steps]]
+operation = "Destroy"
+request = "step0_cleanup.json"
+allow_failure = true
+
+# Create HSM key
+[[steps]]
+operation = "Create"
+request = "step1_create_key.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+# A Deactivation Date on an HSM key would never be enforced
+[[steps]]
+operation = "SetAttribute"
+request = "step2_set_deactivation_date.json"
+assert_success = false
+assert_error_reason = "Feature_Not_Supported"
+assert_error_contains = "cannot store CKA_START_DATE"
+
+# An HSM key is always Active, it can never be Pre-Active: the Activation Date is refused by the
+# KMIP lifecycle rule (KMIP 2.1 §4.56) before the HSM is asked to store it
+[[steps]]
+operation = "SetAttribute"
+request = "step3_set_activation_date.json"
+assert_success = false
+assert_error_reason = "Wrong_Key_Lifecycle_State"
+assert_error_contains = "Pre-Active"
+
+# Creation with a Deactivation Date is refused too
+[[steps]]
+operation = "Create"
+request = "step4_create_with_deactivation_date.json"
+assert_success = false
+assert_error_reason = "Feature_Not_Supported"
+assert_error_contains = "cannot store CKA_START_DATE"
+
+# Cleanup
+[[steps]]
+operation = "Destroy"
+request = "step0_cleanup.json"
+assert_success = true

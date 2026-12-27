@@ -1,0 +1,245 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="980" viewBox="0 0 820 980" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Google Workspace CSE architecture: apps, Google, IdP and customer KMS</title>
+  <desc id="d">Workspace apps sign in with an identity provider, request an authorization JWT from the Google token issuer and call Nginx on the customer side, which forwards to the Eviden KMS CSE endpoints. The KMS validates the JWTs against the IdP JWKS; the ckms CLI creates keys and, with a service account, publishes key pairs and identities through the Gmail API. A previous KACLS can be migrated from through privilegedunwrap.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="432" y="668" width="272" height="104" rx="10"/>
+    </clipPath>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-cert" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="11" rx="1.5"/>
+        <path d="M7 8h8M7 11h4"/>
+        <circle cx="17" cy="15.5" r="2.6"/>
+        <path d="M16 17.8l-.9 3.2 1.9-1 1.9 1-.9-3.2"/>
+      </g>
+    </symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7.5 18.5a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.7 9.6 4.45 4.45 0 0 1 17 18.5z"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-lb" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="9.5" width="5" height="5" rx="1"/>
+        <path d="M8 12h4M12 5.5v13M12 5.5h4M12 12h4M12 18.5h4"/>
+        <rect x="16" y="3.5" width="5" height="4" rx="1"/>
+        <rect x="16" y="10" width="5" height="4" rx="1"/>
+        <rect x="16" y="16.5" width="5" height="4" rx="1"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="16" y="16" width="788" height="146" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
+    <text class="zl" x="28" y="36" fill="#6e7781">GOOGLE</text>
+    <rect class="zone" x="16" y="212" width="204" height="124" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
+    <text class="zl" x="28" y="232" fill="#6e7781">IDENTITY PROVIDER</text>
+    <rect class="zone" x="340" y="212" width="232" height="124" rx="14" fill="#e8f0fb" stroke="#1565c0"/>
+    <text class="zl" x="352" y="232" fill="#1565c0">USERS</text>
+    <rect class="zone" x="16" y="452" width="788" height="512" rx="14" fill="#f6f8fa" stroke="#f14611"/>
+    <text class="zl" x="28" y="472" fill="#f14611"></text>
+    <rect class="zone" x="112" y="612" width="608" height="176" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="124" y="632" fill="#f14611"></text>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M250 136L250 512Q250 520 258 520L308 520" marker-end="url(#ah)"/>
+    <path class="edge" d="M352 284L208 284" marker-end="url(#ah)"/>
+    <path class="edge" d="M450 240L450 136" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M416 328L416 496" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M450 668L450 598Q450 590 442 590L80 590Q72 590 72 582L72 328" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M500 568L500 668" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M432 720L400 720" marker-end="url(#ah)"/>
+    <path class="edge" d="M616 896L764 896Q772 896 772 888L772 136" marker-end="url(#ah)"/>
+    <path class="edge" d="M620 136L620 274Q620 282 612 282L560 282" marker-end="url(#ah)"/>
+    <path class="edge" d="M220 896L420 896" marker-end="url(#ah)"/>
+    <path class="edge" d="M560 852L560 772" marker-end="url(#ah)"/>
+    <path class="edge" d="M600 668L600 428" marker-end="url(#ah)"/>
+    <path class="edge" d="M700 428L700 668" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="48" y="48" width="224" height="88" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-cloud" x="80" y="82" width="20" height="20"/>
+    <text class="t" x="108" y="73">Admin console</text>
+    <text class="s" x="108" y="89">External key service</text>
+    <text class="s" x="108" y="105">Identity provider</text>
+    <text class="s" x="108" y="121">S/MIME root CA chain</text>
+    <rect x="300" y="48" width="224" height="88" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-shield" x="316" y="82" width="20" height="20"/>
+    <text class="t" x="344" y="81">Token issuer</text>
+    <text class="s" x="344" y="97">gsuitecse-tokenissuer-APP</text>
+    <text class="s" x="344" y="113">authorization JWT</text>
+    <rect x="568" y="48" width="224" height="88" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-cloud" x="574" y="82" width="20" height="20"/>
+    <text class="t" x="602" y="89">Gmail API</text>
+    <text class="s" x="602" y="105">CSE key pairs and identities</text>
+    <rect x="28" y="240" width="180" height="88" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-shield" x="36" y="274" width="20" height="20"/>
+    <text class="t" x="64" y="273">Google Identity or</text>
+    <text class="t" x="64" y="289">other OIDC IdP</text>
+    <text class="s" x="64" y="305">authentication JWT</text>
+    <rect x="352" y="240" width="208" height="88" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="356" y="274" width="20" height="20"/>
+    <text class="t" x="384" y="265">Workspace apps</text>
+    <text class="s" x="384" y="281">Drive, Docs, Meet,</text>
+    <text class="s" x="384" y="297">Calendar, Gmail</text>
+    <text class="s" x="384" y="313">(browser, desktop, mobile)</text>
+    <rect x="576" y="372" width="152" height="56" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-server" x="585" y="390" width="20" height="20"/>
+    <text class="t" x="613" y="397">Previous KACLS</text>
+    <text class="s" x="613" y="413">(migration only)</text>
+    <rect x="308" y="496" width="216" height="72" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-lb" x="313" y="522" width="20" height="20"/>
+    <text class="t" x="341" y="521">Nginx</text>
+    <text class="s" x="341" y="537">TLS termination</text>
+    <text class="s" x="341" y="553">serves the .well-known file</text>
+    <rect x="128" y="668" width="272" height="104" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="131" y="710" width="20" height="20"/>
+    <text class="t" x="159" y="709">Keys</text>
+    <text class="s" x="159" y="725">google_cse AES wrapping key</text>
+    <text class="s" x="159" y="741">google_cse_rsa and google_cse_rsa_pk</text>
+    <rect x="432" y="668" width="272" height="104" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="432" y="668" width="272" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="438" y="712" width="20" height="20"/>
+    <text class="t" x="466" y="695">CSE endpoints</text>
+    <text class="s" x="466" y="711">status, certs, wrap, unwrap, digest</text>
+    <text class="s" x="466" y="727">privatekeysign, privatekeydecrypt</text>
+    <text class="s" x="466" y="743">privilegedwrap, privilegedunwrap</text>
+    <text class="s" x="466" y="759">privilegedprivatekeydecrypt, rewrap</text>
+    <rect x="24" y="860" width="196" height="72" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-cert" x="28" y="886" width="20" height="20"/>
+    <text class="t" x="56" y="885">Certificate authority</text>
+    <text class="s" x="56" y="901">issues the users</text>
+    <text class="s" x="56" y="917">S/MIME certificates</text>
+    <rect x="420" y="852" width="196" height="88" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-terminal" x="428" y="886" width="20" height="20"/>
+    <text class="t" x="456" y="877">ckms CLI</text>
+    <text class="s" x="456" y="893">sym keys, access-rights</text>
+    <text class="s" x="456" y="909">google key-pairs</text>
+    <text class="s" x="456" y="925">and identities</text>
+  </g>
+  <g id="labels">
+    <text class="zl" x="36" y="950" fill="#f14611">CUSTOMER INFRASTRUCTURE</text>
+    <text class="zl" x="124" y="632" fill="#f14611">EVIDEN KMS - KACLS AT</text>
+    <text class="zl" x="124" y="648" fill="#f14611">KMS_PUBLIC_URL/GOOGLE_CSE</text>
+    <rect class="pill" x="187" y="361" width="126" height="38" rx="9"/>
+    <text class="lbl" x="250" y="377" text-anchor="middle" fill="#1a1a1a">configures KACLS</text>
+    <text class="lbl" x="250" y="393" text-anchor="middle" fill="#1a1a1a">URL and IdP</text>
+    <circle cx="181" cy="380" r="10" fill="#f14611"/>
+    <text class="num" x="181" y="384" text-anchor="middle">1</text>
+    <rect class="pill" x="264" y="273" width="71" height="22" rx="9"/>
+    <text class="lbl" x="300" y="289" text-anchor="middle" fill="#1a1a1a">signs in</text>
+    <circle cx="258" cy="284" r="10" fill="#f14611"/>
+    <text class="num" x="258" y="288" text-anchor="middle">2</text>
+    <rect class="pill" x="384" y="169" width="133" height="38" rx="9"/>
+    <text class="lbl" x="450" y="185" text-anchor="middle" fill="#1a1a1a">requests</text>
+    <text class="lbl" x="450" y="201" text-anchor="middle" fill="#1a1a1a">authorization JWT</text>
+    <circle cx="378" cy="188" r="10" fill="#f14611"/>
+    <text class="num" x="378" y="192" text-anchor="middle">3</text>
+    <rect class="pill" x="290" y="405" width="251" height="38" rx="9"/>
+    <text class="lbl" x="416" y="421" text-anchor="middle" fill="#1a1a1a">wrap, unwrap, privatekey calls</text>
+    <text class="lbl" x="416" y="437" text-anchor="middle" fill="#1a1a1a">authentication + authorization JWT</text>
+    <circle cx="284" cy="424" r="10" fill="#f14611"/>
+    <text class="num" x="284" y="428" text-anchor="middle">4</text>
+    <rect class="pill" x="23" y="401" width="154" height="38" rx="9"/>
+    <text class="lbl" x="100" y="417" text-anchor="middle" fill="#1a1a1a">fetches the JWKS</text>
+    <text class="lbl" x="100" y="433" text-anchor="middle" fill="#1a1a1a">to validate the JWTs</text>
+    <circle cx="17" cy="420" r="10" fill="#f14611"/>
+    <text class="num" x="17" y="424" text-anchor="middle">5</text>
+    <rect class="pill" x="650" y="281" width="161" height="38" rx="9"/>
+    <text class="lbl" x="730" y="297" text-anchor="middle" fill="#1a1a1a">service account:</text>
+    <text class="lbl" x="730" y="313" text-anchor="middle" fill="#1a1a1a">key pairs, identities</text>
+    <circle cx="644" cy="300" r="10" fill="#f14611"/>
+    <text class="num" x="644" y="304" text-anchor="middle">6</text>
+    <rect class="pill" x="546" y="185" width="147" height="22" rx="9"/>
+    <text class="lbl" x="620" y="201" text-anchor="middle" fill="#1a1a1a">S/MIME key material</text>
+    <rect class="pill" x="270" y="885" width="99" height="22" rx="9"/>
+    <text class="lbl" x="320" y="901" text-anchor="middle" fill="#1a1a1a">certificates</text>
+    <rect class="pill" x="476" y="793" width="168" height="38" rx="9"/>
+    <text class="lbl" x="560" y="809" text-anchor="middle" fill="#1a1a1a">create google_cse key</text>
+    <text class="lbl" x="560" y="825" text-anchor="middle" fill="#1a1a1a">wrap user private keys</text>
+    <rect class="pill" x="530" y="525" width="161" height="70" rx="9"/>
+    <text class="lbl" x="610" y="541" text-anchor="middle" fill="#1a1a1a">migration:</text>
+    <text class="lbl" x="610" y="557" text-anchor="middle" fill="#1a1a1a">privilegedunwrap with</text>
+    <text class="lbl" x="610" y="573" text-anchor="middle" fill="#1a1a1a">JWT, audience</text>
+    <text class="lbl" x="610" y="589" text-anchor="middle" fill="#1a1a1a">kacls-migration</text>
+    <circle cx="524" cy="560" r="10" fill="#f14611"/>
+    <text class="num" x="524" y="564" text-anchor="middle">7</text>
+    <rect class="pill" x="647" y="463" width="106" height="54" rx="9"/>
+    <text class="lbl" x="700" y="479" text-anchor="middle" fill="#1a1a1a">fetches certs</text>
+    <text class="lbl" x="700" y="495" text-anchor="middle" fill="#1a1a1a">to verify the</text>
+    <text class="lbl" x="700" y="511" text-anchor="middle" fill="#1a1a1a">migration JWT</text>
+  </g>
+</svg>

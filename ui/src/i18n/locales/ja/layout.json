@@ -1,0 +1,45 @@
+{
+    "footer": {
+        "version": "KMS サーバーバージョン: {{version}}",
+        "apiDocumentation": "API ドキュメント"
+    },
+    "header": {
+        "hsmSlot": "スロット"
+    },
+    "main": {
+        "devUnrestricted": "DEV 無制限モードで実行中",
+        "devUiConfigUnavailable": "サーバーの機能設定を取得できません。デフォルトのメニューを表示しています。",
+        "downloadCli": "CLI ダウンロード",
+        "logout": "ログアウト",
+        "authDisabledTitle": "この KMS サーバーでは認証が無効になっています",
+        "authDisabledDescription": "この KMS サーバーは認証方式が設定されていない状態で起動されました。",
+        "wasmUnavailableTitle": "WebAssembly を利用できません。拡張機能によってブロックされているか、手動で無効化されているか、セキュリティポリシーによって制限されている可能性があります。",
+        "wasmUnavailableDescription": "KMS UI を使用するには、ブラウザーで WASM を有効にしてこのページを再読み込みしてください。Firefox では、<code>about:config</code> で <code>javascript.options.wasm</code> = true を設定すると有効にできます。",
+        "health": "ヘルス: {{status}}",
+        "healthWithLatency": "ヘルス: {{status}}（{{latency}}ms）",
+        "unavailable": "利用不可"
+    },
+    "notFound": {
+        "title": "404 - ページが見つかりません",
+        "message": "お探しのページは存在しません。",
+        "goHome": "ホームへ戻る"
+    },
+    "login": {
+        "signUp": "無料で登録して、複数ユーザー間の権限委任をお試しください",
+        "certFailed": "証明書による本人確認に失敗しました",
+        "authFailed": "認証に失敗しました",
+        "totpPlaceholder": "ワンタイムコード (TOTP)",
+        "usernamePlaceholder": "ユーザー名",
+        "passwordPlaceholder": "パスワード",
+        "verifyCode": "コードを検証",
+        "login": "ログイン",
+        "oidc": "OIDC",
+        "certificate": "クライアント証明書",
+        "authVerifier": "ユーザー名とパスワード",
+        "saml": "シングルサインオン (SSO)",
+        "spiffe": "SPIFFE JWT-SVID",
+        "spiffeGatewayNotice": "このサーバーは SPIFFE JWT-SVID でブラウザーセッションを認証します。セッションは KMS の前段にあるイングレスゲートウェイによって確立されるため、そのゲートウェイ経由で Web UI を開いてください。",
+        "accessKms": "KMS にアクセス",
+        "certErrorDescription": "クライアント証明書が提供されていないか、無効です。問題が解決しない場合は、ブラウザーをすべて閉じ、正しいクライアント証明書を読み込んだ状態で再起動してください。"
+    }
+}

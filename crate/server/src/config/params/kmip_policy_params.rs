@@ -13,13 +13,16 @@ pub struct KmipPolicyParams {
     /// KMIP algorithm policy selector.
     ///
     /// Normalized to uppercase and validated at startup.
-    /// Accepted values: `DEFAULT`, `CUSTOM`.
+    /// Accepted values: `DEFAULT`, `CUSTOM`, `PQC`.
     pub policy_id: Option<String>,
 
     /// Parameter-specific allowlists.
     ///
     /// When a list is `None`, no restriction is applied for that parameter.
     pub allowlists: KmipAllowlistsParams,
+
+    /// `POST /kmip` JSON responses use the KMIP Profiles 2.1 §5.5.1.1 tag and enumeration names.
+    pub json_spec_names: bool,
 }
 
 #[derive(Debug, Clone, Default)]

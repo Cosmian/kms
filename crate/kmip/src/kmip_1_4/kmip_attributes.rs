@@ -13,7 +13,7 @@ pub use crate::{
     KmipError,
     kmip_0::kmip_types::{
         AlternativeName, ApplicationSpecificInformation, BlockCipherMode, CertificateType,
-        CryptographicUsageMask, KeyValueLocationType, PaddingMethod, RevocationReason, State,
+        CryptographicUsageMask, KeyValueLocation, PaddingMethod, RevocationReason, State,
         UsageLimits, X509CertificateIdentifier,
     },
     kmip_1_4::{
@@ -29,7 +29,9 @@ pub use crate::{
         kmip_types::{VendorAttribute, VendorAttributeValue},
     },
 };
-use crate::{kmip_0::kmip_types::HashingAlgorithm, kmip_1_4::kmip_types::CustomAttribute};
+use crate::{
+    kmip_0::kmip_types::HashingAlgorithm, kmip_1_4::kmip_types::CustomAttribute, ttlv::Interval,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Attribute {
@@ -62,10 +64,10 @@ pub enum Attribute {
     Extractable(bool),
     Fresh(bool),
     InitialDate(OffsetDateTime),
-    KeyValueLocation(KeyValueLocationType),
+    KeyValueLocation(KeyValueLocation),
     KeyValuePresent(bool),
     LastChangeDate(OffsetDateTime),
-    LeaseTime(u32),
+    LeaseTime(Interval),
     Link(Link),
     Name(Name),
     NeverExtractable(bool),
@@ -343,9 +345,6 @@ impl<'de> Deserialize<'de> for Attribute {
                 }
                 let attribute_name_value = map.next_value::<String>()?;
 
-                // TODO: Special case of Notify for which there is no attribute value
-                // This server cannot handle Notify for now
-
                 // Some clients include an optional AttributeIndex (and/or VendorIdentification)
                 // between AttributeName and AttributeValue. Tolerate and skip these fields
                 // before reading the actual AttributeValue.
@@ -498,7 +497,7 @@ impl<'de> Deserialize<'de> for Attribute {
                         Ok(Attribute::StorageStatusMask(value))
                     }
                     "Lease Time" => {
-                        let value: u32 = map.next_value()?;
+                        let value: Interval = map.next_value()?;
                         Ok(Attribute::LeaseTime(value))
                     }
                     "Usage Limits" => {
@@ -582,7 +581,7 @@ impl<'de> Deserialize<'de> for Attribute {
                         Ok(Attribute::KeyValuePresent(value))
                     }
                     "Key Value Location" => {
-                        let value: KeyValueLocationType = map.next_value()?;
+                        let value: KeyValueLocation = map.next_value()?;
                         Ok(Attribute::KeyValueLocation(value))
                     }
                     "Original Creation Date" => {
@@ -673,7 +672,7 @@ impl From<Attribute> for kmip_2_1::kmip_attributes::Attribute {
             Attribute::StorageStatusMask(v) => {
                 // StorageStatusMask is a Locate filter field — not an object attribute in KMIP 2.1.
                 // Preserve as VendorAttribute to avoid corrupting the Comment attribute slot.
-                warn!("KMIP 2.1 does not support the KMIP 1 attribute {attribute:?}");
+                warn!("KMIP 2.1 does not support the KMIP 1 attribute Storage Status Mask {v:?}");
                 Self::VendorAttribute(VendorAttribute {
                     vendor_identification: "KMIP1".to_owned(),
                     attribute_name: "__Storage Status Mask__".to_owned(),
@@ -772,14 +771,8 @@ impl From<Attribute> for kmip_2_1::kmip_attributes::Attribute {
             Attribute::KeyValueLocation(v) => Self::KeyValueLocation(v),
             Attribute::KeyValuePresent(v) => Self::KeyValuePresent(v),
             Attribute::LastChangeDate(v) => Self::LastChangeDate(v),
-            // KMIP 1.4 uses u32 (Interval); KMIP 2.1 uses i32.
-            Attribute::LeaseTime(v) => Self::LeaseTime(i32::try_from(v).unwrap_or_else(|_| {
-                warn!(
-                    "KMIP 1.4 Lease Time ({v}) exceeds i32::MAX; clamping to {}",
-                    i32::MAX
-                );
-                i32::MAX
-            })),
+            // Both KMIP 1.4 (§3.20) and KMIP 2.1 (§4.29) type Lease Time as Interval.
+            Attribute::LeaseTime(v) => Self::LeaseTime(v),
             Attribute::Link(v) => Self::Link(v.into()),
             Attribute::Name(v) => Self::Name(v.into()),
             Attribute::NeverExtractable(v) => Self::NeverExtractable(v),
@@ -860,10 +853,7 @@ impl TryFrom<kmip_2_1::kmip_attributes::Attribute> for Attribute {
             kmip_2_1::kmip_attributes::Attribute::DigitalSignatureAlgorithm(v) => {
                 Ok(Self::DigitalSignatureAlgorithm(v.try_into()?))
             }
-            kmip_2_1::kmip_attributes::Attribute::LeaseTime(v) => {
-                // KMIP 2.1 uses i32, KMIP 1.4 uses u32. Convert safely.
-                Ok(Self::LeaseTime(u32::try_from(v).unwrap_or(0)))
-            }
+            kmip_2_1::kmip_attributes::Attribute::LeaseTime(v) => Ok(Self::LeaseTime(v)),
             kmip_2_1::kmip_attributes::Attribute::UsageLimits(v) => Ok(Self::UsageLimits(v.into())),
             kmip_2_1::kmip_attributes::Attribute::State(v) => Ok(Self::State(v)),
             kmip_2_1::kmip_attributes::Attribute::InitialDate(v) => Ok(Self::InitialDate(v)),
@@ -952,6 +942,30 @@ impl TryFrom<kmip_2_1::kmip_attributes::Attribute> for Attribute {
             }
             kmip_2_1::kmip_attributes::Attribute::AttributeIndex(_)
             | kmip_2_1::kmip_attributes::Attribute::CertificateAttributes(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateSubjectCN(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateSubjectO(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateSubjectOU(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateSubjectEmail(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateSubjectC(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateSubjectST(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateSubjectL(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateSubjectUID(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateSubjectSerialNumber(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateSubjectTitle(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateSubjectDC(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateSubjectDNQualifier(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateIssuerCN(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateIssuerO(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateIssuerOU(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateIssuerEmail(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateIssuerC(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateIssuerST(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateIssuerL(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateIssuerUID(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateIssuerSerialNumber(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateIssuerTitle(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateIssuerDC(_)
+            | kmip_2_1::kmip_attributes::Attribute::CertificateIssuerDNQualifier(_)
             | kmip_2_1::kmip_attributes::Attribute::Critical(_)
             | kmip_2_1::kmip_attributes::Attribute::KeyFormatType(_)
             | kmip_2_1::kmip_attributes::Attribute::NistKeyType(_)
@@ -959,8 +973,9 @@ impl TryFrom<kmip_2_1::kmip_attributes::Attribute> for Attribute {
             | kmip_2_1::kmip_attributes::Attribute::OpaqueDataType(_)
             | kmip_2_1::kmip_attributes::Attribute::ProtectionLevel(_)
             | kmip_2_1::kmip_attributes::Attribute::ProtectionPeriod(_)
-            | kmip_2_1::kmip_attributes::Attribute::ProtectionStorageMasks(_)
+            | kmip_2_1::kmip_attributes::Attribute::ProtectionStorageMask(_)
             | kmip_2_1::kmip_attributes::Attribute::QuantumSafe(_)
+            | kmip_2_1::kmip_attributes::Attribute::RotateAutomatic(_)
             | kmip_2_1::kmip_attributes::Attribute::RotateDate(_)
             | kmip_2_1::kmip_attributes::Attribute::RotateGeneration(_)
             | kmip_2_1::kmip_attributes::Attribute::RotateInterval(_)
@@ -1115,7 +1130,10 @@ impl From<Vec<Attribute>> for kmip_2_1::kmip_attributes::Attributes {
                     attributes.x_509_certificate_issuer = Some(v);
                 }
                 Attribute::Digest(v) => {
-                    attributes.digest = Some(v.into());
+                    attributes
+                        .digest
+                        .get_or_insert_with(Vec::new)
+                        .push(v.into());
                 }
                 Attribute::Pkcs12FriendlyName(v) => {
                     attributes.pkcs_12_friendly_name = Some(v);
@@ -1149,7 +1167,7 @@ impl From<Vec<Attribute>> for kmip_2_1::kmip_attributes::Attributes {
                         attribute_value: VendorAttributeValue::TextString(v.clone()),
                     });
                 }
-                Attribute::StorageStatusMask(_v) => {
+                Attribute::StorageStatusMask(_) => {
                     // Not supported in KMIP 2.1 attribute set; this is typically a Locate payload field.
                     warn!("KMIP 2.1 does not support the KMIP 1 attribute {attribute:?}");
                 }
@@ -1158,13 +1176,7 @@ impl From<Vec<Attribute>> for kmip_2_1::kmip_attributes::Attributes {
                 }
 
                 Attribute::LeaseTime(v) => {
-                    attributes.lease_time = Some(i32::try_from(v).unwrap_or_else(|_| {
-                        warn!(
-                            "KMIP 1.4 Lease Time ({v}) exceeds i32::MAX; clamping to {}",
-                            i32::MAX
-                        );
-                        i32::MAX
-                    }));
+                    attributes.lease_time = Some(v);
                 }
                 Attribute::UsageLimits(v) => {
                     attributes.usage_limits = Some(v.into());
@@ -1253,7 +1265,6 @@ impl From<Vec<Attribute>> for kmip_2_1::kmip_attributes::Attributes {
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 mod tests {
     use crate::{
         kmip_1_4::kmip_attributes::Attribute,

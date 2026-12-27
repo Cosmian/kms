@@ -1,0 +1,25 @@
+{
+  "tag": "SetAttribute",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{key_id}}"
+    },
+    {
+      "tag": "NewAttribute",
+      "value": [
+        {
+          "tag": "CryptographicParameters",
+          "value": [
+            {
+              "tag": "IVLength",
+              "type": "Integer",
+              "value": 96
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

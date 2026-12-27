@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="328" viewBox="0 0 820 328" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">When a request carries a ticket</title>
+  <desc id="d">An authenticated request without a Ticket credential is processed as usual, with no lease or count. With a Ticket credential, a valid ticket with requests left lets the request be processed and consumes one request; otherwise the whole message is refused.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M410 64L410 98" marker-end="url(#ah)"/>
+    <path class="edge" d="M295 140L220 140" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 182L410 228" marker-end="url(#ah)"/>
+    <path class="edge" d="M295 270L220 270" marker-end="url(#ah)"/>
+    <path class="edge" d="M525 270L600 270" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="290" y="16" width="240" height="48" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="410" y="45" text-anchor="middle">Authenticated request</text>
+    <polygon points="410,98 525,140 410,182 295,140" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="410" y="137" text-anchor="middle">Carries a Ticket</text>
+    <text class="lbl" x="410" y="153" text-anchor="middle">credential?</text>
+    <polygon points="410,228 525,270 410,312 295,270" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="410" y="267" text-anchor="middle">Ticket valid and</text>
+    <text class="lbl" x="410" y="283" text-anchor="middle">requests left?</text>
+    <rect x="20" y="112" width="200" height="56" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="120" y="137" text-anchor="middle">Processed as usual:</text>
+    <text class="t" x="120" y="153" text-anchor="middle">no lease, no count</text>
+    <rect x="20" y="242" width="200" height="56" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="120" y="267" text-anchor="middle">Processed,</text>
+    <text class="t" x="120" y="283" text-anchor="middle">one request consumed</text>
+    <rect x="600" y="242" width="200" height="56" rx="18" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="700" y="275" text-anchor="middle">Whole message refused</text>
+  </g>
+  <g id="labels">
+    <rect x="243" y="129" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="258" y="145" text-anchor="middle" fill="#cf222e">no</text>
+    <rect x="392" y="194" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="410" y="210" text-anchor="middle" fill="#1a7f37">yes</text>
+    <rect x="240" y="259" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="258" y="275" text-anchor="middle" fill="#1a7f37">yes</text>
+    <rect x="547" y="259" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="562" y="275" text-anchor="middle" fill="#cf222e">no</text>
+  </g>
+</svg>
