@@ -30,6 +30,10 @@
 - The symmetric Encrypt form no longer fails when the response carries no IV or tag (AES-CBC, AES-XTS and the new unauthenticated modes).
 - The symmetric Encrypt form decodes the hex nonce the user enters, instead of sending the text itself, and writes that nonce into the output file, which the server does not return, so the file can be decrypted. A nonce that is not an even number of hex digits is refused, instead of being encrypted under a nonce with zero bytes in place of the typo.
 
+## Documentation
+
+- The Cryptographic Algorithms page is reorganized by family (symmetric, asymmetric, key wrapping, KEM, signatures, derivation, MAC, hash), with a FIPS mode and a standard column in every table, and new diagrams: the FIPS / non-FIPS overview, the AES CTR, CFB and OFB keystreams, the AES-CCM first block, the ChaCha20 IV, the hybrid KEM, the PQC KEM-DEM flow and the SP 800-108 PRF selection. It now lists AES-CBC and AES-ECB, and states that AES-XTS is non-FIPS only and HMAC is served in FIPS mode.
+
 ---
 
 Closes #1854
