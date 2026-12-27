@@ -178,6 +178,22 @@ test.describe("Symmetric encrypt → decrypt roundtrip", () => {
         expect(fs.readFileSync((await decDownload.path())!).toString("utf-8")).toBe(PLAINTEXT);
     });
 
+    for (const badNonce of ["zz0102030405060708090a0b", "000102030405060708090a0"]) {
+        test(`AES-CCM refuses the non-hex or odd-length nonce ${badNonce}`, async ({ page }) => {
+            test.skip(FIPS_MODE, "non-fips only");
+            const plainFile = writeTempFile("sym-ccm-bad-nonce.txt", PLAINTEXT);
+            await gotoAndWait(page, "/ui/sym/encrypt");
+            await uploadFile(page, plainFile);
+            await page.fill('input[placeholder="Enter key ID"]', "00000000-0000-0000-0000-000000000000");
+            await selectOption(page, "sym-encrypt-algorithm", "AES-CCM");
+            await page.getByTestId("sym-encrypt-nonce").fill(badNonce);
+            await page.click('[data-testid="submit-btn"]');
+            // Form validation stops the request: no response panel, so no encrypted file either.
+            await expect(page.getByTestId("sym-encrypt-nonce")).toHaveAttribute("aria-invalid", "true");
+            await expect(page.getByTestId("response-output")).toHaveCount(0);
+        });
+    }
+
     test("AES-CTR hides the nonce and AAD fields, AES-CCM shows them", async ({ page }) => {
         test.skip(FIPS_MODE, "non-fips only");
         await gotoAndWait(page, "/ui/sym/encrypt");

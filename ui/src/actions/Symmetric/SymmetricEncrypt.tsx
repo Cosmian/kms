@@ -152,7 +152,13 @@ const SymmetricEncryptForm: React.FC = () => {
                         {!unauthenticatedMode && (
                             <>
                                 {callerChoosesNonce && (
-                                    <Form.Item name="nonce" label={t("symmetricEncrypt.nonceIv")} help={t("symmetricEncrypt.nonceHelp")}>
+                                    <Form.Item
+                                        name="nonce"
+                                        label={t("symmetricEncrypt.nonceIv")}
+                                        help={t("symmetricEncrypt.nonceHelp")}
+                                        // hexToBytes maps non-hex pairs to 0: reject them, or a typo becomes a fixed zero nonce
+                                        rules={[{ pattern: /^([0-9a-fA-F]{2})*$/, message: t("symmetricEncrypt.enterNonce") }]}
+                                    >
                                         <Input placeholder={t("symmetricEncrypt.enterNonce")} data-testid="sym-encrypt-nonce" />
                                     </Form.Item>
                                 )}
