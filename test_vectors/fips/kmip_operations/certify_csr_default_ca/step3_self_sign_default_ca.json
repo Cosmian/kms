@@ -1,0 +1,55 @@
+{
+  "tag": "Certify",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{ca_public_key_id}}"
+    },
+    {
+      "tag": "Attributes",
+      "value": [
+        {
+          "tag": "UniqueIdentifier",
+          "type": "TextString",
+          "value": "vector-default-ca"
+        },
+        {
+          "tag": "CertificateSubjectCN",
+          "type": "TextString",
+          "value": "Vector Default CA"
+        },
+        {
+          "tag": "CertificateSubjectO",
+          "type": "TextString",
+          "value": "Cosmian"
+        },
+        {
+          "tag": "CertificateSubjectC",
+          "type": "TextString",
+          "value": "FR"
+        },
+        {
+          "tag": "Attribute",
+          "value": [
+            {
+              "tag": "VendorIdentification",
+              "type": "TextString",
+              "value": "cosmian"
+            },
+            {
+              "tag": "AttributeName",
+              "type": "TextString",
+              "value": "x509-extension"
+            },
+            {
+              "tag": "AttributeValue",
+              "type": "ByteString",
+              "value": "5B2076335F6361205D0A6261736963436F6E73747261696E74733D637269746963616C2C43413A747275652C706174686C656E3A300A6B657955736167653D637269746963616C2C6B6579436572745369676E2C63726C5369676E0A7375626A6563744B65794964656E7469666965723D686173680A617574686F726974794B65794964656E7469666965723D6B657969640A"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

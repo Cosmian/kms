@@ -62,6 +62,20 @@ pub struct KmipPolicyConfig {
         verbatim_doc_comment
     )]
     pub json_spec_names: bool,
+
+    /// UID of the CA certificate that signs a PKCS#10 request sent to Certify without issuer
+    /// (no `CertificateLink` and no `PrivateKeyLink` in the request Attributes, KMIP 2.1 §6.1.6).
+    /// The requester needs the `certify` right on this certificate and on its private key,
+    /// as with an explicit issuer link: grant it to `*` to let every user use it.
+    /// The Active key state, the KMIP algorithm policy and `[issuer_profiles]` still apply.
+    /// Unset (default): such a request is refused. Public keys, key pairs and certificates
+    /// certified without issuer are self-signed either way.
+    #[clap(
+        long = "kmip-certify-default-ca-uid",
+        env = "KMS_KMIP_CERTIFY_DEFAULT_CA_UID",
+        verbatim_doc_comment
+    )]
+    pub certify_default_ca_uid: Option<String>,
 }
 
 impl KmipPolicyConfig {
@@ -92,6 +106,7 @@ impl Default for KmipPolicyConfig {
             policy_id: None,
             allowlists: Self::unrestricted_allowlists(),
             json_spec_names: true,
+            certify_default_ca_uid: None,
         }
     }
 }

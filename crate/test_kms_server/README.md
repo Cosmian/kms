@@ -137,6 +137,7 @@ replays the steps sequentially.
 | KMIP Operations | `batch_create_get` | Sends a single JSON RequestMessage with BatchCount=2: first BatchItem creates an AES-256 key, second BatchItem gets it back. Both items must succeed. Exercises the JSON batch endpoint. | 2 |
 | KMIP Operations | `batch_hash_query` | Sends a single binary KMIP RequestMessage with BatchCount=3: Hash(SHA-256), Hash(SHA-384), and Query in one binary request. All three BatchItems must succeed. Exercises the binary batch endpoint with BatchOrderOption=true and stateless independent operations. | 1 |
 | KMIP Operations | `certify_chain` | Creates a 3-level X.509 chain: | 26 |
+| KMIP Operations | `certify_csr_default_ca` | KMIP 2.1 §6.1.6 leaves the issuer of a Certify to the server. With | 7 |
 | KMIP Operations | `certify_issuer_profile` | The server binds the tag `vector-profiled-ca` to the `web` issuance profile | 8 |
 | KMIP Operations | `certify_revoke_validate` | Creates a self-signed certificate, validates it (valid), revokes it, then re-validates (invalid) | 10 |
 | KMIP Operations | `certify_standard_subject_attributes` | Certify with the standard Certificate Subject CN/O/C attributes, then Get Attributes and a conflict. | 5 |
@@ -277,6 +278,7 @@ replays the steps sequentially.
 | Access Control | `crypto_officer_role_allowed_ops` | CryptoOfficer can perform lifecycle operations: Create, Locate, GetAttributes, Destroy. | 4 |
 | Access Control | `grant_access_aes` | Owner creates AES key, grants user access, user can Get/Encrypt/Decrypt, owner destroys key | 7 |
 | Access Control | `grant_partial_permissions` | Owner grants only Get; user Get succeeds and Encrypt is denied | 6 |
+| Access Control | `jwt_subject_identity` | Issue #1817: with `jwt_subject_auth = true`, a Kubernetes projected ServiceAccount token (no `email`, | 7 |
 | Access Control | `operator_role_blocked_lifecycle` | Operator role cannot perform lifecycle operations (Create, CreateKeyPair) without explicit Create grant. | 2 |
 | Access Control | `owner_full_permissions` | Owner performs Get/Encrypt/Decrypt/Revoke/Destroy without grants | 6 |
 | Access Control | `privilege_escalation_activate_without_permission` | Owner creates a PreActive AES key, grants user only Encrypt. User's Activate attempt is denied because Encrypt grant does not imply Activate permission. | 6 |
@@ -419,6 +421,7 @@ replays the steps sequentially.
 | Negative / AddAttribute | `negative/add_attribute/item_not_found` | Tests that Add Attribute expects Object_Not_Found | 1 |
 | Negative / AddAttribute | `negative/add_attribute/read_only_attribute` | Tests that Add Attribute expects Read_Only_Attribute | 2 |
 | Negative / Certify | `negative/certify/client_attribute_validation` | Non-regression for #1784: Certify validates the client attributes with the same check as Create, | 6 |
+| Negative / Certify | `negative/certify/csr_without_issuer` | Without `[kmip] certify_default_ca_uid`, a Certify of a PKCS#10 request that names no issuer (no CertificateLink, no PrivateKeyLink) is refused with Feature_Not_Supported, and the message names the setting. | 1 |
 | Negative / Certify | `negative/certify/invalid_object_type` | Tests that Certify expects Invalid_Object_Type | 2 |
 | Negative / Certify | `negative/certify/item_not_found` | Tests that Certify expects Item_Not_Found | 1 |
 | Negative / Certify | `negative/certify/policy_oid_two_arcs` | A certificatePolicies extension whose policy OID has fewer than 3 arcs is refused instead of | 3 |

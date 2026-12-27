@@ -15,7 +15,7 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kms_crypto::openssl::{kmip_certificate_to_openssl, kmip_private_key_to_openssl},
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
-use cosmian_logger::trace;
+use cosmian_logger::{debug, trace};
 use openssl::pkey::{PKey, Public};
 
 use super::{
@@ -92,20 +92,53 @@ pub(crate) async fn get_issuer<'a>(
         trace!("No issuer private key id provided");
     }
 
-    if issuer_certificate_id.is_none() && issuer_private_key_id.is_none() {
-        // If no issuer is provided, the subject is self-signed
-        return Box::pin(issuer_for_self_signed_certificate(subject, kms, user)).await;
-    }
+    // KMIP 2.1 §6.1.6: a CSR need not name its issuer; the configured default CA then signs it,
+    // through the same retrieval, permission and policy checks as an explicit CertificateLink.
+    let default_ca_uid = if issuer_certificate_id.is_none() && issuer_private_key_id.is_none() {
+        let Some(uid) = kms
+            .params
+            .kmip_policy
+            .certify_default_ca_uid
+            .as_deref()
+            .filter(|_| matches!(subject, Subject::X509Req(..)))
+        else {
+            // If no issuer is provided, the subject is self-signed
+            return Box::pin(issuer_for_self_signed_certificate(subject, kms, user)).await;
+        };
+        debug!(
+            "Certify: no issuer link on the certificate request, signing with the default CA \
+             '{uid}'"
+        );
+        Some(uid)
+    } else {
+        None
+    };
     // Bind the link identifiers to locals so the borrowed `ObjectHandle`s outlive the call.
     let issuer_private_key_id = issuer_private_key_id.map(|id| id.to_string());
-    let issuer_certificate_id = issuer_certificate_id.map(|id| id.to_string());
+    let issuer_certificate_id = issuer_certificate_id
+        .map(|id| id.to_string())
+        .or_else(|| default_ca_uid.map(str::to_owned));
     let (issuer_private_key, issuer_certificate) = retrieve_issuer_private_key_and_certificate(
         issuer_private_key_id.as_ref().map(ObjectHandle::from),
         issuer_certificate_id.as_ref().map(ObjectHandle::from),
         kms,
         user,
     )
-    .await?;
+    .await
+    .map_err(|e| {
+        // Name the setting, keep the error kind (Object_Not_Found does not tell a user without
+        // a grant whether the CA exists).
+        let Some(uid) = default_ca_uid else {
+            return e;
+        };
+        let context =
+            |m: String| format!("Certify: default CA `[kmip] certify_default_ca_uid` '{uid}': {m}");
+        match e {
+            KmsError::Kmip21Error(reason, m) => KmsError::Kmip21Error(reason, context(m)),
+            KmsError::InvalidRequest(m) => KmsError::InvalidRequest(context(m)),
+            e => e,
+        }
+    })?;
     // KMIP §4.57: Deactivated keys SHALL NOT be used for signing.
     ensure_issuer_key_active(&issuer_private_key)?;
     // Non-sensitive HSM keys are returned exported, sensitive ones as metadata stubs; either way
@@ -281,7 +314,8 @@ async fn issuer_for_self_signed_certificate<'a>(
         Subject::X509Req(_, _) => kms_bail!(KmsError::NotSupported(
             "Certify: issuing a certificate from a CSR requires an issuer; set a Link of type \
              PrivateKeyLink to the issuer private key (and CertificateLink to the issuer \
-             certificate) in the request Attributes"
+             certificate) in the request Attributes, or configure `[kmip] \
+             certify_default_ca_uid` on the server"
                 .to_owned()
         )),
         Subject::Certificate(unique_identifier, certificate, certificate_attributes, _) => {
