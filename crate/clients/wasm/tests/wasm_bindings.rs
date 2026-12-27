@@ -96,6 +96,47 @@ fn test_derive_key_nist800_108c_options() {
     assert!(w::derive_key_ttlv_request(&[], None, entries(&bad_label)).is_err());
 }
 
+/// A software derivation sends the derivation data (a `Uint8Array`), the CMAC PRF and the
+/// ENCRYPT block cipher mode; NIST800-108-C without HSM flags is a software derivation.
+#[wasm_bindgen_test]
+fn test_derive_key_software_options() {
+    let request = |method: &str, extra: &[(&'static str, JsValue)]| {
+        let mut entries = vec![
+            ("base_key_id", JsValue::from("db-key")),
+            // No hashing_algorithm: hidden form fields are absent, SHA256 is the default
+            ("derivation_method", method.into()),
+            ("symmetric_algorithm", "Aes".into()),
+            ("cryptographic_length", 256.into()),
+            (
+                "derivation_data",
+                js_sys::Uint8Array::from(&[0xAB_u8; 32][..]).into(),
+            ),
+        ];
+        entries.extend(extra.iter().cloned());
+        w::derive_key_ttlv_request(&[], None, js_options(&entries))
+    };
+    let ttlv = |r: Result<JsValue, JsValue>| {
+        js_sys::JSON::stringify(&r.expect("request"))
+            .unwrap()
+            .as_string()
+            .unwrap()
+    };
+    let counter = ttlv(request("NIST800-108-C", &[("cmac", true.into())]));
+    // Software: the CMAC PRF travels in the Cryptographic Parameters, no distribution key.
+    assert!(counter.contains("CryptographicParameters"), "{counter}");
+    assert!(counter.contains("DerivationData"), "{counter}");
+    assert!(!counter.contains("wrapping_key_id"), "{counter}");
+    assert!(ttlv(request("HKDF", &[])).contains("DerivationData"));
+    assert!(request("NIST800-108-F", &[]).is_ok());
+    assert!(request("NIST800-108-DPI", &[]).is_ok());
+    assert!(request("AWS-SIGV4", &[]).is_ok());
+    assert!(request("ENCRYPT", &[("block_cipher_mode", "ECB".into())]).is_ok());
+    let err = request("ENCRYPT", &[]).expect_err("ENCRYPT needs a block cipher mode");
+    assert!(err.as_string().unwrap().contains("block cipher mode"));
+    assert!(request("ENCRYPT", &[("block_cipher_mode", "ctr".into())]).is_err());
+    assert!(request("SCRYPT", &[]).is_err());
+}
+
 #[wasm_bindgen_test]
 fn test_sym_key_create_key_usage_and_import_unwrapping_key() {
     let create = |usage: JsValue| {
@@ -1050,10 +1091,13 @@ fn test_derive_key_requests() {
             base_key_id: "kid".to_owned(),
             derivation_method: "HKDF".to_owned(),
             iteration_count: 1,
-            hashing_algorithm: "SHA256".to_owned(),
+            hashing_algorithm: None,
             symmetric_algorithm: "aes".to_owned(),
             cryptographic_length: 256,
             derived_key_id: None,
+            cmac: false,
+            block_cipher_mode: None,
+            derivation_data: None,
             counter: None,
             label: None,
             wrapping_key_id: None,

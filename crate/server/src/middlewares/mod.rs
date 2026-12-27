@@ -122,6 +122,9 @@ pub(crate) enum AuthMethod {
     OidcJwt,
     /// SPIFFE JWT-SVID (no `email` claim; identity taken from `sub = spiffe://...`)
     JwtSvid,
+    /// JWT with no `email` claim, identified by its `sub` claim (`--jwt-subject-auth`), e.g. a
+    /// Kubernetes projected service account token; kept apart from `OidcJwt` in audit logs.
+    JwtSubject,
     /// Cosmian Auth Verifier JWT (no `kid`)
     AuthVerifierJwt,
     /// Cosmian Auth Verifier `_ea_` session cookie (browser SAML single sign-on)

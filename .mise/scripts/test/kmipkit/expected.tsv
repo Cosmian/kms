@@ -29,12 +29,12 @@ configuration	table	row	expected
 2.1 TTLV/TLS	Operations by KMIP version	Cancel	FAIL
 2.1 TTLV/HTTPS	Operations by KMIP version	Cancel	FAIL
 2.1 JSON/HTTPS	Operations by KMIP version	Cancel	FAIL
-2.0 TTLV/TLS	Operations by KMIP version	Certify	FAIL
-2.0 TTLV/HTTPS	Operations by KMIP version	Certify	FAIL
-2.0 JSON/HTTPS	Operations by KMIP version	Certify	FAIL
-2.1 TTLV/TLS	Operations by KMIP version	Certify	FAIL
-2.1 TTLV/HTTPS	Operations by KMIP version	Certify	FAIL
-2.1 JSON/HTTPS	Operations by KMIP version	Certify	FAIL
+2.0 TTLV/TLS	Operations by KMIP version	Certify	OK
+2.0 TTLV/HTTPS	Operations by KMIP version	Certify	OK
+2.0 JSON/HTTPS	Operations by KMIP version	Certify	FLEX
+2.1 TTLV/TLS	Operations by KMIP version	Certify	OK
+2.1 TTLV/HTTPS	Operations by KMIP version	Certify	OK
+2.1 JSON/HTTPS	Operations by KMIP version	Certify	FLEX
 2.0 TTLV/TLS	Operations by KMIP version	Check	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Check	OK
 2.0 JSON/HTTPS	Operations by KMIP version	Check	OK
@@ -659,12 +659,13 @@ configuration	table	row	expected
 2.1 TTLV/TLS	Base objects	RNG Parameters	OK
 2.1 TTLV/HTTPS	Base objects	RNG Parameters	OK
 2.1 JSON/HTTPS	Base objects	RNG Parameters	OK
-2.0 TTLV/TLS	Base objects	Profile Information	FAIL
-2.0 TTLV/HTTPS	Base objects	Profile Information	FAIL
-2.0 JSON/HTTPS	Base objects	Profile Information	FAIL
-2.1 TTLV/TLS	Base objects	Profile Information	FAIL
-2.1 TTLV/HTTPS	Base objects	Profile Information	FAIL
-2.1 JSON/HTTPS	Base objects	Profile Information	FAIL
+2.0 TTLV/TLS	Base objects	Profile Information	OK
+2.0 TTLV/HTTPS	Base objects	Profile Information	OK
+2.0 JSON/HTTPS	Base objects	Profile Information	OK
+2.1 TTLV/TLS	Base objects	Profile Information	OK
+2.1 TTLV/HTTPS	Base objects	Profile Information	OK
+2.1 JSON/HTTPS	Base objects	Profile Information	OK
+# Deliberate FAIL (#1853): this gate runs a non-FIPS build, which loads no validated module and returns no Validation Information (KMIP 2.1 §6.1.40); FIPS builds return CMVP #5586.
 2.0 TTLV/TLS	Base objects	Validation Information	FAIL
 2.0 TTLV/HTTPS	Base objects	Validation Information	FAIL
 2.0 JSON/HTTPS	Base objects	Validation Information	FAIL
@@ -1541,42 +1542,42 @@ configuration	table	row	expected
 2.1 TTLV/TLS	Algorithms: Derive Key	HMAC, SHA-256	OK
 2.1 TTLV/HTTPS	Algorithms: Derive Key	HMAC, SHA-256	OK
 2.1 JSON/HTTPS	Algorithms: Derive Key	HMAC, SHA-256	OK
-2.0 TTLV/TLS	Algorithms: Derive Key	ENCRYPT	FAIL
-2.0 TTLV/HTTPS	Algorithms: Derive Key	ENCRYPT	FAIL
-2.0 JSON/HTTPS	Algorithms: Derive Key	ENCRYPT	FAIL
-2.1 TTLV/TLS	Algorithms: Derive Key	ENCRYPT	FAIL
-2.1 TTLV/HTTPS	Algorithms: Derive Key	ENCRYPT	FAIL
-2.1 JSON/HTTPS	Algorithms: Derive Key	ENCRYPT	FAIL
-2.0 TTLV/TLS	Algorithms: Derive Key	NIST 800-108-C	FAIL
-2.0 TTLV/HTTPS	Algorithms: Derive Key	NIST 800-108-C	FAIL
-2.0 JSON/HTTPS	Algorithms: Derive Key	NIST 800-108-C	FAIL
-2.1 TTLV/TLS	Algorithms: Derive Key	NIST 800-108-C	FAIL
-2.1 TTLV/HTTPS	Algorithms: Derive Key	NIST 800-108-C	FAIL
-2.1 JSON/HTTPS	Algorithms: Derive Key	NIST 800-108-C	FAIL
-2.0 TTLV/TLS	Algorithms: Derive Key	NIST 800-108-F	FAIL
-2.0 TTLV/HTTPS	Algorithms: Derive Key	NIST 800-108-F	FAIL
-2.0 JSON/HTTPS	Algorithms: Derive Key	NIST 800-108-F	FAIL
-2.1 TTLV/TLS	Algorithms: Derive Key	NIST 800-108-F	FAIL
-2.1 TTLV/HTTPS	Algorithms: Derive Key	NIST 800-108-F	FAIL
-2.1 JSON/HTTPS	Algorithms: Derive Key	NIST 800-108-F	FAIL
-2.0 TTLV/TLS	Algorithms: Derive Key	NIST 800-108-DPI	FAIL
-2.0 TTLV/HTTPS	Algorithms: Derive Key	NIST 800-108-DPI	FAIL
-2.0 JSON/HTTPS	Algorithms: Derive Key	NIST 800-108-DPI	FAIL
-2.1 TTLV/TLS	Algorithms: Derive Key	NIST 800-108-DPI	FAIL
-2.1 TTLV/HTTPS	Algorithms: Derive Key	NIST 800-108-DPI	FAIL
-2.1 JSON/HTTPS	Algorithms: Derive Key	NIST 800-108-DPI	FAIL
+2.0 TTLV/TLS	Algorithms: Derive Key	ENCRYPT	OK
+2.0 TTLV/HTTPS	Algorithms: Derive Key	ENCRYPT	OK
+2.0 JSON/HTTPS	Algorithms: Derive Key	ENCRYPT	OK
+2.1 TTLV/TLS	Algorithms: Derive Key	ENCRYPT	OK
+2.1 TTLV/HTTPS	Algorithms: Derive Key	ENCRYPT	OK
+2.1 JSON/HTTPS	Algorithms: Derive Key	ENCRYPT	OK
+2.0 TTLV/TLS	Algorithms: Derive Key	NIST 800-108-C	OK
+2.0 TTLV/HTTPS	Algorithms: Derive Key	NIST 800-108-C	OK
+2.0 JSON/HTTPS	Algorithms: Derive Key	NIST 800-108-C	OK
+2.1 TTLV/TLS	Algorithms: Derive Key	NIST 800-108-C	OK
+2.1 TTLV/HTTPS	Algorithms: Derive Key	NIST 800-108-C	OK
+2.1 JSON/HTTPS	Algorithms: Derive Key	NIST 800-108-C	OK
+2.0 TTLV/TLS	Algorithms: Derive Key	NIST 800-108-F	OK
+2.0 TTLV/HTTPS	Algorithms: Derive Key	NIST 800-108-F	OK
+2.0 JSON/HTTPS	Algorithms: Derive Key	NIST 800-108-F	OK
+2.1 TTLV/TLS	Algorithms: Derive Key	NIST 800-108-F	OK
+2.1 TTLV/HTTPS	Algorithms: Derive Key	NIST 800-108-F	OK
+2.1 JSON/HTTPS	Algorithms: Derive Key	NIST 800-108-F	OK
+2.0 TTLV/TLS	Algorithms: Derive Key	NIST 800-108-DPI	OK
+2.0 TTLV/HTTPS	Algorithms: Derive Key	NIST 800-108-DPI	OK
+2.0 JSON/HTTPS	Algorithms: Derive Key	NIST 800-108-DPI	OK
+2.1 TTLV/TLS	Algorithms: Derive Key	NIST 800-108-DPI	OK
+2.1 TTLV/HTTPS	Algorithms: Derive Key	NIST 800-108-DPI	OK
+2.1 JSON/HTTPS	Algorithms: Derive Key	NIST 800-108-DPI	OK
 2.0 TTLV/TLS	Algorithms: Derive Key	Asymmetric Key	OK
 2.0 TTLV/HTTPS	Algorithms: Derive Key	Asymmetric Key	OK
 2.0 JSON/HTTPS	Algorithms: Derive Key	Asymmetric Key	OK
 2.1 TTLV/TLS	Algorithms: Derive Key	Asymmetric Key	OK
 2.1 TTLV/HTTPS	Algorithms: Derive Key	Asymmetric Key	OK
 2.1 JSON/HTTPS	Algorithms: Derive Key	Asymmetric Key	OK
-2.0 TTLV/TLS	Algorithms: Derive Key	AWS Signature Version 4	FAIL
-2.0 TTLV/HTTPS	Algorithms: Derive Key	AWS Signature Version 4	FAIL
-2.0 JSON/HTTPS	Algorithms: Derive Key	AWS Signature Version 4	FAIL
-2.1 TTLV/TLS	Algorithms: Derive Key	AWS Signature Version 4	FAIL
-2.1 TTLV/HTTPS	Algorithms: Derive Key	AWS Signature Version 4	FAIL
-2.1 JSON/HTTPS	Algorithms: Derive Key	AWS Signature Version 4	FAIL
+2.0 TTLV/TLS	Algorithms: Derive Key	AWS Signature Version 4	OK
+2.0 TTLV/HTTPS	Algorithms: Derive Key	AWS Signature Version 4	OK
+2.0 JSON/HTTPS	Algorithms: Derive Key	AWS Signature Version 4	OK
+2.1 TTLV/TLS	Algorithms: Derive Key	AWS Signature Version 4	OK
+2.1 TTLV/HTTPS	Algorithms: Derive Key	AWS Signature Version 4	OK
+2.1 JSON/HTTPS	Algorithms: Derive Key	AWS Signature Version 4	OK
 2.0 TTLV/TLS	Algorithms: key wrapping (Get, Export, Register, Import)	AES Key Wrap (RFC 3394)	OK
 2.0 TTLV/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	AES Key Wrap (RFC 3394)	OK
 2.0 JSON/HTTPS	Algorithms: key wrapping (Get, Export, Register, Import)	AES Key Wrap (RFC 3394)	OK

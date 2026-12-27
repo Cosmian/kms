@@ -889,6 +889,14 @@ pub fn encrypt(
             Ok((ciphertext, vec![]))
         }
         cbc if cbc.is_cbc() => {
+            // OpenSSL's `Crypter` asserts on an IV shorter than the cipher's: refuse it instead.
+            let iv_len = sym_cipher.to_openssl_cipher()?.iv_len().unwrap_or_default();
+            if nonce.len() < iv_len {
+                return Err(CryptoError::InvalidSize(format!(
+                    "CBC needs a {iv_len}-byte IV, got {} bytes",
+                    nonce.len()
+                )));
+            }
             let padding = padding_method.unwrap_or(PaddingMethod::PKCS5);
             let ciphertext = match padding {
                 PaddingMethod::None => {

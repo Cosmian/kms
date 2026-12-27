@@ -32,16 +32,40 @@ const KEY_LENGTHS = [{ length: 128 }, { length: 192 }, { length: 256 }];
 const NIST_KEY_LENGTHS = [{ length: 128 }, { length: 256 }];
 
 const HEX_PATTERN = /^[0-9a-fA-F]+$/;
+const HEX_BYTES_PATTERN = /^([0-9a-fA-F]{2})*$/;
+
+// Methods the KMS runs in software from the Derivation Data, as `ckms derive-key` names them
+const SOFTWARE_METHODS = [
+    { value: "NIST800-108-C", testId: "derivation-method-nist800-108-c-software", labelKey: "nist800108cSoftwareMethod", nonFips: false },
+    { value: "NIST800-108-F", testId: "derivation-method-nist800-108-f", labelKey: "nist800108fMethod", nonFips: false },
+    { value: "NIST800-108-DPI", testId: "derivation-method-nist800-108-dpi", labelKey: "nist800108dpiMethod", nonFips: true },
+    { value: "ENCRYPT", testId: "derivation-method-encrypt", labelKey: "encryptMethod", nonFips: true },
+    { value: "AWS-SIGV4", testId: "derivation-method-aws-sigv4", labelKey: "awsSigv4Method", nonFips: true },
+] as const;
+const SP800_108_METHODS: readonly string[] = ["NIST800-108-C", "NIST800-108-F", "NIST800-108-DPI"];
+
+const PRF_OPTIONS = [
+    { label: "HMAC", value: "HMAC" },
+    { label: "CMAC-AES", value: "CMAC" },
+];
+const BLOCK_CIPHER_MODES = [
+    { label: "CBC", value: "cbc" },
+    { label: "ECB", value: "ecb" },
+];
 
 interface DeriveKeyFormData {
     sourceType: "key_id" | "password";
     keyId?: string;
     password?: string;
-    derivationMethod: "PBKDF2" | "HKDF" | "X25519" | "NIST800-108-C";
+    derivationMethod: "PBKDF2" | "HKDF" | "X25519" | "NIST800-108-C-HSM" | (typeof SOFTWARE_METHODS)[number]["value"];
     salt: string;
     iterationCount: number;
     initializationVector?: string;
     hashingAlgorithm: string;
+    // NIST SP 800-108 PRF, ENCRYPT block cipher mode and the KMIP Derivation Data (hex)
+    prf: "HMAC" | "CMAC";
+    blockCipherMode: "cbc" | "ecb";
+    derivationData?: string;
     symmetricAlgorithm: string;
     cryptographicLength: number;
     derivedKeyId?: string;
@@ -65,7 +89,14 @@ const DeriveKeyForm: React.FC = () => {
     const sourceType = Form.useWatch("sourceType", form);
     const derivationMethod = Form.useWatch("derivationMethod", form);
     const isAsymmetric = derivationMethod === "X25519";
-    const isNist = derivationMethod === "NIST800-108-C";
+    const isNist = derivationMethod === "NIST800-108-C-HSM";
+    const isSp800108 = SP800_108_METHODS.includes(derivationMethod);
+    const isEncrypt = derivationMethod === "ENCRYPT";
+    const usesSalt = derivationMethod === "PBKDF2" || derivationMethod === "HKDF";
+    const prf = Form.useWatch("prf", form);
+    const blockCipherMode = Form.useWatch("blockCipherMode", form);
+    const showIv = derivationMethod === "PBKDF2" || derivationMethod === "NIST800-108-F" || (isEncrypt && blockCipherMode === "cbc");
+    const showHashing = usesSalt || (isSp800108 && prf === "HMAC");
     // X25519 ECDH derivation is not supported in FIPS mode: the server rejects
     // `derive_key_asymmetric` with `NotSupported`. Query `/server-info` once to hide/disable
     // the option so users are never directed toward a request that can never succeed.
@@ -122,8 +153,7 @@ const DeriveKeyForm: React.FC = () => {
                 // No salt, IV or digest with this method: the HSM takes the label and the counter only
                 const request = derive_key_ttlv_request(new Uint8Array(), undefined, {
                     base_key_id: values.masterKeyId,
-                    derivation_method: values.derivationMethod,
-                    hashing_algorithm: "SHA256",
+                    derivation_method: "NIST800-108-C",
                     symmetric_algorithm: "Aes",
                     cryptographic_length: values.cryptographicLength,
                     derived_key_id: values.derivedKeyId || null,
@@ -156,9 +186,9 @@ const DeriveKeyForm: React.FC = () => {
                 baseKeyId = values.keyId;
             }
 
-            const saltBytes = hexToBytes(values.salt);
-            const ivBytes =
-                values.initializationVector && values.initializationVector.length > 0 ? hexToBytes(values.initializationVector) : undefined;
+            // Fields of other methods keep their values when hidden: send only what this method shows
+            const saltBytes = usesSalt ? hexToBytes(values.salt) : new Uint8Array();
+            const ivBytes = showIv && values.initializationVector ? hexToBytes(values.initializationVector) : undefined;
 
             const request = derive_key_ttlv_request(saltBytes, ivBytes, {
                 base_key_id: baseKeyId,
@@ -168,6 +198,9 @@ const DeriveKeyForm: React.FC = () => {
                 symmetric_algorithm: values.symmetricAlgorithm,
                 cryptographic_length: values.cryptographicLength,
                 derived_key_id: values.derivedKeyId || null,
+                cmac: isSp800108 && values.prf === "CMAC",
+                block_cipher_mode: isEncrypt ? values.blockCipherMode : null,
+                derivation_data: derivationMethod === "PBKDF2" ? null : hexToBytes(values.derivationData ?? ""),
             });
 
             const resultStr = await sendKmipRequest(request, serverUrl);
@@ -193,6 +226,9 @@ const DeriveKeyForm: React.FC = () => {
                     </li>
                     <li>{t("deriveKey.introSalt")}</li>
                     <li>
+                        <Trans ns="actions" i18nKey="deriveKey.introSoftware" components={{ strong: <strong /> }} />
+                    </li>
+                    <li>
                         <Trans ns="actions" i18nKey="deriveKey.introNist" components={{ strong: <strong /> }} />
                     </li>
                     <li>
@@ -210,6 +246,8 @@ const DeriveKeyForm: React.FC = () => {
                     derivationMethod: "PBKDF2",
                     iterationCount: 4096,
                     hashingAlgorithm: "SHA256",
+                    prf: "HMAC",
+                    blockCipherMode: "cbc",
                     symmetricAlgorithm: "Aes",
                     cryptographicLength: 256,
                 }}
@@ -225,7 +263,17 @@ const DeriveKeyForm: React.FC = () => {
                                 <Radio value="HKDF" data-testid="derivation-method-hkdf">
                                     HKDF
                                 </Radio>
-                                <Radio value="NIST800-108-C" data-testid="derivation-method-nist800-108-c">
+                                {SOFTWARE_METHODS.map((m) => (
+                                    <Radio key={m.value} value={m.value} data-testid={m.testId} disabled={m.nonFips && isFips}>
+                                        {t(`deriveKey.${m.labelKey}`)}
+                                        {m.nonFips && isFips && (
+                                            <Tag color="orange" style={{ marginLeft: 8 }}>
+                                                {t("deriveKey.nonFipsOnly")}
+                                            </Tag>
+                                        )}
+                                    </Radio>
+                                ))}
+                                <Radio value="NIST800-108-C-HSM" data-testid="derivation-method-nist800-108-c">
                                     {t("deriveKey.nist800108cMethod")}
                                 </Radio>
                                 <Radio value="X25519" data-testid="derivation-method-x25519" disabled={isFips}>
@@ -384,26 +432,28 @@ const DeriveKeyForm: React.FC = () => {
 
                             {/* Derivation parameters */}
                             <Card title={t("deriveKey.paramsCard")}>
-                                <Form.Item
-                                    name="salt"
-                                    label={t("deriveKey.salt")}
-                                    rules={[
-                                        { required: true, message: t("deriveKey.pleaseEnterSalt") },
-                                        {
-                                            pattern: HEX_PATTERN,
-                                            message: t("deriveKey.saltHexError"),
-                                        },
-                                        {
-                                            validator: (_, value: string) =>
-                                                value && value.length % 2 !== 0
-                                                    ? Promise.reject(new Error(t("deriveKey.saltEvenError")))
-                                                    : Promise.resolve(),
-                                        },
-                                    ]}
-                                    help={t("deriveKey.saltHelp")}
-                                >
-                                    <Input placeholder={t("deriveKey.saltPlaceholder")} />
-                                </Form.Item>
+                                {usesSalt && (
+                                    <Form.Item
+                                        name="salt"
+                                        label={t("deriveKey.salt")}
+                                        rules={[
+                                            { required: true, message: t("deriveKey.pleaseEnterSalt") },
+                                            {
+                                                pattern: HEX_PATTERN,
+                                                message: t("deriveKey.saltHexError"),
+                                            },
+                                            {
+                                                validator: (_, value: string) =>
+                                                    value && value.length % 2 !== 0
+                                                        ? Promise.reject(new Error(t("deriveKey.saltEvenError")))
+                                                        : Promise.resolve(),
+                                            },
+                                        ]}
+                                        help={t("deriveKey.saltHelp")}
+                                    >
+                                        <Input placeholder={t("deriveKey.saltPlaceholder")} data-testid="salt-input" />
+                                    </Form.Item>
+                                )}
 
                                 {derivationMethod === "PBKDF2" && (
                                     <Form.Item
@@ -412,32 +462,122 @@ const DeriveKeyForm: React.FC = () => {
                                         help={t("deriveKey.iterationCountHelp")}
                                         rules={[{ required: true, message: t("deriveKey.pleaseEnterIterationCount") }]}
                                     >
-                                        <InputNumber min={1} style={{ width: "100%" }} />
+                                        <InputNumber min={1} style={{ width: "100%" }} data-testid="iteration-count-input" />
                                     </Form.Item>
                                 )}
 
-                                <Form.Item
-                                    name="initializationVector"
-                                    label={t("deriveKey.initializationVector")}
-                                    rules={[
-                                        {
-                                            pattern: /^([0-9a-fA-F]{2})*$/,
-                                            message: t("deriveKey.ivHexError"),
-                                        },
-                                    ]}
-                                    help={t("deriveKey.ivHelp")}
-                                >
-                                    <Input placeholder={t("deriveKey.ivPlaceholder")} />
-                                </Form.Item>
+                                {derivationMethod !== "PBKDF2" && (
+                                    <Form.Item
+                                        name="derivationData"
+                                        label={t("deriveKey.derivationData")}
+                                        dependencies={["cryptographicLength"]}
+                                        rules={[
+                                            { required: derivationMethod !== "HKDF", message: t("deriveKey.pleaseEnterDerivationData") },
+                                            { pattern: HEX_BYTES_PATTERN, message: t("deriveKey.derivationDataHexError") },
+                                            {
+                                                // AES without padding encrypts whole blocks; the key is cut from the ciphertext
+                                                validator: (_, value?: string) => {
+                                                    const bytes = (value ?? "").length / 2;
+                                                    return isEncrypt &&
+                                                        value &&
+                                                        (bytes % 16 !== 0 || bytes * 8 < form.getFieldValue("cryptographicLength"))
+                                                        ? Promise.reject(new Error(t("deriveKey.derivationDataEncryptError")))
+                                                        : Promise.resolve();
+                                                },
+                                            },
+                                        ]}
+                                        extra={t(
+                                            derivationMethod === "HKDF"
+                                                ? "deriveKey.derivationDataHkdfHelp"
+                                                : isEncrypt
+                                                  ? "deriveKey.derivationDataEncryptHelp"
+                                                  : derivationMethod === "AWS-SIGV4"
+                                                    ? "deriveKey.derivationDataAwsHelp"
+                                                    : "deriveKey.derivationDataNistHelp",
+                                        )}
+                                    >
+                                        <Input placeholder={t("deriveKey.derivationDataPlaceholder")} data-testid="derivation-data-input" />
+                                    </Form.Item>
+                                )}
 
-                                <Form.Item
-                                    name="hashingAlgorithm"
-                                    label={t("deriveKey.hashingAlgorithm")}
-                                    rules={[{ required: true, message: t("deriveKey.pleaseSelectHashingAlgorithm") }]}
-                                    help={t("deriveKey.hashingAlgorithmHelp")}
-                                >
-                                    <Select data-testid="hashing-algorithm-select" options={HASHING_ALGORITHMS} />
-                                </Form.Item>
+                                {isSp800108 && (
+                                    <Form.Item name="prf" label={t("deriveKey.prf")} help={t("deriveKey.prfHelp")}>
+                                        <Select data-testid="prf-select" options={PRF_OPTIONS} />
+                                    </Form.Item>
+                                )}
+
+                                {isEncrypt && (
+                                    <Form.Item
+                                        name="blockCipherMode"
+                                        label={t("deriveKey.blockCipherMode")}
+                                        help={t("deriveKey.blockCipherModeHelp")}
+                                    >
+                                        <Select data-testid="block-cipher-mode-select" options={BLOCK_CIPHER_MODES} />
+                                    </Form.Item>
+                                )}
+
+                                {showIv && (
+                                    <Form.Item
+                                        name="initializationVector"
+                                        label={t("deriveKey.initializationVector")}
+                                        dependencies={["prf", "hashingAlgorithm"]}
+                                        rules={[
+                                            {
+                                                pattern: HEX_BYTES_PATTERN,
+                                                message: t("deriveKey.ivHexError"),
+                                            },
+                                            {
+                                                // Feedback mode: K(0) is empty or one PRF output; ENCRYPT CBC: one AES block
+                                                validator: (_, value?: string) => {
+                                                    const bytes = (value ?? "").length / 2;
+                                                    if (!value || derivationMethod === "PBKDF2") return Promise.resolve();
+                                                    if (isEncrypt)
+                                                        return bytes === 16
+                                                            ? Promise.resolve()
+                                                            : Promise.reject(new Error(t("deriveKey.ivLengthError", { bytes: 16 })));
+                                                    // The digest size is the last 3 digits of the value: SHA256, SHA3384, …
+                                                    const prfBytes =
+                                                        form.getFieldValue("prf") === "CMAC"
+                                                            ? 16
+                                                            : Number(String(form.getFieldValue("hashingAlgorithm")).slice(-3)) / 8;
+                                                    return bytes === prfBytes
+                                                        ? Promise.resolve()
+                                                        : Promise.reject(
+                                                              new Error(t("deriveKey.ivFeedbackLengthError", { bytes: prfBytes })),
+                                                          );
+                                                },
+                                            },
+                                        ]}
+                                        extra={t(
+                                            derivationMethod === "NIST800-108-F"
+                                                ? "deriveKey.ivFeedbackHelp"
+                                                : isEncrypt
+                                                  ? "deriveKey.ivEncryptHelp"
+                                                  : "deriveKey.ivHelp",
+                                        )}
+                                    >
+                                        <Input placeholder={t("deriveKey.ivPlaceholder")} data-testid="iv-input" />
+                                    </Form.Item>
+                                )}
+
+                                {showHashing && (
+                                    <Form.Item
+                                        name="hashingAlgorithm"
+                                        label={t("deriveKey.hashingAlgorithm")}
+                                        rules={[{ required: true, message: t("deriveKey.pleaseSelectHashingAlgorithm") }]}
+                                        help={t("deriveKey.hashingAlgorithmHelp")}
+                                    >
+                                        <Select
+                                            data-testid="hashing-algorithm-select"
+                                            // The server's SP 800-108 HMAC PRFs are SHA-1 and SHA-2 only
+                                            options={
+                                                isSp800108
+                                                    ? HASHING_ALGORITHMS.filter((o) => !o.value.startsWith("SHA3"))
+                                                    : HASHING_ALGORITHMS
+                                            }
+                                        />
+                                    </Form.Item>
+                                )}
                             </Card>
 
                             {/* Output key specification */}

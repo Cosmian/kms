@@ -1,0 +1,12 @@
+# KMS client — mTLS with KMIPKit's PEM client certificate, for `mise run test:interop:kmipkit`.
+# The task creates the default CA (`[kmip] certify_default_ca_uid` in
+# test_configs/server/test/kmipkit.toml) as the KMIPKit identity `kmipkit`, so that KMIPKit's
+# Certify of a PKCS#10 request without issuer is signed by a CA it owns.
+# server_url and the certificate paths are substituted by the task: KMIPKit generates a throwaway
+# PKI (verifications/cosmian/certs.sh) for a loopback server, hence accept_invalid_certs.
+
+[http_config]
+server_url = "https://127.0.0.1:12160"
+accept_invalid_certs = true
+tls_client_pem_cert_path = "/path/to/client.crt"
+tls_client_pem_key_path = "/path/to/client.key"

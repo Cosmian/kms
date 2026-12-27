@@ -1886,6 +1886,7 @@ mod tests {
             issuer_namespace: None,
             jwks: Arc::new(JwksManager::new(vec![], None).await.expect("jwks manager")),
             accept_spiffe_subject: true,
+            accept_any_subject: false,
         }]);
         let app = test::init_service(
             App::new()

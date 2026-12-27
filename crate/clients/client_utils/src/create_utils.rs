@@ -1,7 +1,7 @@
 use base64::{Engine as _, engine::general_purpose};
 use clap::ValueEnum;
 use cosmian_kmip::{
-    kmip_0::kmip_types::CryptographicUsageMask,
+    kmip_0::kmip_types::{BlockCipherMode, CryptographicUsageMask, HashingAlgorithm},
     kmip_2_1::{
         extra::sp800_108::encode_derivation_data,
         kmip_attributes::Attributes,
@@ -9,8 +9,8 @@ use cosmian_kmip::{
         kmip_objects::ObjectType,
         kmip_operations::{CreateKeyPair, DeriveKey},
         kmip_types::{
-            CryptographicAlgorithm, DerivationMethod, KeyFormatType, RecommendedCurve,
-            UniqueIdentifier,
+            CryptographicAlgorithm, CryptographicParameters, DerivationMethod, KeyFormatType,
+            RecommendedCurve, UniqueIdentifier,
         },
     },
 };
@@ -265,25 +265,11 @@ pub fn nist800_108c_derive_key_request(
 ) -> Result<DeriveKey, UtilsError> {
     let derivation_data = encode_derivation_data(derivation.label.as_bytes(), derivation.counter)
         .map_err(|e| UtilsError::Default(e.to_string()))?;
-    let (length_in_bits, _, algorithm) =
-        prepare_sym_key_elements(Some(derivation.length_in_bits), &None, derivation.algorithm)
-            .map_err(|e| UtilsError::Default(format!("Invalid cryptographic length: {e}")))?;
-    let mut attributes = Attributes {
-        cryptographic_algorithm: Some(algorithm),
-        cryptographic_length: Some(
-            i32::try_from(length_in_bits)
-                .map_err(|e| UtilsError::Default(format!("Cryptographic length overflow: {e}")))?,
-        ),
-        cryptographic_usage_mask: Some(
-            CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
-        ),
-        key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
-        object_type: Some(ObjectType::SymmetricKey),
-        unique_identifier: derivation
-            .derived_key_id
-            .map(|id| UniqueIdentifier::TextString(id.to_owned())),
-        ..Attributes::default()
-    };
+    let mut attributes = derived_key_attributes(
+        derivation.length_in_bits,
+        derivation.algorithm,
+        derivation.derived_key_id,
+    )?;
     attributes.set_wrapping_key_id(vendor_id, derivation.wrapping_key_id);
     Ok(DeriveKey::new_single_base(
         ObjectType::SymmetricKey,
@@ -294,6 +280,201 @@ pub fn nist800_108c_derive_key_request(
             ..DerivationParameters::default()
         },
         attributes,
+    ))
+}
+
+/// The attributes of a derived symmetric key, usable to encrypt and decrypt.
+fn derived_key_attributes(
+    length_in_bits: usize,
+    algorithm: SymmetricAlgorithm,
+    derived_key_id: Option<&str>,
+) -> Result<Attributes, UtilsError> {
+    let (length_in_bits, _, algorithm) =
+        prepare_sym_key_elements(Some(length_in_bits), &None, algorithm)
+            .map_err(|e| UtilsError::Default(format!("Invalid cryptographic length: {e}")))?;
+    Ok(Attributes {
+        cryptographic_algorithm: Some(algorithm),
+        cryptographic_length: Some(
+            i32::try_from(length_in_bits)
+                .map_err(|e| UtilsError::Default(format!("Cryptographic length overflow: {e}")))?,
+        ),
+        cryptographic_usage_mask: Some(
+            CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+        ),
+        key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
+        object_type: Some(ObjectType::SymmetricKey),
+        unique_identifier: derived_key_id.map(|id| UniqueIdentifier::TextString(id.to_owned())),
+        ..Attributes::default()
+    })
+}
+
+/// The block cipher mode of the `ENCRYPT` derivation method (AES).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumString, ValueEnum)]
+#[strum(serialize_all = "lowercase")]
+pub enum DerivationBlockCipherMode {
+    /// AES-CBC with the initialization vector (16 zero bytes when absent).
+    Cbc,
+    /// AES-ECB.
+    Ecb,
+}
+
+impl From<DerivationBlockCipherMode> for BlockCipherMode {
+    fn from(mode: DerivationBlockCipherMode) -> Self {
+        match mode {
+            DerivationBlockCipherMode::Cbc => Self::CBC,
+            DerivationBlockCipherMode::Ecb => Self::ECB,
+        }
+    }
+}
+
+/// Parse a derivation method name as the `ckms` and Web UI users type it, case-insensitively:
+/// `PBKDF2`, `HKDF`, `NIST800-108-C`, `NIST800-108-F`, `NIST800-108-DPI`, `ENCRYPT` or
+/// `AWS-SIGV4` (`_` may replace `-`).
+///
+/// # Errors
+/// Any other name.
+pub fn parse_derivation_method(name: &str) -> Result<DerivationMethod, UtilsError> {
+    match name.to_uppercase().replace('_', "-").as_str() {
+        "PBKDF2" => Ok(DerivationMethod::PBKDF2),
+        "HKDF" => Ok(DerivationMethod::HKDF),
+        "NIST800-108-C" | "NIST800-108C" => Ok(DerivationMethod::NIST800_108C),
+        "NIST800-108-F" | "NIST800-108F" => Ok(DerivationMethod::NIST800_108F),
+        "NIST800-108-DPI" | "NIST800-108DPI" => Ok(DerivationMethod::NIST800_108DPI),
+        "ENCRYPT" => Ok(DerivationMethod::ENCRYPT),
+        "AWS-SIGV4" | "AWS-SIGNATURE-VERSION-4" => Ok(DerivationMethod::AWS_Signature_Version_4),
+        _ => Err(UtilsError::Default(format!(
+            "Unsupported derivation method: {name}"
+        ))),
+    }
+}
+
+/// What a derivation the KMS runs itself needs: every method but the HSM distribution of
+/// `NIST800-108-C` (see [`nist800_108c_derive_key_request`]). Each method sends only the
+/// parameters it uses.
+pub struct KeyDerivation<'a> {
+    /// The base key or secret data.
+    pub base_key_id: &'a str,
+    pub method: DerivationMethod,
+    /// PBKDF2 and HKDF: required.
+    pub salt: Option<&'a [u8]>,
+    /// PBKDF2 only.
+    pub iteration_count: i32,
+    /// PBKDF2, HKDF, and the HMAC PRF of the NIST800-108 methods.
+    pub hashing_algorithm: HashingAlgorithm,
+    /// NIST800-108 methods: CMAC-AES as the PRF (an AES base key) instead of HMAC.
+    pub cmac_prf: bool,
+    /// ENCRYPT: required.
+    pub block_cipher_mode: Option<DerivationBlockCipherMode>,
+    /// PBKDF2, NIST800-108-F (`K(0)`) and ENCRYPT in CBC mode.
+    pub initialization_vector: Option<&'a [u8]>,
+    /// The KMIP Derivation Data: the HKDF info, the NIST800-108 `Label || 0x00 || Context`,
+    /// the ENCRYPT plaintext or the AWS Signature V4 `Date/Region/Service`.
+    pub derivation_data: Option<&'a [u8]>,
+    /// Length of the derived key in bits.
+    pub length_in_bits: usize,
+    /// Algorithm of the derived key.
+    pub algorithm: SymmetricAlgorithm,
+    /// Optional unique identifier for the derived key.
+    pub derived_key_id: Option<&'a str>,
+}
+
+/// Build the KMIP `DeriveKey` request of a [`KeyDerivation`].
+///
+/// # Errors
+/// A PBKDF2 or HKDF derivation without salt, an ENCRYPT derivation without block cipher mode,
+/// the asymmetric method, or an invalid length.
+pub fn derive_key_request(derivation: &KeyDerivation<'_>) -> Result<DeriveKey, UtilsError> {
+    let hashing = || {
+        Some(CryptographicParameters {
+            hashing_algorithm: Some(derivation.hashing_algorithm),
+            ..CryptographicParameters::default()
+        })
+    };
+    let salt = || {
+        derivation
+            .salt
+            .map(|salt| salt.to_vec().into())
+            .ok_or_else(|| {
+                UtilsError::Default(format!("a salt is required with {}", derivation.method))
+            })
+    };
+    let data = derivation
+        .derivation_data
+        .map(|data| Zeroizing::new(data.to_vec()).into());
+    let initialization_vector = derivation
+        .initialization_vector
+        .map(|iv| iv.to_vec().into());
+    let parameters = match derivation.method {
+        DerivationMethod::PBKDF2 => DerivationParameters {
+            cryptographic_parameters: hashing(),
+            initialization_vector,
+            salt: Some(salt()?),
+            iteration_count: Some(derivation.iteration_count),
+            ..DerivationParameters::default()
+        },
+        // RFC 5869 §2.3 permits an empty info: two derivations with the same base key, salt
+        // and info give the same key.
+        DerivationMethod::HKDF => DerivationParameters {
+            cryptographic_parameters: hashing(),
+            derivation_data: Some(data.unwrap_or_else(|| Zeroizing::new(Vec::new()).into())),
+            salt: Some(salt()?),
+            ..DerivationParameters::default()
+        },
+        DerivationMethod::NIST800_108C
+        | DerivationMethod::NIST800_108F
+        | DerivationMethod::NIST800_108DPI => DerivationParameters {
+            cryptographic_parameters: if derivation.cmac_prf {
+                Some(CryptographicParameters {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                    ..CryptographicParameters::default()
+                })
+            } else {
+                hashing()
+            },
+            initialization_vector,
+            derivation_data: data,
+            ..DerivationParameters::default()
+        },
+        DerivationMethod::ENCRYPT => DerivationParameters {
+            cryptographic_parameters: Some(CryptographicParameters {
+                block_cipher_mode: Some(
+                    derivation
+                        .block_cipher_mode
+                        .ok_or_else(|| {
+                            UtilsError::Default(
+                                "a block cipher mode (cbc or ecb) is required with ENCRYPT"
+                                    .to_owned(),
+                            )
+                        })?
+                        .into(),
+                ),
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                ..CryptographicParameters::default()
+            }),
+            initialization_vector,
+            derivation_data: data,
+            ..DerivationParameters::default()
+        },
+        DerivationMethod::AWS_Signature_Version_4 => DerivationParameters {
+            derivation_data: data,
+            ..DerivationParameters::default()
+        },
+        other => {
+            return Err(UtilsError::Default(format!(
+                "Unsupported derivation method: {other}"
+            )));
+        }
+    };
+    Ok(DeriveKey::new_single_base(
+        ObjectType::SymmetricKey,
+        UniqueIdentifier::TextString(derivation.base_key_id.to_owned()),
+        derivation.method,
+        parameters,
+        derived_key_attributes(
+            derivation.length_in_bits,
+            derivation.algorithm,
+            derivation.derived_key_id,
+        )?,
     ))
 }
 

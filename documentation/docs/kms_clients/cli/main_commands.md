@@ -3221,19 +3221,27 @@ Possible values:  `"true", "false"`
 
 `--peer-public-key-id <PEER_PUBLIC_KEY_ID>` The unique identifier of the peer's X25519 public key. Required (and only used) with --x25519
 
-`--derivation-method [-m] <DERIVATION_METHOD>` The derivation method to use: PBKDF2, HKDF or NIST800-108-C. Ignored with --x25519. NIST800-108-C (NIST SP 800-108 counter mode) runs inside an HSM: --key-id is the HSM master key (`hsm::<model>::<slot>::<id>`), and --counter and --wrapping-key-id are required. The derived key is returned wrapped by the distribution key and cannot be used in the KMS
+`--derivation-method [-m] <DERIVATION_METHOD>` The derivation method to use: PBKDF2, HKDF, NIST800-108-C, NIST800-108-F (NIST SP 800-108 counter and feedback modes), and outside FIPS mode NIST800-108-DPI (double-pipeline iteration mode), ENCRYPT and AWS-SIGV4 (AWS Signature Version 4 signing key). Ignored with --x25519. NIST800-108-C with an HSM master key (`hsm::<model>::<slot>::<id>`), --counter, --label or --wrapping-key-id runs inside the HSM: --counter and --wrapping-key-id are required, and the derived key is returned wrapped by the distribution key and cannot be used in the KMS. Otherwise the KMS derives from the key with the --derivation-data
 
-`--salt [-s] <SALT>` Salt for key derivation (in hex format). Required for PBKDF2 and HKDF (not used with NIST800-108-C or --x25519)
+`--salt [-s] <SALT>` Salt for key derivation (in hex format). Required for PBKDF2 and HKDF (not used by the other methods or --x25519)
 
 `--iteration-count [-i] <ITERATION_COUNT>` Number of iterations for PBKDF2 derivation
 
-`--initialization-vector [-v] <INITIALIZATION_VECTOR>` Initialization vector for derivation (in hex format)
+`--initialization-vector [-v] <INITIALIZATION_VECTOR>` Initialization vector for derivation (in hex format): K(0) of NIST800-108-F (empty when absent, else as long as the PRF output), the IV of ENCRYPT in CBC mode (zero when absent)
 
-`--digest-algorithm [-d] <DIGEST_ALGORITHM>` Digest algorithm for derivation
+`--digest-algorithm [-d] <DIGEST_ALGORITHM>` Digest algorithm for derivation: PBKDF2, HKDF, and the HMAC PRF of the NIST800-108 methods
 
 Possible values:  `"sha1", "sha224", "sha256", "sha384", "sha512", "sha3-224", "sha3-256", "sha3-384", "sha3-512"` [default: `"sha256"`]
 
-`--info [-n] <INFO>` Context/info for HKDF derivation (in hex format). Ignored for PBKDF2. Two calls with the same base key, salt, and info produce the same derived key. Defaults to empty (RFC 5869 permits an empty info)
+`--cmac <CMAC>` NIST800-108-C, NIST800-108-F and NIST800-108-DPI: use CMAC-AES as the PRF (the base key is a 128, 192 or 256-bit AES key) instead of HMAC with --digest-algorithm
+
+Possible values:  `"true", "false"`
+
+`--block-cipher-mode <BLOCK_CIPHER_MODE>` ENCRYPT only (required): the AES block cipher mode
+
+Possible values:  `"cbc", "ecb"`
+
+`--info [-n] <INFO>` The derivation data (in hex format). Ignored for PBKDF2. HKDF: the context/info; two calls with the same base key, salt, and info produce the same derived key; defaults to empty (RFC 5869 permits an empty info). NIST800-108 methods (required): Label || 0x00 || Context. ENCRYPT (required): the data to encrypt (whole AES blocks). AWS-SIGV4 (required): Date/Region/Service, for example the hex of `20120215/us-east-1/iam`
 
 `--algorithm [-a] <ALGORITHM>` The algorithm
 
@@ -3243,11 +3251,11 @@ Possible values:  `"chacha20", "aes", "sha3", "shake", "camellia", "aria", "sm4"
 
 `--derived-key-id <DERIVED_KEY_ID>` Optional unique identifier for the derived key
 
-`--counter <COUNTER>` NIST800-108-C only: the operator counter of the derived key (0 to 4294967295). Two derivations with the same master key generation, label, counter, length and wrapping key give the same key, so the KMS refuses a second one
+`--counter <COUNTER>` HSM NIST800-108-C only (selects the HSM path): the operator counter of the derived key (0 to 4294967295). Two derivations with the same master key generation, label, counter, length and wrapping key give the same key, so the KMS refuses a second one
 
-`--label <LABEL>` NIST800-108-C only: the label of the derived key, UTF-8, at most 64 bytes, no NUL byte. Empty by default
+`--label <LABEL>` HSM NIST800-108-C only (selects the HSM path): the label of the derived key, UTF-8, at most 64 bytes, no NUL byte. Empty by default. For a software derivation, put the label in --derivation-data instead
 
-`--wrapping-key-id <WRAPPING_KEY_ID>` NIST800-108-C only: the distribution key that wraps the derived key, on the same HSM slot as the master key (`hsm::<model>::<slot>::<id>`)
+`--wrapping-key-id <WRAPPING_KEY_ID>` HSM NIST800-108-C only (selects the HSM path): the distribution key that wraps the derived key, on the same HSM slot as the master key (`hsm::<model>::<slot>::<id>`)
 
 
 

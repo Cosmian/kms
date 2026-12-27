@@ -1,0 +1,7 @@
+{
+  "user_id": "system:serviceaccount:velo:svc",
+  "unique_identifier": "{{key_id}}",
+  "operation_types": [
+    "get"
+  ]
+}
