@@ -175,6 +175,7 @@ mod tests {
             AuthMethod::Mtls,
             AuthMethod::OidcJwt,
             AuthMethod::JwtSvid,
+            AuthMethod::JwtSubject,
             AuthMethod::AuthVerifierJwt,
             AuthMethod::AuthVerifierSession,
             AuthMethod::Session,

@@ -1,0 +1,68 @@
+name = "Certify: PKCS#10 request without issuer, signed by the default CA"
+description = """
+KMIP 2.1 §6.1.6 leaves the issuer of a Certify to the server. With
+`[kmip] certify_default_ca_uid = "vector-default-ca"`
+(`test_configs/server/test/certify_default_ca.toml`), a PKCS#10 request that names no issuer
+(no CertificateLink, no PrivateKeyLink) is signed by that CA certificate:
+  1. a P-256 CA self-signs with the certificate UID `vector-default-ca`,
+  2. a Certify carrying only the Certificate Request Type and Value is issued by the CA: the
+     subject is the request's, the issuer is the CA's,
+  3. once the CA private key is revoked, the same request is refused (KMIP §4.57: only Active
+     keys sign).
+"""
+server_config = "test_configs/server/test/certify_default_ca.toml"
+# One run only: the server_config singleton ignores the backend, and the CA UID below is fixed.
+backends = ["sqlite"]
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_ca_keypair.json"
+assert_success = true
+
+[steps.capture]
+ca_private_key_id = "PrivateKeyUniqueIdentifier"
+ca_public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Activate"
+request = "step2_activate_ca_private_key.json"
+assert_success = true
+
+[[steps]]
+operation = "Certify"
+request = "step3_self_sign_default_ca.json"
+assert_success = true
+
+[steps.assert_fields]
+UniqueIdentifier = "vector-default-ca"
+
+# Positive: no issuer link, the default CA signs
+[[steps]]
+operation = "Certify"
+request = "step4_certify_csr_without_issuer.json"
+assert_success = true
+
+[steps.capture]
+leaf_cert_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step5_get_attributes_issued.json"
+assert_success = true
+
+[steps.assert_fields]
+CertificateSubjectCN = "vector-default-ca-leaf"
+CertificateIssuerCN = "Vector Default CA"
+
+[[steps]]
+operation = "Revoke"
+request = "step6_revoke_ca_private_key.json"
+assert_success = true
+
+# Negative: the default CA goes through the same checks as an explicit issuer link
+[[steps]]
+operation = "Certify"
+request = "step7_certify_csr_ca_key_not_active.json"
+assert_success = false
+assert_error_contains = "only Active keys may sign"
+assert_error_reason = "Invalid_Field"
