@@ -259,9 +259,10 @@ test.describe("Derive Key – software NIST SP 800-108, ENCRYPT, AWS Signature V
         test.skip(!FIPS_MODE, "FIPS mode only");
         await gotoAndWait(page, "/ui/derive-key");
         for (const method of ["nist800-108-dpi", "encrypt", "aws-sigv4"]) {
-            await expect(page.getByTestId(`derivation-method-${method}`).locator("input")).toBeDisabled();
+            // antd Radio puts data-testid on the <input> itself
+            await expect(page.getByTestId(`derivation-method-${method}`)).toBeDisabled();
         }
-        await expect(page.getByTestId("derivation-method-nist800-108-f").locator("input")).toBeEnabled();
+        await expect(page.getByTestId("derivation-method-nist800-108-f")).toBeEnabled();
     });
 });
 
