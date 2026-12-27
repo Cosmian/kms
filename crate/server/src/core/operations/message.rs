@@ -1072,8 +1072,8 @@ async fn process_operation(
                         protocol_version_minor: 0,
                     })
                 );
-                // Profile and Validation Information appear in KMIP 1.3: a 1.0-1.2 client
-                // (PyKMIP, Synology DSM) cannot decode them in the response.
+                // Profile, Validation and Capability Information appear in KMIP 1.3: a 1.0-1.2
+                // client (PyKMIP, Synology DSM) cannot decode them in the response.
                 if protocol_version.is_some_and(|v| {
                     v < ProtocolVersion {
                         protocol_version_major: 1,
@@ -1082,6 +1082,7 @@ async fn process_operation(
                 }) {
                     response.profiles_information = None;
                     response.validation_information = None;
+                    response.capability_information = None;
                 }
                 if is_kmip_2_0 && let Some(operations) = response.operation.as_mut() {
                     operations.retain(|op| {
