@@ -161,10 +161,10 @@ The following ciphers are available for server-side encryption and decryption:
 | aes-xts           | AES XTS                    | yes             |
 | aes-gcm-siv       | AES GCM SIV                | no              |
 | chacha20-poly1305 | ChaCha20 Poly1305          | no              |
-| aes-ctr           | AES CTR (NIST SP 800-38A)  | no (non-FIPS build only) |
-| aes-cfb           | AES CFB-128 (NIST SP 800-38A) | no (non-FIPS build only) |
-| aes-ofb           | AES OFB (NIST SP 800-38A)  | no (non-FIPS build only) |
-| aes-ccm           | AES CCM (NIST SP 800-38C)  | no (non-FIPS build only) |
+| aes-ctr           | AES CTR (NIST SP 800-38A)  | yes (non-FIPS build only) |
+| aes-cfb           | AES CFB-128 (NIST SP 800-38A) | yes (non-FIPS build only) |
+| aes-ofb           | AES OFB (NIST SP 800-38A)  | yes (non-FIPS build only) |
+| aes-ccm           | AES CCM (NIST SP 800-38C)  | yes (non-FIPS build only) |
 
 AES CTR, CFB and OFB do not authenticate the data: a modified ciphertext decrypts without error.
 
@@ -255,9 +255,9 @@ The following ciphers are available for client-side encryption and decryption:
 | aes-gcm           | AES in Galois Counter Mode | yes             |
 | aes-xts           | AES XTS                    | yes             |
 | chacha20-poly1305 | ChaCha20 Poly1305          | no              |
-| aes-ctr           | AES CTR (NIST SP 800-38A)  | no (non-FIPS build only) |
-| aes-cfb           | AES CFB-128 (NIST SP 800-38A) | no (non-FIPS build only) |
-| aes-ofb           | AES OFB (NIST SP 800-38A)  | no (non-FIPS build only) |
+| aes-ctr           | AES CTR (NIST SP 800-38A)  | yes (non-FIPS build only) |
+| aes-cfb           | AES CFB-128 (NIST SP 800-38A) | yes (non-FIPS build only) |
+| aes-ofb           | AES OFB (NIST SP 800-38A)  | yes (non-FIPS build only) |
 
 `aes-ccm` cannot be the client-side data encryption algorithm: CCM needs the whole message length
 before it starts, so it cannot stream a file.

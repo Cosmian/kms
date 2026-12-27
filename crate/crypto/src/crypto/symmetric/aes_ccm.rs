@@ -150,6 +150,18 @@ mod tests {
         flipped[0] ^= 1;
         decrypt(&key, &nonce, b"aad", &flipped, &tag).unwrap_err();
         decrypt(&key, &nonce, b"other", &ct, &tag).unwrap_err();
+        // An empty message still has its tag checked.
+        let (empty_ct, mut empty_tag) = encrypt(&key, &nonce, b"aad", b"").unwrap();
+        assert_eq!(empty_ct, b"");
+        assert_eq!(
+            *decrypt(&key, &nonce, b"aad", &empty_ct, &empty_tag).unwrap(),
+            b""
+        );
+        empty_tag[0] ^= 1;
+        assert!(matches!(
+            decrypt(&key, &nonce, b"aad", &empty_ct, &empty_tag),
+            Err(CryptoError::InvalidTag(_))
+        ));
         for bad_nonce in [&nonce[..11], &[1_u8; 13][..]] {
             assert!(matches!(
                 encrypt(&key, bad_nonce, b"", b"x"),
