@@ -627,9 +627,8 @@ assert_success = false
 assert_error_reason = "PermissionDenied"          # required ResultReason tag
 # assert_error_contains = "partial message match" # optional ResultMessage substring
 
-# Negative assertions: verify fields are absent from response
-[steps.assert_fields_absent]
-fields = ["SensitiveField"]
+# Negative assertions: verify fields are absent from response (a step key, not a table)
+# assert_fields_absent = ["SensitiveField"]
 
 # Assert that a captured value appears among results (for multi-result Locate)
 [steps.assert_any_field]
