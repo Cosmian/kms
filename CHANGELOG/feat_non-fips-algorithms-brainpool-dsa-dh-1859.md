@@ -8,8 +8,18 @@
 - DSA Sign and Signature Verify with SHA-224, SHA-256 (default), SHA-384 or SHA-512; SHA-1 is refused
 - DH key agreement through `DeriveKey` with the `Asymmetric_Key` method: the private key needs the `DeriveKey` and `KeyAgreement` usages, and the result is a non-extractable `SecretData` holding the shared secret padded to the prime length
 - Register and Get Transparent DH private and public keys (KMIP 1.x and 2.x); Q is optional and J is accepted and ignored
-- FIPS builds keep refusing every one of these algorithms with `Feature_Not_Supported`
+- FIPS builds keep refusing every one of these algorithms with `Feature_Not_Supported`, on `Create`, `CreateKeyPair`, `Register` and now also `DeriveKey`: a FIPS `DeriveKey` no longer creates a Camellia, ARIA, SM4, ChaCha20, ChaCha20-Poly1305 or FPE-FF1 key that no FIPS operation could use
 - Mixed-version clusters: a server of the previous version cannot `Get` the new Brainpool, DSA or DH keys; Camellia, ARIA and SM4 keys read back fine
+
+### CLI (non-FIPS builds only)
+
+- `ckms sym keys create -a camellia|aria|sm4` (SM4 defaults to 128 bits) and `ckms derive-key -a camellia|aria|sm4`
+- `ckms sym encrypt|decrypt -d camellia-cbc|aria-cbc|aria-gcm|sm4-cbc`, server side only; a Camellia, ARIA or SM4 key needs its matching `-d` value, the default `aes-gcm` is refused with `Bad_Cryptographic_Parameters`
+- `ckms ec keys create --curve brainpool-p256r1|brainpool-p384r1|brainpool-p512r1`; `ckms ec sign` uses SHA-256, SHA-384 or SHA-512 to match the curve
+
+### Web UI (non-FIPS servers only)
+
+- Symmetric key creation offers Camellia, ARIA and SM4 with their valid key lengths; symmetric encrypt and decrypt offer Camellia-CBC, ARIA-CBC, ARIA-GCM and SM4-CBC; EC key pair creation offers the Brainpool r1 curves
 
 ### Testing
 
