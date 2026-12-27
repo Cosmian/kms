@@ -1,4 +1,11 @@
-use std::{collections::HashMap, fmt, path::PathBuf, str::FromStr, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt,
+    path::PathBuf,
+    str::FromStr,
+    sync::Arc,
+    time::Duration,
+};
 
 use cosmian_kms_access::access::CryptoOfficerConfig;
 use cosmian_kms_server_database::{
@@ -296,6 +303,16 @@ pub enum UnauthenticatedBind {
     AllowAny,
 }
 
+/// The server-wide opt-ins that authenticate JWTs with no `email` claim by their `sub`
+/// claim; copied into every `JwtConfig` built from `--jwt-auth-provider`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct JwtSubjectAuth {
+    /// `sub` starting with `spiffe://` (SPIFFE JWT-SVID). See `IdpAuthConfig::jwt_svid_auth`.
+    pub spiffe: bool,
+    /// Any `sub`, e.g. Kubernetes service account tokens. See `IdpAuthConfig::subject_auth`.
+    pub any: bool,
+}
+
 /// This structure is the context used by the server
 /// while it is running. There is a singleton instance
 /// shared between all threads.
@@ -304,10 +321,9 @@ pub struct ServerParams {
     /// The JWT Config if Auth is enabled
     pub identity_provider_configurations: Option<Vec<IdpConfig>>,
 
-    /// When `true`, JWTs from `identity_provider_configurations` issuers that have no
-    /// `email` claim are authenticated using their `sub` claim, provided it starts with
-    /// `spiffe://` (SPIFFE JWT-SVID support). See `IdpAuthConfig::jwt_svid_auth`.
-    pub jwt_svid_auth_enabled: bool,
+    /// Which JWTs with no `email` claim from `identity_provider_configurations` issuers are
+    /// authenticated using their `sub` claim.
+    pub jwt_subject_auth: JwtSubjectAuth,
 
     /// Web UI parameters.
     pub ui: UiParams,
@@ -874,7 +890,10 @@ impl ServerParams {
         let public_url_for_cors = conf.kms_public_url.clone();
 
         // Capture before `conf.idp_auth` is consumed by `extract_idp_configs` below.
-        let jwt_svid_auth_enabled = conf.idp_auth.jwt_svid_auth;
+        let jwt_subject_auth = JwtSubjectAuth {
+            spiffe: conf.idp_auth.jwt_svid_auth,
+            any: conf.idp_auth.subject_auth,
+        };
 
         // Try the new IdpAuthConfig first, then fall back to the deprecated JwtAuthConfig
         let identity_provider_configurations = conf
@@ -882,8 +901,18 @@ impl ServerParams {
             .extract_idp_configs()
             .context("failed initializing IdPs from idp_auth")?;
 
-        if jwt_svid_auth_enabled {
-            ensure_svid_providers_have_audience(identity_provider_configurations.as_deref())?;
+        if jwt_subject_auth.spiffe {
+            ensure_providers_have_audience(
+                "jwt_svid_auth",
+                identity_provider_configurations.as_deref(),
+            )?;
+        }
+        if jwt_subject_auth.any {
+            ensure_providers_have_audience(
+                "jwt_subject_auth",
+                identity_provider_configurations.as_deref(),
+            )?;
+            ensure_providers_have_distinct_issuers(identity_provider_configurations.as_deref())?;
         }
         for issuer in issuers_without_audience(identity_provider_configurations.as_deref()) {
             warn!(
@@ -1138,7 +1167,7 @@ impl ServerParams {
 
         let res = Self {
             identity_provider_configurations,
-            jwt_svid_auth_enabled,
+            jwt_subject_auth,
             ui: UiParams {
                 index_html_folder: ui_index_html_folder,
                 enable: conf.ui_config.enable,
@@ -1776,21 +1805,44 @@ fn issuers_without_audience(providers: Option<&[IdpConfig]>) -> impl Iterator<It
         .map(|idp| idp.jwt_issuer_uri.as_str())
 }
 
-/// `--jwt-svid-auth` is global: it makes EVERY `--jwt-auth-provider` issuer accept SPIFFE
-/// subjects. A JWT-SVID is minted for a specific audience and workloads hold SVIDs for many
-/// services, so without an expected audience any SVID issued for another service could be
-/// replayed against the KMS. Refuse to start rather than silently accept them.
-fn ensure_svid_providers_have_audience(providers: Option<&[IdpConfig]>) -> KResult<()> {
+/// `--jwt-svid-auth` and `--jwt-subject-auth` (named by `flag`) are global: they make EVERY
+/// `--jwt-auth-provider` issuer accept tokens identified by their `sub` claim alone. Such a
+/// token (a JWT-SVID, a Kubernetes service account token) is minted for a specific audience
+/// and workloads hold tokens for many services, so without an expected audience any token
+/// issued for another service could be replayed against the KMS. Refuse to start rather
+/// than silently accept them.
+fn ensure_providers_have_audience(flag: &str, providers: Option<&[IdpConfig]>) -> KResult<()> {
     let Some(providers) = providers else {
-        return Err(KmsError::ServerError(
-            "`jwt_svid_auth` is enabled but no `jwt_auth_provider` is configured".to_owned(),
-        ));
+        return Err(KmsError::ServerError(format!(
+            "`{flag}` is enabled but no `jwt_auth_provider` is configured"
+        )));
     };
     if let Some(provider) = providers.iter().find(|idp| idp.jwt_audience.is_none()) {
         return Err(KmsError::ServerError(format!(
-            "`jwt_svid_auth` requires an audience on every `jwt_auth_provider`, but the \
-             provider for issuer `{}` has none. Append the expected audience \
-             (`issuer,jwks_uri,audience`) so SVIDs minted for other services are rejected.",
+            "`{flag}` requires an audience on every `jwt_auth_provider`, but the provider for \
+             issuer `{}` has none. Append the expected audience (`issuer,jwks_uri,audience`) \
+             so tokens minted for other services are rejected.",
+            provider.jwt_issuer_uri
+        )));
+    }
+    Ok(())
+}
+
+/// With `--jwt-subject-auth`, users are `sub` or `sub#<issuer>`, and subjects such as
+/// `system:serviceaccount:<ns>:<name>` are only unique per issuer: two providers sharing an
+/// issuer (e.g. two clusters on the default Kubernetes issuer) would map their workloads to
+/// the same KMS user. Refuse to start rather than merge them.
+fn ensure_providers_have_distinct_issuers(providers: Option<&[IdpConfig]>) -> KResult<()> {
+    let mut issuers = HashSet::new();
+    if let Some(provider) = providers
+        .into_iter()
+        .flatten()
+        .find(|idp| !issuers.insert(idp.jwt_issuer_uri.as_str()))
+    {
+        return Err(KmsError::ServerError(format!(
+            "`jwt_subject_auth` requires a distinct issuer on every `jwt_auth_provider`, but \
+             issuer `{}` is configured twice: subjects of both providers would map to the same \
+             KMS users. Give each cluster its own service account issuer.",
             provider.jwt_issuer_uri
         )));
     }
@@ -1805,7 +1857,7 @@ impl fmt::Debug for ServerParams {
         if let Some(ref idp_configs) = self.identity_provider_configurations {
             debug_struct.field("identity_provider_configurations", idp_configs);
         }
-        debug_struct.field("jwt_svid_auth_enabled", &self.jwt_svid_auth_enabled);
+        debug_struct.field("jwt_subject_auth", &self.jwt_subject_auth);
 
         // Always show these non-optional fields
         debug_struct
@@ -2126,12 +2178,12 @@ mod tests {
 
     use super::{
         AuditBackendParams, BlockCipherMode, CertTemplate, CryptographicAlgorithm,
-        HashingAlgorithm, PaddingMethod, ServerParams, ensure_svid_providers_have_audience,
+        HashingAlgorithm, PaddingMethod, ServerParams, ensure_providers_have_audience,
         issuers_without_audience, normalized_pg_authority, parse_hsm_transport_key,
         parse_kek_wrapping_algorithm, parse_previous_kek, resolve_kv_mount,
     };
     use crate::{
-        config::{ClapConfig, HttpConfig, IdpConfig, command_line::MainDBConfig},
+        config::{ClapConfig, HttpConfig, IdpAuthConfig, IdpConfig, command_line::MainDBConfig},
         tests::test_utils::https_clap_config,
     };
 
@@ -2164,14 +2216,104 @@ mod tests {
             provider("https://with-aud.example.org", Some("cosmian-kms")),
             provider("https://no-aud.example.org", None),
         ];
-        let error = ensure_svid_providers_have_audience(Some(&providers))
+        let error = ensure_providers_have_audience("jwt_svid_auth", Some(&providers))
             .expect_err("provider without audience must be refused");
         assert!(error.to_string().contains("https://no-aud.example.org"));
 
-        ensure_svid_providers_have_audience(Some(&providers[..1]))
+        ensure_providers_have_audience("jwt_svid_auth", Some(&providers[..1]))
             .expect("all providers have an audience");
-        ensure_svid_providers_have_audience(None)
+        ensure_providers_have_audience("jwt_svid_auth", None)
             .expect_err("jwt_svid_auth without any provider must be refused");
+    }
+
+    /// `minimal_config` with the given `[idp_auth]` providers and flags.
+    fn idp_config(
+        tmp_dir: &TempDir,
+        providers: Option<&[&str]>,
+        jwt_svid_auth: bool,
+        jwt_subject_auth: bool,
+    ) -> ClapConfig {
+        ClapConfig {
+            idp_auth: IdpAuthConfig {
+                jwt_auth_provider: providers
+                    .map(|providers| providers.iter().map(|p| (*p).to_owned()).collect()),
+                jwt_svid_auth,
+                subject_auth: jwt_subject_auth,
+            },
+            ..minimal_config(tmp_dir)
+        }
+    }
+
+    const WITH_AUD: &str = "https://k8s.example.org,https://k8s.example.org/jwks,cosmian-kms";
+    const NO_AUD: &str = "https://no-aud.example.org,https://no-aud.example.org/jwks";
+
+    /// `--jwt-subject-auth` starts when every provider has an audience and is carried to the
+    /// runtime parameters.
+    #[test]
+    fn jwt_subject_auth_starts_when_every_provider_has_an_audience() {
+        let tmp = TempDir::new().unwrap();
+        let params =
+            ServerParams::try_from(idp_config(&tmp, Some(&[WITH_AUD]), false, true)).unwrap();
+        assert!(params.jwt_subject_auth.any);
+        assert!(!params.jwt_subject_auth.spiffe);
+    }
+
+    /// `--jwt-subject-auth` refuses to start with a provider without audience, naming it and
+    /// the flag, or without any provider; with both flags one refusal is enough.
+    #[test]
+    fn jwt_subject_auth_requires_audience_on_every_provider() {
+        let tmp = TempDir::new().unwrap();
+        let error =
+            ServerParams::try_from(idp_config(&tmp, Some(&[WITH_AUD, NO_AUD]), false, true))
+                .expect_err("provider without audience must be refused");
+        let message = error.to_string();
+        assert!(message.contains("https://no-aud.example.org"), "{message}");
+        assert!(message.contains("jwt_subject_auth"), "{message}");
+
+        let error = ServerParams::try_from(idp_config(&tmp, None, false, true))
+            .expect_err("jwt_subject_auth without any provider must be refused");
+        assert!(error.to_string().contains("jwt_subject_auth"), "{error}");
+
+        let error = ServerParams::try_from(idp_config(&tmp, Some(&[NO_AUD]), true, true))
+            .expect_err("both flags without audience must be refused");
+        assert!(error.to_string().contains("jwt_svid_auth"), "{error}");
+    }
+
+    /// Subjects are unique per issuer only: two providers sharing an issuer would merge the
+    /// workloads of two clusters into the same KMS users, so `--jwt-subject-auth` refuses it.
+    #[test]
+    fn jwt_subject_auth_requires_distinct_issuers() {
+        const SAME_ISSUER_OTHER_JWKS: &str =
+            "https://k8s.example.org,https://other-cluster.example.org/jwks,cosmian-kms";
+        const OTHER_ISSUER: &str = "https://oidc.example.org,,cosmian-kms";
+        let tmp = TempDir::new().unwrap();
+        let providers = [OTHER_ISSUER, WITH_AUD, SAME_ISSUER_OTHER_JWKS];
+        let error = ServerParams::try_from(idp_config(&tmp, Some(&providers), false, true))
+            .expect_err("two providers with the same issuer must be refused");
+        assert!(
+            error
+                .to_string()
+                .contains("issuer `https://k8s.example.org` is configured twice"),
+            "{error}"
+        );
+
+        // Without the flag, the same providers still start (identities are email-based).
+        ServerParams::try_from(idp_config(
+            &tmp,
+            Some(&[WITH_AUD, SAME_ISSUER_OTHER_JWKS]),
+            false,
+            false,
+        ))
+        .expect("unchanged without --jwt-subject-auth");
+    }
+
+    /// Flag off: a provider without audience still starts (warning only, unchanged).
+    #[test]
+    fn provider_without_audience_starts_without_subject_flags() {
+        let tmp = TempDir::new().unwrap();
+        let params =
+            ServerParams::try_from(idp_config(&tmp, Some(&[NO_AUD]), false, false)).unwrap();
+        assert!(!params.jwt_subject_auth.any);
     }
 
     /// Build a minimal [`ClapConfig`] that uses a `SQLite` database in `tmp_dir`.

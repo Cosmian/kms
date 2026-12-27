@@ -272,6 +272,11 @@ pub struct JwtConfig {
     /// Defaults to `false` so existing OIDC/IdP issuers keep requiring `email`. Only set
     /// from the operator-controlled `--jwt-svid-auth` flag; Google CSE issuers never set it.
     pub accept_spiffe_subject: bool,
+    /// When `true`, a token from this issuer that has no `email` claim (and is not taken by
+    /// the SPIFFE path above) is authenticated using its `sub` claim, whatever its shape, e.g.
+    /// a Kubernetes service account token (`system:serviceaccount:<ns>:<name>`). Only set from
+    /// the operator-controlled `--jwt-subject-auth` flag; Google CSE issuers never set it.
+    pub accept_any_subject: bool,
 }
 
 impl JwtConfig {

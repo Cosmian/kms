@@ -497,6 +497,15 @@ Options:
 
           [env: KMS_JWT_SVID_AUTH=]
 
+      --jwt-subject-auth
+          Accept JWTs with no `email` claim from the configured `--jwt-auth-provider` issuers, identified by their `sub` claim (e.g. Kubernetes projected service account tokens, whose `sub` is `system:serviceaccount:<namespace>:<name>`).
+
+          A token that validates successfully (signature, issuer, audience, expiry) and has no `email` claim is authenticated as its `sub`, suffixed `#<issuer>` for every provider but the first one. A verified `email` still takes priority, and SPIFFE subjects keep the JWT-SVID path when `--jwt-svid-auth` is also set. The token MUST carry a non-empty `aud` claim and a non-blank `sub`.
+
+          The flag is global: it applies to every `--jwt-auth-provider`, so enable it only when every provider's `sub` values can be trusted as KMS user ids. Every provider MUST specify an audience (`issuer,jwks_uri,audience`), since a token minted for another service could otherwise be replayed against the KMS, and a distinct issuer, since subjects are only unique per issuer; otherwise the server refuses to start.
+
+          [env: KMS_JWT_SUBJECT_AUTH=]
+
       --enable
           Disable the embedded web UI. When set to false, the UI HTML assets are not served and all `/ui/` routes return 404
 

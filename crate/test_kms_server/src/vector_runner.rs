@@ -11,7 +11,7 @@ use cosmian_kms_client::{
         kmip_2_1::extra::tagging::VENDOR_ID_COSMIAN,
         ttlv::{KmipFlavor, TTLV, TTLValue, enum_lookup::lookup_enum_code},
     },
-    reexport::cosmian_kms_access::access::Access,
+    reexport::{cosmian_http_client::HttpClientConfig, cosmian_kms_access::access::Access},
 };
 use serde::Deserialize;
 use tokio::sync::{Mutex, OnceCell};
@@ -50,6 +50,9 @@ static ONCE_VECTOR_HSM_KEK: OnceCell<TestsContext> = OnceCell::const_new();
 static ONCE_VECTOR_HSM_KEK_UNCREATED: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for vector tests requiring `SoftHSM2` **without** a KEK.
 static ONCE_VECTOR_HSM: OnceCell<TestsContext> = OnceCell::const_new();
+/// JWT server with `jwt_subject_auth = true` (`auth/jwt_subject.toml`): email-less tokens are
+/// identified by their `sub`, which must not leak into other vectors.
+static ONCE_VECTOR_JWT_SUBJECT: OnceCell<TestsContext> = OnceCell::const_new();
 /// Plain server with a `CUSTOM` KMIP policy allowing only 256-bit AES keys.
 static ONCE_VECTOR_KMIP_POLICY_AES256: OnceCell<TestsContext> = OnceCell::const_new();
 /// Serialises **all** HSM test vectors that target the same `SoftHSM2` slot
@@ -158,9 +161,10 @@ pub struct TestManifest {
     pub kmip_version: [i32; 2],
     /// Named client identities for multi-user tests.
     ///
-    /// Keys are identity names (e.g. "owner", "user"); values contain cert/key paths
-    /// relative to the repo root.  Steps reference identities via their `identity` field.
-    /// If a step's identity is not found here, the default owner client is used.
+    /// Keys are identity names (e.g. "owner", "user"); values contain either cert/key paths
+    /// relative to the repo root or a bearer `access_token`.  Steps reference identities via
+    /// their `identity` field.  If a step's identity is not found here, the default owner
+    /// client is used.
     ///
     /// Example:
     /// ```toml
@@ -171,6 +175,9 @@ pub struct TestManifest {
     /// [identities.user]
     /// client_cert = "test_data/certificates/client_server/user/user.client.acme.com.crt"
     /// client_key  = "test_data/certificates/client_server/user/user.client.acme.com.key"
+    ///
+    /// [identities.workload]
+    /// access_token = "<JWT>"
     /// ```
     #[serde(default)]
     pub identities: HashMap<String, IdentityConfig>,
@@ -192,18 +199,48 @@ pub struct TestManifest {
     pub steps: Vec<TestStep>,
 }
 
-/// TLS client-certificate identity for a specific user in a test vector.
-///
-/// Paths are relative to the repository root.
-/// On macOS (native-tls / Security.framework), PEM identity loading is not
-/// supported. The runner auto-detects a `.p12` file next to the `.crt` and
-/// uses it with password `"password"` (standard test infrastructure convention).
+/// Client identity for a specific user in a test vector: either a TLS client certificate
+/// (`client_cert` + `client_key`, paths relative to the repository root) or a bearer
+/// `access_token` (e.g. a JWT), never both.
 #[derive(Debug, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct IdentityConfig {
     /// Path to the PEM client certificate
-    pub client_cert: String,
+    pub client_cert: Option<String>,
     /// Path to the PEM client private key
-    pub client_key: String,
+    pub client_key: Option<String>,
+    /// Bearer token sent in the `Authorization` header instead of a client certificate
+    pub access_token: Option<String>,
+}
+
+impl IdentityConfig {
+    /// Point `http_config` (a clone of the owner's) at this identity: the certificate pair
+    /// replaces the owner's certificate, a token replaces the owner's token and drops any
+    /// certificate so the server authenticates the token alone.
+    fn apply(&self, http_config: &mut HttpClientConfig, root: &Path) -> Result<(), String> {
+        match (&self.client_cert, &self.client_key, &self.access_token) {
+            (Some(cert), Some(key), None) => {
+                http_config.tls_client_pem_cert_path =
+                    Some(root.join(cert).to_string_lossy().into_owned());
+                http_config.tls_client_pem_key_path =
+                    Some(root.join(key).to_string_lossy().into_owned());
+            }
+            (None, None, Some(token)) => {
+                http_config.access_token = Some(token.clone());
+                http_config.tls_client_pem_cert_path = None;
+                http_config.tls_client_pem_key_path = None;
+            }
+            _ => {
+                return Err(
+                    "needs exactly one of `client_cert` + `client_key` or `access_token`"
+                        .to_owned(),
+                );
+            }
+        }
+        http_config.tls_client_pkcs12_path = None;
+        http_config.tls_client_pkcs12_password = None;
+        Ok(())
+    }
 }
 
 /// Captures the Nth occurrence of a repeated TTLV tag from a response.
@@ -1373,6 +1410,11 @@ pub async fn run_test_vector(vector_dir: &str) -> Result<(), KmsClientError> {
                         .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
                         .await?
                 }
+                "test_configs/server/auth/jwt_subject.toml" => {
+                    ONCE_VECTOR_JWT_SUBJECT
+                        .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
+                        .await?
+                }
                 "test_configs/server/test/kmip_policy_aes256.toml" => {
                     ONCE_VECTOR_KMIP_POLICY_AES256
                         .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
@@ -1655,8 +1697,8 @@ async fn execute_generate_crl_step(
 
 /// Build one `KmsClient` per named identity declared in `manifest.identities`.
 ///
-/// Always uses PEM (`.crt` + `.key`) so the runner works in both FIPS and
-/// non-FIPS builds (PKCS12KDF is not available in FIPS mode).
+/// Certificate identities always use PEM (`.crt` + `.key`) so the runner works in both
+/// FIPS and non-FIPS builds (PKCS12KDF is not available in FIPS mode).
 fn build_identity_clients(
     context: &TestsContext,
     manifest: &TestManifest,
@@ -1664,13 +1706,10 @@ fn build_identity_clients(
 ) -> Result<HashMap<String, KmsClient>, KmsClientError> {
     let mut identity_clients: HashMap<String, KmsClient> = HashMap::new();
     for (name, id_cfg) in &manifest.identities {
-        let cert_path = root.join(&id_cfg.client_cert);
-        let key_path = root.join(&id_cfg.client_key);
         let mut http_cfg = context.owner_client_config.http_config.clone();
-        http_cfg.tls_client_pem_cert_path = Some(cert_path.to_string_lossy().into_owned());
-        http_cfg.tls_client_pem_key_path = Some(key_path.to_string_lossy().into_owned());
-        http_cfg.tls_client_pkcs12_path = None;
-        http_cfg.tls_client_pkcs12_password = None;
+        id_cfg.apply(&mut http_cfg, root).map_err(|e| {
+            KmsClientError::UnexpectedError(format!("Identity '{name}' in manifest: {e}"))
+        })?;
         let cfg = KmsClientConfig {
             http_config: http_cfg,
             vendor_id: VENDOR_ID_COSMIAN.to_owned(),
@@ -2059,6 +2098,76 @@ async fn execute_steps(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn identity(cert: Option<&str>, key: Option<&str>, token: Option<&str>) -> IdentityConfig {
+        IdentityConfig {
+            client_cert: cert.map(str::to_owned),
+            client_key: key.map(str::to_owned),
+            access_token: token.map(str::to_owned),
+        }
+    }
+
+    /// An owner HTTP config holding both a token and a certificate (mTLS + JWT servers).
+    fn owner_http_config() -> HttpClientConfig {
+        HttpClientConfig {
+            access_token: Some("owner-token".to_owned()),
+            tls_client_pem_cert_path: Some("/owner.crt".to_owned()),
+            tls_client_pem_key_path: Some("/owner.key".to_owned()),
+            tls_client_pkcs12_path: Some("/owner.p12".to_owned()),
+            ..HttpClientConfig::default()
+        }
+    }
+
+    /// A token identity sends its own token and no certificate.
+    #[test]
+    fn token_identity_replaces_owner_credentials() {
+        let mut http = owner_http_config();
+        identity(None, None, Some("workload-token"))
+            .apply(&mut http, Path::new("/repo"))
+            .unwrap();
+        assert_eq!(http.access_token.as_deref(), Some("workload-token"));
+        assert!(http.tls_client_pem_cert_path.is_none());
+        assert!(http.tls_client_pem_key_path.is_none());
+        assert!(http.tls_client_pkcs12_path.is_none());
+    }
+
+    /// A certificate identity keeps its existing behaviour: the PEM pair, relative to the root.
+    #[test]
+    fn certificate_identity_uses_the_pem_pair() {
+        let mut http = owner_http_config();
+        let root = Path::new("/repo");
+        identity(Some("u.crt"), Some("u.key"), None)
+            .apply(&mut http, root)
+            .unwrap();
+        // Joined like the runner does, so the separator matches on Windows too.
+        assert_eq!(
+            http.tls_client_pem_cert_path.as_deref(),
+            root.join("u.crt").to_str()
+        );
+        assert_eq!(
+            http.tls_client_pem_key_path.as_deref(),
+            root.join("u.key").to_str()
+        );
+        assert!(http.tls_client_pkcs12_path.is_none());
+    }
+
+    /// Anything but exactly one credential kind is a manifest error, as is an unknown key.
+    #[test]
+    fn identity_requires_exactly_one_credential_kind() {
+        for invalid in [
+            identity(None, None, None),
+            identity(Some("u.crt"), Some("u.key"), Some("token")),
+            identity(Some("u.crt"), None, None),
+            identity(None, Some("u.key"), None),
+            identity(Some("u.crt"), None, Some("token")),
+        ] {
+            invalid
+                .apply(&mut owner_http_config(), Path::new("/repo"))
+                .expect_err("invalid identity must be refused");
+        }
+        toml::from_str::<IdentityConfig>(r#"bearer_token = "x""#)
+            .expect_err("unknown identity keys must be refused");
+    }
 
     #[test]
     fn test_kem_packed_part() {
