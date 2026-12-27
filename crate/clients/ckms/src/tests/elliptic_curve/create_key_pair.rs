@@ -99,16 +99,16 @@ pub(crate) async fn test_create_key_pair_default_curve_is_p384() -> CosmianResul
         .ok_or_else(|| CosmianError::Default("failed extracting the private key".to_owned()))?
         .to_owned();
 
-    let attributes_file = tempfile::NamedTempFile::new()?;
+    let attributes_file = tempfile::NamedTempFile::new()?.into_temp_path();
     let mut cmd = ckms_bin();
     cmd.env(CKMS_CONF_ENV, &conf)
         .args(["attributes", "get", "--id"]);
     cmd.arg(&private_key_id)
         .arg("--output-file")
-        .arg(attributes_file.path());
+        .arg(&attributes_file);
     assert!(recover_cmd_logs(&mut cmd).status.success());
 
-    let attributes = std::fs::read_to_string(attributes_file.path())?;
+    let attributes = std::fs::read_to_string(&attributes_file)?;
     assert!(
         attributes.contains("P384"),
         "unexpected curve: {attributes}"
@@ -118,8 +118,8 @@ pub(crate) async fn test_create_key_pair_default_curve_is_p384() -> CosmianResul
 
 /// Return the `CryptographicAlgorithm` attribute of an object, as reported by `ckms attributes get`.
 fn get_cryptographic_algorithm(cli_conf_path: &str, key_id: &str) -> CosmianResult<String> {
-    let output_file = NamedTempFile::new()?;
-    let output_path = output_file.path().to_string_lossy().to_string();
+    let output_file = NamedTempFile::new()?.into_temp_path();
+    let output_path = output_file.to_string_lossy().to_string();
     let mut cmd = ckms_bin();
     cmd.env(CKMS_CONF_ENV, cli_conf_path);
     cmd.arg("attributes")
@@ -130,7 +130,7 @@ fn get_cryptographic_algorithm(cli_conf_path: &str, key_id: &str) -> CosmianResu
             std::str::from_utf8(&output.stderr)?.to_owned(),
         ));
     }
-    let json: Value = serde_json::from_str(&std::fs::read_to_string(output_file.path())?)?;
+    let json: Value = serde_json::from_str(&std::fs::read_to_string(&output_file)?)?;
     json[&Tag::CryptographicAlgorithm.to_string()]
         .as_str()
         .map(str::to_owned)

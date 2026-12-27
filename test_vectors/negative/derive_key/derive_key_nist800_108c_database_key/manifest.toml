@@ -1,5 +1,5 @@
 name = "Negative: NIST800-108-C derive key from a database key"
-description = "Tests that DeriveKey with the NIST800-108-C method is refused for a base key stored in the database: the method only runs inside an HSM (no software SP 800-108 path)"
+description = "Tests that DeriveKey with the NIST800-108-C method and a distribution KEK (wrapping_key_id vendor attribute) is refused for a base key stored in the database: the wrapped distribution only runs inside an HSM (a database key derives in software only without wrapping_key_id)"
 
 [[steps]]
 operation = "Create"

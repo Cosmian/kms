@@ -396,9 +396,12 @@ async fn revert_inner(kms: &KMS, user: &UserId, record: &UndoRecord) -> KResult<
         {
             restored.usage_limits_count = Some(restored.remaining().min(after.remaining()));
         }
+        // The restored tag copy follows the restored index, even if the snapshot's copy was stale.
+        attributes.set_tags(kms.vendor_id(), &snapshot.tags)?;
         let mut object = owm.object().clone();
         if let Ok(a) = object.attributes_mut() {
             a.usage_limits.clone_from(&attributes.usage_limits);
+            a.set_tags(kms.vendor_id(), &snapshot.tags)?;
         }
         operations.push(AtomicOperation::UpdateObject((
             owm.id().to_owned(),

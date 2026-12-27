@@ -1994,6 +1994,11 @@ impl Migrate for PgPool {
             .batch_execute(self.get_query("add-column-version")?)
             .await
             .map_err(DbError::from)?;
+        // Row write clock read by the lifecycle derive trigger (idempotent).
+        client
+            .batch_execute(self.get_query("add-column-written-at")?)
+            .await
+            .map_err(DbError::from)?;
         // Add activated_by column to crypto_officer_activations (idempotent).
         // PostgreSQL supports ADD COLUMN IF NOT EXISTS since 9.6.
         client

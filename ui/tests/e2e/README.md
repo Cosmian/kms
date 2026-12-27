@@ -25,6 +25,9 @@ are skipped because the underlying algorithm is not FIPS 140-3 approved:
 | `ec-encrypt-sign`    | encrypt with wrong public key then decrypt fails | ECIES KDF is not FIPS-approved               |
 | `rsa-export-options` | wrap sym key with RSA PKCS v1.5                  | RSA PKCS1v15 encryption is not FIPS-approved |
 | `pqc-encaps-sign`    | Configurable Hybrid KEM key creation             | ConfigurableKEM is a non-FIPS software KEM   |
+| `derive-key-flow`    | NIST SP 800-108 double pipeline mode             | NIST800-108-DPI is not a FIPS service        |
+| `derive-key-flow`    | ENCRYPT in ECB mode / not whole AES blocks       | ENCRYPT derivation is non-FIPS only          |
+| `derive-key-flow`    | AWS Signature V4 signing key                     | AWS Signature V4 derivation is non-FIPS only |
 
 These skips are controlled by the `PLAYWRIGHT_FIPS_MODE=true` environment variable,
 which `test_ui.sh` injects automatically when run with `--variant fips`.
@@ -635,6 +638,9 @@ graph LR
     F[Create two X25519 key pairs] --> B
     B --> G[X25519 ECDH derive → check UUID in response]
     F --> H[X25519 ECDH with custom output key ID]
+    A --> I[NIST800-108-C CMAC / -F HMAC derive from derivation data]
+    A --> J[non-FIPS: NIST800-108-DPI, ENCRYPT ECB, AWS-SIGV4 derive]
+    B --> K[missing derivation data / partial AES block → form error]
 ```
 
 Most tests create the base key directly via the KMIP API (with `CryptographicUsageMask:
@@ -647,7 +653,15 @@ ID are used to derive a shared secret (persisted as a Secret Data object).
 The NIST SP 800-108 (counter) tests check that the form shows the counter, label
 and wrapping key fields and no salt, that a database master key is refused by the
 server with "only supported for HSM base keys" (no HSM in the UI CI), and that a
-label over 64 bytes is refused by the form. One more test creates a key from the
+label over 64 bytes is refused by the form.
+
+The software derivation tests derive from a database AES key and the hex
+derivation data: NIST SP 800-108 counter mode with CMAC-AES (the form shows no
+counter, label, wrapping key or salt) and feedback mode with HMAC-SHA-256 and a
+32-byte IV, and outside FIPS mode double pipeline, ENCRYPT in ECB mode and AWS
+Signature V4 (`20120215/us-east-1/iam` in hex). The form refuses a missing
+derivation data and ENCRYPT data that is not whole 16-byte blocks; in FIPS mode
+the double pipeline, ENCRYPT and AWS Signature V4 radios are disabled. One more test creates a key from the
 UI with only the Derive Key usage and derives from it, which proves the usage
 selected in the create form reaches the server.
 

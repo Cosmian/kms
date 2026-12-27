@@ -1,0 +1,23 @@
+name = "Software NIST SP 800-108 double-pipeline iteration mode (KMIPKit request shape)"
+description = "DeriveKey NIST800_108DPI with the parameters KMIPKit sends (AES, CBC, SHA-256, an IV, 16 bytes of Derivation Data): AES selects CMAC-AES-256, the IV is ignored, 128 bits. Expected value: A(1) = CMAC(K, DD || [128]_32), K(1) = CMAC(K, A(1) || [1]_32 || DD || [128]_32), computed with openssl mac -cipher AES-256-CBC CMAC"
+
+[[steps]]
+operation = "Import"
+request = "step1_import_base_key.json"
+assert_success = true
+[steps.capture]
+base_key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "DeriveKey"
+request = "step2_derive.json"
+assert_success = true
+[steps.capture]
+derived_key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Get"
+request = "step3_get.json"
+assert_success = true
+[steps.assert_fields]
+KeyMaterial = "16FF865246ABE1B07F41D9C1898232D1"

@@ -33,8 +33,8 @@ use crate::{
 
 /// Get attributes of a KMS object and return the parsed JSON output.
 pub(crate) fn get_attributes(cli_conf_path: &str, key_id: &str) -> CosmianResult<Value> {
-    let output_file = NamedTempFile::new()?;
-    let output_path = output_file.path().to_string_lossy().to_string();
+    let output_file = NamedTempFile::new()?.into_temp_path();
+    let output_path = output_file.to_string_lossy().to_string();
 
     let mut cmd = ckms_bin();
     cmd.env(CKMS_CONF_ENV, cli_conf_path);
@@ -47,7 +47,7 @@ pub(crate) fn get_attributes(cli_conf_path: &str, key_id: &str) -> CosmianResult
         ));
     }
 
-    let contents = std::fs::read_to_string(output_file.path())?;
+    let contents = std::fs::read_to_string(&output_file)?;
     let json: Value = serde_json::from_str(&contents)?;
     Ok(json)
 }

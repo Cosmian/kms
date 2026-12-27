@@ -431,11 +431,12 @@ async fn get_attributes_of_registered_certificate_returns_server_set_metadata() 
     Ok(())
 }
 
-/// The JSON endpoints `/kmip/2_1` and `/kmip` leave out the §4.62 / §4.63 Structures that the
-/// binary wire carries: 5.31 and earlier clients decode these tags as Text Strings and would
-/// fail on the whole response. The text subject items stay.
+/// `/kmip/2_1` leaves out the §4.62 / §4.63 Structures that the binary wire carries: 5.31 and
+/// earlier clients decode these tags as Text Strings and would fail on the whole response.
+/// `/kmip` returns them when `json_spec_names` is on (KMIP Profiles clients) and leaves them out
+/// when it is off. The text subject items stay.
 #[tokio::test]
-async fn json_endpoints_leave_out_x509_name_structures() -> KResult<()> {
+async fn json_endpoints_x509_name_structures_follow_spec_names() -> KResult<()> {
     use cosmian_kms_server_database::reexport::cosmian_kmip::{
         kmip_0::{
             kmip_messages::{
@@ -446,52 +447,63 @@ async fn json_endpoints_leave_out_x509_name_structures() -> KResult<()> {
         kmip_2_1::{kmip_messages::RequestMessageBatchItem, kmip_operations::Operation},
     };
 
-    let kms = test_kms().await?;
-    let owner = UserId::from(kms.params.default_username.as_str());
-    let (uid, _, binary) =
-        registered_certificate_attributes(&kms, &owner, &issued_certificate()?).await?;
-    // Present on the binary wire, so their absence below comes from the JSON endpoints
-    for tag in ["X509CertificateIssuer", "X509CertificateSubject"] {
-        child(child(&binary, "Attributes")?, tag)?;
-    }
+    for spec_names in [true, false] {
+        let mut config = crate::tests::test_utils::https_clap_config();
+        config.kmip_policy.json_spec_names = spec_names;
+        let kms = crate::tests::test_utils::test_kms_with_config(config).await?;
+        let owner = UserId::from(kms.params.default_username.as_str());
+        let (uid, _, binary) =
+            registered_certificate_attributes(&kms, &owner, &issued_certificate()?).await?;
+        // Present on the binary wire, so their absence below comes from the JSON endpoints
+        for tag in ["X509CertificateIssuer", "X509CertificateSubject"] {
+            child(child(&binary, "Attributes")?, tag)?;
+        }
 
-    let app = crate::tests::test_utils::test_app_with_kms(kms, None).await;
-    let get_attributes = GetAttributes::from(uid.to_string());
-    let request = RequestMessage {
-        request_header: RequestMessageHeader {
-            protocol_version: ProtocolVersion {
-                protocol_version_major: 2,
-                protocol_version_minor: 1,
+        let app = crate::tests::test_utils::test_app_with_kms(kms, None).await;
+        let get_attributes = GetAttributes::from(uid.to_string());
+        let request = RequestMessage {
+            request_header: RequestMessageHeader {
+                protocol_version: ProtocolVersion {
+                    protocol_version_major: 2,
+                    protocol_version_minor: 1,
+                },
+                batch_count: 1,
+                ..Default::default()
             },
-            batch_count: 1,
-            ..Default::default()
-        },
-        batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
-            RequestMessageBatchItem::new(Operation::GetAttributes(get_attributes.clone())),
-        ))],
-    };
-    let responses: [(&str, TTLV); 2] = [
-        (
-            "/kmip/2_1",
-            crate::tests::test_utils::post_json_with_uri(
-                &app,
-                to_ttlv(&get_attributes)?,
+            batch_item: vec![RequestMessageBatchItemVersioned::V21(Box::new(
+                RequestMessageBatchItem::new(Operation::GetAttributes(get_attributes.clone())),
+            ))],
+        };
+        let responses: [(&str, bool, TTLV); 2] = [
+            (
                 "/kmip/2_1",
-            )
-            .await?,
-        ),
-        (
-            "/kmip",
-            crate::tests::test_utils::post_json_with_uri(&app, to_ttlv(&request)?, "/kmip").await?,
-        ),
-    ];
-    for (endpoint, response) in responses {
-        let json = serde_json::to_string(&response)?;
-        assert!(json.contains("CertificateSubjectCN"), "{endpoint}: {json}");
-        assert!(
-            !json.contains("X509CertificateIssuer") && !json.contains("X509CertificateSubject"),
-            "{endpoint} returned an X.509 name Structure: {json}"
-        );
+                false,
+                crate::tests::test_utils::post_json_with_uri(
+                    &app,
+                    to_ttlv(&get_attributes)?,
+                    "/kmip/2_1",
+                )
+                .await?,
+            ),
+            (
+                "/kmip",
+                spec_names,
+                crate::tests::test_utils::post_json_with_uri(&app, to_ttlv(&request)?, "/kmip")
+                    .await?,
+            ),
+        ];
+        for (endpoint, expected, response) in responses {
+            // the TTLV parser resolves the spec names (`X_509…`) back to `X509…`
+            let json = serde_json::to_string(&response)?;
+            assert!(json.contains("CertificateSubjectCN"), "{endpoint}: {json}");
+            for tag in ["X509CertificateIssuer", "X509CertificateSubject"] {
+                assert_eq!(
+                    json.contains(tag),
+                    expected,
+                    "{endpoint} (json_spec_names = {spec_names}): {tag} in {json}"
+                );
+            }
+        }
     }
     Ok(())
 }

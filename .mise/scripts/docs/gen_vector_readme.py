@@ -266,6 +266,8 @@ def kat_reference(basename):
     """Determine the standard reference for a KAT vector by its directory name."""
     if 'hkdf' in basename:
         return 'RFC 5869 §A.1'
+    if 'nist800_108' in basename:
+        return 'NIST SP 800-108r1 (OpenSSL KBKDF)'
     if 'pbkdf2' in basename:
         return 'RFC 8018 §5.2'
     if 'ed25519' in basename:
@@ -627,9 +629,8 @@ assert_success = false
 assert_error_reason = "PermissionDenied"          # required ResultReason tag
 # assert_error_contains = "partial message match" # optional ResultMessage substring
 
-# Negative assertions: verify fields are absent from response
-[steps.assert_fields_absent]
-fields = ["SensitiveField"]
+# Negative assertions: verify fields are absent from response (a step key, not a table)
+# assert_fields_absent = ["SensitiveField"]
 
 # Assert that a captured value appears among results (for multi-result Locate)
 [steps.assert_any_field]

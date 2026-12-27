@@ -83,6 +83,14 @@ SELECT spock.repset_add_table('default', 'object_attributes');
 
 Until then `mr_guard_replication_set_complete` fails and a Locate on custom attributes does not see the objects created in the other regions. Replication is asynchronous: an object just created in another region may not be found by its custom attributes for the replication lag.
 
+**`objects.written_at` column.** This release adds the `written_at` column to `objects` at startup (see [Database tables](tables.md#objects)). Spock discards a replicated transaction whose `objects` row carries a column the receiving node does not have, so a region upgraded first would lose its writes in the regions not yet upgraded. Before starting this release in any region, run on every node:
+
+```sql
+ALTER TABLE objects ADD COLUMN IF NOT EXISTS written_at TIMESTAMPTZ;
+```
+
+The previous release keeps working with the column. `mr_guard_state_event_triggers` fails on a node without it.
+
 `kms_migration_lock` and `kms_cron_locks` exist on MySQL only. The full list and the purpose of each table is in
 [Database tables](tables.md).
 
@@ -154,7 +162,7 @@ Three rules shape everything else:
 
 | Data | Written by | Convergence |
 | ---- | ---------- | ----------- |
-| Object payload, attributes, tags | any region | Whole-row last-update-wins (Spock `last_update_wins`), including one UID created in two regions (see [Operating notes](#operating-notes)) |
+| Object payload, attributes, tags | any region | Whole-row last-update-wins (Spock `last_update_wins`), including one UID created in two regions (see [Operating notes](#operating-notes)); an update handed back to the same origin by a lifecycle re-derivation is settled by `objects.written_at` |
 | Disabled flag (`x-cosmian-disabled`, `_disabled` tag) | any region | Part of the object row: whole-row last-update-wins; a disable and an enable of one key racing across regions keeps the later commit |
 | Object lifecycle `State` | any region | Deterministic join over an insert-only event log (see below) |
 | Grants (`read_access`) | any region | Whole-row last-update-wins; a concurrent grant and revoke on the same object and user can drop one side |
@@ -393,7 +401,8 @@ connections during a latency spike.
 ### Clock synchronization
 
 `last_update_wins` follows commit timestamps. With a +30 s skew, one region won 20 of 20 conflicts. The leader dates
-each CRL from its own clock: with a +10 min skew, a CRL was rejected as "not yet valid".
+each CRL from its own clock: with a +10 min skew, a CRL was rejected as "not yet valid". The `objects.written_at`
+write clock, which settles same-identifier writes (see [Operating notes](#operating-notes)), is a wall clock too.
 
 - Run chrony (or an equivalent) on every database and KMS host.
 - Alert when a clock drifts by 1 s or more from the others.
@@ -476,9 +485,12 @@ run `ALTER ROLE <kms_user> SET work_mem = '256MB'` on every node (role settings 
   response was lost, on the other region), the object of the later commit wins in every region once
   replication settles. During the replication lag, the two regions serve different key material for that
   identifier. Make client-chosen identifiers unique per region (or let the server generate them), retry an
-  ambiguous `Create` only on the region that received it, and do not modify that identifier in either region
-  until replication has settled. A lifecycle change (for example `Destroy`) made in either region before then
-  leaves the two `objects` rows different until the next write to that object, or until the `UPDATE` below is run.
+  ambiguous `Create` only on the region that received it. Updates, `Activate` and `Destroy` of that identifier
+  in either region before replication has settled converge too: the later write wins in every region, and
+  lifecycle states merge as described in [Object-state conflict merge](#object-state-conflict-merge). Two
+  exceptions keep different rows until the `UPDATE` below is run: two writes closer to each other than the
+  duration of one database transaction, and a write that changes only the lifecycle state of an object larger
+  than about 2 kB (replication does not resend its unchanged key material).
   Deleting the identifier in one region while both creations are in flight can leave the object present in only
   one region for good: this is a Spock delete/insert crossing that no release repairs, so avoid it by the same
   rules.

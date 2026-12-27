@@ -445,6 +445,26 @@ pub(crate) async fn test_db_postgresql_multihost() -> DbResult<()> {
     Ok(())
 }
 
+/// Runs `sql` in a session that simulates a logical replication apply session.
+async fn exec_as_replica(
+    pg: &PgPool,
+    sql: &str,
+    params: &[&(dyn tokio_postgres::types::ToSql + Sync)],
+) -> DbResult<()> {
+    let client = pg.raw_pool().get().await.map_err(DbError::from)?;
+    client
+        .batch_execute("SET session_replication_role = 'replica';")
+        .await
+        .map_err(DbError::from)?;
+    let done = client.execute(sql, params).await;
+    client
+        .batch_execute("SET session_replication_role = 'origin';")
+        .await
+        .map_err(DbError::from)?;
+    done.map_err(DbError::from)?;
+    Ok(())
+}
+
 /// What a Destroy leaves behind: the same object with empty key material.
 fn zeroized_copy(
     object: &cosmian_kmip::kmip_2_1::kmip_objects::Object,
@@ -527,24 +547,36 @@ pub(crate) async fn test_db_postgresql_state_event_merge() -> DbResult<()> {
     let replica_event = |uid: String, state: &'static str, object: Option<String>| {
         let pg = &pg;
         async move {
-            let client = pg.raw_pool().get().await.map_err(DbError::from)?;
-            client
-                .batch_execute("SET session_replication_role = 'replica';")
+            exec_as_replica(
+                pg,
+                "INSERT INTO object_state_events (event_id, object_id, state, object, \
+                 wrapping_key_id) VALUES (gen_random_uuid(), $1, $2, $3, NULL)",
+                &[&uid, &state, &object],
+            )
+            .await
+        }
+    };
+    // (xmin, version, written_at, state): xmin changes on every rewrite of the row.
+    let row_meta = |uid: String| {
+        let pg = &pg;
+        async move {
+            let row = pg
+                .raw_pool()
+                .get()
                 .await
-                .map_err(DbError::from)?;
-            let inserted = client
-                .execute(
-                    "INSERT INTO object_state_events (event_id, object_id, state, object, \
-                     wrapping_key_id) VALUES (gen_random_uuid(), $1, $2, $3, NULL)",
-                    &[&uid, &state, &object],
+                .map_err(DbError::from)?
+                .query_one(
+                    "SELECT xmin::text, version, written_at::text, state FROM objects WHERE id = $1",
+                    &[&uid],
                 )
-                .await;
-            client
-                .batch_execute("SET session_replication_role = 'origin';")
                 .await
                 .map_err(DbError::from)?;
-            inserted.map_err(DbError::from)?;
-            Ok::<_, DbError>(())
+            Ok::<_, DbError>((
+                row.try_get::<_, String>(0).map_err(DbError::from)?,
+                row.try_get::<_, i64>(1).map_err(DbError::from)?,
+                row.try_get::<_, Option<String>>(2).map_err(DbError::from)?,
+                row.try_get::<_, String>(3).map_err(DbError::from)?,
+            ))
         }
     };
 
@@ -891,6 +923,76 @@ pub(crate) async fn test_db_postgresql_state_event_merge() -> DbResult<()> {
         return Err(DbError::ServerError(
             "h2: stale Destroyed event zeroized a new object".to_owned(),
         ));
+    }
+
+    // i) an apply session rewrites the row only when the derived state changes, and never moves
+    // its version or write clock (#1799).
+    let uid = new_object().await?;
+    pg.update_state(&uid, State::Active).await?;
+    let before = row_meta(uid.clone()).await?;
+    if before.2.is_none() {
+        return Err(DbError::ServerError(
+            "i: a local write left written_at NULL".to_owned(),
+        ));
+    }
+    // i1) a replicated event that keeps the state.
+    replica_event(uid.clone(), "Active", None).await?;
+    if row_meta(uid.clone()).await? != before {
+        return Err(DbError::ServerError(
+            "i1: an event that keeps the state rewrote the row".to_owned(),
+        ));
+    }
+    // i2) a replicated tombstone that keeps the state.
+    exec_as_replica(
+        &pg,
+        "INSERT INTO object_state_event_tombstones (event_id) SELECT event_id \
+         FROM object_state_events WHERE object_id = $1 AND state = 'PreActive'",
+        &[&uid],
+    )
+    .await?;
+    if row_meta(uid.clone()).await? != before {
+        return Err(DbError::ServerError(
+            "i2: a tombstone that keeps the state rewrote the row".to_owned(),
+        ));
+    }
+    // i3) a replicated event that changes the state.
+    replica_event(uid.clone(), "Deactivated", None).await?;
+    let after = row_meta(uid).await?;
+    if after.3 != "Deactivated" || after.1 != before.1 || after.2 != before.2 {
+        return Err(DbError::ServerError(format!(
+            "i3: expected Deactivated with version {} and the same written_at, got {} with \
+             version {}",
+            before.1, after.3, after.1
+        )));
+    }
+    // i4) an older write later in the same apply transaction (a replicated transaction updating
+    // the row twice) keeps the row; i5) a NULL write clock (row of an older release) is not compared.
+    for (label, first_clock, want_owner) in [
+        ("i4", "now() + interval '1 hour'", "state_merge_test_user"),
+        ("i5", "NULL", "stale_writer"),
+    ] {
+        let uid = new_object().await?;
+        exec_as_replica(
+            &pg,
+            &format!(
+                "DO $$ BEGIN \
+                 UPDATE objects SET written_at = {first_clock} WHERE id = '{uid}'; \
+                 UPDATE objects SET owner = 'stale_writer', written_at = now() WHERE id = '{uid}'; \
+                 END $$"
+            ),
+            &[],
+        )
+        .await?;
+        let stored = pg
+            .retrieve(&uid)
+            .await?
+            .ok_or_else(|| DbError::ServerError(format!("{label}: object missing")))?;
+        if stored.owner() != want_owner {
+            return Err(DbError::ServerError(format!(
+                "{label}: owner is {}, expected {want_owner}",
+                stored.owner()
+            )));
+        }
     }
 
     Ok(())
@@ -1571,6 +1673,143 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
                 "S13: objects row of {uid} is missing or differs between pg1 and pg2"
             )));
         }
+    }
+
+    // S14: as S13, but a region writes the UID again before replication settles (#1799):
+    // a) the earlier region updates it, b) the earlier region destroys it, c) the later region
+    // updates it, d) the earlier region activates then updates it. The rows must be identical,
+    // holding the later create's object (its zeroized copy once destroyed). (d) needs the
+    // `written_at` check: the Activate event rewrites the later region's row in the apply session.
+    // e) the earlier region activates then destroys it: Destroy updates the row twice in one
+    // transaction.
+    let other_json = serde_json::to_string(&other_key)?;
+    let updated_attrs = Attributes {
+        cryptographic_length: Some(256),
+        ..Default::default()
+    };
+    // Every case runs before failing, so one report shows which cases diverge.
+    let mut s14_failures = Vec::new();
+    for case in ["a", "b", "c", "d", "e"] {
+        for (order, first, second) in [("pg1 first", &pg1, &pg2), ("pg2 first", &pg2, &pg1)] {
+            let uid = Uuid::new_v4().to_string();
+            set_replication(&pg1, &pg2, false).await?;
+            first
+                .create(Some(uid.clone()), &owner, &key_obj, &attrs, &HashSet::new())
+                .await?;
+            match case {
+                "a" => {
+                    first
+                        .update_object(&uid, &key_obj, &updated_attrs, None)
+                        .await?;
+                }
+                "b" => {
+                    first
+                        .atomic(
+                            &owner,
+                            &[
+                                AtomicOperation::UpdateObject((
+                                    uid.clone(),
+                                    zeroized_object.clone(),
+                                    attrs.clone(),
+                                    None,
+                                )),
+                                AtomicOperation::UpdateState((uid.clone(), State::Destroyed)),
+                            ],
+                        )
+                        .await?;
+                }
+                "e" => {
+                    first.update_state(&uid, State::Active).await?;
+                    first
+                        .atomic(
+                            &owner,
+                            &[
+                                AtomicOperation::UpdateObject((
+                                    uid.clone(),
+                                    zeroized_object.clone(),
+                                    updated_attrs.clone(),
+                                    None,
+                                )),
+                                AtomicOperation::UpdateState((uid.clone(), State::Destroyed)),
+                            ],
+                        )
+                        .await?;
+                }
+                "d" => {
+                    first.update_state(&uid, State::Active).await?;
+                    first
+                        .update_object(&uid, &key_obj, &updated_attrs, None)
+                        .await?;
+                }
+                _ => {}
+            }
+            second
+                .create(
+                    Some(uid.clone()),
+                    &owner,
+                    &other_key,
+                    &attrs,
+                    &HashSet::new(),
+                )
+                .await?;
+            if case == "c" {
+                second
+                    .update_object(&uid, &other_key, &updated_attrs, None)
+                    .await?;
+            }
+            set_replication(&pg1, &pg2, true).await?;
+            sync_both(&pg1, &pg2).await?;
+            let (row1, row2) = (
+                objects_row(&pg1, &uid).await?,
+                objects_row(&pg2, &uid).await?,
+            );
+            // The rows hold key material: report only which check failed.
+            if row1.is_none() || row1 != row2 {
+                s14_failures.push(format!("{case} ({order}): rows missing or different"));
+                continue;
+            }
+            let stored = pg1
+                .retrieve(&uid)
+                .await?
+                .ok_or_else(|| DbError::ServerError(format!("S14 {case}: object missing")))?;
+            let kept = if case == "b" || case == "e" {
+                stored.state() == State::Destroyed
+                    && serde_json::to_string(stored.object())? == zeroized_json
+            } else {
+                serde_json::to_string(stored.object())? == other_json
+            };
+            if !kept {
+                s14_failures.push(format!("{case} ({order}): later create's object not kept"));
+            }
+        }
+    }
+    if !s14_failures.is_empty() {
+        return Err(DbError::ServerError(format!(
+            "S14: {}",
+            s14_failures.join("; ")
+        )));
+    }
+
+    // S15: a node whose clock stepped back still replicates its updates: the `written_at` check
+    // only settles rows a re-derivation rewrote, not rows replicated as written.
+    let uid = new_object(false).await?;
+    exec_as_replica(
+        &pg1,
+        "UPDATE objects SET owner = 's15_owner', written_at = written_at - interval '1 hour' \
+         WHERE id = $1",
+        &[&uid],
+    )
+    .await?;
+    sync_both(&pg1, &pg2).await?;
+    let got = pg2
+        .retrieve(&uid)
+        .await?
+        .ok_or_else(|| DbError::ServerError("S15: object missing on pg2".to_owned()))?;
+    if got.owner() != "s15_owner" {
+        return Err(DbError::ServerError(format!(
+            "S15: pg2 kept owner {}, the update with an older clock was dropped",
+            got.owner()
+        )));
     }
 
     // S12: Crypto Officer activation rows written in different regions never collide (#1762).

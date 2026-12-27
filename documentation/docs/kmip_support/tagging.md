@@ -14,6 +14,8 @@ In addition, the KMS server will automatically add a system tag to objects based
 - `_oo`: for an opaque object
 - `_pgp`: for an OpenPGP key
 - `_azure_ekm`: for a key bound to [Azure Managed HSM EKM](#azure-ekm-tag-_azure_ekm)
+- `_aws_xks`: for a key created by the [AWS XKS proxy](../integrations/cloud_providers/aws/xks.md) (the `aws-xks` tag is kept as a discovery alias)
+- `_vault_transit`, `_vault_transit:<name>`, `_vault_transit_version:<N>`: for keys of the Vault-compatible transit API (SPIRE, Vault auto-unseal); the `vault_transit:<name>` and `vault_transit_version:<N>` tags are kept as aliases
 - `_kv`, `_kv::…`: for objects managed by the [Vault-compatible KV secret store](../configuration/secret_backends.md#vault-compatible-kv-secret-store) (see [KV store tags](#kv-store-tags))
 
 Since there is no provision in the KMIP 2.1 specification for tagging (see [Vendor Attributes](vendor_attributes.md)). The Eviden KMS server implements tagging using the following KMIP 2.1 extensions:
@@ -49,6 +51,24 @@ Export the Symmetric key (tag `_kk`) with user tag `myTag`:
   ]
 }
 ```
+
+## User tags and system tags
+
+A tag starting with `_` is a system tag: only the server sets it. What happens to a `_`-prefixed tag supplied by a client depends on the operation:
+
+|Operation|`_`-prefixed tag supplied by the client|
+|---|---|
+|`Create`, `Create Key Pair`, `Derive Key`, `Certify`|The request is refused (an empty tag too)|
+|`Add Attribute`, `Set Attribute`, `Modify Attribute`|The request is refused (an empty tag too)|
+|`Import`, `Register`, `Create Split Key`|The tag is dropped, the other tags are kept|
+
+`Import` and `Register` drop system tags instead of refusing them so that an exported object, which carries its system tags, can be imported again. The server then recomputes the system tags of the imported object.
+
+## Where tags are stored
+
+The database keeps the tags of each object in a tag index (the `tags` table on the SQL backends). The index is authoritative: `Locate`, `Get Attributes`, `Export` and the server's own lookups read it.
+
+The stored attributes of an object also hold a copy of its tags, in the `(vendor identification, "tag")` vendor attribute, so that a KMS of the previous version can still read them after a downgrade. Every tag change rewrites this copy from the index. A copy written by an older KMS can be stale or missing; the server does not use it, except for Redis-Findex records written before the index held tags.
 
 ## Certificate serial number tag: `_serial=<HEX>`
 

@@ -1832,6 +1832,16 @@ async fn enrolled_certificates_are_indexed_by_serial() -> KResult<()> {
         )]))
         .await?;
     assert_eq!(uids.len(), 1);
+    let stored = kms
+        .database
+        .retrieve_object_uncached(uids.iter().next().expect("one certificate"))
+        .await?
+        .expect("the certificate is stored");
+    assert_eq!(
+        stored.attributes().get_tags(VENDOR_ID_COSMIAN),
+        kms.database.retrieve_tags(stored.id()).await?,
+        "the tag copy in the stored attributes follows the index"
+    );
     Ok(())
 }
 
