@@ -710,7 +710,7 @@ pub(crate) fn symmetric_key_bits(
 /// FPE-FF1, `ChaCha20` and `ChaCha20-Poly1305` are not approved in FIPS mode: refuse creating a
 /// key that could never be used, with a clear error.
 #[cfg(not(feature = "non-fips"))]
-fn fips_create_refusal(algorithm: CryptographicAlgorithm) -> Option<KmsError> {
+pub(crate) fn fips_create_refusal(algorithm: CryptographicAlgorithm) -> Option<KmsError> {
     match algorithm {
         CryptographicAlgorithm::FPE_FF1 => Some(KmsError::NotSupported(
             "FPE_FF1 key creation is not supported in FIPS mode".to_owned(),
@@ -731,7 +731,7 @@ fn fips_create_refusal(algorithm: CryptographicAlgorithm) -> Option<KmsError> {
 
 /// Every symmetric algorithm may be created in a non-FIPS build.
 #[cfg(feature = "non-fips")]
-const fn fips_create_refusal(_algorithm: CryptographicAlgorithm) -> Option<KmsError> {
+pub(crate) const fn fips_create_refusal(_algorithm: CryptographicAlgorithm) -> Option<KmsError> {
     None
 }
 

@@ -39,7 +39,7 @@ use idemia_sphere_pkcs11_loader::{IDEMIA_SPHERE_PKCS11_LIB, IdemiaSphere};
 use kryoptic_pkcs11_loader::{KRYOPTIC_PKCS11_LIB, Kryoptic};
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use luna_pkcs11_loader::{LUNA_PKCS11_LIB, Luna};
-pub(crate) use other_kms_methods::symmetric_key_bits;
+pub(crate) use other_kms_methods::{fips_create_refusal, symmetric_key_bits};
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use proteccio_pkcs11_loader::{PROTECCIO_PKCS11_LIB, Proteccio};
 #[cfg(any(target_os = "linux", target_os = "macos"))]

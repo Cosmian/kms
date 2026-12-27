@@ -2051,6 +2051,38 @@ async fn test_derive_key_non_fips_symmetric_lengths() -> KResult<()> {
     Ok(())
 }
 
+/// A FIPS build refuses to derive a key it could never use, as `Create` does.
+#[cfg(not(feature = "non-fips"))]
+#[tokio::test]
+async fn test_derive_key_non_fips_symmetric_refused_in_fips() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from("test_user");
+    let base = kms
+        .create(create_base_symmetric_key_request(), &owner)
+        .await?
+        .unique_identifier;
+    for algorithm in [
+        CryptographicAlgorithm::Camellia,
+        CryptographicAlgorithm::ARIA,
+        CryptographicAlgorithm::SM4,
+    ] {
+        let mut request = bounded_derive_request(
+            base.clone(),
+            ObjectType::SymmetricKey,
+            DerivationMethod::HKDF,
+            None,
+            128,
+        );
+        request.attributes.cryptographic_algorithm = Some(algorithm);
+        let res = kms.derive_key(request, &owner).await;
+        assert!(
+            matches!(res, Err(KmsError::NotSupported(_))),
+            "{algorithm}: {res:?}"
+        );
+    }
+    Ok(())
+}
+
 /// The PBKDF2 cap bounds iterations × output blocks, not only the iteration count.
 #[tokio::test]
 async fn test_derive_key_pbkdf2_total_work_is_capped() -> KResult<()> {

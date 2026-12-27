@@ -47,7 +47,7 @@ use crate::core::operations::rekey::versioned_update_op;
 use crate::{
     core::{
         KMS,
-        kms::symmetric_key_bits,
+        kms::{fips_create_refusal, symmetric_key_bits},
         operations::{
             disable_key::ensure_enabled,
             key_ops::crypto_op::ObjectLifecycleExt,
@@ -287,7 +287,11 @@ async fn derive_key_symmetric(
                     .to_owned()
             ));
         };
-        // Same per-algorithm lengths as Create (e.g. SM4 is 128-bit only).
+        // Same algorithm and length rules as Create (e.g. SM4 is 128-bit only, no
+        // Camellia key in a FIPS build).
+        if let Some(error) = fips_create_refusal(algorithm) {
+            return Err(error);
+        }
         symmetric_key_bits(algorithm, Some(cryptographic_length_bits))?;
     }
 
