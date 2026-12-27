@@ -5,23 +5,24 @@ use std::sync::Arc;
 
 use cosmian_kms_access::access::Access;
 #[cfg(feature = "non-fips")]
-use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
-    extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
-    requests::{create_symmetric_key_kmip_object, import_object_request},
-};
+use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::PaddingMethod;
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::{CryptographicUsageMask, ErrorReason, HashingAlgorithm},
+    kmip_0::kmip_types::{BlockCipherMode, CryptographicUsageMask, ErrorReason, HashingAlgorithm},
     kmip_2_1::{
         KmipOperation,
+        extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
         kmip_attributes::Attributes,
         kmip_data_structures::{DerivationParameters, KeyMaterial, KeyValue},
         kmip_objects::{Object, ObjectType, SymmetricKey},
         kmip_operations::{Create, DeriveKey, Get},
         kmip_types::{
             CryptographicAlgorithm, CryptographicParameters, DerivationMethod, KeyFormatType,
-            UniqueIdentifier, UsageLimits, UsageLimitsUnit,
+            LinkType, UniqueIdentifier, UsageLimits, UsageLimitsUnit,
         },
-        requests::create_derivation_object_request,
+        requests::{
+            create_derivation_object_request, create_symmetric_key_kmip_object,
+            import_object_request,
+        },
     },
 };
 #[cfg(feature = "non-fips")]
@@ -32,7 +33,7 @@ use cosmian_kms_server_database::reexport::{
             kmip_data_structures::KeyBlock,
             kmip_objects::{PublicKey, SecretData},
             kmip_operations::{Activate, Decrypt, Destroy, Encrypt, Import, Revoke},
-            kmip_types::{CryptographicDomainParameters, LinkType, RecommendedCurve},
+            kmip_types::{CryptographicDomainParameters, RecommendedCurve},
             requests::{EcKeyUsage, create_ec_key_pair_request},
         },
         time_normalize,
@@ -42,9 +43,8 @@ use cosmian_kms_server_database::reexport::{
 #[cfg(feature = "non-fips")]
 use zeroize::Zeroizing;
 
-#[cfg(feature = "non-fips")]
-use crate::core::KMS;
 use crate::{
+    core::KMS,
     error::KmsError,
     middlewares::UserId,
     result::KResult,
@@ -457,10 +457,9 @@ async fn test_derive_key_error_cases() -> KResult<()> {
     Ok(())
 }
 
-/// KMIP 2.1 §4.57 / Table 207: only an Active base object can be used to derive a key, and
-/// an unsupported derivation method is `Feature_Not_Supported`.
+/// KMIP 2.1 §4.57 / Table 207: only an Active base object can be used to derive a key.
 #[tokio::test]
-async fn test_derive_key_preactive_base_and_unsupported_method() -> KResult<()> {
+async fn test_derive_key_preactive_base() -> KResult<()> {
     let kms = test_kms().await?;
     let owner = UserId::from("test_user");
 
@@ -496,18 +495,6 @@ async fn test_derive_key_preactive_base_and_unsupported_method() -> KResult<()> 
         matches!(
             err,
             KmsError::Kmip21Error(ErrorReason::Wrong_Key_Lifecycle_State, _)
-        ),
-        "unexpected error: {err}"
-    );
-
-    let err = kms
-        .derive_key(derive_with(DerivationMethod::ENCRYPT), &owner)
-        .await
-        .expect_err("an unsupported derivation method must be refused");
-    assert!(
-        matches!(
-            err,
-            KmsError::Kmip21Error(ErrorReason::Feature_Not_Supported, _)
         ),
         "unexpected error: {err}"
     );
@@ -2029,5 +2016,694 @@ async fn test_derive_key_pbkdf2_total_work_is_capped() -> KResult<()> {
         matches!(&res, Err(KmsError::InvalidRequest(m)) if m.contains("iteration count")),
         "{res:?}"
     );
+    Ok(())
+}
+
+// ── Software NIST SP 800-108, ENCRYPT and AWS Signature V4 (issue #1856) ────────────────────
+
+/// Import `key` as an Active symmetric key of `algorithm` with the `DeriveKey` usage.
+async fn import_derivation_base(
+    kms: &KMS,
+    owner: &UserId,
+    key: &[u8],
+    algorithm: CryptographicAlgorithm,
+) -> KResult<UniqueIdentifier> {
+    let object = create_symmetric_key_kmip_object(
+        VENDOR_ID_COSMIAN,
+        key,
+        &Attributes {
+            cryptographic_algorithm: Some(algorithm),
+            cryptographic_usage_mask: Some(CryptographicUsageMask::DeriveKey),
+            ..Attributes::default()
+        },
+    )?;
+    let import = import_object_request(
+        VENDOR_ID_COSMIAN,
+        None,
+        object,
+        None,
+        false,
+        false,
+        EMPTY_TAGS,
+    )?;
+    Ok(kms.import(import, owner).await?.unique_identifier)
+}
+
+/// A `DeriveKey` of a `bits`-bit AES key from `base`.
+fn derive_aes(
+    base: &UniqueIdentifier,
+    method: DerivationMethod,
+    parameters: DerivationParameters,
+    bits: i32,
+) -> DeriveKey {
+    DeriveKey::new_single_base(
+        ObjectType::SymmetricKey,
+        base.clone(),
+        method,
+        parameters,
+        Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            cryptographic_length: Some(bits),
+            ..Attributes::default()
+        },
+    )
+}
+
+/// The parameters `KMIPKit` sends to every method: AES, CBC and SHA-256, an IV and 16 bytes of
+/// Derivation Data.
+fn kmipkit_parameters(derivation_data: &[u8]) -> DerivationParameters {
+    DerivationParameters {
+        cryptographic_parameters: Some(CryptographicParameters {
+            block_cipher_mode: Some(BlockCipherMode::CBC),
+            hashing_algorithm: Some(HashingAlgorithm::SHA256),
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            ..CryptographicParameters::default()
+        }),
+        initialization_vector: Some(vec![0x76; 16].into()),
+        derivation_data: Some(derivation_data.to_vec().into()),
+        ..DerivationParameters::default()
+    }
+}
+
+fn data_parameters(derivation_data: &[u8]) -> DerivationParameters {
+    DerivationParameters {
+        derivation_data: Some(derivation_data.to_vec().into()),
+        ..DerivationParameters::default()
+    }
+}
+
+async fn derived_bytes(kms: &KMS, owner: &UserId, request: DeriveKey) -> KResult<Vec<u8>> {
+    let uid = kms.derive_key(request, owner).await?.unique_identifier;
+    let object = kms
+        .get(Get::new(uid, false, None, None), owner)
+        .await?
+        .object;
+    Ok(object.key_block()?.key_bytes()?.to_vec())
+}
+
+#[track_caller]
+fn assert_reason<T: std::fmt::Debug>(result: KResult<T>, reason: ErrorReason) {
+    match result {
+        Err(KmsError::Kmip21Error(r, _)) if r == reason => {}
+        other => panic!("expected {reason:?}, got {other:?}"),
+    }
+}
+
+/// The `KMIPKit` request shape gives a key of the requested length, and other Derivation Data
+/// gives another key.
+async fn assert_kmipkit_shape(
+    kms: &KMS,
+    owner: &UserId,
+    base: &UniqueIdentifier,
+    method: DerivationMethod,
+) -> KResult<()> {
+    let first = derived_bytes(
+        kms,
+        owner,
+        derive_aes(base, method, kmipkit_parameters(&[0x77; 16]), 128),
+    )
+    .await?;
+    let second = derived_bytes(
+        kms,
+        owner,
+        derive_aes(base, method, kmipkit_parameters(&[0x79; 16]), 128),
+    )
+    .await?;
+    assert_eq!(first.len(), 16, "{method:?}");
+    assert_ne!(first, second, "{method:?}");
+    Ok(())
+}
+
+/// A database AES-256 key derives with software `NIST800-108-C` exactly what the HSM profile
+/// derives (`KAT_PAYMENTS_42_256` of `crate/hsm/base_hsm/src/tests_shared.rs`), with the
+/// derivation links set both ways.
+#[tokio::test]
+async fn test_derive_key_nist800_108c_software_matches_hsm_profile() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from("sp800_108_owner");
+    let key = hex::decode("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff")
+        .expect("hex");
+    let base = import_derivation_base(&kms, &owner, &key, CryptographicAlgorithm::AES).await?;
+    let data = b"payments\0\0\0\0\x2a";
+
+    let uid = kms
+        .derive_key(
+            derive_aes(
+                &base,
+                DerivationMethod::NIST800_108C,
+                data_parameters(data),
+                256,
+            ),
+            &owner,
+        )
+        .await?
+        .unique_identifier;
+    let derived = kms
+        .get(Get::new(uid.clone(), false, None, None), &owner)
+        .await?
+        .object;
+    assert_eq!(
+        hex::encode(derived.key_block()?.key_bytes()?.as_slice()),
+        "b8dac2fa4e02dabc142190de699f2913bac39a1525e33258d28719f3cf8a7b13"
+    );
+    let derived_owm = kms
+        .database
+        .retrieve_object(&uid.to_string())
+        .await?
+        .expect("derived key");
+    let base_owm = kms
+        .database
+        .retrieve_object(&base.to_string())
+        .await?
+        .expect("base key");
+    assert_eq!(
+        derived_owm
+            .attributes()
+            .get_links(LinkType::DerivationBaseObjectLink)
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        [base.to_string()]
+    );
+    assert!(
+        base_owm
+            .attributes()
+            .get_links(LinkType::DerivedKeyLink)
+            .iter()
+            .any(|link| link.to_string() == uid.to_string())
+    );
+
+    // A Hashing Algorithm alone selects HMAC: another key than the CMAC one.
+    let hmac = derived_bytes(
+        &kms,
+        &owner,
+        derive_aes(
+            &base,
+            DerivationMethod::NIST800_108C,
+            DerivationParameters {
+                cryptographic_parameters: Some(CryptographicParameters {
+                    hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                    ..CryptographicParameters::default()
+                }),
+                ..data_parameters(data)
+            },
+            256,
+        ),
+    )
+    .await?;
+    assert_ne!(
+        hmac.as_slice(),
+        derived.key_block()?.key_bytes()?.as_slice()
+    );
+
+    assert_kmipkit_shape(&kms, &owner, &base, DerivationMethod::NIST800_108C).await?;
+    assert_kmipkit_shape(&kms, &owner, &base, DerivationMethod::NIST800_108F).await
+}
+
+/// Feedback mode: an absent IV (empty `K(0)`) is not a zero IV, and the longest length works.
+#[tokio::test]
+async fn test_derive_key_nist800_108f_iv_and_length() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from("sp800_108_owner");
+    let base =
+        import_derivation_base(&kms, &owner, &[0x5a; 32], CryptographicAlgorithm::AES).await?;
+    let no_iv = derived_bytes(
+        &kms,
+        &owner,
+        derive_aes(
+            &base,
+            DerivationMethod::NIST800_108F,
+            data_parameters(b"label\0ctx"),
+            256,
+        ),
+    )
+    .await?;
+    let zero_iv = derived_bytes(
+        &kms,
+        &owner,
+        derive_aes(
+            &base,
+            DerivationMethod::NIST800_108F,
+            DerivationParameters {
+                initialization_vector: Some(vec![0; 16].into()),
+                ..data_parameters(b"label\0ctx")
+            },
+            256,
+        ),
+    )
+    .await?;
+    assert_ne!(no_iv, zero_iv);
+    let longest = derived_bytes(
+        &kms,
+        &owner,
+        DeriveKey::new_single_base(
+            ObjectType::SecretData,
+            base.clone(),
+            DerivationMethod::NIST800_108F,
+            data_parameters(b"label\0ctx"),
+            Attributes {
+                cryptographic_length: Some(8192),
+                ..Attributes::default()
+            },
+        ),
+    )
+    .await?;
+    assert_eq!(longest.len(), 1024);
+    Ok(())
+}
+
+/// Requests software SP 800-108 refuses, each with its documented reason.
+#[tokio::test]
+async fn test_derive_key_sp800_108_refusals() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from("sp800_108_owner");
+    let base =
+        import_derivation_base(&kms, &owner, &[0x5a; 32], CryptographicAlgorithm::AES).await?;
+    let data = b"payments\0\0\0\0\x01";
+
+    // `wrapping_key_id` names an HSM distribution KEK: refused on a database base key.
+    let mut distributed = derive_aes(
+        &base,
+        DerivationMethod::NIST800_108C,
+        data_parameters(data),
+        256,
+    );
+    distributed
+        .attributes
+        .set_wrapping_key_id(VENDOR_ID_COSMIAN, "a-kek");
+    let res = kms.derive_key(distributed, &owner).await;
+    assert!(
+        matches!(&res, Err(KmsError::Kmip21Error(ErrorReason::Feature_Not_Supported, m))
+            if m.contains("only supported for HSM base keys")),
+        "{res:?}"
+    );
+
+    for (method, parameters) in [
+        (
+            DerivationMethod::NIST800_108F,
+            DerivationParameters {
+                salt: Some(vec![1; 16].into()),
+                ..data_parameters(data)
+            },
+        ),
+        (
+            DerivationMethod::NIST800_108C,
+            DerivationParameters {
+                iteration_count: Some(1000),
+                ..data_parameters(data)
+            },
+        ),
+        (
+            DerivationMethod::NIST800_108C,
+            DerivationParameters::default(),
+        ),
+        (DerivationMethod::NIST800_108F, data_parameters(b"")),
+    ] {
+        assert_reason(
+            kms.derive_key(derive_aes(&base, method, parameters, 256), &owner)
+                .await,
+            ErrorReason::Invalid_Field,
+        );
+    }
+
+    for cryptographic_parameters in [
+        CryptographicParameters {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+            ..CryptographicParameters::default()
+        },
+        CryptographicParameters {
+            hashing_algorithm: Some(HashingAlgorithm::SHA3256),
+            ..CryptographicParameters::default()
+        },
+    ] {
+        assert_reason(
+            kms.derive_key(
+                derive_aes(
+                    &base,
+                    DerivationMethod::NIST800_108C,
+                    DerivationParameters {
+                        cryptographic_parameters: Some(cryptographic_parameters),
+                        ..data_parameters(data)
+                    },
+                    256,
+                ),
+                &owner,
+            )
+            .await,
+            ErrorReason::Bad_Cryptographic_Parameters,
+        );
+    }
+
+    // CMAC-AES needs an AES key length.
+    let hmac_base = import_derivation_base(
+        &kms,
+        &owner,
+        &[0x5a; 20],
+        CryptographicAlgorithm::HMACSHA256,
+    )
+    .await?;
+    assert_reason(
+        kms.derive_key(
+            derive_aes(
+                &hmac_base,
+                DerivationMethod::NIST800_108F,
+                kmipkit_parameters(data),
+                128,
+            ),
+            &owner,
+        )
+        .await,
+        ErrorReason::Bad_Cryptographic_Parameters,
+    );
+    // CMAC-AES on a key of another algorithm, even of an AES length.
+    let chacha_base =
+        import_derivation_base(&kms, &owner, &[0x5a; 32], CryptographicAlgorithm::ChaCha20).await?;
+    assert_reason(
+        kms.derive_key(
+            derive_aes(
+                &chacha_base,
+                DerivationMethod::NIST800_108C,
+                kmipkit_parameters(data),
+                128,
+            ),
+            &owner,
+        )
+        .await,
+        ErrorReason::Bad_Cryptographic_Parameters,
+    );
+    // `[L]_32` encodes whole bytes: 129 bits is refused, not silently derived as 128.
+    assert_reason(
+        kms.derive_key(
+            derive_aes(
+                &base,
+                DerivationMethod::NIST800_108C,
+                data_parameters(data),
+                129,
+            ),
+            &owner,
+        )
+        .await,
+        ErrorReason::Invalid_Attribute_Value,
+    );
+    // Without Cryptographic Parameters an HMAC-SHA256 base key selects its HMAC.
+    derived_bytes(
+        &kms,
+        &owner,
+        derive_aes(
+            &hmac_base,
+            DerivationMethod::NIST800_108F,
+            data_parameters(data),
+            128,
+        ),
+    )
+    .await?;
+    Ok(())
+}
+
+/// A FIPS build refuses software SP 800-108 from a base key under 112 bits, and the methods that
+/// are not approved KDFs.
+#[cfg(not(feature = "non-fips"))]
+#[tokio::test]
+async fn test_derive_key_fips_refusals() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from("sp800_108_owner");
+    let short = import_derivation_base(
+        &kms,
+        &owner,
+        &[0x5a; 13],
+        CryptographicAlgorithm::HMACSHA256,
+    )
+    .await?;
+    assert_reason(
+        kms.derive_key(
+            derive_aes(
+                &short,
+                DerivationMethod::NIST800_108F,
+                data_parameters(b"label"),
+                128,
+            ),
+            &owner,
+        )
+        .await,
+        ErrorReason::Bad_Cryptographic_Parameters,
+    );
+    let base =
+        import_derivation_base(&kms, &owner, &[0x5a; 32], CryptographicAlgorithm::AES).await?;
+    for method in [
+        DerivationMethod::NIST800_108DPI,
+        DerivationMethod::ENCRYPT,
+        DerivationMethod::AWS_Signature_Version_4,
+        DerivationMethod::HASH,
+        DerivationMethod::HMAC,
+    ] {
+        assert_reason(
+            kms.derive_key(
+                derive_aes(&base, method, kmipkit_parameters(&[0x77; 16]), 128),
+                &owner,
+            )
+            .await,
+            ErrorReason::Feature_Not_Supported,
+        );
+    }
+    Ok(())
+}
+
+/// Double-pipeline mode: the `KMIPKit` shape, deterministic, and not the counter-mode key.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_derive_key_nist800_108dpi() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from("sp800_108_owner");
+    let base =
+        import_derivation_base(&kms, &owner, &[0x5a; 32], CryptographicAlgorithm::AES).await?;
+    assert_kmipkit_shape(&kms, &owner, &base, DerivationMethod::NIST800_108DPI).await?;
+    let dpi = derive_aes(
+        &base,
+        DerivationMethod::NIST800_108DPI,
+        data_parameters(b"label"),
+        128,
+    );
+    let first = derived_bytes(&kms, &owner, dpi.clone()).await?;
+    assert_eq!(first, derived_bytes(&kms, &owner, dpi).await?);
+    let counter = derived_bytes(
+        &kms,
+        &owner,
+        derive_aes(
+            &base,
+            DerivationMethod::NIST800_108C,
+            data_parameters(b"label"),
+            128,
+        ),
+    )
+    .await?;
+    assert_ne!(first, counter);
+    Ok(())
+}
+
+/// `ENCRYPT`: ACVP AES-CBC-1.0 tg27/tc2099 (`test_vectors/kat/sources/aes_cbc.json`), ECB, the
+/// zero default IV, padding, and the refusals.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_derive_key_encrypt() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from("encrypt_owner");
+    let key = hex::decode("f30f9724b3b940bd5f53a40a2b27bd6991d56ab7bb16f0f08867310eb6a4631a")
+        .expect("hex");
+    let data = hex::decode("d79792e045842a314cd782018de1571f").expect("hex");
+    let base = import_derivation_base(&kms, &owner, &key, CryptographicAlgorithm::AES).await?;
+    let parameters =
+        |mode: Option<BlockCipherMode>, iv: Option<Vec<u8>>, data: &[u8]| DerivationParameters {
+            cryptographic_parameters: Some(CryptographicParameters {
+                block_cipher_mode: mode,
+                ..CryptographicParameters::default()
+            }),
+            initialization_vector: iv.map(Into::into),
+            derivation_data: Some(data.to_vec().into()),
+            ..DerivationParameters::default()
+        };
+    let iv = hex::decode("c7951c6c119c59efee5213f3d44e18c7").expect("hex");
+    let cbc = derived_bytes(
+        &kms,
+        &owner,
+        derive_aes(
+            &base,
+            DerivationMethod::ENCRYPT,
+            parameters(Some(BlockCipherMode::CBC), Some(iv), &data),
+            128,
+        ),
+    )
+    .await?;
+    assert_eq!(hex::encode(cbc), "f67eb79a3f13815581fae519adc5ca29");
+
+    // ECB, and CBC with an absent IV equal to CBC with a zero IV, both equal to the
+    // single-block AES encryption of the data.
+    let mut ecb_expected =
+        openssl::symm::encrypt(openssl::symm::Cipher::aes_256_ecb(), &key, None, &data)
+            .map_err(|e| KmsError::CryptographicError(e.to_string()))?;
+    ecb_expected.truncate(16);
+    for request in [
+        parameters(Some(BlockCipherMode::ECB), None, &data),
+        parameters(Some(BlockCipherMode::CBC), None, &data),
+        parameters(Some(BlockCipherMode::CBC), Some(vec![0; 16]), &data),
+    ] {
+        assert_eq!(
+            derived_bytes(
+                &kms,
+                &owner,
+                derive_aes(&base, DerivationMethod::ENCRYPT, request, 128)
+            )
+            .await?,
+            ecb_expected
+        );
+    }
+
+    // PKCS5 padding: 16 bytes of data give 32 bytes.
+    let mut padded = parameters(Some(BlockCipherMode::CBC), None, &data);
+    if let Some(cp) = padded.cryptographic_parameters.as_mut() {
+        cp.padding_method = Some(PaddingMethod::PKCS5);
+    }
+    assert_eq!(
+        derived_bytes(
+            &kms,
+            &owner,
+            derive_aes(&base, DerivationMethod::ENCRYPT, padded, 256)
+        )
+        .await?
+        .len(),
+        32
+    );
+
+    assert_reason(
+        kms.derive_key(
+            derive_aes(
+                &base,
+                DerivationMethod::ENCRYPT,
+                parameters(None, None, &data),
+                128,
+            ),
+            &owner,
+        )
+        .await,
+        ErrorReason::Invalid_Field,
+    );
+    assert_reason(
+        kms.derive_key(
+            derive_aes(
+                &base,
+                DerivationMethod::ENCRYPT,
+                parameters(Some(BlockCipherMode::GCM), None, &data),
+                128,
+            ),
+            &owner,
+        )
+        .await,
+        ErrorReason::Bad_Cryptographic_Parameters,
+    );
+    // An IV that is not 16 bytes long is refused, not handed to OpenSSL.
+    for iv in [vec![0; 12], vec![0; 20], Vec::new()] {
+        assert_reason(
+            kms.derive_key(
+                derive_aes(
+                    &base,
+                    DerivationMethod::ENCRYPT,
+                    parameters(Some(BlockCipherMode::CBC), Some(iv), &data),
+                    128,
+                ),
+                &owner,
+            )
+            .await,
+            ErrorReason::Invalid_Field,
+        );
+    }
+    // Without padding the data must be whole blocks; the output bounds the length (§6.1.14).
+    assert_reason(
+        kms.derive_key(
+            derive_aes(
+                &base,
+                DerivationMethod::ENCRYPT,
+                parameters(Some(BlockCipherMode::ECB), None, &data[..15]),
+                120,
+            ),
+            &owner,
+        )
+        .await,
+        ErrorReason::Invalid_Field,
+    );
+    // AES on a key of another algorithm is refused.
+    let hmac_base =
+        import_derivation_base(&kms, &owner, &key, CryptographicAlgorithm::HMACSHA256).await?;
+    assert_reason(
+        kms.derive_key(
+            derive_aes(
+                &hmac_base,
+                DerivationMethod::ENCRYPT,
+                parameters(Some(BlockCipherMode::ECB), None, &data),
+                128,
+            ),
+            &owner,
+        )
+        .await,
+        ErrorReason::Bad_Cryptographic_Parameters,
+    );
+    kms.derive_key(
+        derive_aes(
+            &base,
+            DerivationMethod::ENCRYPT,
+            parameters(Some(BlockCipherMode::ECB), None, &data),
+            256,
+        ),
+        &owner,
+    )
+    .await
+    .expect_err("256 bits from a 16-byte encryption");
+    Ok(())
+}
+
+/// `AWS Signature Version 4`: the AWS documentation signing key, the `KMIPKit` shape, and the
+/// refusals.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_derive_key_aws_sigv4() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from("aws_owner");
+    let base = import_derivation_base(
+        &kms,
+        &owner,
+        b"wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+        CryptographicAlgorithm::HMACSHA256,
+    )
+    .await?;
+    let aws = |data: &[u8], bits| {
+        DeriveKey::new_single_base(
+            ObjectType::SecretData,
+            base.clone(),
+            DerivationMethod::AWS_Signature_Version_4,
+            data_parameters(data),
+            Attributes {
+                cryptographic_length: Some(bits),
+                ..Attributes::default()
+            },
+        )
+    };
+    assert_eq!(
+        hex::encode(derived_bytes(&kms, &owner, aws(b"20120215/us-east-1/iam", 256)).await?),
+        "f4780e2d9f65fa895f9c67b32ce1baf0b0d8a43505a000a1a9e090d414db404d"
+    );
+    assert_kmipkit_shape(
+        &kms,
+        &owner,
+        &base,
+        DerivationMethod::AWS_Signature_Version_4,
+    )
+    .await?;
+    for data in [&b"a/b/c/d"[..], b"a//b", b"", b"/a"] {
+        assert_reason(
+            kms.derive_key(aws(data, 256), &owner).await,
+            ErrorReason::Invalid_Field,
+        );
+    }
+    kms.derive_key(aws(b"20120215/us-east-1/iam", 512), &owner)
+        .await
+        .expect_err("512 bits exceed the 256-bit signing key");
     Ok(())
 }

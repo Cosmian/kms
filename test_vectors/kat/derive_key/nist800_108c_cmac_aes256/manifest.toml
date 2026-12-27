@@ -1,0 +1,23 @@
+name = "KAT: software NIST SP 800-108 counter mode, CMAC-AES-256"
+description = "Known-Answer Test: DeriveKey NIST800_108C from a database AES-256 key derives in software the key of the HSM profile [i]_32 || Label || 0x00 || [counter]_32 || [L]_32 (label payments, counter 42, L = 256): OpenSSL KBKDF answer KAT_PAYMENTS_42_256 of crate/hsm/base_hsm/src/tests_shared.rs"
+
+[[steps]]
+operation = "Import"
+request = "step1_import_base_key.json"
+assert_success = true
+[steps.capture]
+base_key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "DeriveKey"
+request = "step2_derive.json"
+assert_success = true
+[steps.capture]
+derived_key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Get"
+request = "step3_get.json"
+assert_success = true
+[steps.assert_fields]
+KeyMaterial = "B8DAC2FA4E02DABC142190DE699F2913BAC39A1525E33258D28719F3CF8A7B13"
