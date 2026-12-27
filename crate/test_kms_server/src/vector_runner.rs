@@ -225,23 +225,22 @@ impl IdentityConfig {
     /// replaces the owner's certificate, a token replaces the owner's token and drops any
     /// certificate so the server authenticates the token alone.
     fn apply(&self, http_config: &mut HttpClientConfig, root: &Path) -> Result<(), String> {
-        let env_token = self
+        let env_jwt = self
             .access_token_env
             .as_deref()
             .map(|env_name| {
                 std::env::var(env_name)
-                    // The HTTP client adds `Bearer `: keeping it would send `Bearer Bearer <jwt>`.
-                    .map(|jwt| {
-                        jwt.strip_prefix("Bearer ")
-                            .map_or_else(|| jwt.clone(), str::to_owned)
-                    })
                     .map_err(|_e| format!("env var '{env_name}' (access_token_env) is not set"))
             })
             .transpose()?;
+        // The HTTP client adds `Bearer `: keeping it would send `Bearer Bearer <jwt>`.
+        let env_token = env_jwt
+            .as_deref()
+            .map(|jwt| jwt.strip_prefix("Bearer ").unwrap_or(jwt));
         match (
             &self.client_cert,
             &self.client_key,
-            self.access_token.clone(),
+            self.access_token.as_deref(),
             env_token,
         ) {
             (Some(cert), Some(key), None, None) => {
@@ -251,7 +250,7 @@ impl IdentityConfig {
                     Some(root.join(key).to_string_lossy().into_owned());
             }
             (None, None, Some(token), None) | (None, None, None, Some(token)) => {
-                http_config.access_token = Some(token);
+                http_config.access_token = Some(token.to_owned());
                 http_config.tls_client_pem_cert_path = None;
                 http_config.tls_client_pem_key_path = None;
             }

@@ -163,11 +163,11 @@ fn spiffe_authenticated_user(
 /// Like an email, the subject is suffixed `#<issuer>` for secondary identity providers:
 /// subjects such as `system:serviceaccount:<ns>:<name>` are not unique across issuers.
 ///
-/// `roles`/`as_rid` are kept only when `trust_authorization_claims` (see [`authorization_claims`]).
+/// `roles`/`as_rid` are kept only when `config.trust_authorization_claims` (see
+/// [`authorization_claims`]).
 fn subject_authenticated_user(
     user_claim: &UserClaim,
-    issuer_namespace: Option<&str>,
-    trust_authorization_claims: bool,
+    config: &JwtConfig,
 ) -> KResult<AuthenticatedUser> {
     let sub = user_claim
         .sub
@@ -186,10 +186,10 @@ fn subject_authenticated_user(
             "JWT identified by its 'sub' claim must carry a non-empty 'aud' claim".to_owned(),
         ));
     }
-    let username = namespaced_user_id(sub, issuer_namespace);
+    let username = namespaced_user_id(sub, config.issuer_namespace.as_deref());
     reject_reserved_service_identity(&username)?;
     debug!("JWT subject access granted to {sub}");
-    let (roles, domain) = authorization_claims(user_claim, trust_authorization_claims);
+    let (roles, domain) = authorization_claims(user_claim, config.trust_authorization_claims);
     Ok(AuthenticatedUser {
         username,
         auth_method: AuthMethod::JwtSubject,
@@ -247,7 +247,7 @@ fn resolve_authenticated_user(
         return spiffe_authenticated_user(user_claim, trust_authorization_claims);
     }
     if config.accept_any_subject {
-        return subject_authenticated_user(user_claim, issuer_namespace, trust_authorization_claims);
+        return subject_authenticated_user(user_claim, config);
     }
     // JWT is valid but missing the required email claim, and no subject-based
     // identity (`--jwt-svid-auth` / `--jwt-subject-auth`) applies
