@@ -527,7 +527,7 @@ async fn test_client_side_encryption_with_buffer() -> CosmianResult<()> {
         let plaintext: Vec<u8> = vec![0; size];
         for dea in DataEncryptionAlgorithm::iter() {
             // XTS has no client-side flow (and is not in the FIPS build)
-            if dea.to_string() == "aes-xts" {
+            if dea.to_string() == "aes-xts" || dea.is_server_side_only() {
                 continue;
             }
             let ciphertext = EncryptAction::default().client_side_encrypt_with_buffer(

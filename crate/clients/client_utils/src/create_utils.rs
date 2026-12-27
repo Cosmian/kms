@@ -40,6 +40,18 @@ pub enum Curve {
     Secp192k1,
     #[cfg(feature = "non-fips")]
     Secp224k1,
+    #[cfg(feature = "non-fips")]
+    #[value(name = "brainpool-p256r1")]
+    #[strum(serialize = "brainpool-p256r1")]
+    BrainpoolP256r1,
+    #[cfg(feature = "non-fips")]
+    #[value(name = "brainpool-p384r1")]
+    #[strum(serialize = "brainpool-p384r1")]
+    BrainpoolP384r1,
+    #[cfg(feature = "non-fips")]
+    #[value(name = "brainpool-p512r1")]
+    #[strum(serialize = "brainpool-p512r1")]
+    BrainpoolP512r1,
 }
 
 impl From<Curve> for RecommendedCurve {
@@ -60,6 +72,12 @@ impl From<Curve> for RecommendedCurve {
             Curve::Secp192k1 => Self::SECP192K1,
             #[cfg(feature = "non-fips")]
             Curve::Secp224k1 => Self::SECP224K1,
+            #[cfg(feature = "non-fips")]
+            Curve::BrainpoolP256r1 => Self::BRAINPOOLP256R1,
+            #[cfg(feature = "non-fips")]
+            Curve::BrainpoolP384r1 => Self::BRAINPOOLP384R1,
+            #[cfg(feature = "non-fips")]
+            Curve::BrainpoolP512r1 => Self::BRAINPOOLP512R1,
         }
     }
 }
@@ -72,6 +90,29 @@ pub enum SymmetricAlgorithm {
     Aes,
     Sha3,
     Shake,
+    #[cfg(feature = "non-fips")]
+    Camellia,
+    #[cfg(feature = "non-fips")]
+    Aria,
+    #[cfg(feature = "non-fips")]
+    Sm4,
+}
+
+impl SymmetricAlgorithm {
+    /// Key length used when the user gives none: SM4 only has 128-bit keys.
+    #[cfg(feature = "non-fips")]
+    const fn default_number_of_bits(algorithm: Self) -> usize {
+        if matches!(algorithm, Self::Sm4) {
+            128
+        } else {
+            256
+        }
+    }
+
+    #[cfg(not(feature = "non-fips"))]
+    const fn default_number_of_bits(_algorithm: Self) -> usize {
+        256
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, EnumString, ValueEnum)]
@@ -93,12 +134,18 @@ pub fn prepare_sym_key_elements(
         key_bytes = Some(bytes);
         number_of_bits
     } else {
-        number_of_bits.unwrap_or(256)
+        number_of_bits.unwrap_or_else(|| SymmetricAlgorithm::default_number_of_bits(algorithm))
     };
     let algorithm = match algorithm {
         SymmetricAlgorithm::Aes => CryptographicAlgorithm::AES,
         #[cfg(feature = "non-fips")]
         SymmetricAlgorithm::Chacha20 => CryptographicAlgorithm::ChaCha20,
+        #[cfg(feature = "non-fips")]
+        SymmetricAlgorithm::Camellia => CryptographicAlgorithm::Camellia,
+        #[cfg(feature = "non-fips")]
+        SymmetricAlgorithm::Aria => CryptographicAlgorithm::ARIA,
+        #[cfg(feature = "non-fips")]
+        SymmetricAlgorithm::Sm4 => CryptographicAlgorithm::SM4,
         SymmetricAlgorithm::Sha3 => match number_of_bits {
             224 => CryptographicAlgorithm::SHA3224,
             256 => CryptographicAlgorithm::SHA3256,

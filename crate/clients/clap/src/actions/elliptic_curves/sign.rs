@@ -100,8 +100,20 @@ fn signing_parameters(curve: Curve) -> CryptographicParameters {
         #[cfg(feature = "non-fips")]
         Curve::X25519 | Curve::X448 => CryptographicParameters::default(),
         #[cfg(feature = "non-fips")]
-        Curve::Secp256k1 | Curve::Secp192k1 | Curve::Secp224k1 => CryptographicParameters {
-            digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
+        Curve::Secp256k1 | Curve::Secp192k1 | Curve::Secp224k1 | Curve::BrainpoolP256r1 => {
+            CryptographicParameters {
+                digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
+                ..CryptographicParameters::default()
+            }
+        }
+        #[cfg(feature = "non-fips")]
+        Curve::BrainpoolP384r1 => CryptographicParameters {
+            digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA384),
+            ..CryptographicParameters::default()
+        },
+        #[cfg(feature = "non-fips")]
+        Curve::BrainpoolP512r1 => CryptographicParameters {
+            digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA512),
             ..CryptographicParameters::default()
         },
     }

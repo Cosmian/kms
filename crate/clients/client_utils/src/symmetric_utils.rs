@@ -21,6 +21,33 @@ pub enum DataEncryptionAlgorithm {
     AesXts,
     #[cfg(feature = "non-fips")]
     AesGcmSiv,
+    #[cfg(feature = "non-fips")]
+    CamelliaCbc,
+    #[cfg(feature = "non-fips")]
+    AriaCbc,
+    #[cfg(feature = "non-fips")]
+    AriaGcm,
+    #[cfg(feature = "non-fips")]
+    Sm4Cbc,
+}
+
+impl DataEncryptionAlgorithm {
+    /// Algorithms only the server implements: no client-side (envelope) encryption.
+    #[cfg(feature = "non-fips")]
+    #[must_use]
+    pub const fn is_server_side_only(self) -> bool {
+        matches!(
+            self,
+            Self::CamelliaCbc | Self::AriaCbc | Self::AriaGcm | Self::Sm4Cbc
+        )
+    }
+
+    /// FIPS builds have no server-side-only algorithm.
+    #[cfg(not(feature = "non-fips"))]
+    #[must_use]
+    pub const fn is_server_side_only(self) -> bool {
+        false
+    }
 }
 
 impl From<DataEncryptionAlgorithm> for CryptographicParameters {
@@ -51,6 +78,30 @@ impl From<DataEncryptionAlgorithm> for CryptographicParameters {
             DataEncryptionAlgorithm::AesGcmSiv => Self {
                 cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
                 block_cipher_mode: Some(BlockCipherMode::GCMSIV),
+                ..Self::default()
+            },
+            #[cfg(feature = "non-fips")]
+            DataEncryptionAlgorithm::CamelliaCbc => Self {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::Camellia),
+                block_cipher_mode: Some(BlockCipherMode::CBC),
+                ..Self::default()
+            },
+            #[cfg(feature = "non-fips")]
+            DataEncryptionAlgorithm::AriaCbc => Self {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::ARIA),
+                block_cipher_mode: Some(BlockCipherMode::CBC),
+                ..Self::default()
+            },
+            #[cfg(feature = "non-fips")]
+            DataEncryptionAlgorithm::AriaGcm => Self {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::ARIA),
+                block_cipher_mode: Some(BlockCipherMode::GCM),
+                ..Self::default()
+            },
+            #[cfg(feature = "non-fips")]
+            DataEncryptionAlgorithm::Sm4Cbc => Self {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::SM4),
+                block_cipher_mode: Some(BlockCipherMode::CBC),
                 ..Self::default()
             },
         }
@@ -168,6 +219,22 @@ pub fn parse_decrypt_elements(
         CryptographicAlgorithm::ChaCha20Poly1305 | CryptographicAlgorithm::ChaCha20 => {
             (CHACHA20_POLY1305_IV_LENGTH, CHACHA20_POLY1305_MAC_LENGTH)
         }
+        // 128-bit block ciphers: same IV/tag layout as AES.
+        #[cfg(feature = "non-fips")]
+        CryptographicAlgorithm::Camellia
+        | CryptographicAlgorithm::ARIA
+        | CryptographicAlgorithm::SM4 => match cryptographic_parameters
+            .block_cipher_mode
+            .unwrap_or(BlockCipherMode::CBC)
+        {
+            BlockCipherMode::CBC => (AES_128_CBC_IV_LENGTH, AES_128_CBC_MAC_LENGTH),
+            BlockCipherMode::GCM => (AES_128_GCM_IV_LENGTH, AES_128_GCM_MAC_LENGTH),
+            _ => {
+                return Err(UtilsError::Default(
+                    "Unsupported block cipher mode".to_owned(),
+                ));
+            }
+        },
         a => {
             return Err(UtilsError::Default(format!(
                 "Unsupported cryptographic algorithm: {a}"

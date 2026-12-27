@@ -27,7 +27,28 @@ pub(crate) fn resolve_aad(
         // XTS has no AAD (SP 800-38E)
         #[cfg(feature = "non-fips")]
         DataEncryptionAlgorithm::AesXts => vec![],
+        #[cfg(feature = "non-fips")]
+        DataEncryptionAlgorithm::AriaGcm => aad.unwrap_or_default(),
+        #[cfg(feature = "non-fips")]
+        DataEncryptionAlgorithm::CamelliaCbc
+        | DataEncryptionAlgorithm::AriaCbc
+        | DataEncryptionAlgorithm::Sm4Cbc => vec![],
     }
+}
+
+/// Refuse algorithms the client cannot run itself (envelope encryption).
+fn ensure_client_side(data_encryption_algorithm: DataEncryptionAlgorithm) -> KmsCliResult<()> {
+    if data_encryption_algorithm.is_server_side_only() {
+        return Err(server_side_only_error(data_encryption_algorithm));
+    }
+    Ok(())
+}
+
+fn server_side_only_error(data_encryption_algorithm: DataEncryptionAlgorithm) -> KmsCliError {
+    KmsCliError::Default(format!(
+        "{data_encryption_algorithm} is server-side only: it cannot be used with \
+         --key-encryption-algorithm"
+    ))
 }
 
 /// Build a `SymCipher` from the data encryption algorithm and the DEK length.
@@ -35,6 +56,7 @@ pub(crate) fn build_cipher(
     data_encryption_algorithm: DataEncryptionAlgorithm,
     dek_len: usize,
 ) -> KmsCliResult<SymCipher> {
+    ensure_client_side(data_encryption_algorithm)?;
     let cryptographic_parameters: CryptographicParameters = data_encryption_algorithm.into();
     SymCipher::from_algorithm_and_key_size(
         cryptographic_parameters
@@ -65,6 +87,13 @@ pub(crate) fn generate_dek(
         DataEncryptionAlgorithm::Chacha20Poly1305 => SymCipher::Chacha20Poly1305,
         #[cfg(feature = "non-fips")]
         DataEncryptionAlgorithm::AesGcmSiv => SymCipher::Aes256Gcm,
+        #[cfg(feature = "non-fips")]
+        DataEncryptionAlgorithm::CamelliaCbc
+        | DataEncryptionAlgorithm::AriaCbc
+        | DataEncryptionAlgorithm::AriaGcm
+        | DataEncryptionAlgorithm::Sm4Cbc => {
+            return Err(server_side_only_error(data_encryption_algorithm));
+        }
     };
     Ok(random_key(rng, cipher)?)
 }
