@@ -563,8 +563,10 @@ fn parameter<T>(
 
 /// Rejects deterministic IV construction (`Fixed Field Length`, `Invocation Field Length`) and
 /// counter settings (`Counter Length`, `Initial Counter Value`), from the request or the key's
-/// stored parameters: they are not implemented, and every symmetric Encrypt and Decrypt path
+/// `stored` parameters: they are not implemented, and every symmetric Encrypt and Decrypt path
 /// (single, multi-part, bulk) must refuse them alike rather than silently ignore them.
+/// Decrypt passes `stored = None`: the IV comes with the ciphertext, and data encrypted under a
+/// key that stores these fields must stay decryptable.
 pub(super) fn reject_iv_construction_parameters(
     operation: &str,
     cipher: SymCipher,

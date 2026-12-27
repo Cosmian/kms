@@ -1,10 +1,20 @@
 {
-  "tag": "Create",
+  "tag": "Import",
   "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "negative-decrypt-aes256-stored-invocation-field-length-001"
+    },
     {
       "tag": "ObjectType",
       "type": "Enumeration",
       "value": "SymmetricKey"
+    },
+    {
+      "tag": "ReplaceExisting",
+      "type": "Boolean",
+      "value": false
     },
     {
       "tag": "Attributes",
@@ -56,6 +66,46 @@
               "tag": "InvocationFieldLength",
               "type": "Integer",
               "value": 32
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "SymmetricKey",
+      "value": [
+        {
+          "tag": "KeyBlock",
+          "value": [
+            {
+              "tag": "KeyFormatType",
+              "type": "Enumeration",
+              "value": "TransparentSymmetricKey"
+            },
+            {
+              "tag": "KeyValue",
+              "value": [
+                {
+                  "tag": "KeyMaterial",
+                  "value": [
+                    {
+                      "tag": "Key",
+                      "type": "ByteString",
+                      "value": "603DEB1015CA71BE2B73AEF0857D77811F352C073B6108D72D9810A30914DFF4"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "tag": "CryptographicAlgorithm",
+              "type": "Enumeration",
+              "value": "AES"
+            },
+            {
+              "tag": "CryptographicLength",
+              "type": "Integer",
+              "value": 256
             }
           ]
         }

@@ -1,5 +1,5 @@
 name = "Negative: AES Encrypt and Decrypt with Counter Length, Initial Counter Value, Fixed Field Length or Invocation Field Length"
-description = "With the AES-256-CTR KAT key (NIST SP 800-38A F.5), single-part, bulk and multi-part (CBC) Decrypt and bulk Encrypt carrying Counter Length, Initial Counter Value, Fixed Field Length or Invocation Field Length fail with Unsupported_Cryptographic_Parameters: the server implements none of them and must not ignore them. A key that stores one of them in its Cryptographic Parameters is refused on Encrypt too. ECB takes no IV, so it accepts them"
+description = "With the AES-256-CTR KAT key (NIST SP 800-38A F.5), single-part, bulk and multi-part (CBC) Decrypt and bulk Encrypt carrying Counter Length, Initial Counter Value, Fixed Field Length or Invocation Field Length fail with Unsupported_Cryptographic_Parameters: the server implements none of them and must not ignore them. A key that stores one of them in its Cryptographic Parameters is refused on Encrypt, but still decrypts (Decrypt checks only the request). ECB takes no IV, so it accepts them"
 non_fips = true
 
 [[steps]]
@@ -63,16 +63,25 @@ request = "step9_encrypt_ecb_counter_length.json"
 assert_success = true
 
 [[steps]]
-operation = "Create"
-request = "step10_create_key_stored_invocation_field_length.json"
+operation = "Import"
+request = "step10_import_key_stored_invocation_field_length.json"
 assert_success = true
 [steps.capture]
 stored_key_id = "UniqueIdentifier"
 
-# The key's stored Cryptographic Parameters are refused like the request's
+# Encrypt refuses the key's stored Cryptographic Parameters like the request's
 [[steps]]
 operation = "Encrypt"
 request = "step11_encrypt_stored_invocation_field_length.json"
 assert_success = false
 assert_error_reason = "Unsupported_Cryptographic_Parameters"
 assert_error_contains = "Encrypt: Fixed Field Length"
+
+# Decrypt checks only the request: data encrypted under such a key stays decryptable
+# (SP 800-38A F.2.5 CBC-AES256, block 1)
+[[steps]]
+operation = "Decrypt"
+request = "step12_decrypt_stored_invocation_field_length.json"
+assert_success = true
+[steps.assert_fields]
+Data = "6BC1BEE22E409F96E93D7E117393172A"

@@ -18,7 +18,8 @@
 
 ### KMIP
 
-- `Decrypt` (single, bulk and multi-part) and bulk `Encrypt` now refuse `Fixed Field Length`, `Invocation Field Length`, `Counter Length` and `Initial Counter Value` with `Unsupported Cryptographic Parameters`, as single-part `Encrypt` already did, instead of ignoring them.
+- `Decrypt` (single, bulk and multi-part) and bulk `Encrypt` now refuse `Fixed Field Length`, `Invocation Field Length`, `Counter Length` and `Initial Counter Value` with `Unsupported Cryptographic Parameters`, as single-part `Encrypt` already did, instead of ignoring them. `Decrypt` checks only the request: a key that stores these fields still decrypts the data encrypted under it.
+- `Decrypt` refuses a non-empty `Authenticated Encryption Tag` with `Invalid Field` when the mode has no tag (CBC, ECB, XTS, CTR, CFB, OFB, pure ChaCha20, key wrap), instead of ignoring it. A KMIP 1.0–1.2 `Decrypt` without `Cryptographic Parameters` on a key that stores such a mode used to return the plaintext without its last 16 bytes, split off as a GCM tag; it now fails. **Upgrade action:** KMIP 1.x clients send the block cipher mode in `Decrypt`.
 
 ### CLI
 
