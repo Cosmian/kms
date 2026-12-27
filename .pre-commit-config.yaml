@@ -63,9 +63,9 @@ repos:
       - id: remove-crlf
       - id: forbid-crlf
       - id: remove-tabs
-        exclude: ^.git/|crate/server/src/tests/certificates/chain/root/ca|(^|/)go\.mod$|\.tsv$
+        exclude: ^.git/|crate/server/src/tests/certificates/chain/root/ca|(^|/)go\.mod$|\.tsv$|^documentation/docs/benchmarks/.*\.svg$
       - id: forbid-tabs
-        exclude: ^.git/|crate/server/src/tests/certificates/chain/root/ca|(^|/)go\.mod$|\.tsv$
+        exclude: ^.git/|crate/server/src/tests/certificates/chain/root/ca|(^|/)go\.mod$|\.tsv$|^documentation/docs/benchmarks/.*\.svg$
 
   # ── Text hygiene ──────────────────────────────────────────────────────
   - repo: https://github.com/sirosen/texthooks
@@ -179,7 +179,7 @@ repos:
         exclude: ^\.mise/scripts/(test(/[a-z0-9_-]+)?|docs)/requirements.*\.txt$
       - id: sort-simple-yaml
       - id: trailing-whitespace
-        exclude: crate/crypto/src/openssl/x509_extensions.rs|documentation/docs/cli/main_commands.md|documentation/docs/configuration/server_cli.md|^test_vectors/|^test_configs/
+        exclude: crate/crypto/src/openssl/x509_extensions.rs|documentation/docs/cli/main_commands.md|documentation/docs/configuration/server_cli.md|^test_vectors/|^test_configs/|^documentation/docs/benchmarks/.*\.svg$
 
   # ── Rust linting ──────────────────────────────────────────────────────
   - repo: local
