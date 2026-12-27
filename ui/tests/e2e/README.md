@@ -18,13 +18,13 @@ FIPS mode because they exercise algorithms that are not NIST-approved:
 In addition, specific individual tests inside otherwise-FIPS-compatible spec files
 are skipped because the underlying algorithm is not FIPS 140-3 approved:
 
-| Spec                        | Test                                                                                        | Reason                                                 |
-| --------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `ec-encrypt-sign`           | ECIES encrypt then decrypt preserves plaintext                                              | ECIES KDF is not FIPS-approved                         |
-| `ec-encrypt-sign`           | encrypt with wrong public key then decrypt fails                                            | ECIES KDF is not FIPS-approved                         |
-| `rsa-export-options`        | wrap sym key with RSA PKCS v1.5                                                             | RSA PKCS1v15 encryption is not FIPS-approved           |
-| `pqc-encaps-sign`           | Configurable Hybrid KEM key creation                                                        | ConfigurableKEM is a non-FIPS software KEM             |
-| `symmetric-encrypt-decrypt` | AES-CTR, AES-CFB, AES-OFB, AES-CCM round trips; CTR/CCM form fields; AES-CCM mismatched key | NIST SP 800-38A/38C modes are non-FIPS only in the KMS |
+| Spec                        | Test                                                                                                              | Reason                                                 |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `ec-encrypt-sign`           | ECIES encrypt then decrypt preserves plaintext                                                                    | ECIES KDF is not FIPS-approved                         |
+| `ec-encrypt-sign`           | encrypt with wrong public key then decrypt fails                                                                  | ECIES KDF is not FIPS-approved                         |
+| `rsa-export-options`        | wrap sym key with RSA PKCS v1.5                                                                                   | RSA PKCS1v15 encryption is not FIPS-approved           |
+| `pqc-encaps-sign`           | Configurable Hybrid KEM key creation                                                                              | ConfigurableKEM is a non-FIPS software KEM             |
+| `symmetric-encrypt-decrypt` | AES-CTR, AES-CFB, AES-OFB, AES-CCM round trips; AES-CCM caller nonce; CTR/CCM form fields; AES-CCM mismatched key | NIST SP 800-38A/38C modes are non-FIPS only in the KMS |
 
 `symmetric-encrypt-decrypt` also has one test that runs only in FIPS mode: it checks that neither form offers
 AES-CTR, AES-CFB, AES-OFB or AES-CCM.
@@ -85,7 +85,8 @@ graph LR
 
 Covers AES-GCM 128/256, nonce sizes, and authenticated data. In non-FIPS mode, also round-trips AES-CTR,
 AES-CFB, AES-OFB and AES-CCM (NIST SP 800-38A/38C), checks that CTR hides the nonce and AAD fields while
-CCM shows them, and that an AES-CCM file does not decrypt with another key. In FIPS mode, checks that
+CCM shows them, that an AES-CCM file encrypted with a caller nonce starts with that nonce and decrypts, and that
+an AES-CCM file does not decrypt with another key. In FIPS mode, checks that
 neither form offers these four modes.
 
 ## RSA Keys

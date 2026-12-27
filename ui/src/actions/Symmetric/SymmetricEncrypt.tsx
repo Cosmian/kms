@@ -5,7 +5,7 @@ import { useOutletContext } from "react-router-dom";
 import type { LayoutOutletContext } from "../../components/layout/NonFipsRoute";
 import KeyIdInput from "../../components/common/KeyIdInput";
 import { FormUploadDragger } from "../../components/common/FormUpload";
-import { downloadFile, sendKmipRequest } from "../../utils/utils";
+import { downloadFile, hexToBytes, sendKmipRequest } from "../../utils/utils";
 import { encrypt_sym_ttlv_request, parse_encrypt_ttlv_response } from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
@@ -17,7 +17,7 @@ interface SymmetricEncryptFormData {
     tags?: string[];
     dataEncryptionAlgorithm: "AesGcm" | "AesGcmSiv" | "Chacha20Poly1305" | "AesXts" | "AesCbc" | "AesCtr" | "AesCfb" | "AesOfb" | "AesCcm";
     outputFile?: string;
-    nonce?: Uint8Array;
+    nonce?: string;
     authenticationData?: Uint8Array;
 }
 
@@ -39,11 +39,12 @@ const SymmetricEncryptForm: React.FC = () => {
             if (id == undefined) {
                 throw new Error(t("symmetricEncrypt.missingKeyId"));
             }
+            const nonce = callerChoosesNonce && values.nonce ? hexToBytes(values.nonce) : undefined;
             const request = encrypt_sym_ttlv_request(
                 id,
                 undefined,
                 values.inputFile,
-                callerChoosesNonce ? values.nonce : undefined,
+                nonce,
                 values.authenticationData,
                 values.dataEncryptionAlgorithm,
             );
@@ -51,8 +52,9 @@ const SymmetricEncryptForm: React.FC = () => {
             if (result_str) {
                 const response = await parse_encrypt_ttlv_response(result_str);
                 const Data: Uint8Array = response.Data;
+                // The server returns only an IV it generated (KMIP 2.1 Table 215): write the caller's otherwise.
+                const IVCounterNonce: Uint8Array = response.IVCounterNonce ?? nonce ?? new Uint8Array();
                 // Absent when the mode has none (CBC, XTS, CTR, CFB, OFB have no tag).
-                const IVCounterNonce: Uint8Array = response.IVCounterNonce ?? new Uint8Array();
                 const AuthenticatedEncryptionTag: Uint8Array = response.AuthenticatedEncryptionTag ?? new Uint8Array();
                 const combinedData = new Uint8Array(IVCounterNonce.length + Data.length + AuthenticatedEncryptionTag.length);
                 combinedData.set(IVCounterNonce, 0);

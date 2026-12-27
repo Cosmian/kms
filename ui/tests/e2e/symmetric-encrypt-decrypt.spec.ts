@@ -151,6 +151,33 @@ test.describe("Symmetric encrypt → decrypt roundtrip", () => {
         });
     }
 
+    test("AES-CCM with a caller nonce writes that nonce and decrypts", async ({ page }) => {
+        test.skip(FIPS_MODE, "non-fips only");
+        const keyId = await createSymKey(page);
+        const nonceHex = "000102030405060708090a0b";
+
+        const plainFile = writeTempFile("sym-ccm-nonce.txt", PLAINTEXT);
+        await gotoAndWait(page, "/ui/sym/encrypt");
+        await uploadFile(page, plainFile);
+        await page.fill('input[placeholder="Enter key ID"]', keyId);
+        await selectOption(page, "sym-encrypt-algorithm", "AES-CCM");
+        await page.getByTestId("sym-encrypt-nonce").fill(nonceHex);
+        const { text: encText, download: encDownload } = await submitAndWaitForDownload(page);
+        expect(encText).toMatch(/encrypted/i);
+        const encPath = await encDownload.path();
+        const encBytes = fs.readFileSync(encPath!);
+        // The server does not echo a caller nonce: the UI must write it at the head of the file.
+        expect(encBytes.subarray(0, 12).toString("hex")).toBe(nonceHex);
+        expect(encBytes.length).toBe(Buffer.byteLength(PLAINTEXT) + 28);
+
+        await gotoAndWait(page, "/ui/sym/decrypt");
+        await uploadFile(page, encPath!);
+        await page.fill('input[placeholder="Enter key ID"]', keyId);
+        await selectOption(page, "sym-decrypt-algorithm", "AES-CCM");
+        const { download: decDownload } = await submitAndWaitForDownload(page);
+        expect(fs.readFileSync((await decDownload.path())!).toString("utf-8")).toBe(PLAINTEXT);
+    });
+
     test("AES-CTR hides the nonce and AAD fields, AES-CCM shows them", async ({ page }) => {
         test.skip(FIPS_MODE, "non-fips only");
         await gotoAndWait(page, "/ui/sym/encrypt");

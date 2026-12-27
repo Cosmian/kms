@@ -27,6 +27,7 @@
 ### Web UI
 
 - The symmetric Encrypt form no longer fails when the response carries no IV or tag (AES-CBC, AES-XTS and the new unauthenticated modes).
+- The symmetric Encrypt form decodes the hex nonce the user enters, instead of sending the text itself, and writes that nonce into the output file, which the server does not return, so the file can be decrypted.
 
 ---
 
