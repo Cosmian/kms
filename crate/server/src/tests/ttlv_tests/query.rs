@@ -195,20 +195,44 @@ fn query_operations_2_x(minor: i32) -> Vec<kmip_2_1::kmip_types::OperationEnumer
         .expect("Expected operations")
 }
 
-/// Ping, Set Constraints and Get Constraints are KMIP 2.1 operations: they do not occur in the
-/// KMIP 2.0 specification, so a 2.0 Query must not list them (Login stays: it is in 2.0).
+/// Ping, Set Constraints, Get Constraints and Set Defaults are KMIP 2.1 operations: they do not
+/// occur in the KMIP 2.0 specification, so a 2.0 Query must not list them (Login and Adjust
+/// Attribute stay: they are in 2.0).
 #[test]
 fn test_query_operations_2_0_omits_2_1_only_operations() {
     use kmip_2_1::kmip_types::OperationEnumeration as Op;
     log_init(option_env!("RUST_LOG"));
     let operations_2_0 = query_operations_2_x(0);
-    for op in [Op::Ping, Op::SetConstraints, Op::GetConstraints] {
+    for op in [
+        Op::Ping,
+        Op::SetConstraints,
+        Op::GetConstraints,
+        Op::SetDefaults,
+    ] {
         assert!(!operations_2_0.contains(&op), "{op} listed for KMIP 2.0");
     }
-    assert!(operations_2_0.contains(&Op::Login));
+    for op in [
+        Op::Login,
+        Op::AdjustAttribute,
+        Op::Archive,
+        Op::Recover,
+        Op::GetUsageAllocation,
+    ] {
+        assert!(operations_2_0.contains(&op), "{op} missing for KMIP 2.0");
+    }
 
     let operations_2_1 = query_operations_2_x(1);
-    for op in [Op::Ping, Op::SetConstraints, Op::GetConstraints, Op::Login] {
+    for op in [
+        Op::Ping,
+        Op::SetConstraints,
+        Op::GetConstraints,
+        Op::Login,
+        Op::AdjustAttribute,
+        Op::Archive,
+        Op::Recover,
+        Op::GetUsageAllocation,
+        Op::SetDefaults,
+    ] {
         assert!(operations_2_1.contains(&op), "{op} missing for KMIP 2.1");
     }
 }

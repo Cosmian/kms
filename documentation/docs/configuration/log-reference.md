@@ -907,6 +907,7 @@ Crate path: `crate/server`
 | `warn` | `` AWS XKS: skipping reconcile for key `{uid}` (grant check failed: {error}) `` | `src/start_kms_server.rs` | `uid`, `error` | - |
 | `warn` | `` AWS XKS: skipping reconcile for key `{uid}` (object lookup failed: {error}) `` | `src/start_kms_server.rs` | `uid`, `error` | - |
 | `info` | `` AWS XKS: backfilled `{AWS_XKS_SYSTEM_TAG}` on {stamped} existing key(s) already granted to `{AWS_XKS_SERVICE_USER}` `` | `src/start_kms_server.rs` | `AWS_XKS_SYSTEM_TAG`, `stamped`, `AWS_XKS_SERVICE_USER` | - |
+| `info` | `KMIP Set Defaults from user {user:?}: {} object default(s)` | `src/core/operations/defaults.rs` | `user` | - |
 
 ### `cosmian_kms_server_database`
 

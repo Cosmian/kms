@@ -99,6 +99,13 @@ pub(crate) async fn query(
                         OperationEnumeration::SetConstraints,
                         OperationEnumeration::GetConstraints,
                         OperationEnumeration::Ping,
+                        // Optional operations (KMIP 2.1 §6.1.3, §6.1.4, §6.1.23, §6.1.42,
+                        // §6.1.53)
+                        OperationEnumeration::AdjustAttribute,
+                        OperationEnumeration::Archive,
+                        OperationEnumeration::Recover,
+                        OperationEnumeration::GetUsageAllocation,
+                        OperationEnumeration::SetDefaults,
                         // RNG
                         OperationEnumeration::RNGRetrieve,
                         OperationEnumeration::RNGSeed,
@@ -171,6 +178,7 @@ pub(crate) async fn query(
                 | QueryFunction::QueryProfiles
                 | QueryFunction::QueryCapabilities
                 | QueryFunction::QueryClientRegistrationMethods
+                // Server state: filled in by `KMS::query` from the Set Defaults store.
                 | QueryFunction::QueryDefaultsInformation => {}
             }
         }

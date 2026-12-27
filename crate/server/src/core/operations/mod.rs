@@ -1,4 +1,5 @@
 mod activate;
+mod archive;
 mod attributes;
 mod auto_rotate;
 pub(crate) mod batch_undo;
@@ -11,6 +12,7 @@ mod create;
 mod create_key_pair;
 mod create_split_key;
 mod decrypt;
+pub(crate) mod defaults;
 pub(crate) mod derive_key;
 pub(crate) mod derive_key_hsm;
 mod destroy;
@@ -24,6 +26,7 @@ mod export_get;
 pub(crate) mod generate_crl;
 pub(crate) mod generate_csr;
 mod get;
+mod get_usage_allocation;
 mod hash;
 mod import;
 mod import_hsm;
@@ -48,8 +51,10 @@ mod validate;
 pub(crate) mod work_budget;
 
 pub(crate) use activate::activate;
+pub(crate) use archive::{archive, recover};
 pub(crate) use attributes::{
-    add_attribute, delete_attribute, get_attributes, modify_attribute, set_attribute,
+    add_attribute, adjust_attribute, delete_attribute, get_attributes, modify_attribute,
+    set_attribute,
 };
 pub(crate) use auto_rotate::{dispatch_renewal_warnings, run_auto_rotation};
 pub(crate) use certify::certify;
@@ -72,6 +77,7 @@ pub(crate) use export_get::export_get_with_protocol_version;
 #[cfg(all(test, feature = "non-fips"))]
 pub(crate) use get::get;
 pub(crate) use get::get_with_protocol_version;
+pub(crate) use get_usage_allocation::get_usage_allocation;
 pub(crate) use hash::hash_operation;
 pub(crate) use import::import;
 pub(crate) use join_split_key::{join_split_key, perform_crypto_officer_ceremony_activation};

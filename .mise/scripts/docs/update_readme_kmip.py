@@ -165,6 +165,7 @@ def parse_kmip_spec_with_bs4(version: str) -> Dict[str, Set[str]]:
             for name in (
                 'Activate',
                 'Add Attribute',
+                'Adjust Attribute',
                 'Archive',
                 'Cancel',
                 'Certify',
@@ -215,6 +216,7 @@ def parse_kmip_spec_with_bs4(version: str) -> Dict[str, Set[str]]:
                 'Revoke',
                 'Set Attribute',
                 'Set Constraints',
+                'Set Defaults',
                 'Sign',
                 'Signature Verify',
                 'Validate',
@@ -738,6 +740,8 @@ def _detect_ops_from_rust_content(rust_source: str) -> Set[str]:
     rust_to_op = {
         'Activate': 'Activate',
         'AddAttribute': 'Add Attribute',
+        'AdjustAttribute': 'Adjust Attribute',
+        'Archive': 'Archive',
         'Certify': 'Certify',
         'Check': 'Check',
         'Create': 'Create',
@@ -753,6 +757,7 @@ def _detect_ops_from_rust_content(rust_source: str) -> Set[str]:
         'GetAttributeList': 'Get Attribute List',
         'GetAttributes': 'Get Attributes',
         'GetConstraints': 'Get Constraints',
+        'GetUsageAllocation': 'Get Usage Allocation',
         'Hash': 'Hash',
         'Import': 'Import',
         'Locate': 'Locate',
@@ -768,12 +773,14 @@ def _detect_ops_from_rust_content(rust_source: str) -> Set[str]:
         'ReKey': 'Re-key',
         'ReCertify': 'Re-certify',
         'ReKeyKeyPair': 'Re-key Key Pair',
+        'Recover': 'Recover',
         'Register': 'Register',
         'Revoke': 'Revoke',
         'RNGRetrieve': 'RNG Retrieve',
         'RNGSeed': 'RNG Seed',
         'SetAttribute': 'Set Attribute (Modify)',
         'SetConstraints': 'Set Constraints',
+        'SetDefaults': 'Set Defaults',
         'Sign': 'Sign',
         'SignatureVerify': 'Signature Verify',
         'Validate': 'Validate',
@@ -1099,6 +1106,7 @@ def map_operation_support(ops: Set[str]) -> Dict[str, str]:
         'Get Attribute List',
         'Get Constraints',
         'Add Attribute',
+        'Adjust Attribute',
         'Set Attribute (Modify)',
         'Delete Attribute',
         'Obtain Lease',
@@ -1132,6 +1140,7 @@ def map_operation_support(ops: Set[str]) -> Dict[str, str]:
         'Logout',
         'Delegated Login',
         'Set Constraints',
+        'Set Defaults',
         'Log',
         'Ping',
     ]
@@ -1345,6 +1354,44 @@ LOGIN_CONSTRAINTS_SECTION = """
 - Tickets and constraints are held in memory only: they are lost on restart and not shared
   between server instances.
 
+### Archive, Adjust Attribute, usage allocations and defaults
+
+- **Archive** records the request only: it sets the Archive Date and the Last Change Date, and
+  the object stays on-line and usable. Only the owner or an active Crypto Officer may archive
+  (else `Permission Denied`); archiving an archived object returns `Object Archived`.
+  **Recover** deletes the Archive Date; on an object that is not archived it succeeds without
+  change. Objects stored on an HSM return `Feature Not Supported`, destroyed objects
+  `Item Not Found`. An Archive Date sent in a Create, Create Key Pair or Register request is
+  ignored, and a Re-key or Re-certify replacement starts without one.
+- **Adjust Attribute** follows the Set Attribute rules (Set Attribute grant, owner or Crypto
+  Officer; attribute and lifecycle checks) and is atomic:
+    - intervals (Protection Period, Rotate Interval, Rotate Offset): Increment or Decrement by
+    the Adjustment Value (default 1, absent attribute starts at 0); a result outside 0 to
+    2^32-1 returns `Numeric Range`;
+    - dates (Activation, Deactivation, Process Start and Protect Stop Date): Increment or Decrement
+    by a number of seconds; an absent date returns `Item Not Found`;
+    - booleans (Sensitive, Extractable, Quantum Safe, Rotate Automatic): Negate only (absent is
+    false);
+    - any other combination returns `Invalid Data Type`, a read-only attribute (including Lease
+    Time, not modifiable by clients) `Read Only Attribute`, a vendor attribute or HSM object
+    `Feature Not Supported`.
+- **Get Usage Allocation** takes a positive Usage Limits Count (else `Invalid Field`) from the
+  Usage Limits of an Active symmetric, private or public key that has an Encrypt, Sign, MAC
+  Generate or Wrap Key usage, before its Protect Stop Date (else `Wrong Key Lifecycle State`).
+  The Count is shared with server-side Encrypt, Sign and MAC. It needs the owner, the Crypto
+  Officer or an Encrypt/MAC (symmetric), Sign (private) or Encrypt (public) grant; a Get grant
+  implies them. A key without Usage Limits returns `Attribute Not Found`; a count above the
+  remaining one `Usage Limit Exceeded`.
+- **Set Defaults** requires the Crypto Officer role (`Permission Denied` otherwise or when none is
+  configured); missing or empty Defaults Information clears them. Allowed attributes:
+  Cryptographic Algorithm, Length, Domain Parameters and Parameters, Cryptographic Usage Mask,
+  Sensitive, Extractable, Object Group, Usage Limits, Protection Level, Protection Period and
+  Quantum Safe (else `Invalid Field`). Defaults fill omitted attributes of Create and Create Key
+  Pair requests only (Object Group defaults apply to the listed groups only; an empty Object
+  Groups structure returns `Invalid Field`) and are re-checked against the algorithm policy.
+  Query with Query Defaults Information returns them. They are held in memory only: lost on
+  restart and not shared between server instances.
+
 PKCS#11 needs an HSM and a configured Crypto Officer; Query lists it only when both are configured.
 
 - **Ping** (KMIP 2.1 only) answers with an empty response; **Log** (KMIP 2.0 and 2.1) records
@@ -1394,6 +1441,12 @@ DEVIATIONS_SECTION = """
   Encrypt with a 3DES key returns `Unsupported Cryptographic Parameters`.
 - **Set Constraints requires the Crypto Officer role.** KMIP 2.1 §6.1.52 sets no authorization
   rule for it; requiring a configured Crypto Officer is an implementation choice.
+- **Set Defaults requires the Crypto Officer role.** KMIP 2.1 §6.1.53 sets no authorization
+  rule for it; requiring a configured Crypto Officer is an implementation choice.
+- **Archived objects stay on-line.** KMIP 2.1 §6.1.4: Archive "is used to specify that a Managed
+  Object MAY be archived." The server only records the Archive Date; a Locate with only
+  Archival Storage in its Storage Status Mask returns no object.
+- **Adjust Attribute does not adjust vendor attributes.** They return `Feature Not Supported`.
 - **JSON mask strings are not supported yet.** KMIP Profiles 2.1 §5.5.1.6.4: "Integer mask
   values can also be encoded as a String containing mask components. JSON uses | as the
   separator." The server accepts only a JSON number or a `0x` hex string for Cryptographic Usage

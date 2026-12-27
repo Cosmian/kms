@@ -5,12 +5,13 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::{kmip_operations::DiscoverVersions, kmip_types::ErrorReason},
     kmip_2_1::{
         kmip_operations::{
-            Activate, AddAttribute, Certify, Check, Create, CreateKeyPair, CreateSplitKey, Decrypt,
-            DeleteAttribute, DeriveKey, Destroy, Encrypt, Export, Get, GetAttributeList,
-            GetAttributes, GetConstraints, Hash, Import, Interop, JoinSplitKey, Locate, Log, Login,
-            Logout, MAC, MACVerify, ModifyAttribute, Operation, PKCS11, Ping, PingResponse, Query,
-            RNGRetrieve, RNGSeed, ReCertify, ReKey, ReKeyKeyPair, Register, Revoke, SetAttribute,
-            SetConstraints, Sign, SignatureVerify, Validate,
+            Activate, AddAttribute, AdjustAttribute, Archive, Certify, Check, Create,
+            CreateKeyPair, CreateSplitKey, Decrypt, DeleteAttribute, DeriveKey, Destroy, Encrypt,
+            Export, Get, GetAttributeList, GetAttributes, GetConstraints, GetUsageAllocation, Hash,
+            Import, Interop, JoinSplitKey, Locate, Log, Login, Logout, MAC, MACVerify,
+            ModifyAttribute, Operation, PKCS11, Ping, PingResponse, Query, RNGRetrieve, RNGSeed,
+            ReCertify, ReKey, ReKeyKeyPair, Recover, Register, Revoke, SetAttribute,
+            SetConstraints, SetDefaults, Sign, SignatureVerify, Validate,
         },
         kmip_types::OperationEnumeration,
     },
@@ -94,11 +95,13 @@ pub(crate) async fn check_role_permission(
     operation: OperationEnumeration,
     crypto_officer: &CryptoOfficerConfig,
 ) -> KResult<()> {
-    // PKCS11 controls the server's shared HSM library and SetConstraints replaces the
-    // server-wide constraint set: both need an explicit Crypto Officer.
+    // PKCS11 controls the server's shared HSM library, SetConstraints and SetDefaults replace
+    // the server-wide constraints and defaults: they need an explicit Crypto Officer.
     if matches!(
         operation,
-        OperationEnumeration::PKCS11 | OperationEnumeration::SetConstraints
+        OperationEnumeration::PKCS11
+            | OperationEnumeration::SetConstraints
+            | OperationEnumeration::SetDefaults
     ) && !crypto_officer.is_configured()
     {
         kms_bail!(KmsError::Unauthorized(format!(
@@ -233,6 +236,29 @@ async fn dispatch_inner(
 
     Ok(match operation {
         Op::Activate => op!(ttlv, kms, user, Activate, activate, ActivateResponse),
+        Op::AdjustAttribute => op!(
+            ttlv,
+            kms,
+            user,
+            AdjustAttribute,
+            adjust_attribute,
+            AdjustAttributeResponse
+        ),
+        Op::Archive => op!(ttlv, kms, user, Archive, archive, ArchiveResponse),
+        Op::Recover => op!(ttlv, kms, user, Recover, recover, RecoverResponse),
+        Op::GetUsageAllocation => op!(
+            ttlv,
+            kms,
+            user,
+            GetUsageAllocation,
+            get_usage_allocation,
+            GetUsageAllocationResponse
+        ),
+        Op::SetDefaults => Operation::SetDefaultsResponse(super::defaults::set_defaults(
+            kms,
+            from_ttlv::<SetDefaults>(&ttlv)?,
+            user,
+        )?),
         Op::AddAttribute => op!(
             ttlv,
             kms,
@@ -245,16 +271,15 @@ async fn dispatch_inner(
         Op::Check => {
             op!(fn ttlv, kms, user, Check, check, CheckResponse)
         }
-        Op::Create => op!(ttlv, kms, user, Create, create, CreateResponse),
+        Op::Create => {
+            let mut request = from_ttlv::<Create>(&ttlv)?;
+            kms.apply_object_defaults_to_create(&mut request)?;
+            Operation::CreateResponse(kms.create(request, user).await?)
+        }
         Op::CreateKeyPair => {
-            op!(
-                ttlv,
-                kms,
-                user,
-                CreateKeyPair,
-                create_key_pair,
-                CreateKeyPairResponse
-            )
+            let mut request = from_ttlv::<CreateKeyPair>(&ttlv)?;
+            kms.apply_object_defaults_to_create_key_pair(&mut request)?;
+            Operation::CreateKeyPairResponse(kms.create_key_pair(request, user).await?)
         }
         Op::CreateSplitKey => {
             op!(
@@ -477,6 +502,10 @@ mod tests {
             OperationEnumeration::Certify,
             OperationEnumeration::ModifyAttribute,
             OperationEnumeration::JoinSplitKey,
+            OperationEnumeration::Archive,
+            OperationEnumeration::Recover,
+            OperationEnumeration::AdjustAttribute,
+            OperationEnumeration::GetUsageAllocation,
         ] {
             check_role_permission(
                 &kms,
@@ -499,7 +528,9 @@ mod tests {
         for operation in [
             OperationEnumeration::PKCS11,
             OperationEnumeration::SetConstraints,
+            OperationEnumeration::SetDefaults,
             OperationEnumeration::RNGSeed,
+            OperationEnumeration::ObtainLease,
         ] {
             let result = check_role_permission(
                 &kms,
@@ -563,6 +594,33 @@ mod tests {
             &kms,
             "unconfigured@example.com",
             OperationEnumeration::GetConstraints,
+            &kms.params.crypto_officer,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn set_defaults_requires_a_configured_crypto_officer() -> KResult<()> {
+        let kms = test_kms().await?;
+        let result = check_role_permission(
+            &kms,
+            "unconfigured@example.com",
+            OperationEnumeration::SetDefaults,
+            &kms.params.crypto_officer,
+        )
+        .await;
+        if !matches!(result, Err(KmsError::Unauthorized(_))) {
+            return Err(KmsError::Default(
+                "SetDefaults was permitted without a configured Crypto Officer".to_owned(),
+            ));
+        }
+        let mut config = https_clap_config();
+        config.roles.crypto_officer_users = Some(vec!["officer@example.com".to_owned()]);
+        let kms = test_kms_with_config(config).await?;
+        check_role_permission(
+            &kms,
+            "officer@example.com",
+            OperationEnumeration::SetDefaults,
             &kms.params.crypto_officer,
         )
         .await

@@ -10,7 +10,7 @@ use cosmian_kms_server_database::reexport::{
             KmipOperation,
             kmip_attributes::Attributes,
             kmip_objects::ObjectType,
-            kmip_operations::{Create, ReKey, ReKeyResponse},
+            kmip_operations::{Create, Operation, ReKey, ReKeyResponse},
             kmip_types::{LinkType, LinkedObjectIdentifier, UniqueIdentifier},
         },
     },
@@ -25,6 +25,7 @@ use crate::{
     core::{
         KMS,
         operations::{
+            algorithm_policy::enforce_kmip_algorithm_policy_for_request,
             derive_key_hsm::{check_rederivable, rederive_hsm_bound_key},
             key_ops::KeySelectionSpec,
         },
@@ -89,9 +90,10 @@ impl RekeyOperation for SqlSymmetricRekeyer {
 
         let owm = kms
             .select_unique_key::<Self, _>(candidates, object_handle.as_str(), user, |owm| {
-                // Reject requests that attempt to change crypto parameters
+                // A new Cryptographic Length is allowed (KMIP 2.1 §6.1.46: analogous to
+                // Create); a new algorithm or curve is not.
                 owm.attributes()
-                    .validate_no_crypto_param_change([request.attributes.as_ref()], "ReKey")?;
+                    .validate_same_algorithm_and_curve([request.attributes.as_ref()], "ReKey")?;
                 Ok(())
             })
             .await
@@ -112,6 +114,15 @@ impl RekeyOperation for SqlSymmetricRekeyer {
             }
             hsm_bound_activation_date(self.offset)?;
             check_rederivable(kms, owm.object(), owm.attributes())?;
+        } else if kms.params.kmip_policy.policy_id.is_some()
+            && let Some(create_request) = self.length_change_request(kms, owm.attributes())
+        {
+            // A new key size is checked against the algorithm policy as a Create would be.
+            // Re-keying at the same size skips it, so rotating existing keys is unchanged.
+            enforce_kmip_algorithm_policy_for_request(
+                &kms.params,
+                &Operation::Create(Box::new(create_request)),
+            )?;
         }
 
         let uid = owm.id().to_owned();
@@ -146,7 +157,7 @@ impl RekeyOperation for SqlSymmetricRekeyer {
                 rewrap_to: None, // wrapped under KEK_S: nothing is wrapped by a derived key
             }]);
         }
-        Self::build_replacement(kms, candidates, new_uid)
+        self.build_replacement(kms, candidates, new_uid)
     }
 
     fn prepare_attributes(
@@ -222,25 +233,41 @@ impl RekeyOperation for SqlSymmetricRekeyer {
 }
 
 impl SqlSymmetricRekeyer {
+    /// The `Create` request generating the replacement of a key with `old` attributes: the
+    /// old key's attributes, with the requested Cryptographic Length if one is given.
+    fn generation_request(&self, kms: &KMS, old: &Attributes) -> Create {
+        // Clean attributes for generation (removes identity, lifecycle dates, rotation metadata)
+        let mut attributes = old.clean_for_generation(kms.vendor_id());
+        if let Some(length) = self
+            .attributes
+            .as_ref()
+            .and_then(|requested| requested.cryptographic_length)
+        {
+            attributes.cryptographic_length = Some(length);
+        }
+        Create {
+            object_type: ObjectType::SymmetricKey,
+            attributes,
+            protection_storage_masks: None,
+        }
+    }
+
+    /// The generation request when the Re-Key asks for a Cryptographic Length different from
+    /// the old key's, `None` otherwise.
+    fn length_change_request(&self, kms: &KMS, old: &Attributes) -> Option<Create> {
+        let requested = self.attributes.as_ref()?.cryptographic_length?;
+        (old.cryptographic_length != Some(requested)).then(|| self.generation_request(kms, old))
+    }
+
     /// Generates the replacement key (synchronous CPU work).
     fn build_replacement(
+        &self,
         kms: &KMS,
         candidates: &[RotationCandidate; 1],
         new_uid: String,
     ) -> KResult<[ReplacementObject; 1]> {
         let [candidate] = candidates;
-
-        // Clean attributes for generation (removes identity, lifecycle dates, rotation metadata)
-        let gen_attrs = candidate
-            .owm
-            .attributes()
-            .clean_for_generation(kms.vendor_id());
-
-        let create_request = Create {
-            object_type: ObjectType::SymmetricKey,
-            attributes: gen_attrs,
-            protection_storage_masks: None,
-        };
+        let create_request = self.generation_request(kms, candidate.owm.attributes());
         let (_, new_object, new_tags) = kms.create_symmetric_key_and_tags(&create_request)?;
 
         Ok([ReplacementObject {
@@ -1187,6 +1214,165 @@ mod tests {
             ),
             "{result:?}"
         );
+        Ok(())
+    }
+
+    async fn create_aes(kms: &KMS, user: &UserId, length: usize) -> KResult<String> {
+        let request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            length,
+            CryptographicAlgorithm::AES,
+            EMPTY_TAGS,
+            false,
+            None,
+        )?;
+        Ok(kms
+            .create(request, user)
+            .await?
+            .unique_identifier
+            .to_string())
+    }
+
+    async fn rekey_with(
+        kms: &KMS,
+        user: &UserId,
+        uid: &str,
+        attributes: Attributes,
+    ) -> KResult<String> {
+        Ok(kms
+            .rekey(
+                ReKey {
+                    unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
+                    attributes: Some(attributes),
+                    ..ReKey::default()
+                },
+                user,
+            )
+            .await?
+            .unique_identifier
+            .to_string())
+    }
+
+    fn length(length: i32) -> Attributes {
+        Attributes {
+            cryptographic_length: Some(length),
+            ..Attributes::default()
+        }
+    }
+
+    /// KMIP 2.1 §6.1.46: Re-key is analogous to Create, so a new Cryptographic Length
+    /// generates a key of that size; data protected by the old key stays readable.
+    #[tokio::test]
+    async fn rekey_changes_cryptographic_length() -> KResult<()> {
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("rekey_length@example.com");
+        let old_uid = create_aes(&kms, &user, 128).await?;
+        let before = encrypt_with(&kms, &user, &old_uid, b"under 128").await?;
+
+        let new_uid = rekey_with(&kms, &user, &old_uid, length(256)).await?;
+
+        let new = kms
+            .database
+            .retrieve_object(&new_uid)
+            .await?
+            .expect("new key");
+        assert_eq!(new.object().key_block()?.key_bytes()?.len(), 32);
+        assert_eq!(new.attributes().cryptographic_length, Some(256));
+        assert_eq!(
+            new.attributes()
+                .get_link(LinkType::ReplacedObjectLink)
+                .map(|l| l.to_string()),
+            Some(old_uid.clone())
+        );
+        assert_eq!(
+            decrypt_with(&kms, &user, before).await?,
+            b"under 128".to_vec()
+        );
+        let after = encrypt_with(&kms, &user, &new_uid, b"under 256").await?;
+        assert_eq!(
+            decrypt_with(&kms, &user, after).await?,
+            b"under 256".to_vec()
+        );
+
+        // The same length as the old key is accepted as before.
+        let same_uid = rekey_with(&kms, &user, &new_uid, length(256)).await?;
+        let same = kms
+            .database
+            .retrieve_object(&same_uid)
+            .await?
+            .expect("same");
+        assert_eq!(same.object().key_block()?.key_bytes()?.len(), 32);
+        Ok(())
+    }
+
+    /// A new length goes through the Create size checks: an AES length that Create refuses is
+    /// refused, and the old key stays the latest generation.
+    #[tokio::test]
+    async fn rekey_refuses_a_length_create_refuses() -> KResult<()> {
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("rekey_bad_length@example.com");
+        let uid = create_aes(&kms, &user, 128).await?;
+        rekey_with(&kms, &user, &uid, length(4))
+            .await
+            .expect_err("a 4-bit key must be refused");
+        let old = kms.database.retrieve_object(&uid).await?.expect("old key");
+        assert!(
+            old.attributes()
+                .get_link(LinkType::ReplacementObjectLink)
+                .is_none()
+        );
+        assert_eq!(old.state(), State::Active);
+        Ok(())
+    }
+
+    /// A Re-key may change the length but never the algorithm.
+    #[tokio::test]
+    async fn rekey_still_refuses_algorithm_change() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::ErrorReason;
+
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("rekey_algo@example.com");
+        let uid = create_aes(&kms, &user, 128).await?;
+        let result = rekey_with(
+            &kms,
+            &user,
+            &uid,
+            Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::HMACSHA256),
+                cryptographic_length: Some(256),
+                ..Attributes::default()
+            },
+        )
+        .await;
+        assert!(
+            matches!(
+                &result,
+                Err(KmsError::Kmip21Error(ErrorReason::Invalid_Field, msg))
+                    if msg.contains("changing the cryptographic algorithm")
+            ),
+            "{result:?}"
+        );
+        Ok(())
+    }
+
+    /// A new length is checked against the AES key size allowlist of the algorithm policy;
+    /// re-keying at the same length is not, so rotating existing keys keeps working.
+    #[tokio::test]
+    async fn rekey_length_change_obeys_algorithm_policy() -> KResult<()> {
+        use crate::config::AesKeySize;
+
+        let mut config = crate::tests::test_utils::https_clap_config();
+        config.kmip_policy.policy_id = Some("CUSTOM".to_owned());
+        config.kmip_policy.allowlists.aes_key_sizes = Some(vec![AesKeySize::Aes256]);
+        let kms = crate::tests::test_utils::test_kms_with_config(config).await?;
+        let user = UserId::from("rekey_policy@example.com");
+        let uid = create_aes(&kms, &user, 256).await?;
+
+        let result = rekey_with(&kms, &user, &uid, length(128)).await;
+        assert!(result.is_err(), "AES-128 is outside the policy: {result:?}");
+        let new_uid = rekey_with(&kms, &user, &uid, length(256)).await?;
+        rekey_with(&kms, &user, &new_uid, Attributes::default()).await?;
         Ok(())
     }
 }

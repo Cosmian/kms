@@ -31,6 +31,11 @@ pub(crate) async fn register(
     owner: &UserId,
 ) -> KResult<RegisterResponse> {
     trace!("Register request");
+    // Only an Archive sets the Archive Date (KMIP 2.1 §4.5): a new object is not archived.
+    request.attributes.archive_date = None;
+    if let Ok(object_attributes) = request.object.attributes_mut() {
+        object_attributes.archive_date = None;
+    }
     KMS::reject_protection_storage_masks(request.protection_storage_masks.is_some())?;
     kms.enforce_create_permission(owner).await?;
     super::attributes::policy::reject_server_vendor_attributes(&request.attributes)?;

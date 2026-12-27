@@ -17,6 +17,7 @@ use zeroize::{Zeroize, Zeroizing};
 use super::{
     kmip_attributes::Attributes,
     kmip_objects::ObjectType,
+    kmip_operations::ObjectGroups,
     kmip_types::{
         CryptographicAlgorithm, CryptographicParameters, EncodingOption, EncryptionKeyInformation,
         KeyCompressionType, KeyFormatType, LinkType, LinkedObjectIdentifier,
@@ -31,7 +32,7 @@ use crate::{
         DRBGAlgorithm, DestroyAction, ErrorReason, FIPS186Variation, HashingAlgorithm,
         RNGAlgorithm, ShreddingAlgorithm, UnwrapMode,
     },
-    kmip_2_1::{kmip_attributes::Attribute, kmip_types::ItemType},
+    kmip_2_1::kmip_types::ItemType,
     pad_be_bytes,
     ttlv::{KmipFlavor, TTLV, TtlvDeserializer, to_ttlv},
 };
@@ -1892,54 +1893,21 @@ pub struct ObjectDefaults {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attributes: Option<Attributes>,
 
-    /// The Object Groups is a structure that lists the relevant Object Group Attributes
-    /// and their values
-    #[serde(rename = "ObjectGroup", alias = "ObjectGroups")]
+    /// The Object Group values these defaults pertain to (KMIP 2.1 Table 374); absent: all.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub object_groups: Option<Vec<Attribute>>,
+    pub object_groups: Option<ObjectGroups>,
 }
 
 impl Display for ObjectDefaults {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "ObjectDefaults {{ object_type: {:?}", self.object_type)?;
         if let Some(attributes) = &self.attributes {
-            if let Some(object_groups) = &self.object_groups {
-                use std::fmt::Write as _;
-                let mut groups = String::new();
-                for group in object_groups {
-                    let _ = write!(groups, "{group}, ");
-                }
-                let object_groups = groups.trim_end_matches(", ");
-                return write!(
-                    f,
-                    "ObjectDefaults {{ object_type: {:?}, attributes: {}, object_groups: {} }}",
-                    self.object_type, attributes, object_groups
-                );
-            }
-            return write!(
-                f,
-                "ObjectDefaults {{ object_type: {:?}, attributes: {} }}",
-                self.object_type, attributes
-            );
+            write!(f, ", attributes: {attributes}")?;
         }
-        if let Some(object_groups) = &self.object_groups {
-            use std::fmt::Write as _;
-            let mut groups = String::new();
-            for group in object_groups {
-                let _ = write!(groups, "{group}, ");
-            }
-            let object_groups = groups.trim_end_matches(", ");
-
-            return write!(
-                f,
-                "ObjectDefaults {{ object_type: {:?}, object_groups: {} }}",
-                self.object_type, object_groups
-            );
+        if let Some(groups) = &self.object_groups {
+            write!(f, ", object_groups: {}", groups.object_group.join(", "))?;
         }
-        write!(
-            f,
-            "ObjectDefaults {{ object_type: {:?} }}",
-            self.object_type
-        )
+        write!(f, " }}")
     }
 }
 
