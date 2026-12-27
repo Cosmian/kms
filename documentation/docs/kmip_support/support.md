@@ -124,7 +124,8 @@ The following table shows operation support across all KMIP versions.
 PKCS#11 needs an HSM and a configured Crypto Officer; Query lists it only when both are configured.
 
 - **Query Profiles** returns one Profile Information: Baseline Server (KMIP 2.0, 2.1); KMIP
-  1.3/1.4 clients receive the vendor extension `KMIP21` (`0x80000001`) instead.
+  1.3/1.4 clients receive the vendor extension `KMIP21` (`0x80000001`) instead. KMIP 1.0–1.2
+  clients receive neither Profile nor Validation Information, which those versions do not define.
 - **Query Validations** returns, in FIPS builds, the NIST CMVP certificate #5586 of the OpenSSL
   FIPS Provider 3.5.9 (FIPS 140-3, level 1, software), fixed at build time even when
   `OPENSSL_MODULES` points to another FIPS provider; non-FIPS builds return no Validation

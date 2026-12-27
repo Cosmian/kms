@@ -225,6 +225,66 @@ fn test_query_profiles_and_validations_2_x_binary() {
     }
 }
 
+/// Profile and Validation Information appear in KMIP 1.3: a KMIP 1.2 client (Synology DSM
+/// sends Query Profiles over 1.2) gets neither, but 1.3 still gets the profile.
+#[test]
+fn test_query_profiles_and_validations_1_x_binary() {
+    use kmip_1_4::kmip_types::QueryFunction;
+    log_init(option_env!("RUST_LOG"));
+    for minor in [2, 3] {
+        let request_message = RequestMessage {
+            request_header: RequestMessageHeader {
+                protocol_version: ProtocolVersion {
+                    protocol_version_major: 1,
+                    protocol_version_minor: minor,
+                },
+                batch_count: 1,
+                ..Default::default()
+            },
+            batch_item: vec![RequestMessageBatchItemVersioned::V14(Box::new(
+                kmip_1_4::kmip_messages::RequestMessageBatchItem {
+                    operation: kmip_1_4::kmip_types::OperationEnumeration::Query,
+                    ephemeral: None,
+                    unique_batch_item_id: None,
+                    request_payload: kmip_1_4::kmip_operations::Operation::Query(
+                        kmip_1_4::kmip_operations::Query {
+                            query_function: Some(vec![
+                                QueryFunction::QueryProfiles,
+                                QueryFunction::QueryValidations,
+                            ]),
+                        },
+                    ),
+                    message_extension: None,
+                },
+            ))],
+        };
+        let response = get_client()
+            .send_request::<RequestMessage, ResponseMessage>(KmipFlavor::Kmip1, &request_message)
+            .expect("Failed to send request");
+        let Some(ResponseMessageBatchItemVersioned::V14(batch_item)) =
+            response.batch_item.into_iter().next()
+        else {
+            panic!("Expected a V14 response batch item");
+        };
+        let Some(kmip_1_4::kmip_operations::Operation::QueryResponse(query_response)) =
+            batch_item.response_payload
+        else {
+            panic!("Expected QueryResponse");
+        };
+        assert_eq!(
+            query_response.profiles_information.is_some(),
+            minor >= 3,
+            "KMIP 1.{minor}"
+        );
+        if minor < 3 {
+            assert!(
+                query_response.validation_information.is_none(),
+                "KMIP 1.{minor}"
+            );
+        }
+    }
+}
+
 /// Ping, Set Constraints and Get Constraints are KMIP 2.1 operations: they do not occur in the
 /// KMIP 2.0 specification, so a 2.0 Query must not list them (Login stays: it is in 2.0).
 #[test]

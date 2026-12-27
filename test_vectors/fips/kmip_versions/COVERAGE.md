@@ -1,6 +1,6 @@
 # KMIP Version Matrix — Coverage Rationale
 
-These 173 vectors test a deliberate **subset** of KMIP operations across protocol
+These 174 vectors test a deliberate **subset** of KMIP operations across protocol
 versions 1.0–2.1. The purpose is to validate **wire format and enum serialization
 compatibility** across versions, not to exhaustively exercise every operation
 (that is already covered by the 500+ regression vectors in `test_vectors/fips/`
@@ -8,7 +8,7 @@ and `test_vectors/non-fips/`).
 
 ## Test scenario coverage matrix
 
-**173 vectors across 7 KMIP versions and 41 distinct scenarios.**
+**174 vectors across 7 KMIP versions and 41 distinct scenarios.**
 
 | # | Scenario | Cat | St | 1.0 | 1.1 | 1.2 | 1.3 | 1.4 | 2.0 | 2.1 |
 |---|----------|-----|----|-----|-----|-----|-----|-----|-----|-----|
@@ -44,7 +44,7 @@ and `test_vectors/non-fips/`).
 | 30 | `derive_hkdf_sha256` | Derive | 6 | — | — | — | — | — | ✓ | ✓ |
 | 31 | `get_key_value_attributes` | Gen | 3–5 | ✓ | — | — | ✓ | ✓ | — | — |
 | 32 | `query_rngs` | Gen | 1 | — | — | — | ✓ | ✓ | ✓ | ✓ |
-| 33 | `query_profiles` | Gen | 1 | — | — | — | ✓ | ✓ | ✓ | ✓ |
+| 33 | `query_profiles` | Gen | 1 | — | — | ✓ | ✓ | ✓ | ✓ | ✓ |
 | 34 | `json_underscore_enums` | JSON | 6 | — | — | — | — | — | — | ✓ |
 | 35 | `json_id_placeholder_enum` | JSON | 1 | — | — | — | — | — | — | ✓ |
 | 36 | `json_pkcs12_friendly_name` | JSON | 6 | — | — | — | — | — | — | ✓ |
@@ -61,7 +61,7 @@ and `test_vectors/non-fips/`).
 |---------|---------|-----------------|
 | 1.0 | 6 | Foundation: Check, Query, GetAttributes, Locate, PBKDF2 |
 | 1.1 | 6 | + DiscoverVersions |
-| 1.2 | 24 | + AES-128/192/256 (GCM/CBC/ECB), EC-P256/P384 sign, RSA-2048 OAEP/PSS/PKCS1.5 sign, RSA-4096 OAEP, HMAC-SHA256/384/512, RNGRetrieve |
+| 1.2 | 25 | + AES-128/192/256 (GCM/CBC/ECB), EC-P256/P384 sign, RSA-2048 OAEP/PSS/PKCS1.5 sign, RSA-4096 OAEP, HMAC-SHA256/384/512, RNGRetrieve, Query Profiles (no Profile Information before 1.3) |
 | 1.3 | 32 | + Hash SHA256/384/512, SHA3-256/512 |
 | 1.4 | 32 | (same matrix as 1.3 — wire format unchanged) |
 | 2.0 | 34 | + HKDF derivation |
@@ -88,7 +88,7 @@ and `test_vectors/non-fips/`).
 | GetAttributes | Validates attribute response format differences |
 | Get | Key Value never embeds Random Number Generator or other PyKMIP-undecodable attributes; Get Attributes still returns them |
 | Query (QueryRNGs) | RNGParameters / RNGAlgorithm / DRBGAlgorithm tag serialization (#1641) |
-| Query (QueryProfiles) | Profile Information per version: Baseline Server (`0x0000012B`) for 2.x, vendor name `KMIP21` (`0x80000001`) for 1.x (#1853) |
+| Query (QueryProfiles) | Profile Information per version: Baseline Server (`0x0000012B`) for 2.x, vendor name `KMIP21` (`0x80000001`) for 1.3–1.4, none for 1.2 (#1853) |
 
 ## Operations tested implicitly
 
