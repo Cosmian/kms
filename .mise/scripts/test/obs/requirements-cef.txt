@@ -4,9 +4,9 @@
 #
 #    pip-compile --generate-hashes --no-strip-extras --output-file=.mise/scripts/test/obs/requirements-cef.txt .mise/scripts/test/obs/requirements-cef.in
 #
-jc==1.26.3 \
-    --hash=sha256:0ac2a6a7130dd40635bd328756169803f269941dfc96b241113ba91553626908 \
-    --hash=sha256:19fcfa9c3d7ad4261bf9dd4accb4a1038c82902efe2463723fd2a3f163ce1ae9
+jc==1.27.0 \
+    --hash=sha256:6645a322672d4b8811f9b8ad09665b9463b6f388d5e916e2a2d9fc4b43ba3ec0 \
+    --hash=sha256:867a18b4c20749e6771edcb38dbb6c9dd4cbf3ee076145519b66003867ebb544
     # via -r requirements-cef.in
 pygments==2.21.0 \
     --hash=sha256:2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9 \
