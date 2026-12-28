@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="290" viewBox="0 0 820 290" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">AES-CCM first block: a 12-byte nonce leaves 3 bytes for the message length</title>
+  <desc id="d">B0, the first 16-byte block of AES-CCM (NIST SP 800-38C), holds a 1-byte Flags field, the 12-byte nonce N and a 3-byte message length Q, so one message holds at most 2^24 − 1 bytes; the key is AES 128, 192 or 256 bits. Encrypt returns the ciphertext, the same length as the plaintext, and a 16-byte Authenticated Encryption Tag; Tag Length must be 16.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;font-weight:400;fill:#57606a}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M83 116Q83 122 89 122L357 122Q363 122 363 128Q363 122 369 122L637 122Q643 122 643 116"/>
+    <path class="edge" d="M647 116Q647 122 653 122L709 122Q715 122 715 128Q715 122 721 122L778 122Q784 122 784 116"/>
+  </g>
+  <g id="nodes">
+    <rect x="34" y="52" width="47" height="56" fill="#fff1ec" stroke="#f14611" stroke-width="1.5"/>
+    <rect x="81" y="52" width="564" height="56" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5"/>
+    <rect x="645" y="52" width="141" height="56" fill="#fff1ec" stroke="#f14611" stroke-width="1.5"/>
+    <path d="M128 100L128 108" stroke="#1565c0"/>
+    <path d="M175 100L175 108" stroke="#1565c0"/>
+    <path d="M222 100L222 108" stroke="#1565c0"/>
+    <path d="M269 100L269 108" stroke="#1565c0"/>
+    <path d="M316 100L316 108" stroke="#1565c0"/>
+    <path d="M363 100L363 108" stroke="#1565c0"/>
+    <path d="M410 100L410 108" stroke="#1565c0"/>
+    <path d="M457 100L457 108" stroke="#1565c0"/>
+    <path d="M504 100L504 108" stroke="#1565c0"/>
+    <path d="M551 100L551 108" stroke="#1565c0"/>
+    <path d="M598 100L598 108" stroke="#1565c0"/>
+    <path d="M692 100L692 108" stroke="#f14611"/>
+    <path d="M739 100L739 108" stroke="#f14611"/>
+    <rect x="34" y="200" width="368" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="418" y="200" width="368" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+  </g>
+  <g id="labels">
+    <text class="t" x="57.5" y="77" text-anchor="middle">Flags</text>
+    <text class="s" x="57.5" y="95" text-anchor="middle">1 byte</text>
+    <text class="t" x="363" y="77" text-anchor="middle">Nonce N</text>
+    <text class="s" x="363" y="95" text-anchor="middle">12 bytes</text>
+    <text class="t" x="715.5" y="77" text-anchor="middle">Length Q</text>
+    <text class="s" x="715.5" y="95" text-anchor="middle">3 bytes</text>
+    <text class="t" x="34" y="36">B0 (first block, NIST SP 800-38C)</text>
+    <text class="s" x="786" y="36" text-anchor="end">AES key: 128, 192 or 256 bits</text>
+    <text class="s" x="363" y="148" text-anchor="middle">12 bytes (96 bits), required length</text>
+    <text xml:space="preserve" class="s" x="715" y="148" text-anchor="middle">message ≤ 2<tspan dy="-5">24</tspan><tspan dy="5"> − 1 bytes</tspan></text>
+    <text class="t" x="34" y="188">Encrypt returns</text>
+    <text class="t" x="218" y="222" text-anchor="middle">Data: ciphertext</text>
+    <text class="s" x="218" y="240" text-anchor="middle">same length as the plaintext</text>
+    <text class="t" x="602" y="222" text-anchor="middle">Authenticated Encryption Tag</text>
+    <text class="s" x="602" y="240" text-anchor="middle">16 bytes (128 bits)</text>
+    <text class="s" x="602" y="274" text-anchor="middle">Tag Length must be 16</text>
+  </g>
+</svg>

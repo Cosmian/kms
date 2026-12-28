@@ -1,0 +1,15 @@
+{
+  "tag": "Encrypt",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{stored_key_id}}"
+    },
+    {
+      "tag": "Data",
+      "type": "ByteString",
+      "value": "6BC1BEE22E409F96E93D7E117393172A"
+    }
+  ]
+}

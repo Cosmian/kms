@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="352" viewBox="0 0 820 352" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Hybrid KEM: a pre-quantum and a post-quantum KEM joined by a SHA-256 combiner</title>
+  <desc id="d">A pre-quantum KEM (P-256 or Curve25519) and a post-quantum KEM (ML-KEM-512 or ML-KEM-768) each output a shared secret and an encapsulation. The SHA-256 KEM combiner turns both shared secrets into the final shared secret, and both encapsulations form the hybrid encapsulation sent to the recipient. The shared secret stays secret while at least one KEM is unbroken.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M234 52H707Q715 52 715 60V116" marker-end="url(#ah)"/>
+    <path class="edge" d="M234 268H707Q715 268 715 260V204" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M234 88H259Q267 88 267 96V140Q267 148 275 148H300" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M234 232H259Q267 232 267 224V180Q267 172 275 172H300" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M440 160H476" marker-end="url(#ah-hot)"/>
+  </g>
+  <g id="nodes">
+    <rect x="24" y="40" width="210" height="60" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="129" y="65" text-anchor="middle">Pre-quantum KEM</text>
+    <text class="s" x="129" y="83" text-anchor="middle">P-256 or Curve25519</text>
+    <rect x="24" y="220" width="210" height="60" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="129" y="245" text-anchor="middle">Post-quantum KEM</text>
+    <text class="s" x="129" y="263" text-anchor="middle">ML-KEM-512 or ML-KEM-768</text>
+    <rect x="300" y="130" width="140" height="60" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="370" y="155" text-anchor="middle">KEM combiner</text>
+    <text class="s" x="370" y="173" text-anchor="middle">SHA-256</text>
+    <rect x="476" y="136" width="130" height="48" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="541" y="165" text-anchor="middle">shared secret</text>
+    <rect x="630" y="116" width="170" height="88" rx="18" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="715" y="144" text-anchor="middle">hybrid</text>
+    <text class="t" x="715" y="160" text-anchor="middle">encapsulation</text>
+    <text class="s" x="715" y="182" text-anchor="middle">sent to the recipient</text>
+    <rect x="176" y="304" width="468" height="32" rx="6" class="note" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <rect x="249" y="107" width="36" height="22" rx="9" class="pill"/>
+    <text class="lbl" x="267" y="122" text-anchor="middle">ss1</text>
+    <rect x="249" y="191" width="36" height="22" rx="9" class="pill"/>
+    <text class="lbl" x="267" y="206" text-anchor="middle">ss2</text>
+    <rect x="498" y="41" width="44" height="22" rx="9" class="pill"/>
+    <text class="lbl" x="520" y="56" text-anchor="middle">enc1</text>
+    <rect x="498" y="257" width="44" height="22" rx="9" class="pill"/>
+    <text class="lbl" x="520" y="272" text-anchor="middle">enc2</text>
+    <text class="s" x="410" y="324" text-anchor="middle">The shared secret stays secret while at least one KEM is unbroken.</text>
+  </g>
+</svg>
