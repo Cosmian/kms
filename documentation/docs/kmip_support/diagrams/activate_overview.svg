@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="400" viewBox="0 0 820 400" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Activate: permission check, Pre-Active only, state set to Active with the Activation Date</title>
+  <desc id="d">A client sends an Activate request with the Unique Identifier. The KMS retrieves the object for the caller (owner, Crypto Officer, or activate or get grant), checks the object type, accepts only a Pre-Active object, then stores the Active state and the Activation Date and returns the Unique Identifier.</desc>
+  <defs>
+    <style>
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lb{font-size:12px;fill:#1a1a1a;paint-order:stroke;stroke:#ffffff;stroke-width:4px;stroke-linejoin:round}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="288" y="80" width="492" height="72" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="288" y="176" width="241" height="88" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="539" y="176" width="241" height="88" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="288" y="288" width="492" height="64" rx="10"/>
+    </clipPath>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="20" y="40" width="208" height="340" rx="14" fill="#e8f0fb" stroke="#1565c0"/>
+    <text class="zl" x="32" y="60" fill="#1565c0">CLIENT: CKMS OR KMIP</text>
+    <rect class="zone" x="268" y="40" width="532" height="340" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="280" y="60" fill="#f14611">EVIDEN KMS</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M212 116L288 116" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M408 152L408 176" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M529 220L539 220" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M659 264L659 288" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M288 316L212 316" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="36" y="80" width="176" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="50" y="104">Activate request</text>
+    <text class="s" x="50" y="122">Unique Identifier</text>
+    <rect x="36" y="280" width="176" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="50" y="304">Response</text>
+    <text class="s" x="50" y="322">Unique Identifier</text>
+    <text class="s" x="50" y="338">of the active object</text>
+    <rect x="288" y="80" width="492" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="288" y="80" width="492" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <text class="t" x="302" y="104">Retrieve the object</text>
+    <text class="s" x="302" y="122">owner, Crypto Officer, activate or get grant;</text>
+    <text class="s" x="302" y="138">else Object_Not_Found</text>
+    <rect x="288" y="176" width="241" height="88" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="288" y="176" width="241" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <text class="t" x="302" y="200">Check type and state</text>
+    <text class="s" x="302" y="218">wrong type: Invalid_Object_Type</text>
+    <text class="s" x="302" y="234">not Pre-Active:</text>
+    <text class="s" x="302" y="250">Wrong_Key_Lifecycle_State</text>
+    <rect x="539" y="176" width="241" height="88" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="539" y="176" width="241" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <text class="t" x="553" y="200">Store Active</text>
+    <text class="s" x="553" y="218">State: Active</text>
+    <text class="s" x="553" y="234">Activation Date: now</text>
+    <rect x="288" y="288" width="492" height="64" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="288" y="288" width="492" height="4" fill="#f14611" clip-path="url(#c4)"/>
+    <text class="t" x="302" y="312">Return the Unique Identifier</text>
+    <text class="s" x="302" y="330">disabled flag, Archive Date: unchanged</text>
+  </g>
+  <g id="labels">
+  </g>
+</svg>

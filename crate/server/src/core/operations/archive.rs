@@ -445,6 +445,88 @@ mod tests {
         Ok(())
     }
 
+    /// Archived objects stay on-line (KMIP 2.1 §6.1.4 lets the server decide, see
+    /// `documentation/docs/kmip_support/lifecycle.md`): a default Locate returns them and a
+    /// Storage Status Mask with only Archival Storage matches nothing. Switching to the spec's
+    /// archival storage must change this test on purpose.
+    #[tokio::test]
+    async fn archived_object_stays_online_for_locate() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::{
+            kmip_2_1::{
+                kmip_attributes::Attributes,
+                kmip_operations::{Destroy, Locate},
+                kmip_types::StorageStatusMask,
+            },
+            time_normalize,
+        };
+
+        let kms = test_kms().await?;
+        let owner = UserId::from("archive_locate@example.com");
+        let locate_with = |uid: &UniqueIdentifier, mask: Option<StorageStatusMask>| Locate {
+            storage_status_mask: mask,
+            attributes: Attributes {
+                unique_identifier: Some(uid.clone()),
+                ..Attributes::default()
+            },
+            ..Locate::default()
+        };
+
+        let uid = create_key(&kms, &owner).await?;
+        archive(&kms, archive_req(&uid), &owner).await?;
+        for (mask, expected) in [
+            (None, Some(vec![uid.clone()])),
+            (Some(StorageStatusMask::ArchivalStorage), None),
+            (
+                Some(StorageStatusMask::OnlineStorage | StorageStatusMask::ArchivalStorage),
+                Some(vec![uid.clone()]),
+            ),
+        ] {
+            let label = format!("{mask:?}");
+            let found = kms
+                .locate(locate_with(&uid, mask), &owner)
+                .await?
+                .unique_identifier;
+            assert_eq!(found, expected, "mask {label}");
+        }
+
+        // An archived object that is then destroyed is no longer on-line.
+        let mut request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            CryptographicAlgorithm::AES,
+            EMPTY_TAGS,
+            false,
+            None,
+        )?;
+        // Pre-Active, so it can be destroyed without a Revoke.
+        request.attributes.activation_date = Some(time_normalize()? + time::Duration::hours(1));
+        let destroyed = kms.create(request, &owner).await?.unique_identifier;
+        archive(&kms, archive_req(&destroyed), &owner).await?;
+        kms.destroy(
+            Destroy {
+                unique_identifier: Some(destroyed.clone()),
+                ..Destroy::default()
+            },
+            &owner,
+        )
+        .await?;
+        let found = kms
+            .locate(locate_with(&destroyed, None), &owner)
+            .await?
+            .unique_identifier;
+        assert_eq!(found, None);
+        let found = kms
+            .locate(
+                locate_with(&destroyed, Some(StorageStatusMask::DestroyedStorage)),
+                &owner,
+            )
+            .await?
+            .unique_identifier;
+        assert_eq!(found, Some(vec![destroyed]));
+        Ok(())
+    }
+
     /// A Crypto Officer may archive and recover an object it does not own.
     #[tokio::test]
     async fn crypto_officer_may_archive_any_object() -> KResult<()> {

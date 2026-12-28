@@ -340,7 +340,6 @@ Crate path: `crate/server`
 | `trace` | `Set Attribute: Retrieved target object` | `src/core/operations/attributes/set.rs` | — | — |
 | `trace` | `Set Attribute: Vendor Attribute: {}` | `src/core/operations/attributes/set.rs` | — | — |
 | `trace` | `sk_uid: {sk_uid}, pk_uid: {pk_uid}` | `src/core/operations/create_key_pair.rs` | `sk_uid` — …<br>`pk_uid` — … | — |
-| `trace` | `state_allows: {state_allows}: state: {state}, operation_type: {operation_type}` | `src/core/retrieve_object_utils.rs` | `state_allows` — …<br>`state` — …<br>`operation_type` — … | — |
 | `trace` | `Subject name: {:?}` | `src/core/operations/certify/certify_op.rs` | — | — |
 | `trace` | `The wrapping key {wrapping_key_uid} is authorized to wrap keys` | `src/core/wrapping/wrap.rs` | `wrapping_key_uid` — … | — |
 | `trace` | `TLS Authentication...` | `src/middlewares/tls_auth.rs` | — | — |
@@ -366,7 +365,7 @@ Crate path: `crate/server`
 | `trace` | `verify_chain_signature: entering: number of certificates: {}` | `src/core/operations/validate.rs` | — | — |
 | `trace` | `verify_crls: exiting in success` | `src/core/operations/validate.rs` | — | — |
 | `trace` | `Waiting for test socket server to start...` | `src/socket_server.rs` | — | — |
-| `trace` | `wrapped_key length: {} chars` | `src/routes/google_cse/operations.rs` | — | — |
+| `trace` | `wrapped_key length: {} chars` | `src/routes/google_cse/operations.rs` | — | ×2 in this file |
 | `trace` | `Wrapping key retrieved successfully: {wrapping_key}` | `src/core/wrapping/wrap.rs` | `wrapping_key` — … | — |
 | `trace` | `Wrapping key with id: {wrapping_key_id}` | `src/core/wrapping/wrap.rs` | `wrapping_key_id` — … | — |
 | `trace` | `{debug_msg}. Certificate: subject: {:?}, AKI: {:?}, SKI: {:?}` | `src/core/operations/validate.rs` | `debug_msg` — … | — |
@@ -909,6 +908,8 @@ Crate path: `crate/server`
 | `info` | `` AWS XKS: backfilled `{AWS_XKS_SYSTEM_TAG}` on {stamped} existing key(s) already granted to `{AWS_XKS_SERVICE_USER}` `` | `src/start_kms_server.rs` | `AWS_XKS_SYSTEM_TAG`, `stamped`, `AWS_XKS_SERVICE_USER` | - |
 | `info` | `KMIP Set Defaults from user {user:?}: {} object default(s)` | `src/core/operations/defaults.rs` | `user` | - |
 | `debug` | `Certify: no issuer link on the certificate request, signing with the default CA '{uid}'` | `src/core/operations/certify/resolve_issuer.rs` | `uid`: the `[kmip] certify_default_ca_uid` certificate UID | A Certify of a PKCS#10 request without issuer link uses the configured default CA; the requester's `certify` rights are still checked |
+| `info` | `unwrapped a KMS <= 4.18 RFC 5649 wrapped key for resource_name {:?}` | `src/routes/google_cse/operations.rs` | - | - |
+| `trace` | `state {state} does not allow operation {operation_type}` | `src/core/retrieve_object_utils.rs` | `state`, `operation_type` | - |
 
 ### `cosmian_kms_server_database`
 
@@ -1070,6 +1071,7 @@ Crate path: `crate/crypto`
 | `error` | `Error verifying ({:?}) signature: {} bytes, data: {} bytes, error: {err:?}` | `src/crypto/rsa/verify.rs` | `err` | - |
 | `error` | `Error verifying digest ({:?}) signature: {} bytes, data: {} bytes, error: {err:?}` | `src/crypto/rsa/verify.rs` | `err` | ×2 in this file |
 | `error` | `Error verifying raw ({:?}) signature: {} bytes, data: {} bytes, error: {err:?}` | `src/crypto/rsa/verify.rs` | `err` | - |
+| `trace` | `AES-CCM decrypt failed: {e}` | `src/crypto/symmetric/aes_ccm.rs` | `e` | - |
 
 ### `cosmian_kmip`
 

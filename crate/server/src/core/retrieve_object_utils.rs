@@ -96,55 +96,8 @@ async fn retrieve_object(
     {
         trace!("Checking key with ID: {}", owm.id());
         let state = owm.state();
-        // Allow retrieval based on state and operation semantics.
-        // Rules:
-        // - Active / PreActive: always retrievable.
-        // - Compromised: permitted for Get / Export / GetAttributes (profiling vectors inspect attrs post-revoke).
-        // - Destroyed / Destroyed_Compromised: ONLY permit GetAttributes so clients can read lifecycle state.
-        let state_allows = match state {
-            State::Active | State::PreActive | State::Deactivated => true,
-            State::Compromised => matches!(
-                operation_type,
-                KmipOperation::Get
-                    | KmipOperation::Export
-                    | KmipOperation::GetAttributes
-                    // Attribute operations do not expose key material; KMIP allows
-                    // adding/modifying/deleting attributes on compromised objects
-                    // (SKFF-M-9 test vectors exercise exactly this flow).
-                    | KmipOperation::AddAttribute
-                    | KmipOperation::ModifyAttribute
-                    | KmipOperation::SetAttribute
-                    | KmipOperation::DeleteAttribute
-                    // Activate on a compromised key must return Wrong_Key_Lifecycle_State
-                    // ("cannot be activated") rather than Object_Not_Found; allow retrieval
-                    // so activate.rs can emit the correct lifecycle error.
-                    | KmipOperation::Activate
-                    // Validate reports a revoked certificate as Invalid (KMIP 2.1 §6.1.58)
-                    | KmipOperation::Validate
-            ),
-            State::Destroyed | State::Destroyed_Compromised => {
-                // KMIP profiles expect Get on a destroyed object to return OperationFailed / ObjectDestroyed
-                // rather than ObjectNotFound. We therefore allow retrieval for Get so the operation layer
-                // can emit the correct Object_Destroyed error (BL-M-8-21 vector). Still restrict other
-                // operations besides GetAttributes and Get.
-                // Similarly, Activate on a destroyed object must return Wrong_Key_Lifecycle_State
-                // ("cannot be activated") rather than Object_Not_Found; allow retrieval so activate.rs
-                // can emit the correct lifecycle error.
-                // Export of a destroyed object succeeds without key material (KMIP 2.1 §6.1.18).
-                matches!(
-                    operation_type,
-                    KmipOperation::Get
-                        | KmipOperation::Export
-                        | KmipOperation::GetAttributes
-                        | KmipOperation::Activate
-                        | KmipOperation::Validate
-                )
-            }
-        };
-        if !state_allows {
-            trace!(
-                "state_allows: {state_allows}: state: {state}, operation_type: {operation_type}"
-            );
+        if !state_allows(state, operation_type) {
+            trace!("state {state} does not allow operation {operation_type}");
             continue;
         }
 
@@ -158,23 +111,8 @@ async fn retrieve_object(
             if !tsa {
                 ensure_not_reserved_for_tsa(kms, &owm, operation_type).await?;
             }
-            // Administrative disable (kill-switch): once the caller is known to be authorized,
-            // refuse every operation but attribute reads/writes and lifecycle changes, so an
-            // officer can still inspect, enable, revoke or destroy the object. Fail closed:
-            // an operation not listed here is refused.
-            if owm.is_disabled()
-                && !matches!(
-                    operation_type,
-                    KmipOperation::GetAttributes
-                        | KmipOperation::AddAttribute
-                        | KmipOperation::ModifyAttribute
-                        | KmipOperation::SetAttribute
-                        | KmipOperation::DeleteAttribute
-                        | KmipOperation::Activate
-                        | KmipOperation::Revoke
-                        | KmipOperation::Destroy
-                )
-            {
+            // Checked once the caller is known to be authorized (see `disabled_allows`).
+            if owm.is_disabled() && !disabled_allows(operation_type) {
                 disabled_refusal.get_or_insert_with(|| disabled_error(owm.id()));
                 continue;
             }
@@ -275,6 +213,66 @@ async fn retrieve_object(
             format!("object not found for identifier {object_handle}"),
         )
     }))
+}
+
+/// Whether an object in `state` may be retrieved for `operation`; a refused object is skipped
+/// as if it did not exist. The retrieval check behind part of the state × operation matrix of
+/// `documentation/docs/kmip_support/lifecycle.md`, pinned by `state_allows_matrix`.
+/// Per-operation state checks (e.g. `accepted_states()` of the cryptographic operations) apply
+/// on top.
+const fn state_allows(state: State, operation: KmipOperation) -> bool {
+    match state {
+        State::Active | State::PreActive | State::Deactivated => true,
+        State::Compromised => matches!(
+            operation,
+            KmipOperation::Get
+                | KmipOperation::Export
+                | KmipOperation::GetAttributes
+                // Attribute operations do not expose key material; KMIP allows
+                // adding/modifying/deleting attributes on compromised objects
+                // (SKFF-M-9 test vectors exercise exactly this flow).
+                | KmipOperation::AddAttribute
+                | KmipOperation::ModifyAttribute
+                | KmipOperation::SetAttribute
+                | KmipOperation::DeleteAttribute
+                // Activate on a compromised key must return Wrong_Key_Lifecycle_State
+                // ("cannot be activated") rather than Object_Not_Found; allow retrieval
+                // so activate.rs can emit the correct lifecycle error.
+                | KmipOperation::Activate
+                // Validate reports a revoked certificate as Invalid (KMIP 2.1 §6.1.58)
+                | KmipOperation::Validate
+        ),
+        // KMIP profiles expect Get on a destroyed object to return OperationFailed / ObjectDestroyed
+        // rather than ObjectNotFound (BL-M-8-21 vector), and Activate to return
+        // Wrong_Key_Lifecycle_State: retrieval is allowed so the operation layer emits that error.
+        // Export of a destroyed object succeeds without key material (KMIP 2.1 §6.1.18).
+        State::Destroyed | State::Destroyed_Compromised => matches!(
+            operation,
+            KmipOperation::Get
+                | KmipOperation::Export
+                | KmipOperation::GetAttributes
+                | KmipOperation::Activate
+                | KmipOperation::Validate
+        ),
+    }
+}
+
+/// Whether `operation` may run on an administratively disabled object (kill-switch): only
+/// attribute reads/writes and lifecycle changes, so an officer can still inspect, enable,
+/// revoke or destroy it. Fail closed: an operation not listed here is refused. Pinned by
+/// `disabled_allows_matrix`.
+const fn disabled_allows(operation: KmipOperation) -> bool {
+    matches!(
+        operation,
+        KmipOperation::GetAttributes
+            | KmipOperation::AddAttribute
+            | KmipOperation::ModifyAttribute
+            | KmipOperation::SetAttribute
+            | KmipOperation::DeleteAttribute
+            | KmipOperation::Activate
+            | KmipOperation::Revoke
+            | KmipOperation::Destroy
+    )
 }
 
 /// RFC 3161 §2.1: the TSA key is used exclusively for time-stamp tokens. While `tsp_enabled`,
@@ -481,11 +479,91 @@ mod tests {
     };
     use time::Duration;
 
-    use super::{is_hsm_admin_of, retrieve_object_for_operation};
+    use super::{disabled_allows, is_hsm_admin_of, retrieve_object_for_operation, state_allows};
     use crate::{
         config::HsmInstanceParams, core::uid_utils::ObjectHandle, error::KmsError,
         middlewares::UserId, result::KResult, tests::test_utils::test_kms,
     };
+
+    /// Every `KmipOperation`, from its `repr`: a new variant is covered without editing the tests.
+    fn all_operations() -> Vec<KmipOperation> {
+        use strum::EnumCount;
+        (0..KmipOperation::COUNT)
+            .map(|repr| {
+                u8::try_from(repr)
+                    .ok()
+                    .and_then(KmipOperation::from_repr)
+                    .expect("KmipOperation discriminants are contiguous from 0")
+            })
+            .collect()
+    }
+
+    /// Pins the state × operation retrieval matrix documented in
+    /// `documentation/docs/kmip_support/lifecycle.md`: one explicit row per KMIP State, checked
+    /// against every `KmipOperation`. Changing an arm of `state_allows` must change this table.
+    #[test]
+    fn state_allows_matrix() {
+        use KmipOperation as Op;
+        let destroyed = [
+            Op::Get,
+            Op::Export,
+            Op::GetAttributes,
+            Op::Activate,
+            Op::Validate,
+        ];
+        let compromised = [
+            Op::Get,
+            Op::Export,
+            Op::GetAttributes,
+            Op::AddAttribute,
+            Op::ModifyAttribute,
+            Op::SetAttribute,
+            Op::DeleteAttribute,
+            Op::Activate,
+            Op::Validate,
+        ];
+        let all = all_operations();
+        let rows: [(State, &[Op]); 6] = [
+            (State::PreActive, &all),
+            (State::Active, &all),
+            (State::Deactivated, &all),
+            (State::Compromised, &compromised),
+            (State::Destroyed, &destroyed),
+            (State::Destroyed_Compromised, &destroyed),
+        ];
+        for (state, allowed) in rows {
+            for operation in &all {
+                assert_eq!(
+                    state_allows(state, *operation),
+                    allowed.contains(operation),
+                    "state {state}, operation {operation}"
+                );
+            }
+        }
+    }
+
+    /// Pins the operations a disabled object still allows (fail closed for any other one).
+    #[test]
+    fn disabled_allows_matrix() {
+        use KmipOperation as Op;
+        let allowed = [
+            Op::GetAttributes,
+            Op::AddAttribute,
+            Op::ModifyAttribute,
+            Op::SetAttribute,
+            Op::DeleteAttribute,
+            Op::Activate,
+            Op::Revoke,
+            Op::Destroy,
+        ];
+        for operation in all_operations() {
+            assert_eq!(
+                disabled_allows(operation),
+                allowed.contains(&operation),
+                "operation {operation}"
+            );
+        }
+    }
 
     /// A time-based transition persisted during retrieval bumps the stored version: the
     /// returned object must be the refreshed store snapshot (persisted state, current

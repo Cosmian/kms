@@ -1,0 +1,7 @@
+## Documentation
+
+- Add the "Managed-object lifecycle" page: the 6 KMIP states and their transitions, which operations each state allows (with the error codes), how Archive and the Disable flag combine with the State, and who may run each lifecycle operation. Add the Activate and "Archive and Recover" operation pages, and state on the Locate page that archived objects stay on-line: a default Locate returns them and a Storage Status Mask with only Archival Storage matches nothing ([#1873](https://github.com/Cosmian/kms/issues/1873))
+
+---
+
+Refs #1873
