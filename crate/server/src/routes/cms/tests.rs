@@ -95,9 +95,9 @@ async fn certify(kms: &KMS, uid: &str, owner: &UserId) -> KResult<()> {
         cryptographic_usage_mask: Some(
             CryptographicUsageMask::Sign | CryptographicUsageMask::Decrypt,
         ),
-        certificate_attributes: Some(CertificateAttributes::parse_subject_line(&format!(
-            "C=FR, O=KMS Test, CN={uid}"
-        ))?),
+        certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
+            &format!("C=FR, O=KMS Test, CN={uid}"),
+        )?)),
         ..Attributes::default()
     };
     kms.certify(
