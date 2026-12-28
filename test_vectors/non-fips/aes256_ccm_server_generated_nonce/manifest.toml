@@ -1,0 +1,28 @@
+name = "AES-256-CCM Encrypt and Decrypt with a server-generated nonce and AAD"
+description = "Creates an AES-256 key, encrypts with AAD and no IV using AES-CCM: the server returns a 12-byte nonce and a 16-byte tag; decrypting with them and the AAD returns the plaintext"
+
+[[steps]]
+operation = "Create"
+request = "step1_create_key.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Encrypt"
+request = "step2_encrypt.json"
+assert_success = true
+
+[steps.capture]
+ciphertext = "Data"
+nonce = "IVCounterNonce"
+auth_tag = "AuthenticatedEncryptionTag"
+
+[[steps]]
+operation = "Decrypt"
+request = "step3_decrypt.json"
+assert_success = true
+
+[steps.assert_fields]
+Data = "48656C6C6F2C20576F726C642120546869732069732061207465737420666F72204145532D43434D"
