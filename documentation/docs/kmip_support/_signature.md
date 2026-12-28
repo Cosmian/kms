@@ -12,11 +12,12 @@ The SignatureVerify operation validates a digital signature against provided dat
 
 ## Implementation
 
-The Eviden KMS server supports signing with RSA and EC private keys, as well as OpenPGP keys (`PGPKey`, non-FIPS mode). The signature algorithms supported include:
+The Eviden KMS server supports signing with RSA, EC and (non-FIPS mode) DSA private keys, as well as OpenPGP keys (`PGPKey`, non-FIPS mode). The signature algorithms supported include:
 
 - RSA-PKCS#1 v1.5 with SHA-256, SHA-384, SHA-512
 - RSA-PSS with SHA-256, SHA-384, SHA-512
-- ECDSA with SHA-256, SHA-384, SHA-512
+- ECDSA with SHA-256, SHA-384, SHA-512 (the Brainpool r1 curves in non-FIPS mode)
+- DSA with SHA-224, SHA-256, SHA-384, SHA-512 (non-FIPS mode)
 - Ed25519 (signature verification only for imported keys)
 - OpenPGP detached signatures (SHA-256, RSA or Ed25519)
 
@@ -52,6 +53,12 @@ used. With no parameters at all, the server signs RSASSA-PSS SHA-256 (RSA) or EC
 refuse the same contradictions with `Bad_Cryptographic_Parameters`, with one difference: an RSA request without a
 `Padding Method` or `Digital Signature Algorithm` (no parameters, or a `Hashing Algorithm` only) signs
 RSASSA-PKCS1-v1_5 on an HSM; with no parameters, an HSM EC key signs ECDSA with the curve's hash.
+
+A DSA key (non-FIPS) hashes `Data` with the digest of the `Digital Signature Algorithm` (`DSAWithSHA224`,
+`DSAWithSHA256`), else of the `Hashing Algorithm` (SHA-224, SHA-256, SHA-384 or SHA-512), else SHA-256; SHA-1
+(`DSAWithSHA1` or `Hashing Algorithm` SHA-1) returns `Unsupported_Cryptographic_Parameters`. `Digested Data` is signed
+as given. The signature is the DER `Dss-Sig-Value` of [RFC 3279](https://www.rfc-editor.org/rfc/rfc3279), Section
+2.2.2, "DSA Signature Algorithm", and Signature Verify expects the same encoding.
 
 An RSA key used with a non-RSA `Digital Signature Algorithm` returns `Unsupported_Cryptographic_Parameters`. A key
 whose Cryptographic Usage Mask lacks `Sign` returns `Incompatible_Cryptographic_Usage_Mask`, an object of the wrong

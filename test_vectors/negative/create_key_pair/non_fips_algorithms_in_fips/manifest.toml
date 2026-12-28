@@ -1,0 +1,21 @@
+name = "Negative: Create Key Pair - DSA, DH and brainpoolP256r1 in FIPS mode"
+description = "Tests that a FIPS build refuses to create DSA, DH and EC brainpoolP256r1 key pairs with Feature_Not_Supported"
+fips_only = true
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_dsa_keypair.json"
+assert_success = false
+assert_error_reason = "Feature_Not_Supported"
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step2_create_dh_keypair.json"
+assert_success = false
+assert_error_reason = "Feature_Not_Supported"
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step3_create_brainpool_keypair.json"
+assert_success = false
+assert_error_reason = "Feature_Not_Supported"

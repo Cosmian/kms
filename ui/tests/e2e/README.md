@@ -5,16 +5,17 @@ End-to-end tests validating the UI → WASM → KMIP → KMS pipeline.
 ## FIPS mode
 
 Run `mise run test:ui --variant fips` to execute the suite
-against a FIPS-mode KMS server. Five spec files are automatically skipped in
+against a FIPS-mode KMS server. Six spec files are automatically skipped in
 FIPS mode because they exercise algorithms that are not NIST-approved:
 
-| Skipped spec         | Reason                                                                            |
-| -------------------- | --------------------------------------------------------------------------------- |
-| `covercrypt-flow`    | Covercrypt is a non-FIPS algorithm                                                |
-| `fpe`                | FPE-FF1 is a non-FIPS algorithm                                                   |
-| `tokenize`           | Anonymization endpoints are non-FIPS only                                         |
-| `pgp-key-flow`       | OpenPGP is not available in FIPS mode                                             |
-| `pqc-hss-lms-verify` | HSS/LMS verification is non-FIPS only (no LMS in the OpenSSL FIPS provider 3.5.9) |
+| Skipped spec          | Reason                                                                            |
+| --------------------- | --------------------------------------------------------------------------------- |
+| `covercrypt-flow`     | Covercrypt is a non-FIPS algorithm                                                |
+| `fpe`                 | FPE-FF1 is a non-FIPS algorithm                                                   |
+| `tokenize`            | Anonymization endpoints are non-FIPS only                                         |
+| `pgp-key-flow`        | OpenPGP is not available in FIPS mode                                             |
+| `non-fips-algorithms` | Camellia, ARIA, SM4 and Brainpool are non-FIPS only                               |
+| `pqc-hss-lms-verify`  | HSS/LMS verification is non-FIPS only (no LMS in the OpenSSL FIPS provider 3.5.9) |
 
 In addition, specific individual tests inside otherwise-FIPS-compatible spec files
 are skipped because the underlying algorithm is not FIPS 140-3 approved:
@@ -93,6 +94,17 @@ CCM shows them, that an AES-CCM file encrypted with a caller nonce starts with t
 form refuses a non-hex or odd-length nonce without sending anything, and that
 an AES-CCM file does not decrypt with another key. In FIPS mode, checks that
 neither form offers these four modes.
+
+### non-fips-algorithms
+
+_Skipped in FIPS mode (`PLAYWRIGHT_FIPS_MODE=true`)._
+
+```mermaid
+graph LR
+    A[Create Camellia key] --> B[SM4 bits fixed to 128]
+    B --> C[Create ARIA key] --> D[ARIA-GCM encrypt] --> E[Decrypt and compare]
+    E --> F[Create Brainpool P-256r1 key pair]
+```
 
 ## RSA Keys
 

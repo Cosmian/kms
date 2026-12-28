@@ -124,7 +124,7 @@ impl KMS {
         self.try_update_tags(uid, |_owm, tags| Ok(edit(tags))).await
     }
 
-    fn allowed_dsa_key_sizes_bits() -> Vec<u32> {
+    pub(crate) fn allowed_dsa_key_sizes_bits() -> Vec<u32> {
         // DSA/DH key-size policy is distinct from RSA.
         // Keep it conservative and aligned with what we can actually generate
         // via OpenSSL in both FIPS and non-FIPS builds.
@@ -250,7 +250,10 @@ impl KMS {
             | CryptographicAlgorithm::SHA3512
             | CryptographicAlgorithm::SHAKE128
             | CryptographicAlgorithm::SHAKE256
-            | CryptographicAlgorithm::THREE_DES => {
+            | CryptographicAlgorithm::THREE_DES
+            | CryptographicAlgorithm::Camellia
+            | CryptographicAlgorithm::ARIA
+            | CryptographicAlgorithm::SM4 => {
                 match attributes.key_format_type {
                     None | Some(KeyFormatType::TransparentSymmetricKey) => {
                         // determine the key length in bytes
@@ -290,27 +293,10 @@ impl KMS {
                                 })? // bytes including parity bits
                             }
                             _ => {
-                                // Defend against resource-exhaustion attacks: reject requests for
-                                // unreasonably large symmetric keys.  The largest legitimate key
-                                // in this server is an AES-256-XTS key at 512 bits (two 256-bit
-                                // halves).  We cap at 8192 bits (1 KB) — vastly more than any
-                                // standard algorithm needs, yet still blocks 128 MB+ DoS requests.
-                                // Also require a minimum of 8 bits so the key material is non-empty.
-                                const MAX_SYMMETRIC_KEY_BITS: i32 = 8192;
-                                const MIN_SYMMETRIC_KEY_BITS: i32 = 8;
-                                let bits = attributes.cryptographic_length.unwrap_or_else(|| {
-                                    i32::try_from(AES_256_GCM_KEY_LENGTH * 8).unwrap_or(256)
-                                });
-                                if !(MIN_SYMMETRIC_KEY_BITS..=MAX_SYMMETRIC_KEY_BITS)
-                                    .contains(&bits)
-                                {
-                                    return Err(KmsError::Kmip21Error(
-                                        ErrorReason::Invalid_Attribute_Value,
-                                        format!(
-                                            "invalid symmetric key length {bits} bits: must be between {MIN_SYMMETRIC_KEY_BITS} and {MAX_SYMMETRIC_KEY_BITS}"
-                                        ),
-                                    ));
-                                }
+                                let bits = symmetric_key_bits(
+                                    *cryptographic_algorithm,
+                                    attributes.cryptographic_length,
+                                )?;
                                 usize::try_from(bits / 8).map_err(|e| {
                                     KmsError::InvalidRequest(format!(
                                         "key length conversion error: {e}"
@@ -672,10 +658,59 @@ impl KMS {
     }
 }
 
+/// Validated length in bits of a new symmetric key, or the algorithm's default when absent.
+///
+/// Camellia and ARIA: 128, 192 or 256 (default 256). SM4: 128 only (default 128). Any other
+/// algorithm: 8 to 8192 bits (default AES-256).
+pub(crate) fn symmetric_key_bits(
+    algorithm: CryptographicAlgorithm,
+    length: Option<i32>,
+) -> KResult<i32> {
+    // Defend against resource-exhaustion attacks: reject requests for unreasonably large
+    // symmetric keys. The largest legitimate key in this server is an AES-256-XTS key at 512
+    // bits (two 256-bit halves). We cap at 8192 bits (1 KB) — vastly more than any standard
+    // algorithm needs, yet still blocks 128 MB+ DoS requests. Also require a minimum of 8 bits
+    // so the key material is non-empty.
+    const MAX_SYMMETRIC_KEY_BITS: i32 = 8192;
+    const MIN_SYMMETRIC_KEY_BITS: i32 = 8;
+    let invalid = |bits: i32, expected: &str| {
+        Err(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Attribute_Value,
+            format!("invalid symmetric key length {bits} bits: {expected}"),
+        ))
+    };
+    match algorithm {
+        CryptographicAlgorithm::Camellia | CryptographicAlgorithm::ARIA => {
+            match length.unwrap_or(256) {
+                bits @ (128 | 192 | 256) => Ok(bits),
+                bits => invalid(bits, &format!("must be 128, 192 or 256 for {algorithm:?}")),
+            }
+        }
+        CryptographicAlgorithm::SM4 => match length.unwrap_or(128) {
+            128 => Ok(128),
+            bits => invalid(bits, "must be 128 for SM4"),
+        },
+        _ => {
+            let bits =
+                length.unwrap_or_else(|| i32::try_from(AES_256_GCM_KEY_LENGTH * 8).unwrap_or(256));
+            if (MIN_SYMMETRIC_KEY_BITS..=MAX_SYMMETRIC_KEY_BITS).contains(&bits) {
+                Ok(bits)
+            } else {
+                invalid(
+                    bits,
+                    &format!(
+                        "must be between {MIN_SYMMETRIC_KEY_BITS} and {MAX_SYMMETRIC_KEY_BITS}"
+                    ),
+                )
+            }
+        }
+    }
+}
+
 /// FPE-FF1, `ChaCha20` and `ChaCha20-Poly1305` are not approved in FIPS mode: refuse creating a
 /// key that could never be used, with a clear error.
 #[cfg(not(feature = "non-fips"))]
-fn fips_create_refusal(algorithm: CryptographicAlgorithm) -> Option<KmsError> {
+pub(crate) fn fips_create_refusal(algorithm: CryptographicAlgorithm) -> Option<KmsError> {
     match algorithm {
         CryptographicAlgorithm::FPE_FF1 => Some(KmsError::NotSupported(
             "FPE_FF1 key creation is not supported in FIPS mode".to_owned(),
@@ -685,13 +720,18 @@ fn fips_create_refusal(algorithm: CryptographicAlgorithm) -> Option<KmsError> {
             ErrorReason::Unsupported_Cryptographic_Parameters,
             "ChaCha20-Poly1305 is not available in FIPS mode".to_owned(),
         )),
+        CryptographicAlgorithm::Camellia
+        | CryptographicAlgorithm::ARIA
+        | CryptographicAlgorithm::SM4 => Some(KmsError::NotSupported(format!(
+            "{algorithm:?} is not available in FIPS mode"
+        ))),
         _ => None,
     }
 }
 
 /// Every symmetric algorithm may be created in a non-FIPS build.
 #[cfg(feature = "non-fips")]
-const fn fips_create_refusal(_algorithm: CryptographicAlgorithm) -> Option<KmsError> {
+pub(crate) const fn fips_create_refusal(_algorithm: CryptographicAlgorithm) -> Option<KmsError> {
     None
 }
 
@@ -739,6 +779,288 @@ mod fips_tests {
                 )) => assert_eq!(message, expected),
                 other => panic!("expected Unsupported_Cryptographic_Parameters, got {other:?}"),
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_fips_create_camellia_aria_sm4_refused() {
+        let kms = test_kms().await.unwrap();
+        for algorithm in [
+            CryptographicAlgorithm::Camellia,
+            CryptographicAlgorithm::ARIA,
+            CryptographicAlgorithm::SM4,
+        ] {
+            let create = symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                128,
+                algorithm,
+                EMPTY_TAGS,
+                false,
+                None,
+            )
+            .unwrap();
+            // NotSupported is reported as Feature_Not_Supported
+            match kms.create(create, &UserId::from("user")).await {
+                Err(KmsError::NotSupported(message)) => {
+                    assert_eq!(
+                        message,
+                        format!("{algorithm:?} is not available in FIPS mode")
+                    );
+                }
+                other => panic!("expected NotSupported, got {other:?}"),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[cfg(feature = "non-fips")]
+mod non_fips_tests {
+    use CryptographicAlgorithm::{ARIA, Camellia, SM4};
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::{BlockCipherMode, ErrorReason},
+        kmip_2_1::{
+            extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+            kmip_operations::{Decrypt, Encrypt, Get, GetAttributes},
+            kmip_types::{CryptographicAlgorithm, CryptographicParameters, UniqueIdentifier},
+            requests::symmetric_key_create_request,
+        },
+    };
+
+    use super::symmetric_key_bits;
+    use crate::{core::KMS, error::KmsError, middlewares::UserId, tests::test_utils::test_kms};
+
+    /// Create a key; `None` removes the Cryptographic Length to test the default.
+    async fn create(
+        kms: &KMS,
+        user: &UserId,
+        algorithm: CryptographicAlgorithm,
+        bits: Option<usize>,
+    ) -> Result<UniqueIdentifier, KmsError> {
+        let mut request = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            bits.unwrap_or(128),
+            algorithm,
+            EMPTY_TAGS,
+            false,
+            None,
+        )
+        .unwrap();
+        if bits.is_none() {
+            request.attributes.cryptographic_length = None;
+        }
+        Ok(kms.create(request, user).await?.unique_identifier)
+    }
+
+    fn params(mode: BlockCipherMode) -> CryptographicParameters {
+        CryptographicParameters {
+            block_cipher_mode: Some(mode),
+            ..CryptographicParameters::default()
+        }
+    }
+
+    fn encrypt(uid: &UniqueIdentifier, mode: Option<BlockCipherMode>) -> Encrypt {
+        Encrypt {
+            unique_identifier: Some(uid.clone()),
+            cryptographic_parameters: mode.map(params),
+            data: Some(b"some plaintext not block aligned".to_vec().into()),
+            ..Encrypt::default()
+        }
+    }
+
+    #[test]
+    fn test_symmetric_key_bits() {
+        for (alg, len, expected) in [
+            (Camellia, None, 256),
+            (ARIA, None, 256),
+            (SM4, None, 128),
+            (Camellia, Some(128), 128),
+            (Camellia, Some(192), 192),
+            (ARIA, Some(256), 256),
+            (SM4, Some(128), 128),
+            (CryptographicAlgorithm::AES, None, 256),
+            (CryptographicAlgorithm::AES, Some(8192), 8192),
+        ] {
+            assert_eq!(
+                symmetric_key_bits(alg, len).unwrap(),
+                expected,
+                "{alg:?} {len:?}"
+            );
+        }
+        for (alg, len) in [
+            (Camellia, 0),
+            (Camellia, -8),
+            (ARIA, 64),
+            (ARIA, 512),
+            (SM4, 256),
+            (SM4, 192),
+            (CryptographicAlgorithm::AES, 0),
+            (CryptographicAlgorithm::AES, 8200),
+        ] {
+            assert!(
+                matches!(
+                    symmetric_key_bits(alg, Some(len)),
+                    Err(KmsError::Kmip21Error(
+                        ErrorReason::Invalid_Attribute_Value,
+                        _
+                    ))
+                ),
+                "{alg:?} {len}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_create_get_camellia_aria_sm4() {
+        let kms = test_kms().await.unwrap();
+        let user = UserId::from("user");
+        for (alg, bits, expected) in [
+            (Camellia, Some(128), 128),
+            (Camellia, Some(192), 192),
+            (Camellia, Some(256), 256),
+            (Camellia, None, 256),
+            (ARIA, Some(128), 128),
+            (ARIA, Some(192), 192),
+            (ARIA, Some(256), 256),
+            (ARIA, None, 256),
+            (SM4, Some(128), 128),
+            (SM4, None, 128),
+        ] {
+            let uid = create(&kms, &user, alg, bits).await.unwrap();
+            let get = kms
+                .get(Get::from(uid.to_string().as_str()), &user)
+                .await
+                .unwrap();
+            let key_len = get.object.key_block().unwrap().key_bytes().unwrap().len();
+            assert_eq!(key_len * 8, expected, "{alg:?} {bits:?}");
+            let attributes = kms
+                .get_attributes(
+                    GetAttributes {
+                        unique_identifier: Some(uid),
+                        attribute_reference: None,
+                    },
+                    &user,
+                )
+                .await
+                .unwrap()
+                .attributes;
+            assert_eq!(attributes.cryptographic_algorithm, Some(alg));
+            assert_eq!(
+                attributes.cryptographic_length,
+                Some(i32::try_from(expected).unwrap())
+            );
+        }
+        for (alg, bits) in [(Camellia, 64), (ARIA, 512), (SM4, 256)] {
+            assert!(matches!(
+                create(&kms, &user, alg, Some(bits)).await,
+                Err(KmsError::Kmip21Error(
+                    ErrorReason::Invalid_Attribute_Value,
+                    _
+                ))
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn test_encrypt_decrypt_camellia_aria_sm4() {
+        let kms = test_kms().await.unwrap();
+        let user = UserId::from("user");
+        for (alg, bits, mode, tag_len) in [
+            (Camellia, 128, None, 0),
+            (Camellia, 192, Some(BlockCipherMode::CBC), 0),
+            (Camellia, 256, None, 0),
+            (ARIA, 128, None, 16),
+            (ARIA, 192, Some(BlockCipherMode::GCM), 16),
+            (ARIA, 256, Some(BlockCipherMode::CBC), 0),
+            (SM4, 128, None, 0),
+            (SM4, 128, Some(BlockCipherMode::CBC), 0),
+        ] {
+            let uid = create(&kms, &user, alg, Some(bits)).await.unwrap();
+            let response = kms.encrypt(encrypt(&uid, mode), &user).await.unwrap();
+            let tag = response.authenticated_encryption_tag;
+            assert_eq!(
+                tag.as_ref().map_or(0, |t| t.len()),
+                tag_len,
+                "{alg:?} {mode:?}"
+            );
+            let mut request = Decrypt {
+                unique_identifier: Some(uid),
+                cryptographic_parameters: mode.map(params),
+                data: response.data.map(|d| d.to_vec()),
+                i_v_counter_nonce: response.i_v_counter_nonce,
+                authenticated_encryption_tag: tag,
+                ..Decrypt::default()
+            };
+            let decrypted = kms.decrypt(request.clone(), &user).await.unwrap();
+            assert_eq!(
+                decrypted.data.unwrap().as_slice(),
+                b"some plaintext not block aligned".as_slice()
+            );
+            if let Some(tag) = request.authenticated_encryption_tag.take() {
+                let mut tampered = tag.to_vec();
+                tampered[0] ^= 1;
+                request.authenticated_encryption_tag = Some(tampered.into());
+                kms.decrypt(request, &user).await.unwrap_err();
+            }
+        }
+        // modes outside the supported set are refused
+        for (alg, bits, mode) in [
+            (Camellia, 256, BlockCipherMode::GCM),
+            (ARIA, 256, BlockCipherMode::XTS),
+            (SM4, 128, BlockCipherMode::GCM),
+            (SM4, 128, BlockCipherMode::ECB),
+        ] {
+            let uid = create(&kms, &user, alg, Some(bits)).await.unwrap();
+            kms.encrypt(encrypt(&uid, Some(mode)), &user)
+                .await
+                .unwrap_err();
+        }
+        // a key of these algorithms is never used with another cipher (e.g. a client's AES default)
+        for (alg, bits, other) in [
+            (Camellia, 256, CryptographicAlgorithm::AES),
+            (ARIA, 128, CryptographicAlgorithm::Camellia),
+            (SM4, 128, CryptographicAlgorithm::AES),
+        ] {
+            let uid = create(&kms, &user, alg, Some(bits)).await.unwrap();
+            let cryptographic_parameters = Some(CryptographicParameters {
+                cryptographic_algorithm: Some(other),
+                block_cipher_mode: Some(BlockCipherMode::CBC),
+                ..CryptographicParameters::default()
+            });
+            let mut request = encrypt(&uid, None);
+            request
+                .cryptographic_parameters
+                .clone_from(&cryptographic_parameters);
+            let err = kms.encrypt(request, &user).await.unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    KmsError::Kmip21Error(ErrorReason::Bad_Cryptographic_Parameters, _)
+                ),
+                "{alg:?} encrypt as {other:?}: {err}"
+            );
+            let err = kms
+                .decrypt(
+                    Decrypt {
+                        unique_identifier: Some(uid),
+                        cryptographic_parameters,
+                        data: Some(vec![0; 32]),
+                        i_v_counter_nonce: Some(vec![0; 16].into()),
+                        ..Decrypt::default()
+                    },
+                    &user,
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    KmsError::Kmip21Error(ErrorReason::Bad_Cryptographic_Parameters, _)
+                ),
+                "{alg:?} decrypt as {other:?}: {err}"
+            );
         }
     }
 }

@@ -169,7 +169,7 @@ fn parse_key_format_type_flexible(s: &str) -> Result<KeyFormatType, JsValue> {
         .filter(|c| !c.is_whitespace() && *c != '-' && *c != '_')
         .collect::<String>()
         .to_lowercase();
-    let candidates: &[KeyFormatType] = &[
+    let fips_candidates: &[KeyFormatType] = &[
         KeyFormatType::Raw,
         KeyFormatType::Opaque,
         KeyFormatType::PKCS1,
@@ -190,12 +190,8 @@ fn parse_key_format_type_flexible(s: &str) -> Result<KeyFormatType, JsValue> {
         KeyFormatType::PKCS7,
         KeyFormatType::EnclaveECKeyPair,
         KeyFormatType::EnclaveECSharedKey,
-        #[cfg(feature = "non-fips")]
-        KeyFormatType::CoverCryptSecretKey,
-        #[cfg(feature = "non-fips")]
-        KeyFormatType::CoverCryptPublicKey,
     ];
-    for v in candidates {
+    for v in fips_candidates.iter().chain(NON_FIPS_KEY_FORMAT_TYPES) {
         let display = v.to_string();
         let display_norm = display
             .chars()
@@ -207,6 +203,29 @@ fn parse_key_format_type_flexible(s: &str) -> Result<KeyFormatType, JsValue> {
         }
     }
     Err(JsValue::from("Invalid KeyFormatType"))
+}
+
+/// Key format types only non-FIPS builds parse.
+#[cfg(feature = "non-fips")]
+const NON_FIPS_KEY_FORMAT_TYPES: &[KeyFormatType] = &[
+    KeyFormatType::CoverCryptSecretKey,
+    KeyFormatType::CoverCryptPublicKey,
+];
+
+#[cfg(not(feature = "non-fips"))]
+const NON_FIPS_KEY_FORMAT_TYPES: &[KeyFormatType] = &[];
+
+/// UI options from groups of `(value, label)` pairs, in order.
+fn algo_options(groups: &[&[(&str, &str)]]) -> Vec<AlgoOption> {
+    groups
+        .iter()
+        .copied()
+        .flatten()
+        .map(|&(value, label)| AlgoOption {
+            value: value.to_owned(),
+            label: label.to_owned(),
+        })
+        .collect()
 }
 
 // Internal helpers to build algorithm option lists that reflect client_utils
@@ -231,10 +250,18 @@ fn fips_symmetric_alg_options() -> Vec<AlgoOption> {
 /// Extra symmetric algorithms only available in non-FIPS builds.
 #[cfg(feature = "non-fips")]
 fn non_fips_symmetric_alg_options() -> Vec<AlgoOption> {
-    vec![AlgoOption {
-        value: "Chacha20".to_owned(),
-        label: "ChaCha20".to_owned(),
-    }]
+    [
+        ("Chacha20", "ChaCha20"),
+        ("Camellia", "Camellia"),
+        ("Aria", "ARIA"),
+        ("Sm4", "SM4"),
+    ]
+    .into_iter()
+    .map(|(value, label)| AlgoOption {
+        value: value.to_owned(),
+        label: label.to_owned(),
+    })
+    .collect()
 }
 
 #[cfg(not(feature = "non-fips"))]
@@ -289,6 +316,9 @@ fn non_fips_ec_alg_options_append() -> Vec<AlgoOption> {
         ("secp256k1", "SECP256k1"),
         ("x25519", "X25519"),
         ("x448", "X448"),
+        ("brainpool-p256r1", "Brainpool P-256r1"),
+        ("brainpool-p384r1", "Brainpool P-384r1"),
+        ("brainpool-p512r1", "Brainpool P-512r1"),
     ]
     .into_iter()
     .map(|(value, label)| AlgoOption {
@@ -400,165 +430,84 @@ pub fn get_crypto_algorithms() -> Result<JsValue, JsValue> {
     serde_wasm_bindgen::to_value(&algorithms).map_err(|e| JsValue::from(e.to_string()))
 }
 
+/// Certificate EC curves only non-FIPS builds offer (listed first).
+#[cfg(feature = "non-fips")]
+const NON_FIPS_CERTIFICATE_EC_CURVES: &[(&str, &str)] = &[("nist-p192", "NIST P-192")];
+
+#[cfg(not(feature = "non-fips"))]
+const NON_FIPS_CERTIFICATE_EC_CURVES: &[(&str, &str)] = &[];
+
+/// Certificate RSA sizes only non-FIPS builds offer.
+#[cfg(feature = "non-fips")]
+const NON_FIPS_CERTIFICATE_RSA_SIZES: &[(&str, &str)] = &[("rsa1024", "RSA 1024")];
+
+#[cfg(not(feature = "non-fips"))]
+const NON_FIPS_CERTIFICATE_RSA_SIZES: &[(&str, &str)] = &[];
+
+/// Certificate hybrid KEMs only non-FIPS builds offer.
+#[cfg(feature = "non-fips")]
+const NON_FIPS_CERTIFICATE_HYBRID_KEMS: &[(&str, &str)] = &[
+    ("x448-ml-kem-1024", "X448/ML-KEM-1024 (Hybrid KEM)"),
+    ("ml-kem-512-p256", "ML-KEM-512/P-256 (Hybrid KEM)"),
+    ("ml-kem-768-p256", "ML-KEM-768/P-256 (Hybrid KEM)"),
+    (
+        "ml-kem-512-curve25519",
+        "ML-KEM-512/Curve25519 (Hybrid KEM)",
+    ),
+    (
+        "ml-kem-768-curve25519",
+        "ML-KEM-768/Curve25519 (Hybrid KEM)",
+    ),
+];
+
+#[cfg(not(feature = "non-fips"))]
+const NON_FIPS_CERTIFICATE_HYBRID_KEMS: &[(&str, &str)] = &[];
+
 /// Returns the list of certificate key generation algorithms (RSA sizes and EC curves)
 /// mirroring `crate/clients/client_utils/src/certificate_utils.rs` `Algorithm` variants.
 #[wasm_bindgen]
 pub fn get_certificate_algorithms() -> Result<JsValue, JsValue> {
-    let opts: Vec<AlgoOption> = Vec::from([
-        // EC curves (keep NIST P-192 first)
-        #[cfg(feature = "non-fips")]
-        AlgoOption {
-            value: "nist-p192".into(),
-            label: "NIST P-192".into(),
-        },
-        AlgoOption {
-            value: "nist-p224".into(),
-            label: "NIST P-224".into(),
-        },
-        AlgoOption {
-            value: "nist-p256".into(),
-            label: "NIST P-256 (legacy)".into(),
-        },
-        AlgoOption {
-            value: "nist-p384".into(),
-            label: "NIST P-384".into(),
-        },
-        AlgoOption {
-            value: "nist-p521".into(),
-            label: "NIST P-521".into(),
-        },
-        // Edwards curves
-        AlgoOption {
-            value: "ed25519".into(),
-            label: "Ed25519".into(),
-        },
-        AlgoOption {
-            value: "ed448".into(),
-            label: "Ed448".into(),
-        },
-        // RSA sizes
-        #[cfg(feature = "non-fips")]
-        AlgoOption {
-            value: "rsa1024".into(),
-            label: "RSA 1024".into(),
-        },
-        AlgoOption {
-            value: "rsa2048".into(),
-            label: "RSA 2048".into(),
-        },
-        AlgoOption {
-            value: "rsa3072".into(),
-            label: "RSA 3072".into(),
-        },
-        AlgoOption {
-            value: "rsa4096".into(),
-            label: "RSA 4096".into(),
-        },
-        // PQC signing algorithms (ML-DSA)
-        AlgoOption {
-            value: "ml-dsa-44".into(),
-            label: "ML-DSA-44 (PQC)".into(),
-        },
-        AlgoOption {
-            value: "ml-dsa-65".into(),
-            label: "ML-DSA-65 (PQC)".into(),
-        },
-        AlgoOption {
-            value: "ml-dsa-87".into(),
-            label: "ML-DSA-87 (PQC)".into(),
-        },
-        // PQC signing algorithms (SLH-DSA SHA2)
-        AlgoOption {
-            value: "slh-dsa-sha2-128s".into(),
-            label: "SLH-DSA-SHA2-128s (PQC)".into(),
-        },
-        AlgoOption {
-            value: "slh-dsa-sha2-128f".into(),
-            label: "SLH-DSA-SHA2-128f (PQC)".into(),
-        },
-        AlgoOption {
-            value: "slh-dsa-sha2-192s".into(),
-            label: "SLH-DSA-SHA2-192s (PQC)".into(),
-        },
-        AlgoOption {
-            value: "slh-dsa-sha2-192f".into(),
-            label: "SLH-DSA-SHA2-192f (PQC)".into(),
-        },
-        AlgoOption {
-            value: "slh-dsa-sha2-256s".into(),
-            label: "SLH-DSA-SHA2-256s (PQC)".into(),
-        },
-        AlgoOption {
-            value: "slh-dsa-sha2-256f".into(),
-            label: "SLH-DSA-SHA2-256f (PQC)".into(),
-        },
-        // PQC signing algorithms (SLH-DSA SHAKE)
-        AlgoOption {
-            value: "slh-dsa-shake-128s".into(),
-            label: "SLH-DSA-SHAKE-128s (PQC)".into(),
-        },
-        AlgoOption {
-            value: "slh-dsa-shake-128f".into(),
-            label: "SLH-DSA-SHAKE-128f (PQC)".into(),
-        },
-        AlgoOption {
-            value: "slh-dsa-shake-192s".into(),
-            label: "SLH-DSA-SHAKE-192s (PQC)".into(),
-        },
-        AlgoOption {
-            value: "slh-dsa-shake-192f".into(),
-            label: "SLH-DSA-SHAKE-192f (PQC)".into(),
-        },
-        AlgoOption {
-            value: "slh-dsa-shake-256s".into(),
-            label: "SLH-DSA-SHAKE-256s (PQC)".into(),
-        },
-        AlgoOption {
-            value: "slh-dsa-shake-256f".into(),
-            label: "SLH-DSA-SHAKE-256f (PQC)".into(),
-        },
-        // ML-KEM and hybrid KEM algorithms (subject key for CA-issued certificates)
-        AlgoOption {
-            value: "ml-kem-512".into(),
-            label: "ML-KEM-512 (KEM)".into(),
-        },
-        AlgoOption {
-            value: "ml-kem-768".into(),
-            label: "ML-KEM-768 (KEM)".into(),
-        },
-        AlgoOption {
-            value: "ml-kem-1024".into(),
-            label: "ML-KEM-1024 (KEM)".into(),
-        },
-        AlgoOption {
-            value: "x25519-ml-kem-768".into(),
-            label: "X25519/ML-KEM-768 (Hybrid KEM)".into(),
-        },
-        #[cfg(feature = "non-fips")]
-        AlgoOption {
-            value: "x448-ml-kem-1024".into(),
-            label: "X448/ML-KEM-1024 (Hybrid KEM)".into(),
-        },
-        #[cfg(feature = "non-fips")]
-        AlgoOption {
-            value: "ml-kem-512-p256".into(),
-            label: "ML-KEM-512/P-256 (Hybrid KEM)".into(),
-        },
-        #[cfg(feature = "non-fips")]
-        AlgoOption {
-            value: "ml-kem-768-p256".into(),
-            label: "ML-KEM-768/P-256 (Hybrid KEM)".into(),
-        },
-        #[cfg(feature = "non-fips")]
-        AlgoOption {
-            value: "ml-kem-512-curve25519".into(),
-            label: "ML-KEM-512/Curve25519 (Hybrid KEM)".into(),
-        },
-        #[cfg(feature = "non-fips")]
-        AlgoOption {
-            value: "ml-kem-768-curve25519".into(),
-            label: "ML-KEM-768/Curve25519 (Hybrid KEM)".into(),
-        },
+    let opts = algo_options(&[
+        NON_FIPS_CERTIFICATE_EC_CURVES,
+        &[
+            ("nist-p224", "NIST P-224"),
+            ("nist-p256", "NIST P-256 (legacy)"),
+            ("nist-p384", "NIST P-384"),
+            ("nist-p521", "NIST P-521"),
+            // Edwards curves
+            ("ed25519", "Ed25519"),
+            ("ed448", "Ed448"),
+        ],
+        NON_FIPS_CERTIFICATE_RSA_SIZES,
+        &[
+            ("rsa2048", "RSA 2048"),
+            ("rsa3072", "RSA 3072"),
+            ("rsa4096", "RSA 4096"),
+            // PQC signing algorithms (ML-DSA)
+            ("ml-dsa-44", "ML-DSA-44 (PQC)"),
+            ("ml-dsa-65", "ML-DSA-65 (PQC)"),
+            ("ml-dsa-87", "ML-DSA-87 (PQC)"),
+            // PQC signing algorithms (SLH-DSA SHA2)
+            ("slh-dsa-sha2-128s", "SLH-DSA-SHA2-128s (PQC)"),
+            ("slh-dsa-sha2-128f", "SLH-DSA-SHA2-128f (PQC)"),
+            ("slh-dsa-sha2-192s", "SLH-DSA-SHA2-192s (PQC)"),
+            ("slh-dsa-sha2-192f", "SLH-DSA-SHA2-192f (PQC)"),
+            ("slh-dsa-sha2-256s", "SLH-DSA-SHA2-256s (PQC)"),
+            ("slh-dsa-sha2-256f", "SLH-DSA-SHA2-256f (PQC)"),
+            // PQC signing algorithms (SLH-DSA SHAKE)
+            ("slh-dsa-shake-128s", "SLH-DSA-SHAKE-128s (PQC)"),
+            ("slh-dsa-shake-128f", "SLH-DSA-SHAKE-128f (PQC)"),
+            ("slh-dsa-shake-192s", "SLH-DSA-SHAKE-192s (PQC)"),
+            ("slh-dsa-shake-192f", "SLH-DSA-SHAKE-192f (PQC)"),
+            ("slh-dsa-shake-256s", "SLH-DSA-SHAKE-256s (PQC)"),
+            ("slh-dsa-shake-256f", "SLH-DSA-SHAKE-256f (PQC)"),
+            // ML-KEM and hybrid KEM algorithms (subject key for CA-issued certificates)
+            ("ml-kem-512", "ML-KEM-512 (KEM)"),
+            ("ml-kem-768", "ML-KEM-768 (KEM)"),
+            ("ml-kem-1024", "ML-KEM-1024 (KEM)"),
+            ("x25519-ml-kem-768", "X25519/ML-KEM-768 (Hybrid KEM)"),
+        ],
+        NON_FIPS_CERTIFICATE_HYBRID_KEMS,
     ]);
 
     serde_wasm_bindgen::to_value(&opts).map_err(|e| JsValue::from(e.to_string()))
@@ -728,13 +677,19 @@ pub fn init_panic_hook() {
     console_error_panic_hook::set_once();
 }
 
+#[cfg(feature = "non-fips")]
+const FIPS_MODE: bool = false;
+
+#[cfg(not(feature = "non-fips"))]
+const FIPS_MODE: bool = true;
+
 /// Returns true when compiled in FIPS mode (default), false in non-FIPS builds.
 #[wasm_bindgen]
 #[must_use]
 pub fn is_fips_mode() -> bool {
-    // FIPS unless the `non-fips` feature is on. `then_some` (non-const) keeps this non-const:
-    // wasm_bindgen exports cannot be `const fn` and no lint attribute survives its macro.
-    cfg!(not(feature = "non-fips")).then_some(()).is_some()
+    // `then_some` (non-const) keeps this non-const: wasm_bindgen exports cannot be
+    // `const fn` and no lint attribute survives its macro.
+    FIPS_MODE.then_some(()).is_some()
 }
 
 /// Deserializes an option field, treating an explicit JS `undefined`/`null` like a missing key.
@@ -1185,111 +1140,54 @@ pub fn create_pqc_key_pair_ttlv_request(
     to_wasm_ttlv(&request)
 }
 
+/// `X448MLKEM1024` is offered by non-FIPS builds only.
+#[cfg(feature = "non-fips")]
+const NON_FIPS_PQC_X448_KEM: &[(&str, &str)] = &[("x448-ml-kem-1024", "X448MLKEM1024")];
+
+#[cfg(not(feature = "non-fips"))]
+const NON_FIPS_PQC_X448_KEM: &[(&str, &str)] = &[];
+
+/// `ConfigurableKEM` hybrid KEMs are offered by non-FIPS builds only.
+#[cfg(feature = "non-fips")]
+const NON_FIPS_PQC_HYBRID_KEMS: &[(&str, &str)] = &[
+    ("ml-kem-512-p256", "ML-KEM-512/P-256"),
+    ("ml-kem-768-p256", "ML-KEM-768/P-256"),
+    ("ml-kem-512-curve25519", "ML-KEM-512/Curve25519"),
+    ("ml-kem-768-curve25519", "ML-KEM-768/Curve25519"),
+];
+
+#[cfg(not(feature = "non-fips"))]
+const NON_FIPS_PQC_HYBRID_KEMS: &[(&str, &str)] = &[];
+
 /// Returns the list of PQC algorithms available.
 #[wasm_bindgen]
 pub fn get_pqc_algorithms() -> Result<JsValue, JsValue> {
-    let algorithms: Vec<AlgoOption> = Vec::from([
-        AlgoOption {
-            value: "ml-kem-512".to_owned(),
-            label: "ML-KEM-512".to_owned(),
-        },
-        AlgoOption {
-            value: "ml-kem-768".to_owned(),
-            label: "ML-KEM-768".to_owned(),
-        },
-        AlgoOption {
-            value: "ml-kem-1024".to_owned(),
-            label: "ML-KEM-1024".to_owned(),
-        },
-        AlgoOption {
-            value: "ml-dsa-44".to_owned(),
-            label: "ML-DSA-44".to_owned(),
-        },
-        AlgoOption {
-            value: "ml-dsa-65".to_owned(),
-            label: "ML-DSA-65".to_owned(),
-        },
-        AlgoOption {
-            value: "ml-dsa-87".to_owned(),
-            label: "ML-DSA-87".to_owned(),
-        },
-        AlgoOption {
-            value: "x25519-ml-kem-768".to_owned(),
-            label: "X25519MLKEM768".to_owned(),
-        },
-        #[cfg(feature = "non-fips")]
-        AlgoOption {
-            value: "x448-ml-kem-1024".to_owned(),
-            label: "X448MLKEM1024".to_owned(),
-        },
-        AlgoOption {
-            value: "slh-dsa-sha2-128s".to_owned(),
-            label: "SLH-DSA-SHA2-128s".to_owned(),
-        },
-        AlgoOption {
-            value: "slh-dsa-sha2-128f".to_owned(),
-            label: "SLH-DSA-SHA2-128f".to_owned(),
-        },
-        AlgoOption {
-            value: "slh-dsa-sha2-192s".to_owned(),
-            label: "SLH-DSA-SHA2-192s".to_owned(),
-        },
-        AlgoOption {
-            value: "slh-dsa-sha2-192f".to_owned(),
-            label: "SLH-DSA-SHA2-192f".to_owned(),
-        },
-        AlgoOption {
-            value: "slh-dsa-sha2-256s".to_owned(),
-            label: "SLH-DSA-SHA2-256s".to_owned(),
-        },
-        AlgoOption {
-            value: "slh-dsa-sha2-256f".to_owned(),
-            label: "SLH-DSA-SHA2-256f".to_owned(),
-        },
-        AlgoOption {
-            value: "slh-dsa-shake-128s".to_owned(),
-            label: "SLH-DSA-SHAKE-128s".to_owned(),
-        },
-        AlgoOption {
-            value: "slh-dsa-shake-128f".to_owned(),
-            label: "SLH-DSA-SHAKE-128f".to_owned(),
-        },
-        AlgoOption {
-            value: "slh-dsa-shake-192s".to_owned(),
-            label: "SLH-DSA-SHAKE-192s".to_owned(),
-        },
-        AlgoOption {
-            value: "slh-dsa-shake-192f".to_owned(),
-            label: "SLH-DSA-SHAKE-192f".to_owned(),
-        },
-        AlgoOption {
-            value: "slh-dsa-shake-256s".to_owned(),
-            label: "SLH-DSA-SHAKE-256s".to_owned(),
-        },
-        AlgoOption {
-            value: "slh-dsa-shake-256f".to_owned(),
-            label: "SLH-DSA-SHAKE-256f".to_owned(),
-        },
-        #[cfg(feature = "non-fips")]
-        AlgoOption {
-            value: "ml-kem-512-p256".to_owned(),
-            label: "ML-KEM-512/P-256".to_owned(),
-        },
-        #[cfg(feature = "non-fips")]
-        AlgoOption {
-            value: "ml-kem-768-p256".to_owned(),
-            label: "ML-KEM-768/P-256".to_owned(),
-        },
-        #[cfg(feature = "non-fips")]
-        AlgoOption {
-            value: "ml-kem-512-curve25519".to_owned(),
-            label: "ML-KEM-512/Curve25519".to_owned(),
-        },
-        #[cfg(feature = "non-fips")]
-        AlgoOption {
-            value: "ml-kem-768-curve25519".to_owned(),
-            label: "ML-KEM-768/Curve25519".to_owned(),
-        },
+    let algorithms = algo_options(&[
+        &[
+            ("ml-kem-512", "ML-KEM-512"),
+            ("ml-kem-768", "ML-KEM-768"),
+            ("ml-kem-1024", "ML-KEM-1024"),
+            ("ml-dsa-44", "ML-DSA-44"),
+            ("ml-dsa-65", "ML-DSA-65"),
+            ("ml-dsa-87", "ML-DSA-87"),
+            ("x25519-ml-kem-768", "X25519MLKEM768"),
+        ],
+        NON_FIPS_PQC_X448_KEM,
+        &[
+            ("slh-dsa-sha2-128s", "SLH-DSA-SHA2-128s"),
+            ("slh-dsa-sha2-128f", "SLH-DSA-SHA2-128f"),
+            ("slh-dsa-sha2-192s", "SLH-DSA-SHA2-192s"),
+            ("slh-dsa-sha2-192f", "SLH-DSA-SHA2-192f"),
+            ("slh-dsa-sha2-256s", "SLH-DSA-SHA2-256s"),
+            ("slh-dsa-sha2-256f", "SLH-DSA-SHA2-256f"),
+            ("slh-dsa-shake-128s", "SLH-DSA-SHAKE-128s"),
+            ("slh-dsa-shake-128f", "SLH-DSA-SHAKE-128f"),
+            ("slh-dsa-shake-192s", "SLH-DSA-SHAKE-192s"),
+            ("slh-dsa-shake-192f", "SLH-DSA-SHAKE-192f"),
+            ("slh-dsa-shake-256s", "SLH-DSA-SHAKE-256s"),
+            ("slh-dsa-shake-256f", "SLH-DSA-SHAKE-256f"),
+        ],
+        NON_FIPS_PQC_HYBRID_KEMS,
     ]);
     serde_wasm_bindgen::to_value(&algorithms).map_err(|e| JsValue::from(e.to_string()))
 }

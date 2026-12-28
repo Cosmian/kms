@@ -639,3 +639,74 @@ async fn test_create_key_pair_per_key_curve() -> KResult<()> {
     );
     Ok(())
 }
+
+/// A Camellia key must not be usable as a key-encryption key: symmetric key wrapping is
+/// AES only, so Export/Get with a wrapping specification naming it is refused.
+#[tokio::test]
+async fn test_camellia_kek_wrapping_is_refused() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+        extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+        kmip_data_structures::KeyWrappingSpecification,
+        kmip_operations::{Export, Get},
+        kmip_types::{
+            CryptographicAlgorithm, EncodingOption, EncryptionKeyInformation, WrappingMethod,
+        },
+        requests::symmetric_key_create_request,
+    };
+
+    let kms = crate::tests::test_utils::test_kms().await?;
+    let owner = UserId::from("camellia_kek_owner");
+    let create = |alg| {
+        symmetric_key_create_request(VENDOR_ID_COSMIAN, None, 256, alg, EMPTY_TAGS, false, None)
+            .map_err(|e| KmsError::InvalidRequest(e.to_string()))
+    };
+    let kek = kms
+        .create(create(CryptographicAlgorithm::Camellia)?, &owner)
+        .await?
+        .unique_identifier;
+    let key = kms
+        .create(create(CryptographicAlgorithm::AES)?, &owner)
+        .await?
+        .unique_identifier;
+    let spec = || {
+        Some(KeyWrappingSpecification {
+            wrapping_method: WrappingMethod::Encrypt,
+            encryption_key_information: Some(EncryptionKeyInformation {
+                unique_identifier: kek.clone(),
+                cryptographic_parameters: None,
+            }),
+            encoding_option: Some(EncodingOption::NoEncoding),
+            ..KeyWrappingSpecification::default()
+        })
+    };
+    let expected = "key wrapping with a Camellia key is not supported";
+
+    let err = kms
+        .export(
+            Export {
+                unique_identifier: Some(key.clone()),
+                key_wrapping_specification: spec(),
+                ..Default::default()
+            },
+            &owner,
+        )
+        .await
+        .err()
+        .ok_or_else(|| KmsError::ServerError("export with a Camellia KEK succeeded".to_owned()))?;
+    assert!(err.to_string().contains(expected), "{err}");
+
+    let err = kms
+        .get(
+            Get {
+                unique_identifier: Some(key),
+                key_wrapping_specification: spec(),
+                ..Default::default()
+            },
+            &owner,
+        )
+        .await
+        .err()
+        .ok_or_else(|| KmsError::ServerError("get with a Camellia KEK succeeded".to_owned()))?;
+    assert!(err.to_string().contains(expected), "{err}");
+    Ok(())
+}

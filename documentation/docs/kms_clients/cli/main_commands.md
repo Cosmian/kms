@@ -3245,7 +3245,7 @@ Possible values:  `"cbc", "ecb"`
 
 `--algorithm [-a] <ALGORITHM>` The algorithm
 
-Possible values:  `"chacha20", "aes", "sha3", "shake"` [default: `"aes"`]
+Possible values:  `"chacha20", "aes", "sha3", "shake", "camellia", "aria", "sm4"` [default: `"aes"`]
 
 `--length [-l] <CRYPTOGRAPHIC_LENGTH>` Length of the derived key in bits
 
@@ -3374,7 +3374,7 @@ Create an elliptic curve key pair
 ### Arguments
 `--curve [-c] <CURVE>` The elliptic curve
 
-Possible values:  `"nist-p256", "nist-p384", "nist-p521", "x25519", "ed25519", "x448", "ed448", "secp256k1", "secp192k1", "secp224k1"` [default: `"nist-p384"`]
+Possible values:  `"nist-p256", "nist-p384", "nist-p521", "x25519", "ed25519", "x448", "ed448", "secp256k1", "secp192k1", "secp224k1", "brainpool-p256r1", "brainpool-p384r1", "brainpool-p512r1"` [default: `"nist-p384"`]
 
 `--usage <USAGE>` The intended use of the key pair. `key-agreement` on an HSM UID (`hsm::<slot>::<id>`) creates a derive-only key (`CKA_DERIVE`), e.g. an `ecdh-aes-key-wrap` key encryption key; `sign` and `sign-and-key-agreement` create sign-only HSM keys
 
@@ -3717,7 +3717,7 @@ Sign a file using elliptic curve digital signature algorithms (ECDSA)
 ### Arguments
 `--curve [-c] <CURVE>` The elliptic curve of the key, which selects the digest (P-256: SHA-256, P-384: SHA-384, P-521: SHA-512). When omitted, the server digest default applies, which matches `sign-verify` for any key curve
 
-Possible values:  `"nist-p256", "nist-p384", "nist-p521", "x25519", "ed25519", "x448", "ed448", "secp256k1", "secp192k1", "secp224k1"`
+Possible values:  `"nist-p256", "nist-p384", "nist-p521", "x25519", "ed25519", "x448", "ed448", "secp256k1", "secp192k1", "secp224k1", "brainpool-p256r1", "brainpool-p384r1", "brainpool-p512r1"`
 
 ` <FILE>` The file to sign
 
@@ -4214,7 +4214,7 @@ Create a new CA key pair in the KMS and make it the SSH CA
 ### Arguments
 `--curve [-c] <CURVE>` The elliptic curve of the CA key: an SSH CA accepts NIST P-256 (legacy), P-384 (default), P-521 and Ed25519
 
-Possible values:  `"nist-p256", "nist-p384", "nist-p521", "x25519", "ed25519", "x448", "ed448", "secp256k1", "secp192k1", "secp224k1"` [default: `"nist-p384"`]
+Possible values:  `"nist-p256", "nist-p384", "nist-p521", "x25519", "ed25519", "x448", "ed448", "secp256k1", "secp192k1", "secp224k1", "brainpool-p256r1", "brainpool-p384r1", "brainpool-p512r1"` [default: `"nist-p384"`]
 
 `--tag [-t] <TAG>` Tag to associate with the CA key pair; repeat the option for several tags
 
@@ -5954,13 +5954,13 @@ Create a new symmetric key
 `ckms sym keys create [options] [KEY_ID]
 `
 ### Arguments
-`--number-of-bits [-l] <NUMBER_OF_BITS>` The length of the generated random key or salt in bits
+`--number-of-bits [-l] <NUMBER_OF_BITS>` The length of the generated random key or salt in bits. Defaults to 256 (128 for SM4, its only key size)
 
 `--bytes-b64 [-k] <WRAP_KEY_B64>` The symmetric key bytes or salt as a base 64 string
 
 `--algorithm [-a] <ALGORITHM>` The algorithm
 
-Possible values:  `"chacha20", "aes", "sha3", "shake"` [default: `"aes"`]
+Possible values:  `"chacha20", "aes", "sha3", "shake", "camellia", "aria", "sm4"` [default: `"aes"`]
 
 `--tag [-t] <TAG>` The tag to associate with the key. To specify multiple tags, use the option multiple times
 
@@ -6308,7 +6308,7 @@ Encrypt a file using a symmetric cipher
 
 `--data-encryption-algorithm [-d] <DATA_ENCRYPTION_ALGORITHM>` The data encryption algorithm. If not specified, `aes-gcm` is used
 
-Possible values:  `"chacha20-poly1305", "aes-gcm", "aes-cbc", "aes-xts", "aes-gcm-siv", "aes-ctr", "aes-cfb", "aes-ofb", "aes-ccm"` [default: `"aes-gcm"`]
+Possible values:  `"chacha20-poly1305", "aes-gcm", "aes-cbc", "aes-xts", "aes-gcm-siv", "aes-ctr", "aes-cfb", "aes-ofb", "aes-ccm", "camellia-cbc", "aria-cbc", "aria-gcm", "sm4-cbc"` [default: `"aes-gcm"`]
 
 `--key-encryption-algorithm [-e] <KEY_ENCRYPTION_ALGORITHM>` The optional key encryption algorithm used to encrypt the data encryption key.
 
@@ -6343,7 +6343,7 @@ Decrypt a file using a symmetric key.
 `--data-encryption-algorithm [-d] <DATA_ENCRYPTION_ALGORITHM>` The data encryption algorithm.
 If not specified, aes-gcm is used.
 
-Possible values:  `"chacha20-poly1305", "aes-gcm", "aes-cbc", "aes-xts", "aes-gcm-siv", "aes-ctr", "aes-cfb", "aes-ofb", "aes-ccm"` [default: `"aes-gcm"`]
+Possible values:  `"chacha20-poly1305", "aes-gcm", "aes-cbc", "aes-xts", "aes-gcm-siv", "aes-ctr", "aes-cfb", "aes-ofb", "aes-ccm", "camellia-cbc", "aria-cbc", "aria-gcm", "sm4-cbc"` [default: `"aes-gcm"`]
 
 `--key-encryption-algorithm [-e] <KEY_ENCRYPTION_ALGORITHM>` The optional key encryption algorithm used to decrypt the data encryption key.
 

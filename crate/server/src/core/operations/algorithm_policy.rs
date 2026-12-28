@@ -590,6 +590,12 @@ pub(crate) const fn ec_curve_from_nid(nid: Nid) -> Option<RecommendedCurve> {
         Nid::SECP224K1 => Some(RecommendedCurve::SECP224K1),
         #[cfg(feature = "non-fips")]
         Nid::SECP192K1 => Some(RecommendedCurve::SECP192K1),
+        #[cfg(feature = "non-fips")]
+        Nid::BRAINPOOL_P256R1 => Some(RecommendedCurve::BRAINPOOLP256R1),
+        #[cfg(feature = "non-fips")]
+        Nid::BRAINPOOL_P384R1 => Some(RecommendedCurve::BRAINPOOLP384R1),
+        #[cfg(feature = "non-fips")]
+        Nid::BRAINPOOL_P512R1 => Some(RecommendedCurve::BRAINPOOLP512R1),
         _ => None,
     }
 }
@@ -960,9 +966,10 @@ fn validate_cryptographic_parameters(
     }
 
     // AES-XTS uses two keys and KMIP typically encodes the total key length (e.g., 512 bits).
-    // Skip the strict AES single-key length enforcement here; key sizes are validated on
-    // object creation/import via attributes.
-    if is_aes_xts(params) {
+    // This is exercised by non-FIPS integration tests and is permitted there.
+    if is_non_fips_aes_xts(params) {
+        // Skip the strict AES single-key length enforcement here; key sizes are validated
+        // on object creation/import via attributes.
         return Ok(());
     }
     if let Some(padding) = params.padding_method {
@@ -976,6 +983,39 @@ fn validate_cryptographic_parameters(
     }
 
     Ok(())
+}
+
+/// AES-XTS parameters, which only non-FIPS builds serve.
+#[cfg(feature = "non-fips")]
+const fn is_non_fips_aes_xts(params: &CryptographicParameters) -> bool {
+    matches!(
+        (params.cryptographic_algorithm, params.block_cipher_mode),
+        (
+            Some(CryptographicAlgorithm::AES),
+            Some(BlockCipherMode::XTS)
+        )
+    )
+}
+
+/// AES-XTS is not served by FIPS builds.
+#[cfg(not(feature = "non-fips"))]
+const fn is_non_fips_aes_xts(_params: &CryptographicParameters) -> bool {
+    false
+}
+
+/// Koblitz curves the recommended curve set admits in non-FIPS builds only.
+#[cfg(feature = "non-fips")]
+const fn is_non_fips_recommended_curve(curve: RecommendedCurve) -> bool {
+    matches!(
+        curve,
+        RecommendedCurve::SECP224K1 | RecommendedCurve::SECP256K1
+    )
+}
+
+/// FIPS builds admit no curve beyond the FIPS recommended set.
+#[cfg(not(feature = "non-fips"))]
+const fn is_non_fips_recommended_curve(_curve: RecommendedCurve) -> bool {
+    false
 }
 
 fn validate_block_cipher_mode_typed(
@@ -1231,73 +1271,37 @@ fn validate_signature_algorithm(
     Ok(())
 }
 
-/// AES-XTS (two keys, total length in KMIP) exists in non-FIPS builds only.
-#[cfg(feature = "non-fips")]
-fn is_aes_xts(params: &CryptographicParameters) -> bool {
-    params.cryptographic_algorithm == Some(CryptographicAlgorithm::AES)
-        && params.block_cipher_mode == Some(BlockCipherMode::XTS)
-}
-
-/// AES-XTS is not available in FIPS builds.
-#[cfg(not(feature = "non-fips"))]
-const fn is_aes_xts(_params: &CryptographicParameters) -> bool {
-    false
-}
-
-/// P-256/P-384/P-521, the Curve25519/Curve448 family and, in non-FIPS builds, secp224k1 and
-/// secp256k1.
-#[cfg(feature = "non-fips")]
-const fn is_recommended_curve(curve: RecommendedCurve) -> bool {
-    matches!(
-        curve,
-        RecommendedCurve::P256
-            | RecommendedCurve::P384
-            | RecommendedCurve::P521
-            | RecommendedCurve::SECP224K1
-            | RecommendedCurve::SECP256K1
-            | RecommendedCurve::CURVE25519
-            | RecommendedCurve::CURVEED25519
-            | RecommendedCurve::CURVEED448
-            | RecommendedCurve::CURVE448
-    )
-}
-
-/// P-256/P-384/P-521 and the Curve25519/Curve448 family.
-#[cfg(not(feature = "non-fips"))]
-const fn is_recommended_curve(curve: RecommendedCurve) -> bool {
-    matches!(
-        curve,
-        RecommendedCurve::P256
-            | RecommendedCurve::P384
-            | RecommendedCurve::P521
-            | RecommendedCurve::CURVE25519
-            | RecommendedCurve::CURVEED25519
-            | RecommendedCurve::CURVEED448
-            | RecommendedCurve::CURVE448
-    )
-}
-
 fn validate_curve(
     curve: RecommendedCurve,
     whitelist: Option<&HashSet<RecommendedCurve>>,
 ) -> KResult<()> {
     // Default reject deprecated/weak curves.
-    match curve {
+    if matches!(
+        curve,
         RecommendedCurve::ANSIX9P192V2
-        | RecommendedCurve::ANSIX9P192V3
-        | RecommendedCurve::ANSIX9P239V1
-        | RecommendedCurve::ANSIX9P239V2
-        | RecommendedCurve::ANSIX9P239V3 => {
-            return deny(
-                ErrorReason::Constraint_Violation,
-                format!("Deprecated curve: {curve}"),
-            );
-        }
-        _ => {}
+            | RecommendedCurve::ANSIX9P192V3
+            | RecommendedCurve::ANSIX9P239V1
+            | RecommendedCurve::ANSIX9P239V2
+            | RecommendedCurve::ANSIX9P239V3
+    ) {
+        return deny(
+            ErrorReason::Constraint_Violation,
+            format!("Deprecated curve: {curve}"),
+        );
     }
 
-    // Many named curves exist; keep it conservative.
-    if !is_recommended_curve(curve) {
+    // Allow P-256/P-384/P-521 and Curve25519 family (many named curves exist; keep it conservative).
+    let recommended = matches!(
+        curve,
+        RecommendedCurve::P256
+            | RecommendedCurve::P384
+            | RecommendedCurve::P521
+            | RecommendedCurve::CURVE25519
+            | RecommendedCurve::CURVEED25519
+            | RecommendedCurve::CURVEED448
+            | RecommendedCurve::CURVE448
+    ) || is_non_fips_recommended_curve(curve);
+    if !recommended {
         return deny(
             ErrorReason::Constraint_Violation,
             format!("Curve not in recommended set: {curve}"),
@@ -1543,6 +1547,33 @@ mod tests {
             matches!(&result, Err(KmsError::Kmip21Error(ErrorReason::Constraint_Violation, m)) if m.contains("RSA key size")),
             "{result:?}"
         );
+        Ok(())
+    }
+
+    /// A Brainpool key is classified by its curve (not reported as an unknown curve), and the
+    /// policy keeps refusing it: Brainpool is not in the recommended curve set.
+    #[cfg(feature = "non-fips")]
+    #[test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Result-returning test asserts with assert!"
+    )]
+    fn brainpool_public_key_is_classified_by_its_curve() -> KResult<()> {
+        let group = EcGroup::from_curve_name(Nid::BRAINPOOL_P256R1)?;
+        let key = PKey::from_ec_key(EcKey::generate(&group)?)?;
+        for allowed in [RecommendedCurve::BRAINPOOLP256R1, RecommendedCurve::P256] {
+            let result = enforce_kmip_algorithm_policy_for_public_key(
+                &curves(vec![allowed])?,
+                "Certify",
+                &key,
+                None,
+            );
+            assert!(
+                matches!(&result, Err(KmsError::Kmip21Error(ErrorReason::Constraint_Violation, m))
+                    if m.contains("BRAINPOOLP256R1") && !m.contains("not covered")),
+                "{result:?}"
+            );
+        }
         Ok(())
     }
 

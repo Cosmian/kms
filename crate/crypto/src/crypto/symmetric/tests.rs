@@ -1165,6 +1165,29 @@ fn test_aes_xts_official_vectors() {
     );
 }
 
+/// Every CBC cipher refuses an IV shorter than its block (OpenSSL would assert) and accepts a
+/// full one.
+#[cfg(feature = "non-fips")]
+#[test]
+fn test_cbc_short_iv_refused() {
+    for (cipher, key_len) in [
+        (SymCipher::Aes128Cbc, 16),
+        (SymCipher::Camellia256Cbc, 32),
+        (SymCipher::Aria192Cbc, 24),
+        (SymCipher::Sm4Cbc, 16),
+    ] {
+        let key = vec![7_u8; key_len];
+        for iv_len in [0, 15] {
+            let result = encrypt(cipher, &key, &vec![0; iv_len], &[], b"data", None);
+            assert!(
+                matches!(&result, Err(crate::CryptoError::InvalidSize(m)) if m.contains("16-byte IV")),
+                "{cipher:?} with a {iv_len}-byte IV: {result:?}"
+            );
+        }
+        encrypt(cipher, &key, &[0; 16], &[], b"data", None).unwrap();
+    }
+}
+
 #[cfg(feature = "non-fips")]
 #[test]
 fn test_chacha20_official_vectors() {
@@ -1219,6 +1242,162 @@ fn test_chacha20_poly1305_official_vectors() {
         |_| SymCipher::Chacha20Poly1305,
     );
 }
+
+/// Camellia, ARIA and SM4 (non-FIPS block ciphers).
+#[cfg(feature = "non-fips")]
+mod non_fips_block_ciphers {
+    use cosmian_kmip::{
+        kmip_0::kmip_types::{BlockCipherMode, PaddingMethod},
+        kmip_2_1::kmip_types::CryptographicAlgorithm,
+    };
+
+    use crate::crypto::{
+        KmsRng,
+        symmetric::symmetric_ciphers::{SymCipher, decrypt, encrypt, random_key, random_nonce},
+    };
+
+    /// One raw block: CBC with a zero IV and no padding is the block cipher itself.
+    fn encrypt_block(cipher: SymCipher, key: &str, plaintext: &str) -> String {
+        let (ciphertext, tag) = encrypt(
+            cipher,
+            &hex::decode(key).unwrap(),
+            &[0; 16],
+            &[],
+            &hex::decode(plaintext).unwrap(),
+            Some(PaddingMethod::None),
+        )
+        .unwrap();
+        assert_eq!(tag, Vec::<u8>::new());
+        hex::encode(ciphertext)
+    }
+
+    #[test]
+    fn camellia_rfc3713_known_answers() {
+        let p = "0123456789abcdeffedcba9876543210";
+        for (cipher, key, expected) in [
+            (
+                SymCipher::Camellia128Cbc,
+                p.to_owned(),
+                "67673138549669730857065648eabe43",
+            ),
+            (
+                SymCipher::Camellia192Cbc,
+                format!("{p}0011223344556677"),
+                "b4993401b3e996f84ee5cee7d79b09b9",
+            ),
+            (
+                SymCipher::Camellia256Cbc,
+                format!("{p}00112233445566778899aabbccddeeff"),
+                "9acc237dff16d76c20ef7c919e3a7509",
+            ),
+        ] {
+            assert_eq!(encrypt_block(cipher, &key, p), expected, "{cipher:?}");
+        }
+    }
+
+    #[test]
+    fn aria_rfc5794_known_answers() {
+        let p = "00112233445566778899aabbccddeeff";
+        let key = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+        for (cipher, len, expected) in [
+            (
+                SymCipher::Aria128Cbc,
+                32,
+                "d718fbd6ab644c739da95f3be6451778",
+            ),
+            (
+                SymCipher::Aria192Cbc,
+                48,
+                "26449c1805dbe7aa25a468ce263a9e79",
+            ),
+            (
+                SymCipher::Aria256Cbc,
+                64,
+                "f92bd7c79fb72e2f2b8f80c1972d24fc",
+            ),
+        ] {
+            assert_eq!(
+                encrypt_block(cipher, &key[..len], p),
+                expected,
+                "{cipher:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn sm4_gbt32907_known_answer() {
+        let k = "0123456789abcdeffedcba9876543210";
+        assert_eq!(
+            encrypt_block(SymCipher::Sm4Cbc, k, k),
+            "681edf34d206965e86b3e94f536e4246"
+        );
+    }
+
+    #[test]
+    fn round_trips_and_tamper() {
+        let rng = KmsRng::new();
+        let message = b"not a multiple of the block size";
+        let aad = b"aad";
+        for cipher in [
+            SymCipher::Camellia128Cbc,
+            SymCipher::Camellia192Cbc,
+            SymCipher::Camellia256Cbc,
+            SymCipher::Aria128Cbc,
+            SymCipher::Aria192Cbc,
+            SymCipher::Aria256Cbc,
+            SymCipher::Aria128Gcm,
+            SymCipher::Aria192Gcm,
+            SymCipher::Aria256Gcm,
+            SymCipher::Sm4Cbc,
+        ] {
+            let key = random_key(&rng, cipher).unwrap();
+            let nonce = random_nonce(&rng, cipher).unwrap();
+            let (ciphertext, mut tag) = encrypt(cipher, &key, &nonce, aad, message, None).unwrap();
+            assert_ne!(ciphertext.as_slice(), message.as_slice());
+            assert_eq!(tag.len(), cipher.tag_size());
+            let plaintext = decrypt(cipher, &key, &nonce, aad, &ciphertext, &tag, None).unwrap();
+            assert_eq!(plaintext.as_slice(), message.as_slice(), "{cipher:?}");
+            if let Some(byte) = tag.first_mut() {
+                *byte ^= 1;
+                decrypt(cipher, &key, &nonce, aad, &ciphertext, &tag, None).unwrap_err();
+            } else {
+                // CBC: the wrong key fails padding (or, rarely, yields garbage)
+                let other = random_key(&rng, cipher).unwrap();
+                let res = decrypt(cipher, &other, &nonce, aad, &ciphertext, &tag, None);
+                assert!(res.map_or(true, |p| p.as_slice() != message.as_slice()));
+            }
+        }
+    }
+
+    #[test]
+    fn from_algorithm_and_key_size_dispatch() {
+        use BlockCipherMode::{CBC, ECB, GCM, XTS};
+        use CryptographicAlgorithm::{ARIA, Camellia, SM4};
+        let ok = |alg, mode, size| SymCipher::from_algorithm_and_key_size(alg, mode, size).unwrap();
+        assert!(matches!(ok(Camellia, None, 32), SymCipher::Camellia256Cbc));
+        assert!(matches!(
+            ok(Camellia, Some(CBC), 24),
+            SymCipher::Camellia192Cbc
+        ));
+        assert!(matches!(ok(ARIA, None, 16), SymCipher::Aria128Gcm));
+        assert!(matches!(ok(ARIA, Some(CBC), 32), SymCipher::Aria256Cbc));
+        assert!(matches!(ok(ARIA, Some(GCM), 24), SymCipher::Aria192Gcm));
+        assert!(matches!(ok(SM4, None, 16), SymCipher::Sm4Cbc));
+        for (alg, mode, size) in [
+            (Camellia, Some(GCM), 32),
+            (Camellia, Some(ECB), 16),
+            (Camellia, None, 20),
+            (ARIA, Some(XTS), 32),
+            (ARIA, None, 8),
+            (ARIA, Some(CBC), 64),
+            (SM4, Some(GCM), 16),
+            (SM4, None, 32),
+        ] {
+            SymCipher::from_algorithm_and_key_size(alg, mode, size).unwrap_err();
+        }
+    }
+}
+
 /// NIST SP 800-38A Appendix F: `(section, key, iv, ciphertext)`; every vector encrypts
 /// [`SP800_38A_PLAINTEXT`].
 #[cfg(feature = "non-fips")]

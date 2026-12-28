@@ -855,4 +855,309 @@ mod tests {
         );
         Ok(())
     }
+
+    /// Registers a private key holding `material` in `format`.
+    #[cfg(feature = "non-fips")]
+    async fn register_private_key(
+        kms: &KMS,
+        owner: &UserId,
+        algorithm: CryptographicAlgorithm,
+        bits: i32,
+        format: KeyFormatType,
+        material: KeyMaterial,
+    ) -> KResult<UniqueIdentifier> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_objects::PrivateKey;
+
+        let register = Register {
+            object_type: ObjectType::PrivateKey,
+            attributes: Attributes {
+                cryptographic_algorithm: Some(algorithm),
+                cryptographic_length: Some(bits),
+                cryptographic_usage_mask: Some(CryptographicUsageMask::KeyAgreement),
+                ..Attributes::default()
+            },
+            object: Object::PrivateKey(PrivateKey {
+                key_block: KeyBlock {
+                    key_format_type: format,
+                    key_compression_type: None,
+                    key_value: Some(KeyValue::Structure {
+                        key_material: material,
+                        attributes: None,
+                    }),
+                    cryptographic_algorithm: Some(algorithm),
+                    cryptographic_length: Some(bits),
+                    key_wrapping_data: None,
+                },
+            }),
+            protection_storage_masks: None,
+        };
+        Ok(kms.register(register, owner).await?.unique_identifier)
+    }
+
+    /// The Transparent DH private and public key material of a fresh key on the group of `dh`.
+    #[cfg(feature = "non-fips")]
+    fn transparent_dh_materials(
+        dh: openssl::dh::Dh<openssl::pkey::Params>,
+    ) -> KResult<(KeyMaterial, KeyMaterial)> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::SafeBigInt;
+        use num_bigint_dig::Sign;
+
+        let q = dh
+            .prime_q()
+            .map(|q| Box::new(BigInt::from_bytes_be(Sign::Plus, &q.to_vec())));
+        let dh = dh.generate_key()?;
+        let int = |n: &openssl::bn::BigNumRef| BigInt::from_bytes_be(Sign::Plus, &n.to_vec());
+        let (p, g) = (Box::new(int(dh.prime_p())), Box::new(int(dh.generator())));
+        Ok((
+            KeyMaterial::TransparentDHPrivateKey {
+                p: p.clone(),
+                q: q.clone(),
+                g: g.clone(),
+                j: None,
+                x: Box::new(SafeBigInt::from(int(dh.private_key()))),
+            },
+            KeyMaterial::TransparentDHPublicKey {
+                p,
+                q,
+                g,
+                j: None,
+                y: Box::new(int(dh.public_key())),
+            },
+        ))
+    }
+
+    /// `KMIPKit` DH rows: a Transparent DH key on the RFC 5114 §2.3 group (Q set, J absent) reads
+    /// back unchanged by default and as PKCS#8 / SPKI (X9.42 DHX) on request.
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Result-returning test asserts with assert!/assert_eq!"
+    )]
+    async fn register_transparent_dh_keys_roundtrip() -> KResult<()> {
+        use openssl::pkey::{Id, PKey};
+
+        let kms = test_kms().await?;
+        let owner = UserId::from("dh-register@example.com");
+        let dh = CryptographicAlgorithm::DH;
+        let (private, public) = transparent_dh_materials(openssl::dh::Dh::get_2048_256()?)?;
+
+        let sk = register_private_key(
+            &kms,
+            &owner,
+            dh,
+            2048,
+            KeyFormatType::TransparentDHPrivateKey,
+            private.clone(),
+        )
+        .await?;
+        let pk = register_public_key(
+            &kms,
+            &owner,
+            dh,
+            2048,
+            KeyFormatType::TransparentDHPublicKey,
+            public.clone(),
+        )
+        .await?;
+
+        for (uid, format, material) in [
+            (&sk, KeyFormatType::TransparentDHPrivateKey, &private),
+            (&pk, KeyFormatType::TransparentDHPublicKey, &public),
+        ] {
+            let default = get_key(&kms, &owner, uid, None).await?;
+            let block = default.key_block()?;
+            assert_eq!(block.key_format_type, format);
+            assert_eq!(block.cryptographic_algorithm, Some(dh));
+            assert_eq!(block.cryptographic_length, Some(2048));
+            assert_eq!(block.key_material()?, material);
+        }
+
+        let pkcs8 = get_key(&kms, &owner, &sk, Some(KeyFormatType::PKCS8)).await?;
+        let private_key = PKey::private_key_from_pkcs8(&pkcs8.key_block()?.key_bytes()?)?;
+        let spki = get_key(&kms, &owner, &pk, Some(KeyFormatType::PKCS8)).await?;
+        let public_key = PKey::public_key_from_der(&spki.key_block()?.key_bytes()?)?;
+        for (id, bits) in [
+            (private_key.id(), private_key.bits()),
+            (public_key.id(), public_key.bits()),
+        ] {
+            assert_eq!((id, bits), (Id::DHX, 2048));
+        }
+        assert!(private_key.public_eq(&public_key));
+
+        // Incompatible formats return Key_Format_Type_Not_Supported
+        assert_format_not_supported(
+            &get_key(
+                &kms,
+                &owner,
+                &pk,
+                Some(KeyFormatType::TransparentDSAPublicKey),
+            )
+            .await,
+        );
+        assert_format_not_supported(
+            &get_key(
+                &kms,
+                &owner,
+                &sk,
+                Some(KeyFormatType::TransparentDSAPrivateKey),
+            )
+            .await,
+        );
+        Ok(())
+    }
+
+    /// Without Q (RFC 3526 group 14) the key is a PKCS #3 DH key; a J is accepted and dropped.
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Result-returning test asserts with assert!/assert_eq!"
+    )]
+    async fn register_transparent_dh_key_without_q_ignores_j() -> KResult<()> {
+        use openssl::{
+            bn::BigNum,
+            dh::Dh,
+            pkey::{Id, PKey},
+        };
+
+        let kms = test_kms().await?;
+        let owner = UserId::from("dh-register-no-q@example.com");
+        let group = Dh::from_pqg(
+            BigNum::get_rfc3526_prime_2048()?,
+            None,
+            BigNum::from_u32(2)?,
+        )?;
+        let (_, mut public) = transparent_dh_materials(group)?;
+        // OpenSSL knows the Q of the named group: drop it from the registered key
+        if let KeyMaterial::TransparentDHPublicKey { q, .. } = &mut public {
+            *q = None;
+        }
+        let mut with_j = public.clone();
+        if let KeyMaterial::TransparentDHPublicKey { j, .. } = &mut with_j {
+            *j = Some(Box::new(BigInt::from(2)));
+        }
+        let uid = register_public_key(
+            &kms,
+            &owner,
+            CryptographicAlgorithm::DH,
+            2048,
+            KeyFormatType::TransparentDHPublicKey,
+            with_j,
+        )
+        .await?;
+        let default = get_key(&kms, &owner, &uid, None).await?;
+        assert_eq!(default.key_block()?.key_material()?, &public);
+        let spki = get_key(&kms, &owner, &uid, Some(KeyFormatType::PKCS8)).await?;
+        let public_key = PKey::public_key_from_der(&spki.key_block()?.key_bytes()?)?;
+        assert_eq!(public_key.id(), Id::DH);
+        Ok(())
+    }
+
+    /// Invalid Transparent DH keys are refused with `Cryptographic_Failure`.
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Result-returning test asserts with assert!/assert_eq!"
+    )]
+    async fn register_invalid_transparent_dh_keys_is_refused() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::SafeBigInt;
+
+        let kms = test_kms().await?;
+        let owner = UserId::from("dh-register-invalid@example.com");
+        let dh = CryptographicAlgorithm::DH;
+        let (private, public) = transparent_dh_materials(openssl::dh::Dh::get_2048_256()?)?;
+
+        let mut zero_x = private.clone();
+        if let KeyMaterial::TransparentDHPrivateKey { x, .. } = &mut zero_x {
+            **x = SafeBigInt::from(BigInt::from(0));
+        }
+        let mut negative_p = public.clone();
+        if let KeyMaterial::TransparentDHPublicKey { p, .. } = &mut negative_p {
+            **p = BigInt::from(-23);
+        }
+        let results = [
+            register_private_key(
+                &kms,
+                &owner,
+                dh,
+                2048,
+                KeyFormatType::TransparentDHPrivateKey,
+                zero_x,
+            )
+            .await,
+            register_public_key(
+                &kms,
+                &owner,
+                dh,
+                2048,
+                KeyFormatType::TransparentDHPublicKey,
+                negative_p,
+            )
+            .await,
+            // Private key material under the public key format
+            register_public_key(
+                &kms,
+                &owner,
+                dh,
+                2048,
+                KeyFormatType::TransparentDHPublicKey,
+                private,
+            )
+            .await,
+        ];
+        let [zero_x, negative_p, wrong_material] = results;
+        // Invalid values are client errors (HTTP 422), not server failures
+        for result in [zero_x, negative_p] {
+            assert!(
+                matches!(
+                    result,
+                    Err(KmsError::Kmip21Error(
+                        ErrorReason::Bad_Cryptographic_Parameters,
+                        _
+                    ))
+                ),
+                "{result:?}"
+            );
+        }
+        assert!(
+            matches!(wrong_material, Err(KmsError::CryptographicError(_))),
+            "{wrong_material:?}"
+        );
+        Ok(())
+    }
+
+    /// FIPS builds keep refusing Transparent DH keys with today's error.
+    #[cfg(not(feature = "non-fips"))]
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Result-returning test asserts with assert!/assert_eq!"
+    )]
+    async fn fips_refuses_transparent_dh_keys() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("dh-register-fips@example.com");
+        let [p, g, y] = [23, 5, 8].map(|v| Box::new(BigInt::from(v)));
+        let result = register_public_key(
+            &kms,
+            &owner,
+            CryptographicAlgorithm::DH,
+            5,
+            KeyFormatType::TransparentDHPublicKey,
+            KeyMaterial::TransparentDHPublicKey {
+                p,
+                q: None,
+                g,
+                j: None,
+                y,
+            },
+        )
+        .await;
+        assert!(
+            matches!(&result, Err(KmsError::CryptographicError(m)) if m.contains("Unsupported key format type")),
+            "{result:?}"
+        );
+        Ok(())
+    }
 }

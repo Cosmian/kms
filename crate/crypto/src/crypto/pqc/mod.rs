@@ -12,19 +12,7 @@ use std::{
 };
 
 use cosmian_crypto_core::bytes_ser_de::Serializable;
-use cosmian_kmip::{
-    kmip_0::kmip_types::CryptographicUsageMask,
-    kmip_2_1::{
-        extra::tagging::{SYSTEM_TAG_PRIVATE_KEY, SYSTEM_TAG_PUBLIC_KEY},
-        kmip_attributes::Attributes,
-        kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
-        kmip_objects::{Object, ObjectType, PrivateKey, PublicKey},
-        kmip_types::{
-            CryptographicAlgorithm, KeyFormatType, LinkType, LinkedObjectIdentifier,
-            UniqueIdentifier,
-        },
-    },
-};
+use cosmian_kmip::kmip_2_1::kmip_types::CryptographicAlgorithm;
 use foreign_types::ForeignType;
 use openssl::{
     pkey::{PKey, Private, Public},
@@ -32,10 +20,7 @@ use openssl::{
 };
 use zeroize::Zeroizing;
 
-use crate::{
-    crypto::{KeyPair, KeyPairIdentity, KmsRng},
-    error::CryptoError,
-};
+use crate::{crypto::KmsRng, error::CryptoError};
 
 /// A KEM result: `(shared secret, encapsulation)`.
 pub type KemEncapsulation = (Zeroizing<Vec<u8>>, Zeroizing<Vec<u8>>);
@@ -452,124 +437,6 @@ fn slh_dsa_algorithm_name(algorithm: CryptographicAlgorithm) -> Result<&'static 
             "Not an SLH-DSA algorithm: {other:?}"
         ))),
     }
-}
-
-/// Raw key material of a freshly generated PQC key pair.
-#[derive(Clone, Copy)]
-struct PqcKeyMaterial<'a> {
-    private_key_der: &'a Zeroizing<Vec<u8>>,
-    public_key_der: &'a [u8],
-    cryptographic_length: i32,
-    key_format_type: KeyFormatType,
-}
-
-/// Algorithm and default usage masks applied to a PQC key pair.
-#[derive(Clone, Copy)]
-struct PqcKeyPolicy {
-    cryptographic_algorithm: CryptographicAlgorithm,
-    private_key_usage_mask: CryptographicUsageMask,
-    public_key_usage_mask: CryptographicUsageMask,
-}
-
-/// Build a KMIP key pair from key bytes.
-fn create_pqc_key_pair(
-    identity: KeyPairIdentity<'_>,
-    material: PqcKeyMaterial<'_>,
-    policy: PqcKeyPolicy,
-) -> Result<KeyPair, CryptoError> {
-    let KeyPairIdentity {
-        vendor_id,
-        private_key_uid,
-        public_key_uid,
-        mut common_attributes,
-        private_key_attributes,
-        public_key_attributes,
-    } = identity;
-    let PqcKeyMaterial {
-        private_key_der,
-        public_key_der,
-        cryptographic_length,
-        key_format_type,
-    } = material;
-    let PqcKeyPolicy {
-        cryptographic_algorithm,
-        private_key_usage_mask,
-        public_key_usage_mask,
-    } = policy;
-
-    // Recover tags and clean them from common attributes
-    let tags = common_attributes.remove_tags(vendor_id).unwrap_or_default();
-    Attributes::check_user_tags(&tags)?;
-
-    // Build private key KMIP Object
-    let mut priv_attrs = private_key_attributes.unwrap_or_default();
-    priv_attrs.merge(&common_attributes, false);
-    priv_attrs.cryptographic_algorithm = Some(cryptographic_algorithm);
-    priv_attrs.cryptographic_length = Some(cryptographic_length);
-    priv_attrs.key_format_type = Some(key_format_type);
-    priv_attrs.object_type = Some(ObjectType::PrivateKey);
-    priv_attrs.cryptographic_usage_mask = priv_attrs
-        .cryptographic_usage_mask
-        .or(Some(private_key_usage_mask));
-    priv_attrs.unique_identifier = Some(UniqueIdentifier::TextString(private_key_uid.to_owned()));
-    priv_attrs.set_link(
-        LinkType::PublicKeyLink,
-        LinkedObjectIdentifier::TextString(public_key_uid.to_owned()),
-    );
-    let mut sk_tags = tags.clone();
-    sk_tags.insert(SYSTEM_TAG_PRIVATE_KEY.to_owned());
-    priv_attrs.set_tags(vendor_id, sk_tags)?;
-
-    let private_key_object = Object::PrivateKey(PrivateKey {
-        key_block: KeyBlock {
-            key_format_type,
-            key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(private_key_der.clone().into()),
-                attributes: Some(Box::new(priv_attrs)),
-            }),
-            cryptographic_algorithm: Some(cryptographic_algorithm),
-            cryptographic_length: Some(cryptographic_length),
-            key_wrapping_data: None,
-            key_compression_type: None,
-        },
-    });
-
-    // Build public key KMIP Object
-    let mut pub_attrs = public_key_attributes.unwrap_or_default();
-    pub_attrs.merge(&common_attributes, false);
-    pub_attrs.cryptographic_algorithm = Some(cryptographic_algorithm);
-    pub_attrs.cryptographic_length = Some(cryptographic_length);
-    pub_attrs.key_format_type = Some(key_format_type);
-    pub_attrs.object_type = Some(ObjectType::PublicKey);
-    pub_attrs.cryptographic_usage_mask = pub_attrs
-        .cryptographic_usage_mask
-        .or(Some(public_key_usage_mask));
-    pub_attrs.unique_identifier = Some(UniqueIdentifier::TextString(public_key_uid.to_owned()));
-    pub_attrs.set_link(
-        LinkType::PrivateKeyLink,
-        LinkedObjectIdentifier::TextString(private_key_uid.to_owned()),
-    );
-    let mut pk_tags = tags;
-    pk_tags.insert(SYSTEM_TAG_PUBLIC_KEY.to_owned());
-    pub_attrs.set_tags(vendor_id, pk_tags)?;
-
-    let public_key_object = Object::PublicKey(PublicKey {
-        key_block: KeyBlock {
-            key_format_type,
-            key_value: Some(KeyValue::Structure {
-                key_material: KeyMaterial::ByteString(cosmian_kmip::SensitiveBytes::from(
-                    public_key_der.to_vec(),
-                )),
-                attributes: Some(Box::new(pub_attrs)),
-            }),
-            cryptographic_algorithm: Some(cryptographic_algorithm),
-            cryptographic_length: Some(cryptographic_length),
-            key_wrapping_data: None,
-            key_compression_type: None,
-        },
-    });
-
-    Ok(KeyPair::new(private_key_object, public_key_object))
 }
 
 #[cfg(test)]
