@@ -37,7 +37,7 @@ WORKSPACE = {
     'windows-cargo-test',
 }
 # Units that additionally run on any change of code linked into the server.
-SERVER_WIDE = WORKSPACE | {'forward-proxy', 'opa_rbac', 'spire'}
+SERVER_WIDE = WORKSPACE | {'forward-proxy', 'authz', 'spire'}
 # Strict units: never forced by `full` or an unmatched path (see ci-paths.toml).
 WINDOWS_PLATFORM = {
     'windows-ui',
@@ -154,7 +154,7 @@ FULL_SUITES = [
     *leg('pkcs11', 'non-fips'),
     *leg('obs', *BOTH),
     *leg('pki', *BOTH),
-    *leg('opa_rbac', 'non-fips'),
+    *leg('authz', 'non-fips'),
     *leg('pki-macos', 'fips', runner='macos-15', setup='plain', timeout=60),
     *leg('spire', 'non-fips'),
     *leg('ui', *BOTH),
@@ -988,7 +988,7 @@ UNIT_SAMPLES = {
     'pkcs11': 'crate/clients/pkcs11/module/src/pkcs11.rs',
     'obs': 'crate/server/src/core/otel_metrics.rs',
     'pki': 'crate/server/src/routes/est/mod.rs',
-    'opa_rbac': '.mise/tasks/test/opa_rbac',
+    'authz': '.mise/tasks/test/authz/opa-rbac',
     'pki-macos': 'crate/server/src/routes/est/mod.rs',
     'spire': '.mise/tasks/test/spire/_default',
     'ui': 'ui/src/App.tsx',

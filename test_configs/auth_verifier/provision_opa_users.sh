@@ -38,7 +38,7 @@
 #
 # ── Usage ─────────────────────────────────────────────────────────────────────
 #
-#   CI (mise test:opa_rbac) — default realms, evaluate exports:
+#   CI (mise run test:authz:opa-rbac) — default realms, evaluate exports:
 #     eval "$(AUTH_URL=… CA_CERT=… bash provision_opa_users.sh)"
 #
 #   Manual (opa.toml setup) — custom realms, read the summary table:

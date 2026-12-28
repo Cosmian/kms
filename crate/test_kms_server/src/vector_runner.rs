@@ -2684,13 +2684,13 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
+    #[ignore = "requires OPA + auth server: run via `mise run test:authz:opa-rbac`"]
     async fn test_vec_opa_mode_exclusive_denied() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         let Some(ctx) = get_or_init_opa_denied_server(&ONCE_VECTOR_OPA_DENIED, "exclusive").await?
         else {
             return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
+                "required env vars not set — run `mise run test:authz:opa-rbac` to provision auth server and OPA"
                     .to_owned(),
             ));
         };
@@ -2698,7 +2698,7 @@ ObjectType = "SymmetricKey"
     }
 
     #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
+    #[ignore = "requires OPA + auth server: run via `mise run test:authz:opa-rbac`"]
     async fn test_vec_opa_mode_enforcing_denied() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         // Reuse the shared denied server (same deny reason: non-owner, no roles).
@@ -2707,7 +2707,7 @@ ObjectType = "SymmetricKey"
         let Some(ctx) = get_or_init_opa_denied_server(&ONCE_VECTOR_OPA_DENIED, "enforcing").await?
         else {
             return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
+                "required env vars not set — run `mise run test:authz:opa-rbac` to provision auth server and OPA"
                     .to_owned(),
             ));
         };
@@ -2719,9 +2719,9 @@ ObjectType = "SymmetricKey"
     /// not by the native ownership and grants.
     ///
     /// Requires `KMS_OPA_URL` + `KMS_AUTH_SERVER_URL`; JWT env vars are provisioned by
-    /// `mise test:opa_rbac` / `provision_opa_users.sh`.
+    /// `mise run test:authz:opa-rbac` / `provision_opa_users.sh`.
     #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
+    #[ignore = "requires OPA + auth server: run via `mise run test:authz:opa-rbac`"]
     async fn test_vec_opa_mode_exclusive_user_encrypt_allowed() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         let Some(ctx) = get_or_init_opa_auth_verifier_server(
@@ -2732,7 +2732,7 @@ ObjectType = "SymmetricKey"
         .await?
         else {
             return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
+                "required env vars not set — run `mise run test:authz:opa-rbac` to provision auth server and OPA"
                     .to_owned(),
             ));
         };
@@ -2748,9 +2748,9 @@ ObjectType = "SymmetricKey"
     /// to `Get` a key owned by `kms-opa-test` fails this check → `allow = false`.
     ///
     /// Requires `KMS_OPA_URL` + `KMS_AUTH_SERVER_URL`; JWT env vars are provisioned by
-    /// `mise test:opa_rbac` / `provision_opa_users.sh`.
+    /// `mise run test:authz:opa-rbac` / `provision_opa_users.sh`.
     #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
+    #[ignore = "requires OPA + auth server: run via `mise run test:authz:opa-rbac`"]
     async fn test_vec_opa_mode_exclusive_wrong_domain() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         let Some(ctx) = get_or_init_opa_auth_verifier_server(
@@ -2761,7 +2761,7 @@ ObjectType = "SymmetricKey"
         .await?
         else {
             return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
+                "required env vars not set — run `mise run test:authz:opa-rbac` to provision auth server and OPA"
                     .to_owned(),
             ));
         };
@@ -2777,7 +2777,7 @@ ObjectType = "SymmetricKey"
     ///
     /// Ref: kms.rego `auditor_ops` set; NIST SP 800-57 Part 2 §4.3.
     #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
+    #[ignore = "requires OPA + auth server: run via `mise run test:authz:opa-rbac`"]
     async fn test_vec_opa_mode_exclusive_auditor_get_attributes_allowed()
     -> Result<(), KmsClientError> {
         crate::init_test_logging();
@@ -2789,7 +2789,7 @@ ObjectType = "SymmetricKey"
         .await?
         else {
             return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
+                "required env vars not set — run `mise run test:authz:opa-rbac` to provision auth server and OPA"
                     .to_owned(),
             ));
         };
@@ -2810,7 +2810,7 @@ ObjectType = "SymmetricKey"
     /// Ref: kms.rego `DomainAdmin` rule (ANSI/INCITS 359-2004 §4.2 Constrained RBAC;
     ///      NIST SP 800-53 Rev 5 AC-6 least privilege).
     #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
+    #[ignore = "requires OPA + auth server: run via `mise run test:authz:opa-rbac`"]
     async fn test_vec_opa_mode_exclusive_domain_admin_wrong_domain() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         let Some(ctx) = get_or_init_opa_auth_verifier_server(
@@ -2821,7 +2821,7 @@ ObjectType = "SymmetricKey"
         .await?
         else {
             return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
+                "required env vars not set — run `mise run test:authz:opa-rbac` to provision auth server and OPA"
                     .to_owned(),
             ));
         };
@@ -2841,9 +2841,9 @@ ObjectType = "SymmetricKey"
     /// kms-opa-other`.
     ///
     /// Requires `KMS_OPA_URL`, `KMS_AUTH_SERVER_URL`, and `KMS_TEST_OPA_OTHER_DOMAIN_JWT`
-    /// (set by `mise test:opa_rbac` / `provision_opa_users.sh`).
+    /// (set by `mise run test:authz:opa-rbac` / `provision_opa_users.sh`).
     #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
+    #[ignore = "requires OPA + auth server: run via `mise run test:authz:opa-rbac`"]
     async fn test_vec_opa_mode_exclusive_other_domain_allowed() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         let Some(ctx) = get_or_init_opa_auth_verifier_server(
@@ -2854,7 +2854,7 @@ ObjectType = "SymmetricKey"
         .await?
         else {
             return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
+                "required env vars not set — run `mise run test:authz:opa-rbac` to provision auth server and OPA"
                     .to_owned(),
             ));
         };
@@ -2891,7 +2891,7 @@ ObjectType = "SymmetricKey"
     /// Ref: kms.rego `auditor_ops` + `same_domain` (ANSI/INCITS 359 §4.2;
     ///      NIST SP 800-53 Rev 5 AC-3, AC-4).
     #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
+    #[ignore = "requires OPA + auth server: run via `mise run test:authz:opa-rbac`"]
     async fn test_vec_opa_mode_exclusive_auditor_wrong_domain() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         let Some(ctx) = get_or_init_opa_auth_verifier_server(
@@ -2902,7 +2902,7 @@ ObjectType = "SymmetricKey"
         .await?
         else {
             return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
+                "required env vars not set — run `mise run test:authz:opa-rbac` to provision auth server and OPA"
                     .to_owned(),
             ));
         };
@@ -2920,7 +2920,7 @@ ObjectType = "SymmetricKey"
     /// Ref: kms.rego `user_ops` + `same_domain` (ANSI/INCITS 359 §4.2;
     ///      FIPS 140-3 §7.4; NIST SP 800-53 Rev 5 AC-3, AC-4).
     #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
+    #[ignore = "requires OPA + auth server: run via `mise run test:authz:opa-rbac`"]
     async fn test_vec_opa_mode_exclusive_user_wrong_domain() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         let Some(ctx) = get_or_init_opa_auth_verifier_server(
@@ -2931,7 +2931,7 @@ ObjectType = "SymmetricKey"
         .await?
         else {
             return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
+                "required env vars not set — run `mise run test:authz:opa-rbac` to provision auth server and OPA"
                     .to_owned(),
             ));
         };
@@ -2948,7 +2948,7 @@ ObjectType = "SymmetricKey"
     /// Ref: kms.rego `same_domain` (ANSI/INCITS 359 §4.2;
     ///      NIST SP 800-53 Rev 5 AC-3, AC-4, SC-28).
     #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
+    #[ignore = "requires OPA + auth server: run via `mise run test:authz:opa-rbac`"]
     async fn test_vec_opa_mode_enforcing_wrong_domain() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         let Some(ctx) = get_or_init_opa_auth_verifier_server(
@@ -2959,7 +2959,7 @@ ObjectType = "SymmetricKey"
         .await?
         else {
             return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
+                "required env vars not set — run `mise run test:authz:opa-rbac` to provision auth server and OPA"
                     .to_owned(),
             ));
         };
@@ -2982,7 +2982,7 @@ ObjectType = "SymmetricKey"
     ///      hierarchy; NIST SP 800-53 Rev 5 AC-6(1); NIST SP 800-57 Part 2 §4.3
     ///      Key Management Authority role).
     #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
+    #[ignore = "requires OPA + auth server: run via `mise run test:authz:opa-rbac`"]
     async fn test_vec_opa_mode_exclusive_super_admin_cross_domain() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         let Some(ctx) = get_or_init_opa_auth_verifier_server(
@@ -2993,7 +2993,7 @@ ObjectType = "SymmetricKey"
         .await?
         else {
             return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac` to provision auth server and OPA"
+                "required env vars not set — run `mise run test:authz:opa-rbac` to provision auth server and OPA"
                     .to_owned(),
             ));
         };
@@ -3010,7 +3010,7 @@ ObjectType = "SymmetricKey"
     // server TOML) formerly lost `roles` and `domain` because `AuthVerifierClaims`
     // only carried `sub`.
     //
-    // Required env vars (set by `mise test:opa_rbac` / `provision_opa_users.sh`):
+    // Required env vars (set by `mise run test:authz:opa-rbac` / `provision_opa_users.sh`):
     //   `KMS_OPA_URL`                         — OPA REST API base URL
     //   `KMS_AUTH_SERVER_URL`                 — Cosmian auth server HTTPS URL
     //   `KMS_TEST_OPA_SUPER_ADMIN_JWT`        — SuperAdmin JWT (kms-opa-test realm)
@@ -3043,7 +3043,7 @@ ObjectType = "SymmetricKey"
         let Ok(owner_jwt) = std::env::var(jwt_env) else {
             eprintln!(
                 "SKIP: {jwt_env} not set — \
-                 run `mise test:opa_rbac` to provision users and export JWT env vars"
+                 run `mise run test:authz:opa-rbac` to provision users and export JWT env vars"
             );
             return Ok(None);
         };
@@ -3113,7 +3113,7 @@ ObjectType = "SymmetricKey"
     /// `roles` or `domain` from the JWT, causing OPA to see `input.roles = []`
     /// and deny all non-owner operations.
     #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
+    #[ignore = "requires OPA + auth server: run via `mise run test:authz:opa-rbac`"]
     async fn test_vec_opa_mode_exclusive_auth_verifier_officer_allowed()
     -> Result<(), KmsClientError> {
         crate::init_test_logging();
@@ -3125,7 +3125,7 @@ ObjectType = "SymmetricKey"
         .await?
         else {
             return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac`".to_owned(),
+                "required env vars not set — run `mise run test:authz:opa-rbac`".to_owned(),
             ));
         };
         run_test_vector_with_context("test_vectors/opa/mode_exclusive_allowed", ctx).await
@@ -3135,7 +3135,7 @@ ObjectType = "SymmetricKey"
     /// key-lifecycle flow via the `AuthVerifier` middleware with enforcing mode
     /// (both OPA and native KMS access control must allow).
     #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
+    #[ignore = "requires OPA + auth server: run via `mise run test:authz:opa-rbac`"]
     async fn test_vec_opa_mode_enforcing_auth_verifier_officer_allowed()
     -> Result<(), KmsClientError> {
         crate::init_test_logging();
@@ -3147,7 +3147,7 @@ ObjectType = "SymmetricKey"
         .await?
         else {
             return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac`".to_owned(),
+                "required env vars not set — run `mise run test:authz:opa-rbac`".to_owned(),
             ));
         };
         run_test_vector_with_context("test_vectors/opa/mode_enforcing_allowed", ctx).await
@@ -3164,7 +3164,7 @@ ObjectType = "SymmetricKey"
     /// received `401: User does not have create access-right` because `roles` was
     /// always `[]` in `handle_auth_verifier`.
     #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
+    #[ignore = "requires OPA + auth server: run via `mise run test:authz:opa-rbac`"]
     async fn test_vec_opa_mode_exclusive_auth_verifier_super_admin_allowed()
     -> Result<(), KmsClientError> {
         crate::init_test_logging();
@@ -3178,7 +3178,7 @@ ObjectType = "SymmetricKey"
         .await?
         else {
             return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac`".to_owned(),
+                "required env vars not set — run `mise run test:authz:opa-rbac`".to_owned(),
             ));
         };
         run_test_vector_with_context("test_vectors/opa/mode_exclusive_allowed", ctx).await
@@ -3190,7 +3190,7 @@ ObjectType = "SymmetricKey"
     /// export by non-owners. This verifies that the `auth_verifier` path correctly
     /// forwards the `User` role so OPA can deny the operation.
     #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
+    #[ignore = "requires OPA + auth server: run via `mise run test:authz:opa-rbac`"]
     async fn test_vec_opa_mode_exclusive_auth_verifier_user_role_denied()
     -> Result<(), KmsClientError> {
         crate::init_test_logging();
@@ -3202,7 +3202,7 @@ ObjectType = "SymmetricKey"
         .await?
         else {
             return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac`".to_owned(),
+                "required env vars not set — run `mise run test:authz:opa-rbac`".to_owned(),
             ));
         };
         run_test_vector_with_context("test_vectors/opa/mode_exclusive_user_role_denied", ctx).await
@@ -3213,7 +3213,7 @@ ObjectType = "SymmetricKey"
     /// `Destroy` is not in `auditor_ops`. This verifies that the `Auditor` role
     /// is correctly forwarded through the `auth_verifier` path to OPA.
     #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
+    #[ignore = "requires OPA + auth server: run via `mise run test:authz:opa-rbac`"]
     async fn test_vec_opa_mode_exclusive_auth_verifier_auditor_destroy_denied()
     -> Result<(), KmsClientError> {
         crate::init_test_logging();
@@ -3225,7 +3225,7 @@ ObjectType = "SymmetricKey"
         .await?
         else {
             return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac`".to_owned(),
+                "required env vars not set — run `mise run test:authz:opa-rbac`".to_owned(),
             ));
         };
         run_test_vector_with_context(
@@ -3247,7 +3247,7 @@ ObjectType = "SymmetricKey"
     /// After the fix: OPA approval is authoritative for non-HSM objects in enforcing
     /// mode; `user_has_permission` returns `Ok(true)` immediately after OPA allows.
     #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
+    #[ignore = "requires OPA + auth server: run via `mise run test:authz:opa-rbac`"]
     async fn test_vec_opa_mode_enforcing_co_get_attributes_allowed() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         let Some(ctx) = get_or_init_opa_auth_verifier_server(
@@ -3258,7 +3258,7 @@ ObjectType = "SymmetricKey"
         .await?
         else {
             return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac`".to_owned(),
+                "required env vars not set — run `mise run test:authz:opa-rbac`".to_owned(),
             ));
         };
         run_test_vector_with_context(
@@ -3326,7 +3326,7 @@ ObjectType = "SymmetricKey"
     /// no allow rule → deny. Proves that a misconfigured or role-free token cannot
     /// bypass OPA in enforcing mode.
     #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
+    #[ignore = "requires OPA + auth server: run via `mise run test:authz:opa-rbac`"]
     async fn test_vec_opa_mode_enforcing_empty_roles_denied() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         let Some(ctx) = get_or_init_opa_auth_verifier_server(
@@ -3337,7 +3337,7 @@ ObjectType = "SymmetricKey"
         .await?
         else {
             return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac`".to_owned(),
+                "required env vars not set — run `mise run test:authz:opa-rbac`".to_owned(),
             ));
         };
         run_test_vector_with_context("test_vectors/opa/mode_enforcing_empty_roles_denied", ctx)
@@ -3349,7 +3349,7 @@ ObjectType = "SymmetricKey"
     /// A bearer token with `roles: ["Hacker"]` is sent. No allow rule in kms.rego
     /// matches this role name → deny.
     #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
+    #[ignore = "requires OPA + auth server: run via `mise run test:authz:opa-rbac`"]
     async fn test_vec_opa_mode_enforcing_unknown_role_denied() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         let Some(ctx) = get_or_init_opa_auth_verifier_server(
@@ -3360,7 +3360,7 @@ ObjectType = "SymmetricKey"
         .await?
         else {
             return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac`".to_owned(),
+                "required env vars not set — run `mise run test:authz:opa-rbac`".to_owned(),
             ));
         };
         run_test_vector_with_context("test_vectors/opa/mode_enforcing_unknown_role_denied", ctx)
@@ -3372,7 +3372,7 @@ ObjectType = "SymmetricKey"
     /// `Create` is not in `auditor_ops` (auditors are read-only). Even in enforcing
     /// mode, OPA denies the operation and the denial is final.
     #[tokio::test]
-    #[ignore = "requires OPA + auth server: run via `mise test:opa_rbac`"]
+    #[ignore = "requires OPA + auth server: run via `mise run test:authz:opa-rbac`"]
     async fn test_vec_opa_mode_enforcing_auditor_create_denied() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         let Some(ctx) = get_or_init_opa_auth_verifier_server(
@@ -3383,7 +3383,7 @@ ObjectType = "SymmetricKey"
         .await?
         else {
             return Err(KmsClientError::Default(
-                "required env vars not set — run `mise test:opa_rbac`".to_owned(),
+                "required env vars not set — run `mise run test:authz:opa-rbac`".to_owned(),
             ));
         };
         run_test_vector_with_context("test_vectors/opa/mode_enforcing_auditor_create_denied", ctx)
@@ -3398,7 +3398,7 @@ ObjectType = "SymmetricKey"
     /// has no JWT → OPA receives `input.roles = []` → deny. OPA is the sole authority
     /// in exclusive mode; the KMS privilege bypass does not apply.
     #[tokio::test]
-    #[ignore = "requires OPA: run via `mise test:opa_rbac`"]
+    #[ignore = "requires OPA: run via `mise run test:authz:opa-rbac`"]
     async fn test_vec_opa_mode_exclusive_native_co_cert_denied() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         let Some(ctx) = get_or_init_opa_native_co_server(
@@ -3410,7 +3410,7 @@ ObjectType = "SymmetricKey"
         .await?
         else {
             return Err(KmsClientError::Default(
-                "KMS_OPA_URL not set — run `mise test:opa_rbac`".to_owned(),
+                "KMS_OPA_URL not set — run `mise run test:authz:opa-rbac`".to_owned(),
             ));
         };
         run_test_vector_with_context("test_vectors/opa/mode_exclusive_native_co_cert_denied", ctx)
@@ -3426,7 +3426,7 @@ ObjectType = "SymmetricKey"
     /// Counterpart to `test_vec_opa_mode_exclusive_native_co_cert_denied`: shows that
     /// the same cert user IS allowed in enforcing mode when explicitly privileged.
     #[tokio::test]
-    #[ignore = "requires OPA: run via `mise test:opa_rbac`"]
+    #[ignore = "requires OPA: run via `mise run test:authz:opa-rbac`"]
     async fn test_vec_opa_mode_enforcing_native_co_cert_allowed() -> Result<(), KmsClientError> {
         crate::init_test_logging();
         let Some(ctx) = get_or_init_opa_native_co_server(
@@ -3438,7 +3438,7 @@ ObjectType = "SymmetricKey"
         .await?
         else {
             return Err(KmsClientError::Default(
-                "KMS_OPA_URL not set — run `mise test:opa_rbac`".to_owned(),
+                "KMS_OPA_URL not set — run `mise run test:authz:opa-rbac`".to_owned(),
             ));
         };
         run_test_vector_with_context(

@@ -2,7 +2,7 @@
 # KMS server — OPA RBAC integration tests (Phase 2 of the opa_rbac test task)
 # =============================================================================
 #
-# Loaded by .mise/scripts/test/test_opa_rbac.sh (Phase 2), which copies this file to a
+# Loaded by .mise/scripts/test/authz/test_opa_rbac.sh (Phase 2), which copies this file to a
 # temporary path and substitutes the per-run values of `port`, `sqlite_path` and `opa_url`.
 # No paired Auth Verifier: the KMS is built with `--features insecure` and accepts the
 # unsigned JWTs the script crafts, whose `iss` is `test`.

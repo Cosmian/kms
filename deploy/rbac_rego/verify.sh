@@ -117,7 +117,7 @@ decode_claims() { # jwt
   printf '%s' "$payload" | base64 -d
 }
 
-# KMIP request body for an operation; the payload mirrors .mise/scripts/test/test_opa_rbac.sh.
+# KMIP request body for an operation; the payload mirrors .mise/scripts/test/authz/test_opa_rbac.sh.
 payload_for() { # operation uid
   jq -cn --arg op "$1" --arg uid "$2" '
     {tag: "UniqueIdentifier", type: "TextString", value: $uid} as $id

@@ -2,7 +2,7 @@
 # Authentication Verifier — OPA RBAC integration tests (Phase 3 of the opa_rbac test task)
 # =============================================================================
 #
-# Loaded by .mise/scripts/test/test_opa_rbac.sh (Phase 3), which copies this file to a
+# Loaded by .mise/scripts/test/authz/test_opa_rbac.sh (Phase 3), which copies this file to a
 # temporary path, substitutes the per-run values of `host_port`, `connection_url` and
 # `allowed_origins`, and starts auth_verifier from the authentication/ directory so that
 # the relative certificate paths below resolve. The KMS servers it pairs with are started
