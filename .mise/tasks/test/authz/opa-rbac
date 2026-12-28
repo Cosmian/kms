@@ -12,6 +12,10 @@ source "${MISE_CONFIG_ROOT}/.mise/lib/kms_server.sh"
 source "${MISE_CONFIG_ROOT}/.mise/lib/nix_helpers.sh"
 kms_init_env "${usage_variant:-non-fips}" "${usage_link:-static}"
 setup_test_logging
+[ "$VARIANT" = non-fips ] || skip_test "non-fips only"
+if [ "${CI:-}" != true ]; then
+  docker_ready || skip_test "Docker is not running"
+fi
 
 # ── Build auth_verifier BEFORE entering the nix shell (Phase 3) ──────────────
 # The authentication submodule requires a newer rustc than the KMS nix shell
@@ -36,6 +40,6 @@ print_header "Running OPA RBAC end-to-end tests (${VARIANT_NAME})"
 
 REPO_ROOT="$(get_repo_root)"
 
-bash "${REPO_ROOT}/.mise/scripts/test/test_opa_rbac.sh" --variant "$VARIANT" --link "$LINK"
+bash "${REPO_ROOT}/.mise/scripts/test/authz/test_opa_rbac.sh" --variant "$VARIANT" --link "$LINK"
 
 print_success "OPA RBAC tests completed"

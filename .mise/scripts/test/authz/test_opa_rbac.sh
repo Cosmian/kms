@@ -21,8 +21,8 @@
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
-source "${SCRIPT_DIR}/../common.sh"
-source "${SCRIPT_DIR}/../../lib/kms_server.sh"
+source "${SCRIPT_DIR}/../../common.sh"
+source "${SCRIPT_DIR}/../../../lib/kms_server.sh"
 
 init_build_env "$@"
 setup_test_logging
@@ -185,7 +185,7 @@ echo "========================================="
 # ── Step 1: Start OPA container ───────────────────────────────────────────────
 echo "==> Starting OPA container on port ${OPA_PORT}..."
 
-REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../../../.." && pwd)"
 REGO_FILE="${REPO_ROOT}/test_configs/opa/kms.rego"
 
 if [ ! -f "${REGO_FILE}" ]; then
