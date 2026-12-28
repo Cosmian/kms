@@ -1,0 +1,72 @@
+name = "Set Defaults"
+description = "A Crypto Officer sets a Symmetric Key default Cryptographic Length of 128: Query Defaults Information returns it and Create AES without a length gets 128; an attribute outside the allowlist is refused; clearing the defaults restores the server default (256)"
+server_config = "test_configs/server/auth/cert_defaults.toml"
+backends = ["sqlite"]
+
+[identities.owner]
+client_cert = "test_data/certificates/client_server/owner/owner.client.acme.com.crt"
+client_key = "test_data/certificates/client_server/owner/owner.client.acme.com.key"
+
+[[steps]]
+operation = "SetDefaults"
+request = "step1_set_defaults.json"
+assert_success = true
+
+[[steps]]
+operation = "Query"
+request = "step2_query_defaults.json"
+assert_success = true
+[steps.assert_fields]
+ObjectType = "SymmetricKey"
+CryptographicLength = "128"
+
+[[steps]]
+operation = "Create"
+request = "step3_create_without_length.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step4_get_attributes.json"
+assert_success = true
+[steps.assert_fields]
+CryptographicLength = "128"
+
+# Negative: Activation Date is not a defaultable attribute
+[[steps]]
+operation = "SetDefaults"
+request = "step5_set_defaults_invalid_attribute.json"
+assert_success = false
+assert_error_reason = "Invalid_Field"
+
+# Missing Defaults Information clears the defaults
+[[steps]]
+operation = "SetDefaults"
+request = "step6_clear_defaults.json"
+assert_success = true
+
+[[steps]]
+operation = "Create"
+request = "step7_create_without_length.json"
+assert_success = true
+[steps.capture]
+second_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step8_get_attributes.json"
+assert_success = true
+[steps.assert_fields]
+CryptographicLength = "256"
+
+[[steps]]
+operation = "Destroy"
+request = "step9_destroy_first.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step10_destroy_second.json"
+assert_success = true

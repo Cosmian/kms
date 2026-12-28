@@ -1,0 +1,62 @@
+name = "Adjust Attribute"
+description = "Protection Period 100 incremented by Interval 5 gives 105; Decrement without a value subtracts 1; an absent Rotate Offset starts at 0; a read-only attribute and Negate on an interval are refused"
+
+[[steps]]
+operation = "Create"
+request = "step1_create_key.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "AdjustAttribute"
+request = "step2_adjust_increment.json"
+assert_success = true
+[steps.assert_fields]
+UniqueIdentifier = "{{key_id}}"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step3_get_attributes.json"
+assert_success = true
+[steps.assert_fields]
+ProtectionPeriod = "105"
+
+# Edge: Adjustment Value omitted defaults to 1
+[[steps]]
+operation = "AdjustAttribute"
+request = "step4_adjust_decrement_default.json"
+assert_success = true
+
+# Edge: an absent interval starts at 0
+[[steps]]
+operation = "AdjustAttribute"
+request = "step5_adjust_absent_rotate_offset.json"
+assert_success = true
+
+[[steps]]
+operation = "GetAttributes"
+request = "step6_get_attributes_rotate_offset.json"
+assert_success = true
+[steps.assert_fields]
+ProtectionPeriod = "104"
+RotateOffset = "10"
+
+# Negative: Cryptographic Length is read-only
+[[steps]]
+operation = "AdjustAttribute"
+request = "step7_adjust_read_only.json"
+assert_success = false
+assert_error_reason = "Read_Only_Attribute"
+
+# Negative: Negate applies to booleans only
+[[steps]]
+operation = "AdjustAttribute"
+request = "step8_adjust_negate_interval.json"
+assert_success = false
+assert_error_reason = "Invalid_Data_Type"
+
+[[steps]]
+operation = "Destroy"
+request = "step9_destroy.json"
+assert_success = true

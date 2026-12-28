@@ -378,6 +378,21 @@ impl<'de> Deserialize<'de> for RequestMessageBatchItem {
                                 OperationEnumeration::JoinSplitKey => {
                                     Operation::JoinSplitKey(map.next_value()?)
                                 }
+                                OperationEnumeration::Archive => {
+                                    Operation::Archive(map.next_value()?)
+                                }
+                                OperationEnumeration::Recover => {
+                                    Operation::Recover(map.next_value()?)
+                                }
+                                OperationEnumeration::AdjustAttribute => {
+                                    Operation::AdjustAttribute(map.next_value()?)
+                                }
+                                OperationEnumeration::GetUsageAllocation => {
+                                    Operation::GetUsageAllocation(map.next_value()?)
+                                }
+                                OperationEnumeration::SetDefaults => {
+                                    Operation::SetDefaults(map.next_value()?)
+                                }
                                 x => {
                                     return Err(de::Error::custom(format!(
                                         "Request Message Batch Item: {UNSUPPORTED_OPERATION}: \
@@ -839,6 +854,21 @@ impl<'de> Deserialize<'de> for ResponseMessageBatchItem {
                                 }
                                 OperationEnumeration::JoinSplitKey => {
                                     Operation::JoinSplitKeyResponse(map.next_value()?)
+                                }
+                                OperationEnumeration::Archive => {
+                                    Operation::ArchiveResponse(map.next_value()?)
+                                }
+                                OperationEnumeration::Recover => {
+                                    Operation::RecoverResponse(map.next_value()?)
+                                }
+                                OperationEnumeration::AdjustAttribute => {
+                                    Operation::AdjustAttributeResponse(map.next_value()?)
+                                }
+                                OperationEnumeration::GetUsageAllocation => {
+                                    Operation::GetUsageAllocationResponse(map.next_value()?)
+                                }
+                                OperationEnumeration::SetDefaults => {
+                                    Operation::SetDefaultsResponse(map.next_value()?)
                                 }
                                 x => {
                                     return Err(de::Error::custom(format!(
