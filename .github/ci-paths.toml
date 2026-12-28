@@ -366,7 +366,7 @@ variants = ["fips", "non-fips"]
 
 [units.authz]
 sets = ["server_core"]
-files = '^\.mise/tasks/test/authz/ | ^\.mise/scripts/test/authz/ | ^test_configs/opa/'
+files = '^\.mise/tasks/test/authz/ | ^\.mise/scripts/test/authz/ | ^test_configs/opa/ | ^test_configs/auth_verifier/(opa_rbac_integration\.toml|provision_opa_users\.sh)$ | ^test_configs/server/rbac/ | ^deploy/rbac_rego/'
 variants = ["non-fips"]
 
 [units.pki-macos]

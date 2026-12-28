@@ -83,6 +83,8 @@
 - Add policy checks to `test_opa_rbac.sh` that pin the `kms.rego` rules: an `Auditor` cannot `get` key material but can `locate`, a `User` can `signature_verify`, and a caller or an object without a domain is reachable by the owner and `SuperAdmin` only
 - OPA JWT test servers: point `jwt_auth_provider` at the Authentication Server JWKS endpoint `/.well-known/jwks.json` (there is no `/public/jwks`)
 - `test:authz:opa-rbac` builds `auth_verifier` with the host toolchain before entering the nix shell, so Phase 3 (the `test_vec_opa_*` vectors) no longer skips in CI because the nix rustc is older than the one the `authentication` submodule requires
+- Add `test:authz:keycloak-opa` to the `authz` test group: it runs Keycloak and OPA from `deploy/rbac_rego/docker-compose.yml` with a KMS built from source and checks with `deploy/rbac_rego/verify.sh` that real Keycloak tokens, KMIP outcomes, the documented role matrix and OPA agree
+- Set the `[bootstrap_admin]` password of every Authentication Verifier test fixture and use it in the test scripts: Authentication 0.6.0 no longer creates an `admin` / `change_me` super admin
 - Move the OPA RBAC test task to the new `authz` test group (`mise run test:authz`, leaf `test:authz:opa-rbac`, script `.mise/scripts/test/authz/test_opa_rbac.sh`); `mise run test` now runs it, and it is skipped in FIPS mode or without Docker
 - `test_opa_rbac.sh` and the root `docker-compose.yml` load complete fixtures (`test_configs/server/rbac/opa_rbac_integration.toml`, `test_configs/auth_verifier/opa_rbac_integration.toml`, `test_configs/auth_verifier/kms_opa_rbac_docker.toml`) instead of writing or rewriting configs inline
 

@@ -3066,6 +3066,29 @@ sequenceDiagram
 
 ---
 
+### `test:authz:keycloak-opa`
+
+**Description:** Keycloak + OPA + KMS RBAC end-to-end test (both variants; Linux only, because on macOS the native-tls client of the KMS reads the keychain and ignores `SSL_CERT_FILE`; skipped without Docker or `jq`; listed in `test:authz`). It starts the `keycloak` and `opa` services of `deploy/rbac_rego/docker-compose.yml` with the demo values of its `.env.example`, builds the KMS from source and starts it from the fixture `test_configs/server/rbac/keycloak_opa.toml` (only the port, `opa_url`, `sqlite_path` and `root_data_path` are substituted, and `SSL_CERT_FILE` trusts the test CA of the Keycloak certificate), then runs `deploy/rbac_rego/verify.sh`: every sample user gets a real Keycloak token, and the KMIP outcome of each operation must match both the documented role matrix and a direct OPA query. `keycloak.localhost` must resolve to the loopback address, because the token issuer is pinned to `https://keycloak.localhost:8443`; ports 8443 and 8181 must be free.
+
+```mermaid
+sequenceDiagram
+    participant Task as test:authz:keycloak-opa
+    participant Compose as docker compose
+    participant Kms as KMS (host)
+    participant Verify as verify.sh
+    Task->>Compose: up --wait keycloak opa
+    Task->>Kms: start with keycloak_opa.toml (per-run port and paths)
+    Task->>Verify: run with KMS_URL and DEMO_USER_PASSWORD
+    Verify->>Compose: Keycloak password grant per sample user
+    Verify->>Kms: KMIP requests with each bearer token
+    Kms->>Compose: JWKS from Keycloak, decision from OPA
+    Verify->>Compose: direct OPA query per case
+    Verify-->>Task: OK when KMS, role matrix and OPA agree
+    Task->>Compose: down -v
+```
+
+---
+
 ### `test:pkg:load-balancer`
 
 **Description:** nginx load-balancer graceful shutdown test. Runs three KMS containers (`kms1`..`kms3`, sharing one PostgreSQL) behind `nginx-load-balancer` from `.mise/scripts/docker-compose.yml` and checks that `/health` through nginx stays 200 while at least one backend is up, answers 502/504 with none, and recovers to 200 once the backends are restored. The same script also runs at the end of `test:pkg:docker`.
