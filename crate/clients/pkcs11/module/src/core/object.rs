@@ -22,16 +22,14 @@ use std::sync::Arc;
 use cosmian_logger::debug;
 use der::{Encode, asn1::OctetStringRef};
 use openssl::{
-    bn::BigNumContext,
-    ec::PointConversionForm,
     pkey::{PKey, Private},
     rsa::Rsa,
 };
 use pkcs11_sys::{
-    CK_CERTIFICATE_CATEGORY_UNSPECIFIED, CK_PROFILE_ID, CK_ULONG, CKC_X_509, CKO_CERTIFICATE,
-    CKO_DATA, CKO_PRIVATE_KEY, CKO_PROFILE, CKO_PUBLIC_KEY, CKO_SECRET_KEY,
+    CK_CERTIFICATE_CATEGORY_UNSPECIFIED, CK_PROFILE_ID, CK_ULONG, CKC_X_509, CKK_EC,
+    CKO_CERTIFICATE, CKO_DATA, CKO_PRIVATE_KEY, CKO_PROFILE, CKO_PUBLIC_KEY, CKO_SECRET_KEY,
 };
-use tracing::error;
+use tracing::{error, warn};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -160,6 +158,15 @@ fn rsa_from_private_key(key: &dyn PrivateKey) -> ModuleResult<Rsa<Private>> {
     })
 }
 
+/// PKCS#11 `CKA_EC_POINT`: the DER-encoded ANSI X9.62 `ECPoint`, i.e. the raw SEC1 point
+/// wrapped in a DER `OCTET STRING`.
+fn ec_point_attribute(point: &[u8]) -> ModuleResult<Attribute> {
+    OctetStringRef::new(point)
+        .and_then(|s| s.to_der())
+        .map(Attribute::EcPoint)
+        .map_err(|e| ModuleError::Cryptography(format!("EC point DER encoding failed: {e}")))
+}
+
 fn certificate_attribute(
     cert: &dyn Certificate,
     type_: AttributeType,
@@ -246,6 +253,26 @@ fn private_key_attribute(
         AttributeType::AlwaysAuthenticate => Some(Attribute::AlwaysAuthenticate(false)),
         AttributeType::Class => Some(Attribute::Class(CKO_PRIVATE_KEY)),
         AttributeType::Decrypt => Some(Attribute::Decrypt(true)),
+        // Out of the PKCS#11 spec on a private key, but OpenSSL's `pkcs11-provider` reads it
+        // to load an EC key: the fallback (a public key with the same `CKA_ID`) never matches,
+        // the KMS gives each key of a pair its own id. Optional, so a key whose point cannot be
+        // obtained (sensitive and unlinked, KMS error) reports it unavailable instead of failing
+        // the whole `C_GetAttributeValue` template.
+        AttributeType::EcPoint => {
+            if private_key.algorithm().to_ck_key_type() != CKK_EC {
+                return Ok(None);
+            }
+            match private_key.ec_point() {
+                Ok(point) => Some(ec_point_attribute(&point)?),
+                Err(e) => {
+                    warn!(
+                        "private_key {}: CKA_EC_POINT unavailable: {e}",
+                        private_key.remote_id()
+                    );
+                    None
+                }
+            }
+        }
         AttributeType::EcParams => match private_key.algorithm() {
             KeyAlgorithm::EccP256
             | KeyAlgorithm::EccP384
@@ -383,25 +410,7 @@ fn public_key_attribute(
             if !pk.algorithm().is_ecc() {
                 return Ok(None);
             }
-            let ec_key = pk.ec_p256_public_key()?;
-            let mut bn_ctx =
-                BigNumContext::new().map_err(|e| ModuleError::Cryptography(e.to_string()))?;
-            let point_bytes = ec_key
-                .public_key()
-                .to_bytes(
-                    ec_key.group(),
-                    PointConversionForm::UNCOMPRESSED,
-                    &mut bn_ctx,
-                )
-                .map_err(|e| ModuleError::Cryptography(e.to_string()))?;
-            // PKCS#11 CKA_EC_POINT must be the DER-encoded ANSI X9.62 ECPoint
-            // (i.e. the raw SEC1 point wrapped in a DER OCTET STRING).
-            let der_point = OctetStringRef::new(&point_bytes)
-                .and_then(|s| s.to_der())
-                .map_err(|e| {
-                    ModuleError::Cryptography(format!("EC point DER encoding failed: {e}"))
-                })?;
-            Some(Attribute::EcPoint(der_point))
+            Some(ec_point_attribute(&pk.ec_point()?)?)
         }
         AttributeType::EcParams => {
             if !pk.algorithm().is_ecc() {
@@ -430,5 +439,205 @@ fn data_object_attribute(data: &dyn DataObject, type_: AttributeType) -> Option<
             error!("Data object: type_ unimplemented: {type_:?}");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use der::{Decode, asn1::OctetString};
+    use openssl::{
+        bn::BigNumContext,
+        ec::{EcGroup, EcKey, PointConversionForm},
+        nid::Nid,
+        pkey::PKey,
+    };
+    use zeroize::Zeroizing;
+
+    use super::Object;
+    use crate::{
+        ModuleError, ModuleResult,
+        core::attribute::{Attribute, AttributeType},
+        traits::{KeyAlgorithm, PrivateKey, PublicKey, SignatureAlgorithm, ec_point_from_pkcs8},
+    };
+
+    /// Private key whose PKCS#8 is in memory; `None` stands for a sensitive key.
+    struct TestPrivateKey {
+        algorithm: KeyAlgorithm,
+        pkcs8: Option<Vec<u8>>,
+    }
+
+    impl PrivateKey for TestPrivateKey {
+        fn remote_id(&self) -> &'static str {
+            "sk"
+        }
+
+        fn sign(&self, _algorithm: &SignatureAlgorithm, _data: &[u8]) -> ModuleResult<Vec<u8>> {
+            Err(ModuleError::FunctionNotSupported)
+        }
+
+        fn algorithm(&self) -> KeyAlgorithm {
+            self.algorithm
+        }
+
+        fn key_size(&self) -> usize {
+            0
+        }
+
+        fn pkcs8_der_bytes(&self) -> ModuleResult<Zeroizing<Vec<u8>>> {
+            self.pkcs8
+                .clone()
+                .map(Zeroizing::new)
+                .ok_or(ModuleError::AttributeSensitive)
+        }
+
+        fn rsa_public_exponent(&self) -> ModuleResult<Vec<u8>> {
+            Err(ModuleError::FunctionNotSupported)
+        }
+    }
+
+    struct TestPublicKey {
+        algorithm: KeyAlgorithm,
+        point: Vec<u8>,
+    }
+
+    impl PublicKey for TestPublicKey {
+        fn remote_id(&self) -> &'static str {
+            "pk"
+        }
+
+        fn fingerprint(&self) -> &[u8] {
+            &[]
+        }
+
+        fn verify(&self, _: &SignatureAlgorithm, _: &[u8], _: &[u8]) -> ModuleResult<()> {
+            Err(ModuleError::FunctionNotSupported)
+        }
+
+        fn delete(self: Arc<Self>) {}
+
+        fn algorithm(&self) -> KeyAlgorithm {
+            self.algorithm
+        }
+
+        fn rsa_public_key(&self) -> ModuleResult<openssl::rsa::Rsa<openssl::pkey::Public>> {
+            Err(ModuleError::FunctionNotSupported)
+        }
+
+        fn ec_point(&self) -> ModuleResult<Vec<u8>> {
+            Ok(self.point.clone())
+        }
+    }
+
+    /// PKCS#8 DER of a fresh key on `curve` and its uncompressed public point.
+    fn ec_key_pair(curve: Nid) -> (Vec<u8>, Vec<u8>) {
+        let group = EcGroup::from_curve_name(curve).expect("group");
+        let ec = EcKey::generate(&group).expect("EC key");
+        let point = ec
+            .public_key()
+            .to_bytes(
+                &group,
+                PointConversionForm::UNCOMPRESSED,
+                &mut BigNumContext::new().expect("bn ctx"),
+            )
+            .expect("point");
+        let pkcs8 = PKey::from_ec_key(ec)
+            .expect("pkey")
+            .private_key_to_pkcs8()
+            .expect("pkcs8");
+        (pkcs8, point)
+    }
+
+    fn private_key(algorithm: KeyAlgorithm, pkcs8: Option<Vec<u8>>) -> Object {
+        Object::PrivateKey(Arc::new(TestPrivateKey { algorithm, pkcs8 }))
+    }
+
+    /// The `CKA_EC_POINT` DER, `None` when the object does not serve it.
+    fn ec_point_of(object: &Object) -> Option<Vec<u8>> {
+        match object.attribute(AttributeType::EcPoint).expect("attribute") {
+            Some(Attribute::EcPoint(der)) => Some(der),
+            None => None,
+            Some(other) => panic!("unexpected attribute {other:?}"),
+        }
+    }
+
+    fn assert_private_matches_public(algorithm: KeyAlgorithm, curve: Nid, point_len: usize) {
+        let (pkcs8, point) = ec_key_pair(curve);
+        let public = Object::PublicKey(Arc::new(TestPublicKey {
+            algorithm,
+            point: point.clone(),
+        }));
+        let private_der = ec_point_of(&private_key(algorithm, Some(pkcs8))).expect("private point");
+        assert_eq!(Some(private_der.clone()), ec_point_of(&public));
+        let decoded = OctetString::from_der(&private_der).expect("DER OCTET STRING");
+        assert_eq!(decoded.as_bytes(), point.as_slice());
+        assert_eq!(point.len(), point_len);
+        assert_eq!(point.first(), Some(&0x04));
+    }
+
+    #[test]
+    fn ec_private_keys_serve_the_public_key_ec_point() {
+        assert_private_matches_public(KeyAlgorithm::EccP256, Nid::X9_62_PRIME256V1, 65);
+        assert_private_matches_public(KeyAlgorithm::EccP384, Nid::SECP384R1, 97);
+        assert_private_matches_public(KeyAlgorithm::EccP521, Nid::SECP521R1, 133);
+        assert_private_matches_public(KeyAlgorithm::Secp256k1, Nid::SECP256K1, 65);
+    }
+
+    #[test]
+    fn ec_point_unavailable_without_private_key_material() {
+        // Sensitive key: no PKCS#8 export, the attribute is unavailable, not an error.
+        assert_eq!(ec_point_of(&private_key(KeyAlgorithm::EccP256, None)), None);
+        // Malformed and empty PKCS#8.
+        assert_eq!(
+            ec_point_of(&private_key(
+                KeyAlgorithm::EccP256,
+                Some(vec![0x30, 0x03, 1])
+            )),
+            None
+        );
+        assert_eq!(
+            ec_point_of(&private_key(KeyAlgorithm::EccP256, Some(vec![]))),
+            None
+        );
+    }
+
+    #[test]
+    fn non_weierstrass_private_keys_serve_no_ec_point() {
+        let (pkcs8, _) = ec_key_pair(Nid::X9_62_PRIME256V1);
+        for algorithm in [
+            KeyAlgorithm::Ed25519,
+            KeyAlgorithm::X25519,
+            KeyAlgorithm::Ed448,
+            KeyAlgorithm::X448,
+            KeyAlgorithm::Rsa,
+        ] {
+            assert_eq!(
+                ec_point_of(&private_key(algorithm, Some(pkcs8.clone()))),
+                None,
+                "{algorithm:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ec_point_from_pkcs8_rejects_wrong_curve_and_garbage() {
+        let (p384, _) = ec_key_pair(Nid::SECP384R1);
+        assert!(matches!(
+            ec_point_from_pkcs8(&p384, KeyAlgorithm::EccP256),
+            Err(ModuleError::Cryptography(_))
+        ));
+        assert!(matches!(
+            ec_point_from_pkcs8(&[], KeyAlgorithm::EccP256),
+            Err(ModuleError::Cryptography(_))
+        ));
+        let ed25519 = PKey::generate_ed25519()
+            .expect("ed25519")
+            .private_key_to_pkcs8()
+            .expect("pkcs8");
+        assert!(matches!(
+            ec_point_from_pkcs8(&ed25519, KeyAlgorithm::Ed25519),
+            Err(ModuleError::Cryptography(_))
+        ));
     }
 }

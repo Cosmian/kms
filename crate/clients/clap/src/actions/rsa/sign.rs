@@ -42,11 +42,13 @@ pub struct SignAction {
 impl SignAction {
     pub async fn run(&self, kms_rest_client: KmsClient) -> KmsCliResult<()> {
         // Explicitly set SHA-256 for RSA signing (FIPS-safe) instead of relying on
-        // KMIP/OpenSSL defaults.
+        // KMIP/OpenSSL defaults. A digest is signed with the hash its length names: forcing
+        // SHA-256 would make the server refuse a SHA-384 or SHA-512 digest.
+        let hash = (!self.digested).then_some(HashingAlgorithm::SHA256);
         let cryptographic_parameters = Some(CryptographicParameters {
             digital_signature_algorithm: Some(DigitalSignatureAlgorithm::RSASSAPSS),
-            hashing_algorithm: Some(HashingAlgorithm::SHA256),
-            mask_generator_hashing_algorithm: Some(HashingAlgorithm::SHA256),
+            hashing_algorithm: hash,
+            mask_generator_hashing_algorithm: hash,
             ..CryptographicParameters::default()
         });
         run_sign(

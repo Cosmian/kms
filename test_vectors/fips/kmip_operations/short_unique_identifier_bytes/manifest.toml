@@ -1,0 +1,29 @@
+name = "KMIP 2.1 Short Unique Identifier as a 32-byte Byte String"
+description = """
+KMIP 2.1 §4.56: the Short Unique Identifier SHALL be a 32 byte Byte String. The server
+derives it as SHA-256 of the Unique Identifier; GetAttributes over binary TTLV returns it as
+a Byte String (upper-case hex after decoding), not as a Text String of lower-case hex.
+The fixed UID makes the expected digest known: sha256("suid-wire-type-vector-1650").
+"""
+wire_format = "binary"
+
+[[steps]]
+operation = "Create"
+request = "step1_create.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step2_get_attributes.json"
+assert_success = true
+
+[steps.assert_fields]
+ShortUniqueIdentifier = "459C53FC777E4AC297BDA6C302474E72A1388121DC0FC5CF292D064F71CEB643"
+
+[[steps]]
+operation = "Destroy"
+request = "step3_destroy.json"
+assert_success = true

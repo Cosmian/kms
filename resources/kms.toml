@@ -170,7 +170,7 @@ hostname = "0.0.0.0"
 # A template must set `subject_cn_regex` (or `allow_any_identity = true`). SANs are default-deny:
 # a CSR SAN type without a `san_*_regex` is refused (iPAddress / URI SANs need
 # `allow_any_identity = true` and no `san_*_regex`). Certificates issued
-# through EST/SCEP carry the enrolled-certificate policy (1.3.6.1.4.1.16376.9.2.1) and are never
+# through EST/SCEP/CMC carry the enrolled-certificate policy (1.3.6.1.4.1.16376.9.2.1) and are never
 # accepted as a KMS user, whatever their CN. EST HTTP Basic bootstrap and
 # `est_require_client_cert = true` require TLS (the latter also `clients_ca_cert_file`).
 #
@@ -188,6 +188,18 @@ hostname = "0.0.0.0"
 # password (RFC 8894). Default: false.
 # scep_allow_renewal_without_challenge = false
 # scep_template = "iot_device"
+#
+# [tsp]                                 # RFC 3161 Timestamping Authority: POST /tsp
+# tsp_enabled = true
+# tsp_signing_key_uid = "tsa-cert"       # TSA certificate (critical timeStamping EKU) or its private key
+# tsp_policy_oid = "1.3.6.1.4.1.99999.1"
+# tsp_accuracy_seconds = 1
+# tsp_include_tsa_name = true
+#
+# [cmc]                                 # RFC 5272 Certificate Management over CMS: POST /cmc
+# cmc_enabled = true
+# cmc_ca_uid = "device-ca"               # CA certificate that issues the certificates
+# cmc_template = "iot_device"            # required: issuance policy of every CMC request
 #
 # [templates.iot_device]
 # min_rsa_key_bits = 2048
@@ -237,3 +249,15 @@ database_url = "redis://0.0.0.0:6379"
 # preventing forgery via direct database writes and protecting participant identities.
 # Generate with: openssl rand -hex 32
 ## ceremony_secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+# ── KMIP JSON encoding ────────────────────────────────────────────────────────
+[kmip]
+# Name tags and enumerations in `POST /kmip` JSON responses with the KMIP Profiles 2.1 §5.5.1.1
+# names (`PKCS_12FriendlyName`, `PKCS1V1_5`, `SHA_256`, extension values as `0x80000001`).
+# On by default since 5.32. Set it to `false` for Rust clients up to 5.31 (e.g. the PKCS#11
+# provider) that post JSON to `/kmip` and cannot decode them.
+## json_spec_names = false
+# UID of the CA certificate that signs a PKCS#10 request sent to Certify without issuer link.
+# The requester needs the `certify` right on it and on its private key. Unset: such requests
+# are refused.
+## certify_default_ca_uid = "default-ca"

@@ -383,6 +383,9 @@ fn test_import_export_wrap_private_key(
         // Fresh legitimately differs between the two exports (it flips once key material
         // has been served, KMIP 1.4 §3.34). Ignore it for this equivalence check.
         exp_attrs.fresh = private_key.key_block()?.attributes()?.fresh;
+        // The re-import is a new object activated at import time, and Export returns its
+        // current Activation Date, not the one of the original key.
+        exp_attrs.activation_date = private_key.key_block()?.attributes()?.activation_date;
 
         assert_eq!(
             exported_unwrapped_key.key_block()?.key_value,

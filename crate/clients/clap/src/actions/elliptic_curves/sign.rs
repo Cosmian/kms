@@ -1,11 +1,8 @@
 use std::path::PathBuf;
 
 use clap::Parser;
-use cosmian_kmip::{
-    kmip_0::kmip_types::HashingAlgorithm,
-    kmip_2_1::kmip_types::{
-        CryptographicAlgorithm, CryptographicParameters, DigitalSignatureAlgorithm,
-    },
+use cosmian_kmip::kmip_2_1::kmip_types::{
+    CryptographicAlgorithm, CryptographicParameters, DigitalSignatureAlgorithm,
 };
 use cosmian_kms_client::{KmsClient, reexport::cosmian_kms_client_utils::create_utils::Curve};
 
@@ -77,19 +74,18 @@ impl SignAction {
 /// Digest parameters matching signing with a key on `curve`.
 fn signing_parameters(curve: Curve) -> CryptographicParameters {
     match curve {
+        // The Digital Signature Algorithm alone names the hash: an extra Hashing Algorithm
+        // would make the server refuse a `--digested` input of another length.
         Curve::NistP256 => CryptographicParameters {
             digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
-            hashing_algorithm: Some(HashingAlgorithm::SHA256),
             ..CryptographicParameters::default()
         },
         Curve::NistP384 => CryptographicParameters {
             digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA384),
-            hashing_algorithm: Some(HashingAlgorithm::SHA384),
             ..CryptographicParameters::default()
         },
         Curve::NistP521 => CryptographicParameters {
             digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA512),
-            hashing_algorithm: Some(HashingAlgorithm::SHA512),
             ..CryptographicParameters::default()
         },
         Curve::Ed25519 => CryptographicParameters {
@@ -104,21 +100,8 @@ fn signing_parameters(curve: Curve) -> CryptographicParameters {
         #[cfg(feature = "non-fips")]
         Curve::X25519 | Curve::X448 => CryptographicParameters::default(),
         #[cfg(feature = "non-fips")]
-        Curve::Secp256k1 => CryptographicParameters {
+        Curve::Secp256k1 | Curve::Secp192k1 | Curve::Secp224k1 => CryptographicParameters {
             digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
-            hashing_algorithm: Some(HashingAlgorithm::SHA256),
-            ..CryptographicParameters::default()
-        },
-        #[cfg(feature = "non-fips")]
-        Curve::Secp192k1 => CryptographicParameters {
-            digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
-            hashing_algorithm: Some(HashingAlgorithm::SHA256),
-            ..CryptographicParameters::default()
-        },
-        #[cfg(feature = "non-fips")]
-        Curve::Secp224k1 => CryptographicParameters {
-            digital_signature_algorithm: Some(DigitalSignatureAlgorithm::ECDSAWithSHA256),
-            hashing_algorithm: Some(HashingAlgorithm::SHA256),
             ..CryptographicParameters::default()
         },
     }

@@ -1,16 +1,21 @@
-use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::{
-    Activate, ActivateResponse, AddAttribute, AddAttributeResponse, Certify, CertifyResponse,
-    Create, CreateKeyPair, CreateKeyPairResponse, CreateResponse, CreateSplitKey,
-    CreateSplitKeyResponse, Decrypt, DecryptResponse, DeleteAttribute, DeleteAttributeResponse,
-    DeriveKey, DeriveKeyResponse, Destroy, DestroyResponse, Encrypt, EncryptResponse, Export,
-    ExportResponse, Get, GetAttributes, GetAttributesResponse, GetResponse, Hash, HashResponse,
-    Import, ImportResponse, JoinSplitKey, JoinSplitKeyResponse, Locate, LocateResponse, MAC,
-    MACResponse, MACVerify, MACVerifyResponse, ModifyAttribute, ModifyAttributeResponse, PKCS11,
-    PKCS11Response, Query, QueryResponse, RNGRetrieve, RNGRetrieveResponse, RNGSeed,
-    RNGSeedResponse, ReCertify, ReCertifyResponse, ReKey, ReKeyKeyPair, ReKeyKeyPairResponse,
-    ReKeyResponse, Register, RegisterResponse, Revoke, RevokeResponse, SetAttribute,
-    SetAttributeResponse, Sign, SignResponse, SignatureVerify, SignatureVerifyResponse, Validate,
-    ValidateResponse,
+use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+    kmip_operations::{
+        Activate, ActivateResponse, AddAttribute, AddAttributeResponse, AdjustAttribute,
+        AdjustAttributeResponse, Archive, ArchiveResponse, Certify, CertifyResponse, Create,
+        CreateKeyPair, CreateKeyPairResponse, CreateResponse, CreateSplitKey,
+        CreateSplitKeyResponse, Decrypt, DecryptResponse, DeleteAttribute, DeleteAttributeResponse,
+        DeriveKey, DeriveKeyResponse, Destroy, DestroyResponse, Encrypt, EncryptResponse, Export,
+        ExportResponse, Get, GetAttributes, GetAttributesResponse, GetResponse, GetUsageAllocation,
+        GetUsageAllocationResponse, Hash, HashResponse, Import, ImportResponse, JoinSplitKey,
+        JoinSplitKeyResponse, Locate, LocateResponse, MAC, MACResponse, MACVerify,
+        MACVerifyResponse, ModifyAttribute, ModifyAttributeResponse, PKCS11, PKCS11Response, Query,
+        QueryResponse, RNGRetrieve, RNGRetrieveResponse, RNGSeed, RNGSeedResponse, ReCertify,
+        ReCertifyResponse, ReKey, ReKeyKeyPair, ReKeyKeyPairResponse, ReKeyResponse, Recover,
+        RecoverResponse, Register, RegisterResponse, Revoke, RevokeResponse, SetAttribute,
+        SetAttributeResponse, Sign, SignResponse, SignatureVerify, SignatureVerifyResponse,
+        Validate, ValidateResponse,
+    },
+    kmip_types::QueryFunction,
 };
 use tracing::Instrument;
 
@@ -21,6 +26,55 @@ use crate::{
 };
 
 impl KMS {
+    /// KMIP Adjust Attribute (§6.1.3): increments, decrements or negates an attribute value.
+    pub(crate) async fn adjust_attribute(
+        &self,
+        request: AdjustAttribute,
+        user: &UserId,
+    ) -> KResult<AdjustAttributeResponse> {
+        let span = tracing::span!(tracing::Level::ERROR, "adjust_attribute");
+        Box::pin(operations::adjust_attribute(self, request, user))
+            .instrument(span)
+            .await
+    }
+
+    /// KMIP Archive (§6.1.4): records the archive request in the Archive Date; the object
+    /// stays on-line.
+    pub(crate) async fn archive(
+        &self,
+        request: Archive,
+        user: &UserId,
+    ) -> KResult<ArchiveResponse> {
+        let span = tracing::span!(tracing::Level::ERROR, "archive");
+        Box::pin(operations::archive(self, request, user))
+            .instrument(span)
+            .await
+    }
+
+    /// KMIP Recover (§6.1.42): deletes the Archive Date.
+    pub(crate) async fn recover(
+        &self,
+        request: Recover,
+        user: &UserId,
+    ) -> KResult<RecoverResponse> {
+        let span = tracing::span!(tracing::Level::ERROR, "recover");
+        Box::pin(operations::recover(self, request, user))
+            .instrument(span)
+            .await
+    }
+
+    /// KMIP Get Usage Allocation (§6.1.23): draws units from the key's Usage Limits Count.
+    pub(crate) async fn get_usage_allocation(
+        &self,
+        request: GetUsageAllocation,
+        user: &UserId,
+    ) -> KResult<GetUsageAllocationResponse> {
+        let span = tracing::span!(tracing::Level::ERROR, "get_usage_allocation");
+        Box::pin(operations::get_usage_allocation(self, request, user))
+            .instrument(span)
+            .await
+    }
+
     pub(crate) async fn activate(
         &self,
         request: Activate,
@@ -99,6 +153,23 @@ impl KMS {
         Box::pin(operations::create(self, request, user)).await
     }
 
+    /// Internal `Create` helper that atomically attaches server-owned system tags alongside
+    /// validated user tags.
+    pub(crate) async fn create_with_system_tags(
+        &self,
+        request: Create,
+        user: &UserId,
+        system_tags: &[&str],
+    ) -> KResult<CreateResponse> {
+        Box::pin(operations::create_with_system_tags(
+            self,
+            request,
+            user,
+            system_tags,
+        ))
+        .await
+    }
+
     /// This operation requests the server to generate a new public/private key
     /// pair and register the two corresponding new Managed Cryptographic Object
     /// The request contains attributes to be assigned to the objects (e.g.,
@@ -124,6 +195,26 @@ impl KMS {
         Box::pin(operations::create_key_pair(self, request, user))
             .instrument(span)
             .await
+    }
+
+    /// Internal `CreateKeyPair` helper that atomically attaches server-owned system tags to
+    /// both generated keys.
+    pub(crate) async fn create_key_pair_with_system_tags(
+        &self,
+        request: CreateKeyPair,
+        user: &UserId,
+        system_tags: &[&str],
+    ) -> KResult<CreateKeyPairResponse> {
+        let span = tracing::span!(tracing::Level::ERROR, "create_key_pair");
+
+        Box::pin(operations::create_key_pair_with_system_tags(
+            self,
+            request,
+            user,
+            system_tags,
+        ))
+        .instrument(span)
+        .await
     }
 
     /// This operation requests the server to split an existing Managed Cryptographic Object
@@ -560,9 +651,18 @@ impl KMS {
 
         // PKCS11 is only served with an HSM and a configured Crypto Officer (see dispatch.rs).
         let pkcs11_available = self.hsm.is_some() && self.params.crypto_officer.is_configured();
-        operations::query(request, self.vendor_id(), pkcs11_available)
+        let wants_defaults = request
+            .query_function
+            .as_ref()
+            .is_some_and(|functions| functions.contains(&QueryFunction::QueryDefaultsInformation));
+        let mut response = operations::query(request, self.vendor_id(), pkcs11_available)
             .instrument(span)
-            .await
+            .await?;
+        // The defaults set by Set Defaults (KMIP 2.1 §6.1.40 Query Defaults Information)
+        if wants_defaults {
+            response.defaults_information = operations::defaults::defaults_information(self);
+        }
+        Ok(response)
     }
 
     /// This operation requests the server to perform message authentication code (MAC) operation on the provided data using a Managed Cryptographic Object as the key for the MAC operation.

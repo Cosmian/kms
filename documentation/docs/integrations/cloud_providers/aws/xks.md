@@ -81,8 +81,13 @@ The HSM is responsible for storing the Master keys and securing the Eviden KMS k
    The `awsPrincipalArn` sent by AWS KMS is recorded in the KMS logs for auditing only and
    is never used as an authorization gate.
 
-   Keys created by an earlier KMS version are updated automatically when the server starts,
-   so no manual action is required when upgrading.
+   At every start, the server adds `_aws_xks` to the keys created by an earlier KMS version
+   that are AES-256 keys owned by `default_username` and already granted to
+   `[aws-xks-service]`; their grants are not changed. It never grants access from the
+   user-editable `aws-xks` tag: when upgrading from KMS 5.27.0 or earlier, read the startup
+   warning `AWS XKS: found N object(s) with mutable legacy tag` and grant each genuine XKS key
+   as its owner with
+   `ckms access-rights grant '[aws-xks-service]' -i <uid> encrypt decrypt get_attributes`.
 
 ## Monitoring and lifecycle management
 
@@ -99,20 +104,19 @@ identity as a Crypto Officer (`crypto_officer.users` / `privileged_users`) so th
 operator can, through the normal `ckms` CLI or Web UI (authenticated with the API token,
 which acts as `default_username`, the owner of every XKS key):
 
-- **List/monitor** XKS keys — `Locate` by the `aws-xks` tag, `GetAttributes`.
+- **List/monitor** XKS keys — `Locate` by the `_aws_xks` system tag (or the legacy `aws-xks` alias), `GetAttributes`.
 - **Revoke** or **destroy** XKS keys that are no longer needed.
 
 > A TLS certificate CN, JWT subject or email equal to `default_username` is refused with
 > `401`: external identities must differ from `default_username`.
 
-**XKS keys cannot be rotated in place.** The KMS `ReKey` operation always assigns a new
-internal unique identifier, but AWS KMS always calls the XKS proxy back with the *original*
-external key id configured when the CMK was created — it has no mechanism to learn about a
-new one. Attempting `ReKey` (manually or via the auto-rotation scheduler) on an `aws-xks`
-key is therefore rejected with an explicit error. To rotate the cryptographic material
-behind an external key, create a **new** external key (new CMK with a new external key id)
-in AWS KMS, migrate consumers to it, and destroy the old one through this Crypto Officer
-identity once it is no longer in use.
+**Do not rotate external-key-ID-addressed XKS keys in place with `ReKey`.** The KMS `ReKey`
+operation assigns a new internal unique identifier and deactivates the old one, while AWS
+KMS calls the XKS proxy back with the *original* external key id configured when the CMK was
+created (unless tag- or keyset-addressed keys are used with `ciphertextMetadata`). To rotate
+the cryptographic material behind an external key ID, create a **new** external key (new CMK
+with a new external key id) in AWS KMS, migrate consumers to it, and destroy the old one
+through this Crypto Officer identity once it is no longer in use.
 
 Do this deliberately: an installation with an empty `crypto_officer.users` list has no one
 who can reach these keys this way, and the server logs a startup warning in that case. Never

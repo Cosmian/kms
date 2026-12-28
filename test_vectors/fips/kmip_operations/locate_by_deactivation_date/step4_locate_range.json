@@ -1,0 +1,20 @@
+{
+  "tag": "Locate",
+  "value": [
+    {
+      "tag": "Attributes",
+      "value": [
+        {
+          "tag": "DeactivationDate",
+          "type": "DateTime",
+          "value": "2100-01-01T00:00:00Z"
+        },
+        {
+          "tag": "DeactivationDate",
+          "type": "DateTime",
+          "value": "2100-12-31T00:00:00Z"
+        }
+      ]
+    }
+  ]
+}

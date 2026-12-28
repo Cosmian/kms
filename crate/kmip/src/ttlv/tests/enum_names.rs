@@ -113,6 +113,7 @@ fn enum_names_are_unchanged() {
         k21::RotateNameType,
         k21::RNGMode,
         k21::ItemType,
+        k21::AdjustmentType,
         k21_obj::ObjectType,
         k21_ops::PKCS11Function,
         k21_ops::PKCS11ReturnCode,

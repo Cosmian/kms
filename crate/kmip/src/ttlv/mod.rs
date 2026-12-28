@@ -7,14 +7,19 @@ pub mod interval;
 mod kmip_big_int;
 mod kmip_ttlv_deserializer;
 mod locate_date_ranges;
+mod mask_components;
 mod normalize;
 mod serialize;
+pub mod short_uid;
 mod tags;
 mod ttlv_struct;
 mod wire;
 pub mod xml;
 
-pub use error::{TtlvError, UNKNOWN_ENUMERATION, UNKNOWN_TAG};
+pub use error::{
+    LOCATE_UNSUPPORTED_FILTER, TtlvError, UNKNOWN_ENUMERATION, UNKNOWN_LOCATE_ATTRIBUTE,
+    UNKNOWN_TAG,
+};
 pub use interval::{INTERVAL_NEWTYPE, Interval};
 pub(crate) use kmip_big_int::KmipBigInt;
 pub use kmip_ttlv_deserializer::{TtlvDeserializer, from_ttlv};

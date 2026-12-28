@@ -37,11 +37,63 @@ use crate::{
         symmetric::keys::create_key::CreateKeyAction,
     },
     error::result::KmsCliResult,
-    tests::shared::openssl_utils::{
-        generate_rsa_keypair, rsa_aes_key_wrap_sha1_unwrap, rsa_aes_key_wrap_sha256_unwrap,
-        rsaes_oaep_sha1_unwrap, rsaes_oaep_sha256_unwrap,
+    tests::shared::{
+        openssl_utils::{
+            generate_rsa_keypair, rsa_aes_key_wrap_sha1_unwrap, rsa_aes_key_wrap_sha256_unwrap,
+            rsaes_oaep_sha1_unwrap, rsaes_oaep_sha256_unwrap,
+        },
+        revoke_key,
     },
 };
+
+/// KMIP 2.1 §4.57: a BYOK export hands the key material to AWS KMS, where it protects new
+/// data, so a revoked (Deactivated) key is refused.
+#[tokio::test]
+async fn aws_byok_export_refuses_a_revoked_key() -> KmsCliResult<()> {
+    log_init(None);
+    let ctx = start_default_test_kms_server().await;
+    let kms_client = ctx.get_owner_client();
+    let (_private_key, public_key) =
+        generate_rsa_keypair().expect("Failed to generate RSA keypair");
+    let kek_id = Box::pin(
+        ImportKekAction {
+            kek_base64: Some(
+                base64::engine::general_purpose::STANDARD.encode(
+                    public_key
+                        .public_key_to_der()
+                        .expect("Failed to export public key to DER"),
+                ),
+            ),
+            kek_file: None,
+            key_arn: Some(TEST_KEY_ARN.to_owned()),
+            wrapping_algorithm: AwsKmsWrappingAlgorithm::RsaesOaepSha256,
+            key_id: None,
+        }
+        .run(kms_client.clone()),
+    )
+    .await?;
+
+    let key_id = CreateKeyAction {
+        number_of_bits: Some(256),
+        ..CreateKeyAction::default()
+    }
+    .run(kms_client.clone())
+    .await?
+    .to_string();
+    revoke_key(kms_client.clone(), &key_id).await?;
+
+    let err = ExportByokAction {
+        key_id,
+        kek_id: kek_id.to_string(),
+        token_file_path: None,
+        output_file_path: None,
+    }
+    .run(kms_client)
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("is not Active"), "{err}");
+    Ok(())
+}
 
 // Test constants from AWS KMS GetParametersForImport response
 const TEST_KEY_ARN: &str =

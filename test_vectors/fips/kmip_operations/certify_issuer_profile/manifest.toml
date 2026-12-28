@@ -1,0 +1,65 @@
+name = "Certify: issuance profile bound to the issuer tag"
+description = """
+The server binds the tag `vector-profiled-ca` to the `web` issuance profile
+(`test_configs/server/test/issuer_profile.toml`: serverAuth only, DNS SANs under
+example.org, 30 days at most). A CA whose certificate carries that tag signs a leaf only when
+the request and the signed certificate stay inside the profile:
+  1. the CA self-signs while still untagged in the database (no profile applies),
+  2. a forbidden EKU, a DNS SAN outside the allowlist and a validity above the maximum are refused,
+  3. a validity equal to the maximum and a request without validity (profile default) are issued.
+"""
+server_config = "test_configs/server/test/issuer_profile.toml"
+non_fips = true
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_ca_keypair.json"
+assert_success = true
+
+[steps.capture]
+ca_private_key_id = "PrivateKeyUniqueIdentifier"
+ca_public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Activate"
+request = "step2_activate_ca_private_key.json"
+assert_success = true
+
+[[steps]]
+operation = "Certify"
+request = "step3_self_sign_tagged_ca.json"
+assert_success = true
+
+[steps.capture]
+ca_cert_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Certify"
+request = "step4_leaf_forbidden_eku.json"
+assert_success = false
+assert_error_contains = "extended key usage"
+assert_error_reason = "Invalid_Field"
+
+[[steps]]
+operation = "Certify"
+request = "step5_leaf_san_outside_allowlist.json"
+assert_success = false
+assert_error_contains = "DNS SAN 'host.evil.com' does not match"
+assert_error_reason = "Invalid_Field"
+
+[[steps]]
+operation = "Certify"
+request = "step6_leaf_validity_above_maximum.json"
+assert_success = false
+assert_error_contains = "requested validity of 31 days"
+assert_error_reason = "Invalid_Field"
+
+[[steps]]
+operation = "Certify"
+request = "step7_leaf_validity_at_maximum.json"
+assert_success = true
+
+[[steps]]
+operation = "Certify"
+request = "step8_leaf_profile_default_validity.json"
+assert_success = true

@@ -69,13 +69,64 @@ and/or an issuer certificate via the Links in the attributes of the request. If 
 one of this parameter is specified, the other one will be inferred
 from the links of the cryptographic object behind the provided parameter.
 
-If no signer is provided, the certificate will be self-signed.
-A CSR is always signed by an existing issuer: the request is rejected if it carries no issuer link.
+The subject name of a certificate built from a public key comes from the request Attributes, given
+either as the standard `Certificate Subject *` attributes (KMIP 2.1 §4.6, e.g. `CertificateSubjectCN`,
+`CertificateSubjectO`, `CertificateSubjectC`) or as the Cosmian `CertificateAttributes` structure, or
+both. The two are merged; the same item with two different values returns `Invalid_Field`. With a
+CSR, the CSR subject wins and the subject attributes of the request are ignored.
+
+Get Attributes of a certificate returns, when they are not stored, the values the server derives
+from the certificate: `X509CertificateIdentifier` (issuer DER + serial number),
+`DigitalSignatureAlgorithm`, the `Certificate Subject *` / `Certificate Issuer *` items, and
+`X509CertificateIssuer` / `X509CertificateSubject` as KMIP 2.1 §4.62 / §4.63 Structures (DER
+Distinguished Name, empty for an empty subject, and the DER `GeneralName` of each Alternative Name). The two Structures are returned over
+binary TTLV only: the JSON endpoints `/kmip/2_1` (used by `ckms` and the Web UI) and `/kmip` leave
+them out, because earlier clients decode these tags as Text Strings.
+
+Register, Import and Certify store these values, except the two Structures (KMIP 2.1 §4.6:
+"Initially set by: Server"). On Register and Certify the server derives them from the certificate
+and ignores values supplied in the request. Import keeps supplied values (§6.1.25), and derives
+only the missing ones; the CA certificates of an imported PKCS#12 always take theirs from
+themselves.
+
+If no signer is provided, a public key, key pair or certificate is self-signed.
+A CSR cannot be self-signed by the server: it is signed by the issuer named in the request, or by
+the server default CA described below.
 
 When re-certifying a certificate, if no certificate unique identifier is provided,
 the original certificate id will be used and the original certificate will
 be replaced by the new one. In all other cases, a random certificate id
 will be generated.
+
+### Default issuer for certificate requests
+
+KMIP 2.1 §6.1.6 does not require a Certify request to name its issuer. When a request carries a
+PKCS#10 CSR and its Attributes hold neither a `CertificateLink` nor a `PrivateKeyLink`, the server
+signs it with the CA certificate named by `certify_default_ca_uid`:
+
+```toml
+[kmip]
+certify_default_ca_uid = "default-ca"
+```
+
+The same setting is available as `--kmip-certify-default-ca-uid` and
+`KMS_KMIP_CERTIFY_DEFAULT_CA_UID`. The value is the unique identifier of a certificate; its private
+key is found from the certificate links, as for an explicit `CertificateLink`. The CA may be created
+after the server starts. An empty value, or a value with leading or trailing whitespace, is refused
+at startup.
+
+The default CA goes through the same checks as an explicit `CertificateLink` to it:
+
+- the requester needs the `certify` right on the CA certificate and on its private key. Grant it
+  per user, or to the wildcard user `*` to let every user get certificates from it:
+  `ckms access-rights grant '*' -i <certificate id> certify` and the same for the private key id.
+  Without it, the request fails with `Object_Not_Found`, whether or not the CA exists;
+- the CA private key must be Active (KMIP 2.1 §4.57);
+- the KMIP algorithm policy and the `[issuer_profiles]` issuance profile bound to the CA apply.
+
+An explicit issuer link in the request always wins over the default. Without the setting, a CSR
+without issuer link is refused with `Feature_Not_Supported`. Public keys, key pairs and certificates
+certified without issuer are still self-signed, whether or not the setting is present.
 
 ## Post-quantum (PQC) certificates
 

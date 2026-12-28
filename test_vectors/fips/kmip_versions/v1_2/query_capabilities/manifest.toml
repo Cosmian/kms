@@ -1,0 +1,10 @@
+name = "KMIP 1.2 Query Capabilities"
+description = "Query Capabilities returns no Capability Information to a KMIP 1.2 client: the structure was added in KMIP 1.3 and PyKMIP fails to parse it (#1851)"
+wire_format = "binary"
+kmip_version = [1, 2]
+
+[[steps]]
+operation = "Query"
+request = "step1_query.json"
+assert_success = true
+assert_fields_absent = ["CapabilityInformation"]

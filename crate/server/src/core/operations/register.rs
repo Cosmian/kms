@@ -31,6 +31,11 @@ pub(crate) async fn register(
     owner: &UserId,
 ) -> KResult<RegisterResponse> {
     trace!("Register request");
+    // Only an Archive sets the Archive Date (KMIP 2.1 §4.5): a new object is not archived.
+    request.attributes.archive_date = None;
+    if let Ok(object_attributes) = request.object.attributes_mut() {
+        object_attributes.archive_date = None;
+    }
     KMS::reject_protection_storage_masks(request.protection_storage_masks.is_some())?;
     kms.enforce_create_permission(owner).await?;
     super::attributes::policy::reject_server_vendor_attributes(&request.attributes)?;
@@ -67,6 +72,10 @@ pub(crate) async fn register(
     // whatever the client supplied.
     let initial_date = creation_time()?;
     request.attributes.initial_date = Some(initial_date);
+    // KMIP 2.1 §4.29: Last Change Date SHALL always have a value, implicitly set by Register; an
+    // Opaque Object has no key block, so only these request attributes are stored for it
+    let now_stored = time_normalize()?;
+    request.attributes.last_change_date = Some(now_stored);
 
     // KMIP 2.1 §4.28: Key Value Present SHALL be created by the server (false) when the Key
     // Value is absent from the registered Key Block (the Key Value Location may say where it is).
@@ -88,11 +97,15 @@ pub(crate) async fn register(
     {
         request.attributes.digest = super::digest::registration_digests(&request.object)?;
     }
+    // KMIP 2.1 §4.6, §4.22, §4.61: the server sets the certificate metadata on Register from the
+    // certificate, whatever the client supplied (only Import keeps supplied values, §6.1.25).
+    if request.object_type == ObjectType::Certificate {
+        super::attributes::clear_certificate_metadata(&mut request.attributes);
+    }
     // KMIP 2.1 §4.24: Fresh SHALL be True for a new object unless the client registers it False.
     request.attributes.fresh.get_or_insert(true);
 
     // Also set it in the object's attributes for consistency
-    let now_stored = time_normalize()?;
     if let Ok(object_attributes) = request.object.attributes_mut() {
         object_attributes.state = Some(desired_state);
         object_attributes.initial_date = Some(initial_date);
@@ -223,6 +236,71 @@ mod tests {
                 "metadata-only key mishandled: {attributes:?}, as registered: \
                  {returned_as_registered}, converted Get: {:?}",
                 converted.err()
+            )));
+        }
+        Ok(())
+    }
+
+    /// KMIP 2.1 §4.29: Register sets the Last Change Date of an Opaque Object (no key block), and
+    /// a later change never moves it back.
+    #[tokio::test]
+    async fn register_opaque_object_sets_last_change_date() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+            kmip_attributes::Attribute,
+            kmip_objects::OpaqueObject,
+            kmip_operations::AddAttribute,
+            kmip_types::{Name, NameType, OpaqueDataType},
+        };
+
+        let kms = test_kms().await?;
+        let owner = UserId::from("opaque-owner@example.com");
+        let uid = kms
+            .register(
+                Register {
+                    object_type: ObjectType::OpaqueObject,
+                    attributes: Attributes {
+                        object_type: Some(ObjectType::OpaqueObject),
+                        ..Attributes::default()
+                    },
+                    object: Object::OpaqueObject(OpaqueObject {
+                        opaque_data_type: OpaqueDataType::Unknown,
+                        opaque_data_value: b"hello".to_vec(),
+                    }),
+                    protection_storage_masks: None,
+                },
+                &owner,
+            )
+            .await?
+            .unique_identifier;
+        let registered = kms
+            .get_attributes(GetAttributes::from(uid.to_string()), &owner)
+            .await?
+            .attributes
+            .last_change_date
+            .ok_or_else(|| KmsError::Default("Register left no Last Change Date".to_owned()))?;
+
+        kms.add_attribute(
+            AddAttribute {
+                unique_identifier: uid.clone(),
+                new_attribute: Attribute::Name(Name {
+                    name_value: "opaque-last-change".to_owned(),
+                    name_type: NameType::UninterpretedTextString,
+                }),
+            },
+            &owner,
+        )
+        .await?;
+        let changed = kms
+            .get_attributes(GetAttributes::from(uid.to_string()), &owner)
+            .await?
+            .attributes
+            .last_change_date
+            .ok_or_else(|| {
+                KmsError::Default("Add Attribute left no Last Change Date".to_owned())
+            })?;
+        if changed < registered {
+            return Err(KmsError::Default(format!(
+                "Last Change Date moved back: {changed} < {registered}"
             )));
         }
         Ok(())

@@ -15,6 +15,7 @@ use crate::ttlv::{
     TtlvError,
     date_time::DATETIME_NEWTYPE,
     interval::INTERVAL_NEWTYPE,
+    short_uid::SUID_NEWTYPE,
     tags::BYTE_LIKE_TAGS,
     ttlv_struct::{KmipEnumerationVariant, TTLV, TTLValue},
 };
@@ -410,6 +411,18 @@ impl<'a> ser::Serializer for &'a mut TtlvSerializer {
                 }
             };
             current.value = TTLValue::Interval(seconds);
+            return Ok(());
+        }
+        // Short Unique Identifier: the hex string becomes a `Byte String`; a legacy
+        // non-hex value stays a `Text String`.
+        if name == SUID_NEWTYPE {
+            value.serialize(&mut *self)?;
+            let current = self.current_mut()?;
+            if let TTLValue::TextString(s) = &current.value
+                && let Ok(bytes) = hex::decode(s)
+            {
+                current.value = TTLValue::ByteString(bytes);
+            }
             return Ok(());
         }
         // Header time stamp: emit the `DateTime` node from the unix timestamp

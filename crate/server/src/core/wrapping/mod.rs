@@ -19,8 +19,9 @@ pub(crate) use wrap::{
 };
 pub(crate) use wrap::{
     LocalWrappingKey, bind_stored_objects, ensure_kek_provenance, ensure_kek_wrapping,
-    migrate_from_previous_kek, require_sensitive_bootstrap_kek, rewrap_with_rsa_aes_key_wrap,
-    wrap_and_cache, wrap_object, wrap_sensitive_hsm_key, wrap_with_local_key,
+    ensure_wrapping_method_supported, migrate_from_previous_kek, require_sensitive_bootstrap_kek,
+    rewrap_with_rsa_aes_key_wrap, wrap_and_cache, wrap_object, wrap_sensitive_hsm_key,
+    wrap_with_local_key,
 };
 
 use crate::{core::KMS, error::KmsError, result::KResult};

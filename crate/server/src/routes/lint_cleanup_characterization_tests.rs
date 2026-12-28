@@ -64,6 +64,7 @@ insecure_allow_unauthenticated = false
 
 [idp_auth]
 jwt_svid_auth = false
+jwt_subject_auth = false
 
 [auth_verifier]
 auth_verifier_accept_invalid_certs = false
@@ -96,6 +97,9 @@ crypto_officer_require_ceremony = false
 
 [aws_xks_config]
 aws_xks_enable = false
+
+[kmip]
+json_spec_names = true
 
 [kmip.allowlists]
 
@@ -152,6 +156,14 @@ est_require_client_cert = true
 [scep]
 scep_enabled = false
 scep_allow_renewal_without_challenge = false
+
+[tsp]
+tsp_enabled = false
+tsp_accuracy_seconds = 1
+tsp_include_tsa_name = true
+
+[cmc]
+cmc_enabled = false
 "#;
 
 #[cfg(not(windows))]
@@ -224,7 +236,7 @@ fn characterization_clap_config_flags_and_redaction() {
     assert!(!params_debug.contains(secret));
     assert!(params_debug.contains(r#"basic_auth_password: Some("[****]")"#));
     assert!(params_debug.starts_with(
-        r#"ServerParams { jwt_svid_auth_enabled: false, default_username: "admin", force_default_username: false, region_role: Leader, region_id: None, vendor_identification: "cosmian", main_db_params: sqlite: "#
+        r#"ServerParams { jwt_subject_auth: JwtSubjectAuth { spiffe: false, any: false }, default_username: "admin", force_default_username: false, region_role: Leader, region_id: None, vendor_identification: "cosmian", main_db_params: sqlite: "#
     ));
     assert!(params_debug.contains(
         r#"x.db, clear_db_on_start: false, unwrapped_cache_max_age: 900s, unwrapped_cache_max_size: 1000, unwrapped_cache_max_ttl: None, disable_unwrapped_cache: false, otel_params: OpenTelemetryConfig { otlp_url: None, otlp_allow_insecure: false, enable_metering: false, environment: Some("development") }, kmip_policy_id: None, kmip_algorithm_policy: "no restrictions — all supported algorithms are allowed", socket_server_hostname: "0.0.0.0", socket_server_port: 6000, google_cse_enable: false, aws_xks_params: "not configured", azure_ekm_enable: false, hsm_instances: "no HSM configure"#

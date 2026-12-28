@@ -58,6 +58,9 @@ time = { workspace = true, features = ["formatting"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
 tracing = { workspace = true }
 
+[dev-dependencies]
+test_kms_server = { workspace = true }
+
 # rustls is kept as a direct dep to force the ring backend; machete treats it as unused
 [package.metadata.cargo-machete]
 ignored = ["rustls"]

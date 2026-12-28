@@ -1149,6 +1149,56 @@ fn check_found(
     Ok(())
 }
 
+/// The administrator listing (`find_all`) filters on the stored tag set, not on the JSON tag
+/// copy in the attributes, which can be stale.
+///
+/// Guards: Cosmian/kms#1632
+pub(super) async fn find_all_uses_stored_tags_test<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
+    let owner = UserId::from("find_all_stored_tags_owner");
+    // Tags unique to this run, so that objects left by other tests never match.
+    let run = Uuid::new_v4();
+    let (stored, stale) = (format!("stored-{run}"), format!("stale-{run}"));
+    let mut bytes = vec![0_u8; 32];
+    KmsRng::new().seeded_csrng()?.fill_bytes(&mut bytes);
+    let key = create_symmetric_key_kmip_object(
+        VENDOR_ID_COSMIAN,
+        bytes.as_slice(),
+        &Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            ..Default::default()
+        },
+    )
+    .map_err(|e| DbError::ServerError(e.to_string()))?;
+    let mut attributes = key.attributes()?.clone();
+    attributes.set_tags(VENDOR_ID_COSMIAN, [&stale])?;
+    let uid = Uuid::new_v4().to_string();
+    db.create(
+        Some(uid.clone()),
+        &owner,
+        &key,
+        &attributes,
+        &HashSet::from([stored.clone()]),
+    )
+    .await?;
+
+    let search = |tag: &String| -> DbResult<Attributes> {
+        let mut attributes = Attributes::default();
+        attributes.set_tags(VENDOR_ID_COSMIAN, [tag])?;
+        Ok(attributes)
+    };
+    let rows = db
+        .find_all(Some(&search(&stored)?), None, VENDOR_ID_COSMIAN)
+        .await?;
+    check_found("find_all, stored tag", &rows, &[&uid])?;
+    let rows = db
+        .find_all(Some(&search(&stale)?), None, VENDOR_ID_COSMIAN)
+        .await?;
+    check_found("find_all, stale copy", &rows, &[])?;
+
+    db.delete(&uid).await?;
+    Ok(())
+}
+
 /// Verify the Locate listing queries (`find_with_options` /
 /// `find_all_with_options`):
 /// - a tag search returns the objects carrying *all* the searched tags, once each;

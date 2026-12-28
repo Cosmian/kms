@@ -207,6 +207,7 @@ impl RekeyOperation for CertificateRekey {
         base_attrs.destroy_date = None;
         base_attrs.compromise_date = None;
         base_attrs.compromise_occurrence_date = None;
+        base_attrs.archive_date = None;
         base_attrs.state = None;
         if let Some(cert_id) = &self.issuer_cert_id {
             base_attrs.set_link(
@@ -256,6 +257,7 @@ impl RekeyOperation for CertificateRekey {
             &subject,
             certify_request,
             kms.params.kms_public_url.as_deref(),
+            user,
         ))
         .await?;
         let old_db_tags = kms.database.retrieve_tags(&candidate.uid).await?;

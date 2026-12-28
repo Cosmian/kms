@@ -56,7 +56,7 @@ Possible values:  `"true", "false"`
 
 **`fpe`** [[8]](#8-ckms-fpe)  Manage FPE keys and perform FPE encryption/decryption through KMIP Encrypt/Decrypt
 
-**`pqc`** [[9]](#9-ckms-pqc)  Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encapsulate, decapsulate, sign, and verify
+**`pqc`** [[9]](#9-ckms-pqc)  Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encrypt, decrypt, encapsulate, decapsulate, sign, and verify
 
 **`pgp`** [[10]](#10-ckms-pgp)  Create, import, export and use `OpenPGP` keys (non-FIPS builds only)
 
@@ -106,9 +106,13 @@ Possible values:  `"true", "false"`
 
 **`vault`** [[33]](#33-ckms-vault)  Vault-compatible `AppRole` identity management
 
-**`markdown`** [[34]](#34-ckms-markdown)  Regenerate the CLI documentation in Markdown format
+**`tsp`** [[34]](#34-ckms-tsp)  Time-stamp data with the KMS Timestamping Authority (RFC 3161), or verify a time-stamp
 
-**`configure`** [[35]](#35-ckms-configure)  Configure the KMS CLI (create ckms.toml)
+**`cms`** [[35]](#35-ckms-cms)  Sign and verify CMS `SignedData`, envelope and open CMS `EnvelopedData` (RFC 5652)
+
+**`markdown`** [[36]](#36-ckms-markdown)  Regenerate the CLI documentation in Markdown format
+
+**`configure`** [[37]](#37-ckms-configure)  Configure the KMS CLI (create ckms.toml)
 
 ---
 
@@ -1035,7 +1039,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--wrap-key-id [-w] <WRAP_KEY_ID>` The id of the key/certificate (a.k.a. Key Encryption Key - KEK) to use to wrap this key before export
 
-`--allow-revoked [-i] <ALLOW_REVOKED>` Allow exporting revoked and destroyed keys.
+`--allow-revoked [-i] <ALLOW_REVOKED>` Allow exporting destroyed keys (revoked keys are exported without this flag).
 The user must be the owner of the key.
 Destroyed keys have their key material removed.
 
@@ -1540,7 +1544,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--wrap-key-id [-w] <WRAP_KEY_ID>` The id of the key/certificate (a.k.a. Key Encryption Key - KEK) to use to wrap this key before export
 
-`--allow-revoked [-i] <ALLOW_REVOKED>` Allow exporting revoked and destroyed keys.
+`--allow-revoked [-i] <ALLOW_REVOKED>` Allow exporting destroyed keys (revoked keys are exported without this flag).
 The user must be the owner of the key.
 Destroyed keys have their key material removed.
 
@@ -1764,7 +1768,7 @@ Possible values:  `"text", "integer", "float"` [default: `"text"`]
 
 ## 9 ckms pqc
 
-Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encapsulate, decapsulate, sign, and verify
+Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encrypt, decrypt, encapsulate, decapsulate, sign, and verify
 
 ### Usage
 `ckms pqc <subcommand>`
@@ -1773,13 +1777,17 @@ Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encapsulate, dec
 
 **`keys`** [[9.1]](#91-ckms-pqc-keys)  Manage post-quantum keys (ML-KEM, ML-DSA)
 
-**`encrypt`** [[9.2]](#92-ckms-pqc-encrypt)  Encapsulate using a PQC public key (ML-KEM-512/768/1024, X25519MLKEM768, X448MLKEM1024)
+**`encrypt`** [[9.2]](#92-ckms-pqc-encrypt)  Encrypt a file with a PQC KEM public key (ML-KEM-512/768/1024, X25519MLKEM768, X448MLKEM1024, `ConfigurableKEM`): KEM encapsulation on the KMS, then AES-256-GCM locally
 
-**`decrypt`** [[9.3]](#93-ckms-pqc-decrypt)  Decapsulate a KEM ciphertext using a private key (ML-KEM or Hybrid KEM)
+**`decrypt`** [[9.3]](#93-ckms-pqc-decrypt)  Decrypt a file produced by `ckms pqc encrypt` (or the Web UI) with the PQC KEM private key
 
-**`sign`** [[9.4]](#94-ckms-pqc-sign)  Sign data using a PQC private key (ML-DSA-44/65/87 or SLH-DSA).
+**`encapsulate`** [[9.4]](#94-ckms-pqc-encapsulate)  Encapsulate using a PQC public key (ML-KEM-512/768/1024, X25519MLKEM768, X448MLKEM1024)
 
-**`sign-verify`** [[9.5]](#95-ckms-pqc-sign-verify)  Verify a PQC signature (ML-DSA or SLH-DSA) for a given data file.
+**`decapsulate`** [[9.5]](#95-ckms-pqc-decapsulate)  Decapsulate a KEM ciphertext using a private key (ML-KEM or Hybrid KEM)
+
+**`sign`** [[9.6]](#96-ckms-pqc-sign)  Sign data using a PQC private key (ML-DSA-44/65/87 or SLH-DSA).
+
+**`sign-verify`** [[9.7]](#97-ckms-pqc-sign-verify)  Verify a PQC signature (ML-DSA or SLH-DSA) for a given data file.
 
 ---
 
@@ -1944,7 +1952,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--wrap-key-id [-w] <WRAP_KEY_ID>` The id of the key/certificate (a.k.a. Key Encryption Key - KEK) to use to wrap this key before export
 
-`--allow-revoked [-i] <ALLOW_REVOKED>` Allow exporting revoked and destroyed keys.
+`--allow-revoked [-i] <ALLOW_REVOKED>` Allow exporting destroyed keys (revoked keys are exported without this flag).
 The user must be the owner of the key.
 Destroyed keys have their key material removed.
 
@@ -2153,10 +2161,50 @@ Get the automatic rotation policy for a key or key pair.
 
 ## 9.2 ckms pqc encrypt
 
+Encrypt a file with a PQC KEM public key (ML-KEM-512/768/1024, X25519MLKEM768, X448MLKEM1024, `ConfigurableKEM`): KEM encapsulation on the KMS, then AES-256-GCM locally
+
+### Usage
+`ckms pqc encrypt [options] <FILE>
+`
+### Arguments
+` <FILE>` The file to encrypt
+
+`--key-id [-k] <KEY_ID>` The public key unique identifier. If not specified, tags should be specified
+
+`--tag [-t] <TAG>` Tag to use to retrieve the key when no key id is specified. To specify multiple tags, use the option multiple times
+
+`--output-file [-o] <OUTPUT_FILE>` The encrypted output file path (default: the input file with the `enc` extension)
+
+
+
+---
+
+## 9.3 ckms pqc decrypt
+
+Decrypt a file produced by `ckms pqc encrypt` (or the Web UI) with the PQC KEM private key
+
+### Usage
+`ckms pqc decrypt [options] <FILE>
+`
+### Arguments
+` <FILE>` The file to decrypt
+
+`--key-id [-k] <KEY_ID>` The private key unique identifier. If not specified, tags should be specified
+
+`--tag [-t] <TAG>` Tag to use to retrieve the key when no key id is specified. To specify multiple tags, use the option multiple times
+
+`--output-file [-o] <OUTPUT_FILE>` The decrypted output file path (default: the input file with the `plain` extension)
+
+
+
+---
+
+## 9.4 ckms pqc encapsulate
+
 Encapsulate using a PQC public key (ML-KEM-512/768/1024, X25519MLKEM768, X448MLKEM1024)
 
 ### Usage
-`ckms pqc encrypt [options]`
+`ckms pqc encapsulate [options]`
 ### Arguments
 `--key-id [-k] <KEY_ID>` The public key unique identifier
 
@@ -2168,12 +2216,12 @@ Encapsulate using a PQC public key (ML-KEM-512/768/1024, X25519MLKEM768, X448MLK
 
 ---
 
-## 9.3 ckms pqc decrypt
+## 9.5 ckms pqc decapsulate
 
 Decapsulate a KEM ciphertext using a private key (ML-KEM or Hybrid KEM)
 
 ### Usage
-`ckms pqc decrypt [options] <FILE>
+`ckms pqc decapsulate [options] <FILE>
 `
 ### Arguments
 ` <FILE>` The encapsulation file to decapsulate
@@ -2188,7 +2236,7 @@ Decapsulate a KEM ciphertext using a private key (ML-KEM or Hybrid KEM)
 
 ---
 
-## 9.4 ckms pqc sign
+## 9.6 ckms pqc sign
 
 Sign data using a PQC private key (ML-DSA-44/65/87 or SLH-DSA).
 
@@ -2208,7 +2256,7 @@ Sign data using a PQC private key (ML-DSA-44/65/87 or SLH-DSA).
 
 ---
 
-## 9.5 ckms pqc sign-verify
+## 9.7 ckms pqc sign-verify
 
 Verify a PQC signature (ML-DSA or SLH-DSA) for a given data file.
 
@@ -2392,7 +2440,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--wrap-key-id [-w] <WRAP_KEY_ID>` The id of the key/certificate (a.k.a. Key Encryption Key - KEK) to use to wrap this key before export
 
-`--allow-revoked [-i] <ALLOW_REVOKED>` Allow exporting revoked and destroyed keys.
+`--allow-revoked [-i] <ALLOW_REVOKED>` Allow exporting destroyed keys (revoked keys are exported without this flag).
 The user must be the owner of the key.
 Destroyed keys have their key material removed.
 
@@ -2898,7 +2946,8 @@ Possible values:  `"json-ttlv", "pem", "pkcs12", "pkcs12-legacy", "pkcs7"` [defa
 
 `--pkcs12-password [-p] <PKCS12_PASSWORD>` Password to use to protect the PKCS#12 file
 
-`--allow-revoked [-r] <ALLOW_REVOKED>` Allow exporting revoked and destroyed certificates or private key (for PKCS#12).
+`--allow-revoked [-r] <ALLOW_REVOKED>` Allow exporting destroyed certificates or private key (for PKCS#12);
+revoked ones are exported without this flag.
 The user must be the owner of the certificate.
 Destroyed objects have their key material removed.
 
@@ -3172,19 +3221,27 @@ Possible values:  `"true", "false"`
 
 `--peer-public-key-id <PEER_PUBLIC_KEY_ID>` The unique identifier of the peer's X25519 public key. Required (and only used) with --x25519
 
-`--derivation-method [-m] <DERIVATION_METHOD>` The derivation method to use: PBKDF2, HKDF or NIST800-108-C. Ignored with --x25519. NIST800-108-C (NIST SP 800-108 counter mode) runs inside an HSM: --key-id is the HSM master key (`hsm::<model>::<slot>::<id>`), and --counter and --wrapping-key-id are required. The derived key is returned wrapped by the distribution key and cannot be used in the KMS
+`--derivation-method [-m] <DERIVATION_METHOD>` The derivation method to use: PBKDF2, HKDF, NIST800-108-C, NIST800-108-F (NIST SP 800-108 counter and feedback modes), and outside FIPS mode NIST800-108-DPI (double-pipeline iteration mode), ENCRYPT and AWS-SIGV4 (AWS Signature Version 4 signing key). Ignored with --x25519. NIST800-108-C with an HSM master key (`hsm::<model>::<slot>::<id>`), --counter, --label or --wrapping-key-id runs inside the HSM: --counter and --wrapping-key-id are required, and the derived key is returned wrapped by the distribution key and cannot be used in the KMS. Otherwise the KMS derives from the key with the --derivation-data
 
-`--salt [-s] <SALT>` Salt for key derivation (in hex format). Required for PBKDF2 and HKDF (not used with NIST800-108-C or --x25519)
+`--salt [-s] <SALT>` Salt for key derivation (in hex format). Required for PBKDF2 and HKDF (not used by the other methods or --x25519)
 
 `--iteration-count [-i] <ITERATION_COUNT>` Number of iterations for PBKDF2 derivation
 
-`--initialization-vector [-v] <INITIALIZATION_VECTOR>` Initialization vector for derivation (in hex format)
+`--initialization-vector [-v] <INITIALIZATION_VECTOR>` Initialization vector for derivation (in hex format): K(0) of NIST800-108-F (empty when absent, else as long as the PRF output), the IV of ENCRYPT in CBC mode (zero when absent)
 
-`--digest-algorithm [-d] <DIGEST_ALGORITHM>` Digest algorithm for derivation
+`--digest-algorithm [-d] <DIGEST_ALGORITHM>` Digest algorithm for derivation: PBKDF2, HKDF, and the HMAC PRF of the NIST800-108 methods
 
 Possible values:  `"sha1", "sha224", "sha256", "sha384", "sha512", "sha3-224", "sha3-256", "sha3-384", "sha3-512"` [default: `"sha256"`]
 
-`--info [-n] <INFO>` Context/info for HKDF derivation (in hex format). Ignored for PBKDF2. Two calls with the same base key, salt, and info produce the same derived key. Defaults to empty (RFC 5869 permits an empty info)
+`--cmac <CMAC>` NIST800-108-C, NIST800-108-F and NIST800-108-DPI: use CMAC-AES as the PRF (the base key is a 128, 192 or 256-bit AES key) instead of HMAC with --digest-algorithm
+
+Possible values:  `"true", "false"`
+
+`--block-cipher-mode <BLOCK_CIPHER_MODE>` ENCRYPT only (required): the AES block cipher mode
+
+Possible values:  `"cbc", "ecb"`
+
+`--info [-n] <INFO>` The derivation data (in hex format). Ignored for PBKDF2. HKDF: the context/info; two calls with the same base key, salt, and info produce the same derived key; defaults to empty (RFC 5869 permits an empty info). NIST800-108 methods (required): Label || 0x00 || Context. ENCRYPT (required): the data to encrypt (whole AES blocks). AWS-SIGV4 (required): Date/Region/Service, for example the hex of `20120215/us-east-1/iam`
 
 `--algorithm [-a] <ALGORITHM>` The algorithm
 
@@ -3194,11 +3251,11 @@ Possible values:  `"chacha20", "aes", "sha3", "shake"` [default: `"aes"`]
 
 `--derived-key-id <DERIVED_KEY_ID>` Optional unique identifier for the derived key
 
-`--counter <COUNTER>` NIST800-108-C only: the operator counter of the derived key (0 to 4294967295). Two derivations with the same master key generation, label, counter, length and wrapping key give the same key, so the KMS refuses a second one
+`--counter <COUNTER>` HSM NIST800-108-C only (selects the HSM path): the operator counter of the derived key (0 to 4294967295). Two derivations with the same master key generation, label, counter, length and wrapping key give the same key, so the KMS refuses a second one
 
-`--label <LABEL>` NIST800-108-C only: the label of the derived key, UTF-8, at most 64 bytes, no NUL byte. Empty by default
+`--label <LABEL>` HSM NIST800-108-C only (selects the HSM path): the label of the derived key, UTF-8, at most 64 bytes, no NUL byte. Empty by default. For a software derivation, put the label in --derivation-data instead
 
-`--wrapping-key-id <WRAPPING_KEY_ID>` NIST800-108-C only: the distribution key that wraps the derived key, on the same HSM slot as the master key (`hsm::<model>::<slot>::<id>`)
+`--wrapping-key-id <WRAPPING_KEY_ID>` HSM NIST800-108-C only (selects the HSM path): the distribution key that wraps the derived key, on the same HSM slot as the master key (`hsm::<model>::<slot>::<id>`)
 
 
 
@@ -3400,7 +3457,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--wrap-key-id [-w] <WRAP_KEY_ID>` The id of the key/certificate (a.k.a. Key Encryption Key - KEK) to use to wrap this key before export
 
-`--allow-revoked [-i] <ALLOW_REVOKED>` Allow exporting revoked and destroyed keys.
+`--allow-revoked [-i] <ALLOW_REVOKED>` Allow exporting destroyed keys (revoked keys are exported without this flag).
 The user must be the owner of the key.
 Destroyed keys have their key material removed.
 
@@ -4837,7 +4894,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--wrap-key-id [-w] <WRAP_KEY_ID>` The id of the key/certificate (a.k.a. Key Encryption Key - KEK) to use to wrap this key before export
 
-`--allow-revoked [-i] <ALLOW_REVOKED>` Allow exporting revoked and destroyed keys.
+`--allow-revoked [-i] <ALLOW_REVOKED>` Allow exporting destroyed keys (revoked keys are exported without this flag).
 The user must be the owner of the key.
 Destroyed keys have their key material removed.
 
@@ -5272,7 +5329,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--wrap-key-id [-w] <WRAP_KEY_ID>` The id of the key/certificate (a.k.a. Key Encryption Key - KEK) to use to wrap this key before export
 
-`--allow-revoked [-i] <ALLOW_REVOKED>` Allow exporting revoked and destroyed keys.
+`--allow-revoked [-i] <ALLOW_REVOKED>` Allow exporting destroyed keys (revoked keys are exported without this flag).
 The user must be the owner of the key.
 Destroyed keys have their key material removed.
 
@@ -5621,7 +5678,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--wrap-key-id [-w] <WRAP_KEY_ID>` The id of the key/certificate (a.k.a. Key Encryption Key - KEK) to use to wrap this key before export
 
-`--allow-revoked [-i] <ALLOW_REVOKED>` Allow exporting revoked and destroyed keys.
+`--allow-revoked [-i] <ALLOW_REVOKED>` Allow exporting destroyed keys (revoked keys are exported without this flag).
 The user must be the owner of the key.
 Destroyed keys have their key material removed.
 
@@ -6040,7 +6097,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--wrap-key-id [-w] <WRAP_KEY_ID>` The id of the key/certificate (a.k.a. Key Encryption Key - KEK) to use to wrap this key before export
 
-`--allow-revoked [-i] <ALLOW_REVOKED>` Allow exporting revoked and destroyed keys.
+`--allow-revoked [-i] <ALLOW_REVOKED>` Allow exporting destroyed keys (revoked keys are exported without this flag).
 The user must be the owner of the key.
 Destroyed keys have their key material removed.
 
@@ -6251,7 +6308,7 @@ Encrypt a file using a symmetric cipher
 
 `--data-encryption-algorithm [-d] <DATA_ENCRYPTION_ALGORITHM>` The data encryption algorithm. If not specified, `aes-gcm` is used
 
-Possible values:  `"chacha20-poly1305", "aes-gcm", "aes-cbc", "aes-xts", "aes-gcm-siv"` [default: `"aes-gcm"`]
+Possible values:  `"chacha20-poly1305", "aes-gcm", "aes-cbc", "aes-xts", "aes-gcm-siv", "aes-ctr", "aes-cfb", "aes-ofb", "aes-ccm"` [default: `"aes-gcm"`]
 
 `--key-encryption-algorithm [-e] <KEY_ENCRYPTION_ALGORITHM>` The optional key encryption algorithm used to encrypt the data encryption key.
 
@@ -6261,9 +6318,9 @@ Possible values:  `"chacha20-poly1305", "aes-gcm", "aes-xts", "aes-gcm-siv", "rf
 
 `--output-file [-o] <OUTPUT_FILE>` The encrypted output file path
 
-`--nonce [-n] <NONCE>` Optional nonce/IV (or tweak for XTS) as a hex string. If not provided, a random value is generated
+`--nonce [-n] <NONCE>` Optional nonce/IV (or tweak for XTS) as a hex string: 16 bytes for aes-ctr, aes-cfb and aes-ofb, 12 bytes for aes-ccm. If not provided, a random value is generated
 
-`--authentication-data [-a] <AUTHENTICATION_DATA>` Optional additional authentication data as a hex string. This data needs to be provided back for decryption. This data is ignored with XTS
+`--authentication-data [-a] <AUTHENTICATION_DATA>` Optional additional authentication data as a hex string. This data needs to be provided back for decryption. This data is ignored with XTS, CBC, CTR, CFB and OFB
 
 
 
@@ -6286,7 +6343,7 @@ Decrypt a file using a symmetric key.
 `--data-encryption-algorithm [-d] <DATA_ENCRYPTION_ALGORITHM>` The data encryption algorithm.
 If not specified, aes-gcm is used.
 
-Possible values:  `"chacha20-poly1305", "aes-gcm", "aes-cbc", "aes-xts", "aes-gcm-siv"` [default: `"aes-gcm"`]
+Possible values:  `"chacha20-poly1305", "aes-gcm", "aes-cbc", "aes-xts", "aes-gcm-siv", "aes-ctr", "aes-cfb", "aes-ofb", "aes-ccm"` [default: `"aes-gcm"`]
 
 `--key-encryption-algorithm [-e] <KEY_ENCRYPTION_ALGORITHM>` The optional key encryption algorithm used to decrypt the data encryption key.
 
@@ -6508,7 +6565,151 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 ---
 
-## 34 ckms markdown
+## 34 ckms tsp
+
+Time-stamp data with the KMS Timestamping Authority (RFC 3161), or verify a time-stamp
+
+### Usage
+`ckms tsp <subcommand>`
+
+### Subcommands
+
+**`timestamp`** [[34.1]](#341-ckms-tsp-timestamp)  Request a time-stamp for a file and save the DER `TimeStampResp`
+
+**`verify`** [[34.2]](#342-ckms-tsp-verify)  Verify a time-stamp response against a file and the TSA CA certificate(s)
+
+---
+
+## 34.1 ckms tsp timestamp
+
+Request a time-stamp for a file and save the DER `TimeStampResp`
+
+### Usage
+`ckms tsp timestamp [options]`
+### Arguments
+`--data-file <FILE>` The file to time-stamp; only its SHA-256 digest is sent to the server
+
+`--out <FILE>` The file to write the DER `TimeStampResp` to (e.g. `myapp.jar.tsr`)
+
+
+
+---
+
+## 34.2 ckms tsp verify
+
+Verify a time-stamp response against a file and the TSA CA certificate(s)
+
+### Usage
+`ckms tsp verify [options]`
+### Arguments
+`--data-file <FILE>` The file that was time-stamped
+
+`--tsr <FILE>` The DER `TimeStampResp` to verify
+
+`--ca-cert <FILE>` PEM file with the trusted TSA CA certificate(s). The TSA certificate chain is checked against them as of the time-stamp's `genTime`; revocation is not checked
+
+
+
+
+---
+
+## 35 ckms cms
+
+Sign and verify CMS `SignedData`, envelope and open CMS `EnvelopedData` (RFC 5652)
+
+### Usage
+`ckms cms <subcommand>`
+
+### Subcommands
+
+**`sign`** [[35.1]](#351-ckms-cms-sign)  Sign a file with a KMS private key and save the DER `SignedData`
+
+**`verify`** [[35.2]](#352-ckms-cms-verify)  Verify a `SignedData` against a trusted CA certificate of the KMS
+
+**`envelope`** [[35.3]](#353-ckms-cms-envelope)  Encrypt a file for certificates of the KMS and save the DER `EnvelopedData`
+
+**`open`** [[35.4]](#354-ckms-cms-open)  Open an `EnvelopedData` with a KMS RSA private key and save the content
+
+---
+
+## 35.1 ckms cms sign
+
+Sign a file with a KMS private key and save the DER `SignedData`
+
+### Usage
+`ckms cms sign [options]`
+### Arguments
+`--key-id [-k] <KEY_ID>` The unique identifier of the signing private key; its certificate is embedded
+
+`--in [-i] <FILE>` The file to sign
+
+`--out [-o] <FILE>` The file to write the DER `SignedData` to (e.g. `document.pdf.p7s`)
+
+`--detached <DETACHED>` Do not embed the content in the `SignedData`: it must then be supplied to verify
+
+Possible values:  `"true", "false"` [default: `"false"`]
+
+`--hash-algorithm <ALGORITHM>` The digest: `SHA-256` (default), `SHA-384` or `SHA-512`
+
+
+
+---
+
+## 35.2 ckms cms verify
+
+Verify a `SignedData` against a trusted CA certificate of the KMS
+
+### Usage
+`ckms cms verify [options]`
+### Arguments
+`--cms <FILE>` The DER `SignedData` to verify
+
+`--in [-i] <FILE>` The signed content; required for a detached signature
+
+`--ca-certificate-id <CERTIFICATE_ID>` The unique identifier of the trusted CA certificate (a root, or an intermediate CA) in the KMS. The signer certificate chain is checked against it; revocation is not checked
+
+
+
+---
+
+## 35.3 ckms cms envelope
+
+Encrypt a file for certificates of the KMS and save the DER `EnvelopedData`
+
+### Usage
+`ckms cms envelope [options]`
+### Arguments
+`--recipient-cert-id <CERTIFICATE_ID>` The unique identifier of a recipient certificate (repeat for several recipients)
+
+`--in [-i] <FILE>` The file to encrypt
+
+`--out [-o] <FILE>` The file to write the DER `EnvelopedData` to (e.g. `secret.p7m`)
+
+`--content-encryption-algorithm <ALGORITHM>` The content encryption algorithm: `AES-256-CBC` (default), `AES-192-CBC` or `AES-128-CBC`
+
+
+
+---
+
+## 35.4 ckms cms open
+
+Open an `EnvelopedData` with a KMS RSA private key and save the content
+
+### Usage
+`ckms cms open [options]`
+### Arguments
+`--key-id [-k] <KEY_ID>` The unique identifier of the recipient RSA private key
+
+`--in [-i] <FILE>` The DER `EnvelopedData` to open
+
+`--out [-o] <FILE>` The file to write the decrypted content to
+
+
+
+
+---
+
+## 36 ckms markdown
 
 Regenerate the CLI documentation in Markdown format
 
@@ -6522,7 +6723,7 @@ Regenerate the CLI documentation in Markdown format
 
 ---
 
-## 35 ckms configure
+## 37 ckms configure
 
 Configure the KMS CLI (create ckms.toml)
 

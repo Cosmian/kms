@@ -15,7 +15,7 @@ use cosmian_kms_server_database::reexport::{
         kmip_2_1::{
             kmip_data_structures::{KeyMaterial, KeyValue},
             kmip_objects::ObjectType,
-            kmip_operations::{Decrypt, Encrypt, Get},
+            kmip_operations::{Decrypt, Encrypt, Get, GetResponse},
             kmip_types::{CryptographicParameters, KeyFormatType, UniqueIdentifier},
         },
     },
@@ -24,7 +24,7 @@ use cosmian_kms_server_database::reexport::{
         crypto::{is_fips_build, rsa::sign_rsa_digest_with_algorithm},
     },
 };
-use cosmian_logger::{debug, trace};
+use cosmian_logger::{debug, info, trace};
 use openssl::{
     hash::MessageDigest,
     md::Md,
@@ -50,12 +50,15 @@ use crate::{
     kms_ensure,
     middlewares::{AuthMethod, AuthenticatedUser, UserId},
     result::KResult,
-    routes::google_cse::{
-        build_google_cse_url,
-        jwt::{
-            PrivilegedCaller, privileged_denied, validate_cse_authorization_token,
-            validate_cse_privileged_token, validate_tokens,
+    routes::{
+        google_cse::{
+            build_google_cse_url,
+            jwt::{
+                PrivilegedCaller, privileged_denied, validate_cse_authorization_token,
+                validate_cse_privileged_token, validate_tokens,
+            },
         },
+        utils::ensure_not_deactivated,
     },
 };
 
@@ -412,14 +415,8 @@ pub async fn unwrap(
     .await?;
 
     debug!("unwrap key");
-    let data = cse_wrapped_key_decrypt(
-        request.wrapped_key,
-        UniqueIdentifier::TextString(GOOGLE_CSE_ID.to_owned()),
-        user,
-        resource_name,
-        kms,
-    )
-    .await?;
+    let data =
+        cse_wrapped_dek_decrypt(&request.wrapped_key, &user, resource_name.as_deref(), kms).await?;
     debug!("exiting with success");
     Ok(UnwrapResponse {
         key: general_purpose::STANDARD.encode(data),
@@ -496,14 +493,8 @@ pub async fn private_key_sign(
 
     debug!("decrypt private key");
     // Unwrap private key which has been previously wrapped using AES
-    let private_key_der = cse_wrapped_key_decrypt(
-        request.wrapped_private_key,
-        UniqueIdentifier::TextString(GOOGLE_CSE_ID.to_owned()),
-        user,
-        None,
-        kms,
-    )
-    .await?;
+    let private_key_der =
+        cse_wrapped_key_decrypt(&request.wrapped_private_key, &user, None, kms).await?;
 
     let signature = sign_rsa_digest_with_algorithm(
         &private_key_der,
@@ -594,14 +585,8 @@ pub async fn private_key_decrypt(
 
     debug!("[OK] base64 of encrypted_dek has been removed");
     // Unwrap private key which has been previously wrapped using AES
-    let private_key_der = cse_wrapped_key_decrypt(
-        request.wrapped_private_key,
-        UniqueIdentifier::TextString(GOOGLE_CSE_ID.to_owned()),
-        user,
-        None,
-        kms,
-    )
-    .await?;
+    let private_key_der =
+        cse_wrapped_key_decrypt(&request.wrapped_private_key, &user, None, kms).await?;
 
     debug!(
         "[OK] recovered private_key DER bytes (len: {}). Perform RSA decryption",
@@ -714,11 +699,10 @@ pub async fn digest(
     record_cse_user(req_http, &user, kms);
 
     debug!("encode base64 wrapped_dek");
-    let dek_data = cse_wrapped_key_decrypt(
-        request.wrapped_key,
-        UniqueIdentifier::TextString(GOOGLE_CSE_ID.to_owned()),
-        user,
-        Some(resource_name.as_bytes().to_vec()),
+    let dek_data = cse_wrapped_dek_decrypt(
+        &request.wrapped_key,
+        &user,
+        Some(resource_name.as_bytes()),
         kms,
     )
     .await?;
@@ -848,16 +832,14 @@ pub async fn privileged_unwrap(
         )
         .await?;
     }
-    let user = kms.params.default_username.clone();
-    record_cse_user(req_http, &user, kms);
-    let resource_name = request.resource_name;
+    let user = &kms.params.default_username;
+    record_cse_user(req_http, user, kms);
 
     debug!("unwrap key");
-    let data: Zeroizing<Vec<u8>> = cse_wrapped_key_decrypt(
-        request.wrapped_key,
-        UniqueIdentifier::TextString(GOOGLE_CSE_ID.to_owned()),
+    let data = cse_wrapped_dek_decrypt(
+        &request.wrapped_key,
         user,
-        Some(resource_name.into_bytes()),
+        Some(request.resource_name.as_bytes()),
         kms,
     )
     .await?;
@@ -919,14 +901,8 @@ pub async fn privileged_private_key_decrypt(
     let encrypted_dek = general_purpose::STANDARD.decode(&request.encrypted_data_encryption_key)?;
 
     // Unwrap private key which has been previously wrapped using AES-GCM
-    let private_key_der = cse_wrapped_key_decrypt(
-        request.wrapped_private_key,
-        UniqueIdentifier::TextString(GOOGLE_CSE_ID.to_owned()),
-        user,
-        None,
-        kms,
-    )
-    .await?;
+    let private_key_der =
+        cse_wrapped_key_decrypt(&request.wrapped_private_key, &user, None, kms).await?;
 
     // Decrypt with the unwrapped RSA private key
     debug!("from_rsa");
@@ -1110,6 +1086,32 @@ pub async fn rewrap(
     rewrap_with_client(req_http, request, kacls_url, cse_config, kms, kacls_client).await
 }
 
+/// The CSE RSA private key that signs the migration JWT for the original KACLS. A Deactivated key
+/// is refused, as Sign refuses it (KMIP Get alone returns it).
+async fn migration_signing_key(kms: &KMS) -> KResult<GetResponse> {
+    debug!("retrieving RSA private key from KMS");
+    let get_request = Get {
+        unique_identifier: Some(UniqueIdentifier::TextString(format!("{GOOGLE_CSE_ID}_rsa"))),
+        key_format_type: Some(KeyFormatType::PKCS1),
+        key_wrap_type: Some(KeyWrapType::NotWrapped),
+        key_compression_type: None,
+        key_wrapping_specification: None,
+    };
+    let response = kms
+        .get(
+            get_request,
+            &UserId::from(kms.params.default_username.as_str()),
+        )
+        .await?;
+    ensure_not_deactivated(
+        kms,
+        &response.unique_identifier.to_string(),
+        &format!("{GOOGLE_CSE_ID}_rsa"),
+    )
+    .await?;
+    Ok(response)
+}
+
 /// [`rewrap`], with the client used to reach the original KACLS produced by `connect`
 /// (production: `kacls_client`, which enforces the SSRF guard).
 ///
@@ -1152,11 +1154,10 @@ where
     {
         debug!("original KACLS is this KACLS: unwrapping locally");
         general_purpose::STANDARD.encode(
-            cse_wrapped_key_decrypt(
-                request.wrapped_key,
-                UniqueIdentifier::TextString(GOOGLE_CSE_ID.to_owned()),
-                kms.params.default_username.clone(),
-                Some(resource_name.as_bytes().to_vec()),
+            cse_wrapped_dek_decrypt(
+                &request.wrapped_key,
+                &kms.params.default_username,
+                Some(resource_name.as_bytes()),
                 kms,
             )
             .await?,
@@ -1198,23 +1199,7 @@ async fn unwrap_on_original_kacls<F>(
 where
     F: AsyncFnOnce(&str) -> KResult<Client>,
 {
-    // Fetch RSA private key from current KMS
-    debug!("retrieving RSA private key from KMS");
-    let get_request = Get {
-        unique_identifier: Some(UniqueIdentifier::TextString(format!("{GOOGLE_CSE_ID}_rsa"))),
-        key_format_type: Some(KeyFormatType::PKCS1),
-        key_wrap_type: Some(KeyWrapType::NotWrapped),
-        key_compression_type: None,
-        key_wrapping_specification: None,
-    };
-
-    let response = kms
-        .get(
-            get_request,
-            &UserId::from(kms.params.default_username.as_str()),
-        )
-        .await?;
-
+    let response = migration_signing_key(kms).await?;
     let private_key_bytes = match response.object_type {
         ObjectType::PrivateKey => match &response.object.key_block()?.key_value {
             Some(KeyValue::Structure {
@@ -1264,73 +1249,124 @@ where
         .await?
         .key)
 }
-/// Decrypts a wrapped key
-/// Tries to decrypt it, using the `resource_name` if present. If it fails, key might be wrapped without it,
-/// so we try to unwrap it as it was done initially.
-///
-/// # Arguments
-/// * `wrapped_key` - A base64-encoded string representing the wrapped key.
-/// * `user` - A string identifying the user associated with the key.
-/// * `resource_name` - Bytes identifying the resource the key has been made for.
-/// * `kms` - the KMS Server instance
-///
-/// # Returns
-/// The decrypted key bytes
+/// Decrypts a base64 wrapped key with the `google_cse` key, in the AES-256-GCM format written
+/// by [`cse_key_encrypt`] (`nonce ‖ ciphertext ‖ tag`), authenticating `resource_name` as
+/// additional data. No other format is accepted: the private-key endpoints use it directly,
+/// because the private keys KMS <= 4.18 wrapped hold TTLV, not the DER they parse.
 ///
 /// # Errors
-/// Returns an error if decoding base64 fails, adding key wrapping data fails, unwrapping the key fails, or extracting the key bytes fails.
+/// Returns an error if the base64 is invalid, the wrapped key is shorter than a nonce and a
+/// tag, the caller may not decrypt with the `google_cse` key, or the AES-GCM authentication
+/// fails (`Cryptographic_Failure`).
 async fn cse_wrapped_key_decrypt(
-    wrapped_key: String,
-    wrapping_key_id: UniqueIdentifier,
-    user: String,
-    resource_name: Option<Vec<u8>>,
+    wrapped_key: &str,
+    user: &str,
+    resource_name: Option<&[u8]>,
     kms: &KMS,
 ) -> KResult<Zeroizing<Vec<u8>>> {
     trace!("wrapped_key length: {} chars", wrapped_key.len());
-    let mut wrapped_key_bytes = general_purpose::STANDARD.decode(&wrapped_key)?;
-    let len = wrapped_key_bytes.len();
-    if len < TAG_LENGTH + NONCE_LENGTH {
-        return Err(KmsError::InvalidRequest(
-            "Invalid wrapped key - insufficient length.".to_owned(),
-        ));
-    }
+    let wrapped_key_bytes = general_purpose::STANDARD.decode(wrapped_key)?;
+    cse_gcm_decrypt(&wrapped_key_bytes, user, resource_name, kms).await
+}
 
-    if tracing::enabled!(tracing::Level::TRACE) {
-        let nonce_str = wrapped_key_bytes
-            .get(..NONCE_LENGTH)
-            .map(|s| general_purpose::STANDARD.encode(s))
-            .unwrap_or_default();
-        let ct_str = wrapped_key_bytes
-            .get(NONCE_LENGTH..len.saturating_sub(TAG_LENGTH))
-            .map(|s| general_purpose::STANDARD.encode(s))
-            .unwrap_or_default();
-        let tag_str = wrapped_key_bytes
-            .get(len.saturating_sub(TAG_LENGTH)..)
-            .map(|s| general_purpose::STANDARD.encode(s))
-            .unwrap_or_default();
-        trace!(
-            "iv_counter_nonce: {}, ciphertext: {}, authenticated_tag: {}",
-            nonce_str, ct_str, tag_str
-        );
+/// Decrypts a base64 wrapped Data Encryption Key (DEK) with the `google_cse` key, for the
+/// `unwrap`, `privilegedunwrap`, `digest` and `rewrap` endpoints.
+///
+/// AES-256-GCM bound to `resource_name` is tried first (see [`cse_wrapped_key_decrypt`]). When
+/// it fails with `Cryptographic_Failure` and the wrapped key length is a multiple of 8, the
+/// wrapped key is unwrapped as KMS <= 4.18 wrote it: RFC 5649 AES key wrap with padding under
+/// the same key, through KMIP `Decrypt` so the key never leaves the KMS (HSM keys included).
+/// RFC 5649 has no additional data, so such a legacy DEK is not bound to `resource_name`:
+/// any caller allowed to unwrap a DEK gets it. Nothing writes this format any more, and
+/// `rewrap` re-wraps a legacy DEK as AES-256-GCM bound to its `resource_name`.
+///
+/// # Errors
+/// As [`cse_wrapped_key_decrypt`]; when the legacy unwrap also fails, the AES-GCM
+/// `Cryptographic_Failure` says so.
+async fn cse_wrapped_dek_decrypt(
+    wrapped_key: &str,
+    user: &str,
+    resource_name: Option<&[u8]>,
+    kms: &KMS,
+) -> KResult<Zeroizing<Vec<u8>>> {
+    trace!("wrapped_key length: {} chars", wrapped_key.len());
+    let wrapped_key_bytes = general_purpose::STANDARD.decode(wrapped_key)?;
+    // RFC 5649 output is a whole number of 64-bit blocks
+    let gcm_details = match cse_gcm_decrypt(&wrapped_key_bytes, user, resource_name, kms).await {
+        Err(KmsError::Kmip21Error(ErrorReason::Cryptographic_Failure, details))
+            if wrapped_key_bytes.len() % 8 == 0 =>
+        {
+            details
+        }
+        result => return result,
+    };
+    let legacy_request = Decrypt {
+        unique_identifier: Some(UniqueIdentifier::TextString(GOOGLE_CSE_ID.to_owned())),
+        cryptographic_parameters: Some(CryptographicParameters {
+            block_cipher_mode: Some(BlockCipherMode::AESKeyWrapPadding),
+            ..Default::default()
+        }),
+        data: Some(wrapped_key_bytes),
+        ..Default::default()
+    };
+    match decrypt_data(kms, legacy_request, user).await {
+        Ok(dek) => {
+            info!(
+                "unwrapped a KMS <= 4.18 RFC 5649 wrapped key for resource_name {:?}",
+                String::from_utf8_lossy(resource_name.unwrap_or_default())
+            );
+            Ok(dek)
+        }
+        Err(KmsError::Kmip21Error(ErrorReason::Cryptographic_Failure, _)) => {
+            Err(KmsError::Kmip21Error(
+                ErrorReason::Cryptographic_Failure,
+                format!("{gcm_details}; it is not a KMS <= 4.18 RFC 5649 wrapped key either"),
+            ))
+        }
+        Err(e) => Err(e),
     }
+}
 
-    let authenticated_tag = wrapped_key_bytes.split_off(len - TAG_LENGTH);
-    let ciphertext = wrapped_key_bytes.split_off(NONCE_LENGTH);
-    let iv_counter_nonce = wrapped_key_bytes;
+/// AES-256-GCM decryption of `nonce ‖ ciphertext ‖ tag` with the `google_cse` key.
+///
+/// # Errors
+/// `InvalidRequest` when the wrapped key is shorter than a nonce and a tag.
+async fn cse_gcm_decrypt(
+    wrapped_key_bytes: &[u8],
+    user: &str,
+    resource_name: Option<&[u8]>,
+    kms: &KMS,
+) -> KResult<Zeroizing<Vec<u8>>> {
+    let insufficient_length =
+        || KmsError::InvalidRequest("Invalid wrapped key - insufficient length.".to_owned());
+    let (iv_counter_nonce, rest) = wrapped_key_bytes
+        .split_at_checked(NONCE_LENGTH)
+        .ok_or_else(insufficient_length)?;
+    let (ciphertext, authenticated_tag) = rest
+        .len()
+        .checked_sub(TAG_LENGTH)
+        .and_then(|ciphertext_length| rest.split_at_checked(ciphertext_length))
+        .ok_or_else(insufficient_length)?;
+    trace!(
+        "iv_counter_nonce: {}, ciphertext: {}, authenticated_tag: {}",
+        general_purpose::STANDARD.encode(iv_counter_nonce),
+        general_purpose::STANDARD.encode(ciphertext),
+        general_purpose::STANDARD.encode(authenticated_tag)
+    );
 
     let decryption_request = Decrypt {
-        unique_identifier: Some(wrapping_key_id),
+        unique_identifier: Some(UniqueIdentifier::TextString(GOOGLE_CSE_ID.to_owned())),
         cryptographic_parameters: Some(CryptographicParameters {
             block_cipher_mode: Some(BlockCipherMode::GCM),
             ..Default::default()
         }),
-        data: Some(ciphertext),
-        i_v_counter_nonce: Some(iv_counter_nonce.into()),
-        authenticated_encryption_additional_data: resource_name.map(Into::into),
-        authenticated_encryption_tag: Some(authenticated_tag.into()),
+        data: Some(ciphertext.to_vec()),
+        i_v_counter_nonce: Some(iv_counter_nonce.to_vec().into()),
+        authenticated_encryption_additional_data: resource_name.map(|r| r.to_vec().into()),
+        authenticated_encryption_tag: Some(authenticated_tag.to_vec().into()),
         ..Default::default()
     };
-    let key = decrypt(kms, decryption_request, &UserId::from(user.as_str()))
+    decrypt_data(kms, decryption_request, user)
         .await
         .map_err(|e| match e {
             // An AES-GCM tag mismatch only says "OpenSSL error. ErrorStack([])"
@@ -1344,11 +1380,17 @@ async fn cse_wrapped_key_decrypt(
                 )
             }
             other => other,
-        })?;
+        })
+}
 
-    let data = key.data.ok_or_else(|| {
-        KmsError::InvalidRequest("Invalid decrypted key - missing data.".to_owned())
-    })?;
+/// KMIP `Decrypt` for `user`, returning the plaintext.
+async fn decrypt_data(kms: &KMS, request: Decrypt, user: &str) -> KResult<Zeroizing<Vec<u8>>> {
+    let data = decrypt(kms, request, &UserId::from(user))
+        .await?
+        .data
+        .ok_or_else(|| {
+            KmsError::InvalidRequest("Invalid decrypted key - missing data.".to_owned())
+        })?;
     Ok(data.into_zeroizing())
 }
 
@@ -1443,7 +1485,64 @@ pub fn compute_resource_key_hash(
 
 #[cfg(test)]
 mod tests {
-    use super::{Role, get_hash_algorithm, kacls_client};
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::{ErrorReason, RevocationReason, RevocationReasonCode},
+        kmip_2_1::{
+            extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+            kmip_operations::Revoke,
+            kmip_types::UniqueIdentifier,
+            requests::create_rsa_key_pair_request,
+        },
+    };
+
+    use super::{GOOGLE_CSE_ID, Role, get_hash_algorithm, kacls_client, migration_signing_key};
+    use crate::{
+        error::KmsError, middlewares::UserId, result::KResult, tests::test_utils::test_kms,
+    };
+
+    /// The migration JWT is signed with the CSE RSA key: once revoked (Deactivated) it is
+    /// refused, as Sign refuses it, even though KMIP Get returns it.
+    #[tokio::test]
+    async fn migration_signing_key_refuses_deactivated_key() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from(kms.params.default_username.as_str());
+        let uid = UniqueIdentifier::TextString(format!("{GOOGLE_CSE_ID}_rsa"));
+        kms.create_key_pair(
+            create_rsa_key_pair_request(
+                VENDOR_ID_COSMIAN,
+                Some(uid.clone()),
+                EMPTY_TAGS,
+                2048,
+                false,
+                None,
+            )?,
+            &owner,
+        )
+        .await?;
+        migration_signing_key(&kms).await?;
+        kms.revoke(
+            Revoke {
+                unique_identifier: Some(uid),
+                revocation_reason: RevocationReason {
+                    revocation_reason_code: RevocationReasonCode::Unspecified,
+                    revocation_message: None,
+                },
+                compromise_occurrence_date: None,
+                cascade: true,
+            },
+            &owner,
+        )
+        .await?;
+        match migration_signing_key(&kms).await {
+            Err(KmsError::Kmip21Error(ErrorReason::Wrong_Key_Lifecycle_State, _)) => Ok(()),
+            other => Err(KmsError::Default(format!(
+                "a Deactivated CSE key must not sign the migration JWT: {}",
+                other
+                    .err()
+                    .map_or_else(|| "Ok".to_owned(), |e| e.to_string())
+            ))),
+        }
+    }
 
     #[test]
     fn get_hash_algorithm_all_names() {

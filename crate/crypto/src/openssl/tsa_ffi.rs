@@ -43,6 +43,9 @@ pub(crate) const TS_VFY_NONCE: c_uint = 1 << 5;
 /// Check the signer against the `TSTInfo` `tsa` name.
 pub(crate) const TS_VFY_SIGNER: c_uint = 1 << 6;
 
+/// Put the TSA name (`TSTInfo.tsa`) in the token.
+pub(crate) const TS_TSA_NAME: c_int = 0x01;
+
 unsafe extern "C" {
     pub(crate) fn TS_REQ_new() -> *mut TS_REQ;
     pub(crate) fn TS_REQ_free(a: *mut TS_REQ);
@@ -124,6 +127,25 @@ unsafe extern "C" {
                 *mut c_long,
                 *mut c_long,
             ) -> c_int,
+        >,
+        data: *mut std::ffi::c_void,
+    );
+    pub(crate) fn TS_RESP_CTX_add_policy(
+        ctx: *mut TS_RESP_CTX,
+        policy: *const ASN1_OBJECT,
+    ) -> c_int;
+    pub(crate) fn TS_RESP_CTX_set_accuracy(
+        ctx: *mut TS_RESP_CTX,
+        secs: c_int,
+        millis: c_int,
+        micros: c_int,
+    ) -> c_int;
+    pub(crate) fn TS_RESP_CTX_add_flags(ctx: *mut TS_RESP_CTX, flags: c_int);
+    /// `cb` returns a freshly allocated serial number that OpenSSL frees, or null on failure.
+    pub(crate) fn TS_RESP_CTX_set_serial_cb(
+        ctx: *mut TS_RESP_CTX,
+        cb: Option<
+            unsafe extern "C" fn(*mut TS_RESP_CTX, *mut std::ffi::c_void) -> *mut ASN1_INTEGER,
         >,
         data: *mut std::ffi::c_void,
     );

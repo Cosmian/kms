@@ -2046,6 +2046,11 @@ impl Migrate for PgPool {
             .batch_execute(self.get_query("add-column-version")?)
             .await
             .map_err(DbError::from)?;
+        // Row write clock read by the lifecycle derive trigger (idempotent).
+        client
+            .batch_execute(self.get_query("add-column-written-at")?)
+            .await
+            .map_err(DbError::from)?;
         // Add activated_by column to crypto_officer_activations (idempotent).
         // PostgreSQL supports ADD COLUMN IF NOT EXISTS since 9.6.
         client
@@ -2454,14 +2459,15 @@ impl PermissionsStore for PgPool {
         crl_number: u64,
         generated_at: &str,
         next_update: &str,
-    ) -> InterfaceResult<()> {
+    ) -> InterfaceResult<bool> {
         let crl_number_i = crl_number_to_sql(crl_number);
         pg_retry!(self.pool, |client| {
             let stmt = client
                 .prepare(pgsql_query("upsert-crl")?)
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-            client
+            // 0 rows: the `DO UPDATE … WHERE` kept a stored CRL with a CRL Number ≥ this one.
+            let rows = client
                 .execute(
                     &stmt,
                     &[
@@ -2474,7 +2480,7 @@ impl PermissionsStore for PgPool {
                 )
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-            Ok(())
+            Ok(rows > 0)
         })
     }
 

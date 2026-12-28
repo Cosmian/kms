@@ -1998,6 +1998,86 @@ async fn test_non_fips_create_key_pair_rejects_system_tags() -> KResult<()> {
     Ok(())
 }
 
+/// Regression test (#1784): `Certify` validates the client attributes in the same place as
+/// `Create`: a `_`-prefixed or empty tag and a server-owned custom attribute are refused; a user
+/// tag is kept on the certificate.
+#[tokio::test]
+async fn test_certify_validates_client_attributes() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+        kmip_attributes::Attributes,
+        kmip_operations::Certify,
+        kmip_types::{CertificateAttributes, VendorAttribute, VendorAttributeValue},
+    };
+
+    let kms = test_kms().await?;
+    let owner = UserId::from("certify_tag_owner@example.com");
+    let request = |tag: &str, vendor_attribute: Option<VendorAttribute>| -> KResult<Certify> {
+        let mut attributes = Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+            cryptographic_length: Some(2048),
+            certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
+                "CN=certify-tags",
+            )?)),
+            // only Active keys may sign the self-signed certificate
+            activation_date: Some(time::OffsetDateTime::now_utc()),
+            ..Attributes::default()
+        };
+        attributes.set_tags(VENDOR_ID_COSMIAN, [tag])?;
+        if let Some(va) = vendor_attribute {
+            attributes.add_vendor_attribute(va);
+        }
+        Ok(Certify {
+            attributes: Some(attributes),
+            ..Certify::default()
+        })
+    };
+
+    for tag in ["_cert", ""] {
+        let err = kms
+            .certify(request(tag, None)?, &owner)
+            .await
+            .expect_err("Certify must refuse an invalid user tag");
+        assert!(
+            err.to_string().contains("tags cannot"),
+            "tag {tag:?}: {err:?}"
+        );
+    }
+    let err = kms
+        .certify(
+            request(
+                "certify-user-tag",
+                Some(VendorAttribute {
+                    vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
+                    attribute_name: "x-cosmian-split-key-source".to_owned(),
+                    attribute_value: VendorAttributeValue::TextString("forged".to_owned()),
+                }),
+            )?,
+            &owner,
+        )
+        .await
+        .expect_err("Certify must refuse a server-owned custom attribute");
+    assert!(matches!(err, KmsError::InvalidRequest(_)), "{err:?}");
+
+    let certificate = kms
+        .certify(request("certify-user-tag", None)?, &owner)
+        .await?
+        .unique_identifier
+        .to_string();
+    let tags = kms.database.retrieve_tags(&certificate).await?;
+    assert!(tags.contains("certify-user-tag"), "{tags:?}");
+    let stored = kms
+        .database
+        .retrieve_object_uncached(&certificate)
+        .await?
+        .expect("the certificate is stored");
+    assert_eq!(
+        stored.attributes().get_tags(VENDOR_ID_COSMIAN),
+        tags,
+        "the tag copy in the stored attributes follows the index"
+    );
+    Ok(())
+}
+
 /// Step 4 (#1544): raw KMIP `Create(FPE_FF1)` without tags still receives the mutable `fpe-ff1`
 /// discovery label (and `_kk`, with no `_fpe_ff1` protected marker), `Locate` finds it, and
 /// removing `fpe-ff1` does not affect FPE encryption or decryption.

@@ -149,7 +149,9 @@ impl Database {
 impl Database {
     // ── CRL persistence ─────────────────────────────────────────────────────
 
-    /// Persist (or replace) the most recently generated CRL for `issuer_id`.
+    /// Persist the CRL for `issuer_id` unless the stored one has a CRL Number ≥ `crl_number`.
+    ///
+    /// Returns `false` when the stored CRL was kept (see [`PermissionsStore::upsert_crl`]).
     pub async fn upsert_crl(
         &self,
         issuer_id: &str,
@@ -157,7 +159,7 @@ impl Database {
         crl_number: u64,
         generated_at: &str,
         next_update: &str,
-    ) -> DbResult<()> {
+    ) -> DbResult<bool> {
         Ok(self
             .permissions
             .upsert_crl(issuer_id, crl_der, crl_number, generated_at, next_update)

@@ -20,16 +20,39 @@ so the secret stays safe if either primitive is broken.
 # Create the key pair; the output gives the private and the public key identifiers
 ckms pqc keys create --algorithm x25519-ml-kem-768 --tag my-kem
 
-# Encapsulate: writes the encapsulation, to be sent to the private key owner
-ckms pqc encrypt --key-id <public_key_id> -o encapsulation.bin
+# Encapsulate: writes the encapsulation, to be sent to the private key owner,
+# and the shared secret next to it (encapsulation.key)
+ckms pqc encapsulate --key-id <public_key_id> -o encapsulation.bin
 
 # Decapsulate: the shared secret is identical on both sides
-ckms pqc decrypt --key-id <private_key_id> encapsulation.bin -o shared_secret.bin
+ckms pqc decapsulate --key-id <private_key_id> encapsulation.bin -o shared_secret.bin
 ```
 
 The other KEM algorithms (`ml-kem-768`, `ml-kem-1024`, and the hybrids listed by
 `ckms pqc keys create --help`) use the same three commands. The `PQC` policy below refuses the category 1
 sets (`ml-kem-512`, `ml-dsa-44` and the `slh-dsa-*-128*` sets): do not use them for keys that must outlive it.
+
+### Encrypt a file with a KEM key
+
+`ckms pqc encrypt` combines the KEM with AES-256-GCM: the KMS encapsulates a shared secret, `ckms` derives
+an AES key from it with HKDF-SHA256 and encrypts the file. The output holds the encapsulation, so only the
+private key owner can decrypt it.
+
+```shell
+# writes data.enc
+ckms pqc encrypt data.txt --key-id <public_key_id>
+
+# writes data.plain
+ckms pqc decrypt data.enc --key-id <private_key_id>
+```
+
+`-o` sets another output path, and `--tag` replaces `--key-id`. The Web UI pages **PQC → Encrypt** and
+**PQC → Decrypt** read and write the same file format, so a file encrypted in one can be decrypted in the
+other. The construction and the file layout are described in
+[Algorithms](../certifications_and_compliance/cryptographic_algorithms/algorithms.md#pqc-kem-dem-file-encryption-ckms-pqc-encrypt).
+
+In `ckms` 5.31 and earlier, `ckms pqc encrypt` and `ckms pqc decrypt` only encapsulated and decapsulated;
+scripts that used them that way must call `pqc encapsulate` and `pqc decapsulate`.
 
 ## ML-DSA and SLH-DSA signing
 

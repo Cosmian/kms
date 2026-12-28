@@ -906,6 +906,39 @@ impl Display for VendorAttributeValue {
     }
 }
 
+/// Adjustment Type enumeration (KMIP 2.1 §11.1, Table 429): how Adjust Attribute changes a
+/// value.
+#[kmip_enum]
+pub enum AdjustmentType {
+    Increment = 0x1,
+    Decrement = 0x2,
+    Negate = 0x3,
+}
+
+/// Adjustment Value of Adjust Attribute (KMIP 2.1 §6.1.3, tag 0x420162): a numeric amount
+/// whose TTLV type depends on the adjusted attribute.
+///
+/// Adjacently tagged like [`VendorAttributeValue`], so JSON keeps the TTLV type (an
+/// `Integer`, a `LongInteger` and an `Interval` all serialize to a JSON number). The variant
+/// names must match the `TTLValue` variant names EXACTLY; any other TTLV type fails to decode.
+#[derive(Serialize, Deserialize, Clone, Copy, Eq, PartialEq, Debug)]
+#[serde(tag = "_t", content = "_c")]
+pub enum AdjustmentValue {
+    Integer(i32),
+    LongInteger(i64),
+    Interval(u32),
+}
+
+impl Display for AdjustmentValue {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Integer(i) => write!(f, "{i}"),
+            Self::LongInteger(i) => write!(f, "{i}"),
+            Self::Interval(i) => write!(f, "{i}"),
+        }
+    }
+}
+
 /// The Certificate Attributes are the various items included in a certificate. The following list is based on RFC2253.
 ///
 /// JSON keeps the historical `PascalCase` names (`CertificateSubjectCn`, ...) that deployed
@@ -1010,6 +1043,51 @@ impl Display for CertificateAttributes {
             self.certificate_subject_dn_qualifier
         )
     }
+}
+
+/// X.509 Certificate Issuer (KMIP 2.1 §4.62): the DER Issuer Distinguished Name of a certificate
+/// and the DER `GeneralName` items of its Issuer Alternative Name extension.
+///
+/// Response-only: the server derives it from the certificate on read and never stores it. The
+/// stored `Attributes::x_509_certificate_issuer` keeps its historical Text String form.
+#[derive(Serialize, Clone, Eq, PartialEq, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct X509CertificateIssuer {
+    pub issuer_distinguished_name: Vec<u8>,
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "serialize_byte_strings"
+    )]
+    pub issuer_alternative_name: Vec<Vec<u8>>,
+}
+
+/// X.509 Certificate Subject (KMIP 2.1 §4.63): the DER Subject Distinguished Name (empty for an
+/// empty subject) and the DER `GeneralName` items of the Subject Alternative Name extension.
+/// Response-only, like [`X509CertificateIssuer`].
+#[derive(Serialize, Clone, Eq, PartialEq, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct X509CertificateSubject {
+    pub subject_distinguished_name: Vec<u8>,
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "serialize_byte_strings"
+    )]
+    pub subject_alternative_name: Vec<Vec<u8>>,
+}
+
+/// Serialize each item as one TTLV Byte String, repeated under the field tag (a plain
+/// `Vec<Vec<u8>>` would serialize each item as a sequence of Integers).
+fn serialize_byte_strings<S: serde::Serializer>(
+    items: &[Vec<u8>],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    struct ByteString<'a>(&'a [u8]);
+    impl Serialize for ByteString<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            serializer.serialize_bytes(self.0)
+        }
+    }
+    serializer.collect_seq(items.iter().map(|item| ByteString(item)))
 }
 
 impl CertificateAttributes {
@@ -1741,13 +1819,15 @@ impl CryptographicParameters {
     ///
     /// If `request_params` is `None`, the parameters stored on `object` are returned
     /// as-is. If `request_params` partially specifies parameters, the stored values
-    /// fill in any `None` fields.
+    /// fill in any `None` fields, except the signature scheme: when the request sets any of
+    /// Digital Signature Algorithm, Padding Method and Hashing Algorithm, none of the three
+    /// is taken from the stored values (KMIP 2.1 §4.16).
     #[must_use]
     pub fn merged_with_object(
         request_params: Option<Self>,
         object: &crate::kmip_2_1::kmip_objects::Object,
     ) -> Self {
-        let stored_cp = object
+        let mut stored_cp = object
             .attributes()
             .ok()
             .and_then(|a| a.cryptographic_parameters.clone())
@@ -1755,6 +1835,14 @@ impl CryptographicParameters {
         match request_params {
             None => stored_cp,
             Some(mut req_cp) => {
+                if req_cp.digital_signature_algorithm.is_some()
+                    || req_cp.padding_method.is_some()
+                    || req_cp.hashing_algorithm.is_some()
+                {
+                    stored_cp.digital_signature_algorithm = None;
+                    stored_cp.padding_method = None;
+                    stored_cp.hashing_algorithm = None;
+                }
                 req_cp.fill_missing_fields(&stored_cp);
                 req_cp
             }
@@ -2568,8 +2656,13 @@ impl UsageLimits {
 
     /// Consume the units of protecting `data_len` bytes from the Count; the Total never changes.
     pub fn consume(&mut self, data_len: usize) {
-        self.usage_limits_count =
-            Some(self.remaining().saturating_sub(self.units(data_len)).max(0));
+        self.consume_units(self.units(data_len));
+    }
+
+    /// Consume `units` from the remaining Count, never below 0 (a Get Usage Allocation draws on
+    /// the same Count as server-side protection); the Total never changes.
+    pub fn consume_units(&mut self, units: i64) {
+        self.usage_limits_count = Some(self.remaining().saturating_sub(units).max(0));
     }
 
     /// Start a full budget: the server sets the Count to the Total and ignores any client Count.
@@ -2712,6 +2805,33 @@ mod usage_limits_tests {
                 "count {count:?}, total {total}"
             );
         }
+    }
+
+    /// A Get Usage Allocation draws units from the same remaining Count as `consume`, never
+    /// below 0, and never touches the Total.
+    #[test]
+    fn usage_limits_consume_units_draws_on_remaining_and_stays_at_zero() {
+        let limits = |count| UsageLimits {
+            usage_limits_unit: UsageLimitsUnit::Byte,
+            usage_limits_count: count,
+            usage_limits_total: 1000,
+        };
+        for (count, units, expected) in [
+            (None, 10, 990),
+            (Some(1000), 1000, 0),
+            (Some(5), 6, 0),
+            (Some(2000), 10, 990),
+            (Some(10), i64::MAX, 0),
+        ] {
+            let mut l = limits(count);
+            l.consume_units(units);
+            assert_eq!(l.usage_limits_count, Some(expected), "{count:?} - {units}");
+            assert_eq!(l.usage_limits_total, 1000);
+        }
+        // `consume` of a huge byte count saturates to 0 as well.
+        let mut l = limits(Some(10));
+        l.consume(usize::MAX);
+        assert_eq!(l.usage_limits_count, Some(0));
     }
 }
 

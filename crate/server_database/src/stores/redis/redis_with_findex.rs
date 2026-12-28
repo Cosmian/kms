@@ -105,6 +105,23 @@ return 1
 static RESERVE_DERIVATION_SCRIPT: LazyLock<Script> =
     LazyLock::new(|| Script::new(RESERVE_DERIVATION_LUA));
 
+/// Store the CRL record `ARGV[1]` at `KEYS[1]` unless the stored record has a CRL Number ≥
+/// `ARGV[2]` (decimal), atomically. Returns 1 when stored, 0 when the stored CRL was kept.
+/// The numbers are compared as digit strings (length, then lexical order): Lua numbers are
+/// doubles, inexact above 2^53. `serde_json` writes `crl_number` without leading zeros, and a
+/// record without a number (written before the field existed) is replaced.
+const UPSERT_CRL_LUA: &str = r#"
+local cur = redis.call('GET', KEYS[1])
+if cur then
+  local n = string.match(cur, '"crl_number":(%d+)')
+  if n and (#n > #ARGV[2] or (#n == #ARGV[2] and n >= ARGV[2])) then return 0 end
+end
+redis.call('SET', KEYS[1], ARGV[1])
+return 1
+"#;
+
+static UPSERT_CRL_SCRIPT: LazyLock<Script> = LazyLock::new(|| Script::new(UPSERT_CRL_LUA));
+
 /// `derivation_reservations::<length>::<counter>::<label digest>::<master uid>`: the fixed-shape
 /// parts first, so the free-form UID (which holds `::`) cannot make two keys collide.
 fn derivation_reservation_key(
@@ -570,11 +587,20 @@ impl RedisWithFindex {
                 continue;
             }
             if !tags.is_empty() {
-                let obj_tags = obj
-                    .object
-                    .attributes()
-                    .map(|a| a.get_tags(vendor_id))
-                    .unwrap_or_default();
+                // The stored tag set is the reference (see `retrieve_tags`); the JSON copy in
+                // the attributes can be stale. Only objects written before the tag set was
+                // stored fall back to the copy.
+                let obj_tags = obj.tags.as_ref().map_or_else(
+                    || {
+                        std::borrow::Cow::Owned(
+                            obj.object
+                                .attributes()
+                                .map(|a| a.get_tags(vendor_id))
+                                .unwrap_or_default(),
+                        )
+                    },
+                    std::borrow::Cow::Borrowed,
+                );
                 if !tags.iter().all(|t| obj_tags.contains(t)) {
                     continue;
                 }
@@ -2073,7 +2099,7 @@ impl PermissionsStore for RedisWithFindex {
         crl_number: u64,
         generated_at: &str,
         next_update: &str,
-    ) -> InterfaceResult<()> {
+    ) -> InterfaceResult<bool> {
         // Store as a JSON blob keyed by "crl:<issuer_id>".
         let key = format!("crl:{issuer_id}");
         let value = serde_json::to_string(&CrlRecord {
@@ -2083,13 +2109,14 @@ impl PermissionsStore for RedisWithFindex {
             next_update: Some(next_update.to_owned()),
         })
         .map_err(|e| InterfaceError::Default(format!("Failed to serialize CRL for Redis: {e}")))?;
-        redis::cmd("SET")
-            .arg(&key)
+        let stored: i64 = UPSERT_CRL_SCRIPT
+            .key(key)
             .arg(value)
-            .query_async::<()>(&mut self.mgr.clone())
+            .arg(crl_number)
+            .invoke_async(&mut self.mgr.clone())
             .await
             .map_err(|e| InterfaceError::Default(format!("Failed to store CRL in Redis: {e}")))?;
-        Ok(())
+        Ok(stored == 1)
     }
 
     async fn get_crl(&self, issuer_id: &str) -> InterfaceResult<Option<(Vec<u8>, String)>> {

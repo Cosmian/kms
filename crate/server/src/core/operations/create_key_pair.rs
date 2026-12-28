@@ -59,7 +59,29 @@ pub(crate) async fn create_key_pair(
     request: CreateKeyPair,
     owner: &UserId,
 ) -> KResult<CreateKeyPairResponse> {
+    Box::pin(create_key_pair_with_system_tags(kms, request, owner, &[])).await
+}
+
+/// Internal `CreateKeyPair` entry point that atomically attaches server-owned system tags to
+/// both generated keys in the same database transaction while still validating client tags.
+pub(crate) async fn create_key_pair_with_system_tags(
+    kms: &KMS,
+    mut request: CreateKeyPair,
+    owner: &UserId,
+    system_tags: &[&str],
+) -> KResult<CreateKeyPairResponse> {
     debug!("CreateKeyPair request");
+    // Only an Archive sets the Archive Date (KMIP 2.1 §4.5): a new object is not archived.
+    for attrs in [
+        &mut request.common_attributes,
+        &mut request.private_key_attributes,
+        &mut request.public_key_attributes,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        attrs.archive_date = None;
+    }
 
     KMS::reject_protection_storage_masks(
         request.common_protection_storage_masks.is_some()
@@ -75,9 +97,8 @@ pub(crate) async fn create_key_pair(
     .into_iter()
     .flatten()
     {
-        super::attributes::policy::reject_server_vendor_attributes(attrs)?;
+        super::attributes::policy::check_generation_attributes(kms.vendor_id(), attrs)?;
         check_attributes_rotate_name_type("CreateKeyPair", attrs)?;
-        Attributes::check_user_tags(&attrs.get_tags(kms.vendor_id()))?;
     }
 
     // generate uids and create the key pair and tags
@@ -214,7 +235,14 @@ pub(crate) async fn create_key_pair(
         private_key_attributes.rotate_latest = Some(true);
     }
     trace!("Private key lifecycle attributes initialized");
-    let private_key_tags = private_key_attributes.get_tags(kms.vendor_id());
+    let mut private_key_tags = private_key_attributes.get_tags(kms.vendor_id());
+    if !system_tags.is_empty() {
+        private_key_tags.extend(system_tags.iter().map(|t| (*t).to_owned()));
+        private_key_attributes.set_tags(kms.vendor_id(), &private_key_tags)?;
+        if let Ok(object_attributes) = private_key.attributes_mut() {
+            object_attributes.set_tags(kms.vendor_id(), &private_key_tags)?;
+        }
+    }
     let cryptographic_algorithm = private_key_attributes.cryptographic_algorithm;
 
     Box::pin(wrap_and_cache(
@@ -241,7 +269,14 @@ pub(crate) async fn create_key_pair(
             .clone_from(&public_key_attributes.usage_limits);
     }
     trace!("Public key lifecycle attributes initialized");
-    let public_key_tags = public_key_attributes.get_tags(kms.vendor_id());
+    let mut public_key_tags = public_key_attributes.get_tags(kms.vendor_id());
+    if !system_tags.is_empty() {
+        public_key_tags.extend(system_tags.iter().map(|t| (*t).to_owned()));
+        public_key_attributes.set_tags(kms.vendor_id(), &public_key_tags)?;
+        if let Ok(object_attributes) = public_key.attributes_mut() {
+            object_attributes.set_tags(kms.vendor_id(), &public_key_tags)?;
+        }
+    }
     Box::pin(wrap_and_cache(
         kms,
         owner,

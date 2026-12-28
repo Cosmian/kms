@@ -3270,11 +3270,13 @@ impl Session {
     /// PKCS#11's `CKA_EC_POINT` is a DER-encoded `OCTET STRING` wrapping the raw EC point
     /// (typically uncompressed `0x04 || X || Y`). Strip the outer `OCTET STRING` tag/length to
     /// recover the raw point bytes expected by KMIP's `TransparentECPublicKey.q_string`.
+    /// A bare uncompressed P-256, P-384 or P-521 point (65, 97 or 133 bytes) is returned
+    /// unchanged: its first coordinate byte may otherwise read as a DER length.
     pub(crate) fn der_octet_string_content(der: &[u8]) -> HResult<Vec<u8>> {
         let [tag, rest @ ..] = der else {
             return Err(HError::Default("CKA_EC_POINT: empty DER value".to_owned()));
         };
-        if *tag != 0x04 {
+        if *tag != 0x04 || matches!(der.len(), 65 | 97 | 133) {
             return Ok(der.to_vec());
         }
 
@@ -5036,6 +5038,27 @@ mod tests {
             ),
             "raw point must be preserved"
         );
+    }
+
+    /// Regression: a bare point whose X starts with the DER length of the remaining bytes (`0x5F`
+    /// for P-384) is a syntactically valid DER `OCTET STRING`; it must not be stripped.
+    #[test]
+    fn der_octet_string_content_keeps_bare_point_that_looks_like_der() {
+        for (len, prefix) in [
+            (65_usize, &[0x04_u8, 63][..]),
+            (97, &[0x04, 95]),
+            (133, &[0x04, 0x81, 130]),
+        ] {
+            let mut raw_point = prefix.to_vec();
+            raw_point.resize(len, 0x5A);
+            assert!(
+                matches!(
+                    Session::der_octet_string_content(&raw_point).as_deref(),
+                    Ok(point) if point == raw_point.as_slice()
+                ),
+                "bare {len}-byte point must be preserved"
+            );
+        }
     }
 
     #[test]

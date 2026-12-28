@@ -21,7 +21,7 @@ use openssl::{
 use zeroize::Zeroizing;
 
 #[cfg(feature = "non-fips")]
-use super::aes_gcm_siv;
+use super::{aes_ccm, aes_gcm_siv};
 use crate::{
     crypto::{
         KmsRng,
@@ -113,6 +113,17 @@ pub const AES_256_GCM_SIV_IV_LENGTH: usize = 12;
 #[cfg(feature = "non-fips")]
 pub const AES_256_GCM_SIV_MAC_LENGTH: usize = 16;
 
+/// AES-CTR, AES-CFB and AES-OFB IV length in bytes (NIST SP 800-38A): the initial counter block
+/// for CTR, the IV for CFB-128 and OFB.
+#[cfg(feature = "non-fips")]
+pub const AES_CTR_CFB_OFB_IV_LENGTH: usize = 16;
+/// AES-CCM nonce length in bytes: only the 96-bit nonce is supported (NIST SP 800-38C).
+#[cfg(feature = "non-fips")]
+pub const AES_CCM_NONCE_LENGTH: usize = 12;
+/// AES-CCM tag length in bytes: only the 128-bit tag is supported (NIST SP 800-38C).
+#[cfg(feature = "non-fips")]
+pub const AES_CCM_TAG_LENGTH: usize = 16;
+
 // RFC 3394 IV is actually a fixed overhead
 pub const RFC3394_IV_LENGTH: usize = 0;
 /// RFC3394 has no authentication.
@@ -150,6 +161,9 @@ pub const CHACHA20_KEY_LENGTH: usize = 32;
 #[cfg(feature = "non-fips")]
 /// `ChaCha20` (pure stream cipher) nonce length in bytes (original variant uses 64-bit nonce).
 pub const CHACHA20_IV_LENGTH: usize = 8;
+#[cfg(feature = "non-fips")]
+/// `ChaCha20` (pure stream cipher) RFC 8439 nonce length in bytes (96-bit nonce).
+pub const CHACHA20_RFC8439_IV_LENGTH: usize = 12;
 #[cfg(feature = "non-fips")]
 /// `ChaCha20` (pure stream cipher) has no authentication tag.
 pub const CHACHA20_MAC_LENGTH: usize = 0;
@@ -201,6 +215,32 @@ pub enum SymCipher {
     Chacha20Poly1305,
     #[cfg(feature = "non-fips")]
     Chacha20, // pure stream cipher (no authentication)
+    // NIST SP 800-38A confidentiality-only modes (no authentication, malleable); CFB is CFB-128.
+    #[cfg(feature = "non-fips")]
+    Aes128Ctr,
+    #[cfg(feature = "non-fips")]
+    Aes192Ctr,
+    #[cfg(feature = "non-fips")]
+    Aes256Ctr,
+    #[cfg(feature = "non-fips")]
+    Aes128Cfb,
+    #[cfg(feature = "non-fips")]
+    Aes192Cfb,
+    #[cfg(feature = "non-fips")]
+    Aes256Cfb,
+    #[cfg(feature = "non-fips")]
+    Aes128Ofb,
+    #[cfg(feature = "non-fips")]
+    Aes192Ofb,
+    #[cfg(feature = "non-fips")]
+    Aes256Ofb,
+    // NIST SP 800-38C, 96-bit nonce and 128-bit tag only.
+    #[cfg(feature = "non-fips")]
+    Aes128Ccm,
+    #[cfg(feature = "non-fips")]
+    Aes192Ccm,
+    #[cfg(feature = "non-fips")]
+    Aes256Ccm,
 }
 
 impl SymCipher {
@@ -241,6 +281,32 @@ impl SymCipher {
                     "AES GCM SIV is not supported in this version of openssl".to_owned()
                 ))
             }
+            #[cfg(feature = "non-fips")]
+            Self::Aes128Ctr => Ok(Cipher::aes_128_ctr()),
+            #[cfg(feature = "non-fips")]
+            Self::Aes192Ctr => Ok(Cipher::aes_192_ctr()),
+            #[cfg(feature = "non-fips")]
+            Self::Aes256Ctr => Ok(Cipher::aes_256_ctr()),
+            #[cfg(feature = "non-fips")]
+            Self::Aes128Cfb => Ok(Cipher::aes_128_cfb128()),
+            #[cfg(feature = "non-fips")]
+            Self::Aes192Cfb => Ok(Cipher::aes_192_cfb128()),
+            #[cfg(feature = "non-fips")]
+            Self::Aes256Cfb => Ok(Cipher::aes_256_cfb128()),
+            #[cfg(feature = "non-fips")]
+            Self::Aes128Ofb => Ok(Cipher::aes_128_ofb()),
+            #[cfg(feature = "non-fips")]
+            Self::Aes192Ofb => Ok(Cipher::aes_192_ofb()),
+            #[cfg(feature = "non-fips")]
+            Self::Aes256Ofb => Ok(Cipher::aes_256_ofb()),
+            #[cfg(feature = "non-fips")]
+            Self::Aes128Ccm | Self::Aes192Ccm | Self::Aes256Ccm => {
+                // CCM needs the message length and its parameters before the key (aes_ccm.rs), so
+                // it has no one-shot `symm::Cipher` path and cannot stream
+                crypto_bail!(CryptoError::NotSupported(
+                    "AES-CCM is not supported as a stream cipher".to_owned()
+                ))
+            }
         }
     }
 
@@ -271,6 +337,18 @@ impl SymCipher {
             Self::Aes128GcmSiv => AES_128_GCM_SIV_MAC_LENGTH,
             #[cfg(feature = "non-fips")]
             Self::Aes256GcmSiv => AES_256_GCM_SIV_MAC_LENGTH,
+            #[cfg(feature = "non-fips")]
+            Self::Aes128Ctr
+            | Self::Aes192Ctr
+            | Self::Aes256Ctr
+            | Self::Aes128Cfb
+            | Self::Aes192Cfb
+            | Self::Aes256Cfb
+            | Self::Aes128Ofb
+            | Self::Aes192Ofb
+            | Self::Aes256Ofb => 0,
+            #[cfg(feature = "non-fips")]
+            Self::Aes128Ccm | Self::Aes192Ccm | Self::Aes256Ccm => AES_CCM_TAG_LENGTH,
         }
     }
 
@@ -346,6 +424,18 @@ impl SymCipher {
             Self::Aes128GcmSiv => AES_128_GCM_SIV_IV_LENGTH,
             #[cfg(feature = "non-fips")]
             Self::Aes256GcmSiv => AES_256_GCM_SIV_IV_LENGTH,
+            #[cfg(feature = "non-fips")]
+            Self::Aes128Ctr
+            | Self::Aes192Ctr
+            | Self::Aes256Ctr
+            | Self::Aes128Cfb
+            | Self::Aes192Cfb
+            | Self::Aes256Cfb
+            | Self::Aes128Ofb
+            | Self::Aes192Ofb
+            | Self::Aes256Ofb => AES_CTR_CFB_OFB_IV_LENGTH,
+            #[cfg(feature = "non-fips")]
+            Self::Aes128Ccm | Self::Aes192Ccm | Self::Aes256Ccm => AES_CCM_NONCE_LENGTH,
         }
     }
 
@@ -353,6 +443,20 @@ impl SymCipher {
     #[must_use]
     pub const fn is_aes_gcm(&self) -> bool {
         matches!(self, Self::Aes128Gcm | Self::Aes192Gcm | Self::Aes256Gcm)
+    }
+
+    /// Whether this cipher is pure `ChaCha20` (no Poly1305); never in a FIPS build.
+    #[cfg(feature = "non-fips")]
+    #[must_use]
+    pub const fn is_chacha20(&self) -> bool {
+        matches!(self, Self::Chacha20)
+    }
+
+    /// Whether this cipher is pure `ChaCha20` (no Poly1305); never in a FIPS build.
+    #[cfg(not(feature = "non-fips"))]
+    #[must_use]
+    pub const fn is_chacha20(&self) -> bool {
+        false
     }
 
     /// Whether this cipher is AES-XTS (any key size); never in a FIPS build.
@@ -445,7 +549,35 @@ impl SymCipher {
             Self::Aes128GcmSiv => AES_128_GCM_SIV_KEY_LENGTH,
             #[cfg(feature = "non-fips")]
             Self::Aes256GcmSiv => AES_256_GCM_SIV_KEY_LENGTH,
+            #[cfg(feature = "non-fips")]
+            Self::Aes128Ctr | Self::Aes128Cfb | Self::Aes128Ofb | Self::Aes128Ccm => 16,
+            #[cfg(feature = "non-fips")]
+            Self::Aes192Ctr | Self::Aes192Cfb | Self::Aes192Ofb | Self::Aes192Ccm => 24,
+            #[cfg(feature = "non-fips")]
+            Self::Aes256Ctr | Self::Aes256Cfb | Self::Aes256Ofb | Self::Aes256Ccm => 32,
         }
+    }
+
+    /// AES-CTR, AES-CFB(-128), AES-OFB or AES-CCM for a 16, 24 or 32-byte key.
+    #[cfg(feature = "non-fips")]
+    fn aes_sp800_38_mode(mode: BlockCipherMode, key_size: usize) -> Result<Self, CryptoError> {
+        Ok(match (mode, key_size) {
+            (BlockCipherMode::CTR, 16) => Self::Aes128Ctr,
+            (BlockCipherMode::CTR, 24) => Self::Aes192Ctr,
+            (BlockCipherMode::CTR, 32) => Self::Aes256Ctr,
+            (BlockCipherMode::CFB, 16) => Self::Aes128Cfb,
+            (BlockCipherMode::CFB, 24) => Self::Aes192Cfb,
+            (BlockCipherMode::CFB, 32) => Self::Aes256Cfb,
+            (BlockCipherMode::OFB, 16) => Self::Aes128Ofb,
+            (BlockCipherMode::OFB, 24) => Self::Aes192Ofb,
+            (BlockCipherMode::OFB, 32) => Self::Aes256Ofb,
+            (BlockCipherMode::CCM, 16) => Self::Aes128Ccm,
+            (BlockCipherMode::CCM, 24) => Self::Aes192Ccm,
+            (BlockCipherMode::CCM, 32) => Self::Aes256Ccm,
+            (mode, _) => crypto_bail!(CryptoError::NotSupported(format!(
+                "AES key must be 16, 24 or 32 bytes long for AES {mode:?}. Found {key_size} bytes"
+            ))),
+        })
     }
 
     pub fn from_algorithm_and_key_size(
@@ -496,6 +628,11 @@ impl SymCipher {
                              bytes",
                         ))),
                     },
+                    #[cfg(feature = "non-fips")]
+                    mode @ (BlockCipherMode::CTR
+                    | BlockCipherMode::CFB
+                    | BlockCipherMode::OFB
+                    | BlockCipherMode::CCM) => Self::aes_sp800_38_mode(mode, key_size),
                     #[cfg(feature = "non-fips")]
                     BlockCipherMode::GCMSIV => match key_size {
                         AES_128_GCM_SIV_KEY_LENGTH => Ok(Self::Aes128GcmSiv),
@@ -708,6 +845,13 @@ pub fn encrypt(
             Ok((ciphertext, vec![]))
         }
         SymCipher::Aes128Cbc | SymCipher::Aes192Cbc | SymCipher::Aes256Cbc => {
+            // OpenSSL's `Crypter` asserts on an IV shorter than the cipher's: refuse it instead.
+            if nonce.len() < sym_cipher.to_openssl_cipher()?.iv_len().unwrap_or_default() {
+                return Err(CryptoError::InvalidSize(format!(
+                    "AES-CBC needs a 16-byte IV, got {} bytes",
+                    nonce.len()
+                )));
+            }
             let padding = padding_method.unwrap_or(PaddingMethod::PKCS5);
             let ciphertext = match padding {
                 PaddingMethod::None => {
@@ -747,6 +891,27 @@ pub fn encrypt(
         SymCipher::Aes128GcmSiv | SymCipher::Aes256GcmSiv => {
             aes_gcm_siv::encrypt(key, nonce, aad, plaintext)
         }
+        // No padding, no authentication: the padding method and the AAD are ignored.
+        #[cfg(feature = "non-fips")]
+        SymCipher::Aes128Ctr
+        | SymCipher::Aes192Ctr
+        | SymCipher::Aes256Ctr
+        | SymCipher::Aes128Cfb
+        | SymCipher::Aes192Cfb
+        | SymCipher::Aes256Cfb
+        | SymCipher::Aes128Ofb
+        | SymCipher::Aes192Ofb
+        | SymCipher::Aes256Ofb => {
+            check_sp800_38a_iv(nonce)?;
+            Ok((
+                openssl_encrypt(sym_cipher.to_openssl_cipher()?, key, Some(nonce), plaintext)?,
+                vec![],
+            ))
+        }
+        #[cfg(feature = "non-fips")]
+        SymCipher::Aes128Ccm | SymCipher::Aes192Ccm | SymCipher::Aes256Ccm => {
+            aes_ccm::encrypt(key, nonce, aad, plaintext)
+        }
         SymCipher::Rfc5649_16 | SymCipher::Rfc5649_24 | SymCipher::Rfc5649_32 => {
             Ok((rfc5649_wrap(plaintext, key)?, vec![]))
         }
@@ -764,23 +929,7 @@ pub fn encrypt(
                 nonce.len(),
                 plaintext.len()
             );
-            if key.len() != CHACHA20_KEY_LENGTH {
-                crypto_bail!(CryptoError::InvalidSize(format!(
-                    "ChaCha20 key must be {} bytes. Got {}",
-                    CHACHA20_KEY_LENGTH,
-                    key.len()
-                )));
-            }
-            if nonce.len() != CHACHA20_IV_LENGTH {
-                crypto_bail!(CryptoError::InvalidSize(format!(
-                    "ChaCha20 nonce must be {} bytes. Got {}",
-                    CHACHA20_IV_LENGTH,
-                    nonce.len()
-                )));
-            }
-            let mut out = vec![0_u8; plaintext.len()];
-            chacha20_xor(key, nonce, 0, plaintext, &mut out)?;
-            Ok((out, vec![]))
+            Ok((chacha20_xor(key, nonce, 0, plaintext)?, vec![]))
         }
         _ => {
             // Create buffer for the tag
@@ -797,6 +946,18 @@ pub fn encrypt(
             Ok((ciphertext, tag))
         }
     }
+}
+
+/// OpenSSL panics on an IV shorter than the cipher's, so check it first.
+#[cfg(feature = "non-fips")]
+fn check_sp800_38a_iv(iv: &[u8]) -> Result<(), CryptoError> {
+    if iv.len() == AES_CTR_CFB_OFB_IV_LENGTH {
+        return Ok(());
+    }
+    Err(CryptoError::InvalidSize(format!(
+        "AES-CTR, AES-CFB and AES-OFB take a {AES_CTR_CFB_OFB_IV_LENGTH}-byte IV. Got {}",
+        iv.len()
+    )))
 }
 
 /// Decrypt the ciphertext using the given symmetric cipher.
@@ -900,6 +1061,28 @@ pub fn decrypt(
         SymCipher::Aes128GcmSiv | SymCipher::Aes256GcmSiv => {
             aes_gcm_siv::decrypt(key, nonce, aad, ciphertext, tag)?
         }
+        #[cfg(feature = "non-fips")]
+        SymCipher::Aes128Ctr
+        | SymCipher::Aes192Ctr
+        | SymCipher::Aes256Ctr
+        | SymCipher::Aes128Cfb
+        | SymCipher::Aes192Cfb
+        | SymCipher::Aes256Cfb
+        | SymCipher::Aes128Ofb
+        | SymCipher::Aes192Ofb
+        | SymCipher::Aes256Ofb => {
+            check_sp800_38a_iv(nonce)?;
+            Zeroizing::from(openssl_decrypt(
+                sym_cipher.to_openssl_cipher()?,
+                key,
+                Some(nonce),
+                ciphertext,
+            )?)
+        }
+        #[cfg(feature = "non-fips")]
+        SymCipher::Aes128Ccm | SymCipher::Aes192Ccm | SymCipher::Aes256Ccm => {
+            aes_ccm::decrypt(key, nonce, aad, ciphertext, tag)?
+        }
         SymCipher::Rfc3394_16 | SymCipher::Rfc3394_24 | SymCipher::Rfc3394_32 => {
             info!(
                 "RFC 3394 is deprecated in favor of RFC 5649 and is supported only for legacy compatibility. Please consider using `BlockCipherMode::AESKeyWrapPadding` (RFC 5649) for new applications instead of `BlockCipherMode::NISTKeyWrap `."
@@ -910,25 +1093,7 @@ pub fn decrypt(
             rfc5649_unwrap(ciphertext, key)?
         }
         #[cfg(feature = "non-fips")]
-        SymCipher::Chacha20 => {
-            if key.len() != CHACHA20_KEY_LENGTH {
-                crypto_bail!(CryptoError::InvalidSize(format!(
-                    "ChaCha20 key must be {} bytes. Got {}",
-                    CHACHA20_KEY_LENGTH,
-                    key.len()
-                )));
-            }
-            if nonce.len() != CHACHA20_IV_LENGTH {
-                crypto_bail!(CryptoError::InvalidSize(format!(
-                    "ChaCha20 nonce must be {} bytes. Got {}",
-                    CHACHA20_IV_LENGTH,
-                    nonce.len()
-                )));
-            }
-            let mut out = vec![0_u8; ciphertext.len()];
-            chacha20_xor(key, nonce, 0, ciphertext, &mut out)?;
-            Zeroizing::from(out)
-        }
+        SymCipher::Chacha20 => Zeroizing::from(chacha20_xor(key, nonce, 0, ciphertext)?),
         _ => {
             // AEAD (GCM, ChaCha20-Poly1305): OpenSSL accepts any tag length from 1 byte.
             sym_cipher.check_tag_length(tag.len())?;
@@ -1000,57 +1165,131 @@ pub struct StreamCipher {
     buffer: Vec<u8>,
 }
 
-// --- Pure ChaCha20 (original 64-bit nonce variant) implementation -----------------------------
-// Implementation notes:
-// - Original ChaCha20 state layout (16 words):
-//   constants (4) | key (8) | block counter (1) | nonce (3)  (IETF 96-bit nonce variant)
-//   The earlier, "original" 64-bit nonce form instead uses: constants | key (8) | block counter (2) | nonce (2)
-// - The mandatory KMIP vectors provide an 8-byte nonce. We implement the original variant
-//   with a 64-bit block counter composed of two u32 words and a 64-bit nonce (two u32 words).
-// - For simplicity we keep a 64-bit block counter but expose only the lower 32-bit starting value (counter_low).
-// - This function XORs the keystream with input into output; input and output may alias.
+/// Pure `ChaCha20` keystream XOR (`ChaCha20` with no Poly1305), starting at block `counter`.
+///
+/// OpenSSL takes a 16-byte IV: the 32-bit little-endian block counter, then a 12-byte nonce
+/// (RFC 8439 §2.4). A 12-byte nonce `N12` gives `counter ‖ N12`; an 8-byte nonce `N8` (the
+/// KMIP mandatory vectors) gives `counter ‖ 0⁴ ‖ N8`.
 #[cfg(feature = "non-fips")]
 fn chacha20_xor(
     key: &[u8],
     nonce: &[u8],
-    counter_low: u32,
+    counter: u32,
     input: &[u8],
-    output: &mut [u8],
-) -> Result<(), CryptoError> {
-    // Switch to OpenSSL-backed ChaCha20. OpenSSL expects a 16-byte IV for ChaCha20:
-    // 4-byte little-endian counter followed by a 12-byte nonce (IETF layout).
-    // Our API (KMIP vectors) provides an 8-byte nonce; we map it to the 12-byte nonce
-    // by zero-padding the leading 4 bytes. This preserves external expectations while
-    // using OpenSSL for the cipher core.
-    debug_assert_eq!(key.len(), CHACHA20_KEY_LENGTH);
-    debug_assert_eq!(nonce.len(), CHACHA20_IV_LENGTH);
-    debug_assert_eq!(input.len(), output.len());
-
+) -> Result<Vec<u8>, CryptoError> {
+    if key.len() != CHACHA20_KEY_LENGTH {
+        crypto_bail!(CryptoError::InvalidSize(format!(
+            "ChaCha20 key must be {CHACHA20_KEY_LENGTH} bytes. Got {}",
+            key.len()
+        )));
+    }
     let mut iv = [0_u8; 16];
-    // 4-byte counter (little-endian)
-    iv[0..4].copy_from_slice(&counter_low.to_le_bytes());
-    // Next 4 bytes zero-padded to expand 8-byte nonce to 12 bytes
-    iv[4..8].copy_from_slice(&[0_u8; 4]);
-    // Last 8 bytes are the provided 64-bit nonce
-    iv[8..16].copy_from_slice(nonce);
+    iv[0..4].copy_from_slice(&counter.to_le_bytes());
+    match nonce.len() {
+        CHACHA20_IV_LENGTH => iv[8..16].copy_from_slice(nonce),
+        CHACHA20_RFC8439_IV_LENGTH => iv[4..16].copy_from_slice(nonce),
+        n => crypto_bail!(CryptoError::InvalidSize(format!(
+            "ChaCha20 nonce must be {CHACHA20_IV_LENGTH} or {CHACHA20_RFC8439_IV_LENGTH} bytes. \
+             Got {n}"
+        ))),
+    }
+    check_chacha20_block_count(u64::try_from(input.len()).unwrap_or(u64::MAX), counter)?;
+    Ok(openssl_encrypt(Cipher::chacha20(), key, Some(&iv), input)?)
+}
 
-    let result = openssl_encrypt(Cipher::chacha20(), key, Some(&iv), input)?;
-    output.copy_from_slice(&result);
+/// One (key, nonce) has a 32-bit block counter (RFC 8439 §2.4): at most `2^32 - counter` blocks
+/// of 64 bytes, so the counter never carries into the nonce words and two nonces never share
+/// keystream.
+#[cfg(feature = "non-fips")]
+fn check_chacha20_block_count(len: u64, counter: u32) -> Result<(), CryptoError> {
+    if len.div_ceil(64) > (1_u64 << 32) - u64::from(counter) {
+        crypto_bail!(CryptoError::InvalidSize(format!(
+            "ChaCha20 input of {len} bytes exceeds the 2^32 blocks of one nonce"
+        )));
+    }
     Ok(())
 }
 
 #[cfg(all(test, feature = "non-fips"))]
 mod chacha_tests {
-    use super::{CHACHA20_IV_LENGTH, CHACHA20_KEY_LENGTH, chacha20_xor};
+    use super::{
+        CHACHA20_IV_LENGTH, CHACHA20_KEY_LENGTH, SymCipher, chacha20_xor,
+        check_chacha20_block_count, decrypt, encrypt,
+    };
     use crate::CryptoError;
+
+    // RFC 8439 §2.4.2 test vector (initial counter 1).
+    const RFC8439_KEY: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    const RFC8439_NONCE: &str = "000000000000004a00000000";
+    const RFC8439_PLAINTEXT: &str = "4c616469657320616e642047656e746c656d656e206f662074686520636c617373206f66202739393a204966204920636f756c64206f6666657220796f75206f6e6c79206f6e652074697020666f7220746865206675747572652c2073756e73637265656e20776f756c642062652069742e";
+    const RFC8439_CIPHERTEXT: &str = "6e2e359a2568f98041ba0728dd0d6981e97e7aec1d4360c20a27afccfd9fae0bf91b65c5524733ab8f593dabcd62b3571639d624e65152ab8f530c359f0861d807ca0dbf500d6a6156a38e088a22b65e52bc514d16ccf806818ce91ab77937365af90bbf74a35be6b40b8eedf2785e42874d";
+
+    #[test]
+    fn chacha20_rfc8439_2_4_2_counter_1() {
+        let key = hex::decode(RFC8439_KEY).unwrap();
+        let nonce = hex::decode(RFC8439_NONCE).unwrap();
+        let plaintext = hex::decode(RFC8439_PLAINTEXT).unwrap();
+        let ciphertext = chacha20_xor(&key, &nonce, 1, &plaintext).unwrap();
+        assert_eq!(hex::encode(ciphertext), RFC8439_CIPHERTEXT);
+    }
+
+    /// The public API starts at counter 0: block 0 encrypts the 64-byte prefix, so the RFC
+    /// plaintext that follows is encrypted from counter 1, as in the RFC vector.
+    #[test]
+    fn chacha20_12_byte_nonce_iv_layout() {
+        let key = hex::decode(RFC8439_KEY).unwrap();
+        let nonce = hex::decode(RFC8439_NONCE).unwrap();
+        let mut plaintext = vec![0_u8; 64];
+        plaintext.extend(hex::decode(RFC8439_PLAINTEXT).unwrap());
+        let (ciphertext, _) =
+            encrypt(SymCipher::Chacha20, &key, &nonce, &[], &plaintext, None).unwrap();
+        assert_eq!(hex::encode(&ciphertext[64..]), RFC8439_CIPHERTEXT);
+        let decrypted = decrypt(
+            SymCipher::Chacha20,
+            &key,
+            &nonce,
+            &[],
+            &ciphertext,
+            &[],
+            None,
+        )
+        .unwrap();
+        assert_eq!(decrypted.as_slice(), plaintext.as_slice());
+        // An 8-byte nonce N8 and the 12-byte nonce 0^4 || N8 share one keystream: the server
+        // keeps them apart by refusing a zero prefix on keys not pinned to IV Length 96.
+        let n8 = [1_u8, 2, 3, 4, 5, 6, 7, 8];
+        let n12 = [0_u8, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+        assert_eq!(
+            encrypt(SymCipher::Chacha20, &key, &n8, &[], &plaintext, None).unwrap(),
+            encrypt(SymCipher::Chacha20, &key, &n12, &[], &plaintext, None).unwrap()
+        );
+    }
+
+    #[test]
+    fn chacha20_block_counter_bound() {
+        let max = 64_u64 << 32;
+        for (len, counter, accepted) in [
+            (max, 0, true),
+            (max - 63, 0, true),
+            (max + 1, 0, false),
+            (max, 1, false),
+            (max - 64, 1, true),
+        ] {
+            assert_eq!(
+                check_chacha20_block_count(len, counter).is_ok(),
+                accepted,
+                "{len} bytes from counter {counter}"
+            );
+        }
+    }
+
     // Test vector adapted: 32-byte zero key, 8-byte zero nonce, zero plaintext -> keystream first 64 bytes per original variant.
     #[test]
     fn chacha20_zero_key_nonce_block0() -> Result<(), CryptoError> {
         let key = [0_u8; CHACHA20_KEY_LENGTH];
         let nonce = [0_u8; CHACHA20_IV_LENGTH];
         let inp = [0_u8; 64];
-        let mut out = [0_u8; 64];
-        chacha20_xor(&key, &nonce, 0, &inp, &mut out)?; // XOR with zeros -> keystream directly
+        let out = chacha20_xor(&key, &nonce, 0, &inp)?; // XOR with zeros -> keystream directly
         // Expected first 16 bytes (original variant) differ from IETF 96-bit nonce vector; we assert internal consistency (non-zero mix) and length.
         if out.len() != 64 {
             return Err(CryptoError::Default("unexpected output length".to_owned()));
@@ -1084,24 +1323,45 @@ impl StreamCipher {
                     "AES GCM SIV is not supported as a stream cipher for now".to_owned(),
                 ))
             }
-            _ => {
-                let cipher = sym_cipher.to_openssl_cipher()?;
-                let block_size = sym_cipher.stream_block_size(cipher);
-                let mut crypter = Crypter::new(cipher, mode.into(), key, Some(nonce))?;
-                if !aad.is_empty() {
-                    crypter.aad_update(aad)?;
-                }
-                Ok(Self {
-                    underlying_cipher: UnderlyingCipher::Openssl(crypter),
-                    mode,
-                    block_size,
-                    tag_size: sym_cipher.tag_size(),
-                    sym_cipher,
-                    park_last_block: sym_cipher.is_xts(),
-                    buffer: vec![],
-                })
+            #[cfg(feature = "non-fips")]
+            SymCipher::Aes128Ctr
+            | SymCipher::Aes192Ctr
+            | SymCipher::Aes256Ctr
+            | SymCipher::Aes128Cfb
+            | SymCipher::Aes192Cfb
+            | SymCipher::Aes256Cfb
+            | SymCipher::Aes128Ofb
+            | SymCipher::Aes192Ofb
+            | SymCipher::Aes256Ofb => {
+                check_sp800_38a_iv(nonce)?;
+                Self::new_openssl(sym_cipher, mode, key, nonce, aad)
             }
+            _ => Self::new_openssl(sym_cipher, mode, key, nonce, aad),
         }
+    }
+
+    fn new_openssl(
+        sym_cipher: SymCipher,
+        mode: Mode,
+        key: &[u8],
+        nonce: &[u8],
+        aad: &[u8],
+    ) -> Result<Self, CryptoError> {
+        let cipher = sym_cipher.to_openssl_cipher()?;
+        let block_size = sym_cipher.stream_block_size(cipher);
+        let mut crypter = Crypter::new(cipher, mode.into(), key, Some(nonce))?;
+        if !aad.is_empty() {
+            crypter.aad_update(aad)?;
+        }
+        Ok(Self {
+            underlying_cipher: UnderlyingCipher::Openssl(crypter),
+            mode,
+            block_size,
+            tag_size: sym_cipher.tag_size(),
+            sym_cipher,
+            park_last_block: sym_cipher.is_xts(),
+            buffer: vec![],
+        })
     }
 
     /// The IV generated inside the OpenSSL provider for an AES-GCM encryption.

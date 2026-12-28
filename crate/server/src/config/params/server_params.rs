@@ -1,4 +1,11 @@
-use std::{collections::HashMap, fmt, path::PathBuf, str::FromStr, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt,
+    path::PathBuf,
+    str::FromStr,
+    sync::Arc,
+    time::Duration,
+};
 
 use cosmian_kms_access::access::CryptoOfficerConfig;
 use cosmian_kms_server_database::{
@@ -31,7 +38,7 @@ use crate::{
         },
         validate_tsa_url,
     },
-    core::operations::certify::template::CertTemplate,
+    core::operations::certify::{pki_mount::PkiMountPolicy, template::CertTemplate},
     error::KmsError,
     result::{KResult, KResultHelper},
     routes::aws_xks::AwsXksParams,
@@ -139,6 +146,10 @@ pub struct VaultParams {
     /// KMIP Label of the KMS key to use as the intermediate CA signing key.
     /// The key must already exist in the KMS (create it with `ckms ec create` or similar).
     pub pki_ca_key_label: String,
+
+    /// PKI mounts actually served: the `[[vault_pki.mounts]]` entries, or the single
+    /// unconstrained mount made of `pki_mount` and `pki_ca_key_label` when there are none.
+    pub pki_mounts: Vec<PkiMountPolicy>,
 
     /// Lifetime of vault token validation cache entries in seconds.
     /// The KMS caches successful `lookup-self` responses for this duration
@@ -251,6 +262,38 @@ impl fmt::Debug for ScepParams {
     }
 }
 
+/// TSP (RFC 3161) Timestamping Authority parameters.
+#[derive(Debug, Clone, Default)]
+pub struct TspParams {
+    /// Enable the TSA endpoint at `POST /tsp`.
+    pub enabled: bool,
+
+    /// UID of the TSA private key.
+    pub signing_key_uid: Option<String>,
+
+    /// TSA policy OID, in dotted form (validated at startup).
+    pub policy_oid: Option<String>,
+
+    /// `accuracy.seconds` of the tokens; 0 leaves the field out.
+    pub accuracy_seconds: u16,
+
+    /// Put the TSA certificate subject in the tokens.
+    pub include_tsa_name: bool,
+}
+
+/// CMC (RFC 5272) endpoint parameters.
+#[derive(Debug, Clone, Default)]
+pub struct CmcParams {
+    /// Enable the CMC endpoint at `POST /cmc`.
+    pub enabled: bool,
+
+    /// UID of the CA certificate that issues the certificates and signs the responses.
+    pub ca_uid: Option<String>,
+
+    /// Validated certificate template applied to every CMC certification request.
+    pub template: Option<CertTemplate>,
+}
+
 /// Where a server with no authentication method may bind.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum UnauthenticatedBind {
@@ -261,6 +304,16 @@ pub enum UnauthenticatedBind {
     AllowAny,
 }
 
+/// The server-wide opt-ins that authenticate JWTs with no `email` claim by their `sub`
+/// claim; copied into every `JwtConfig` built from `--jwt-auth-provider`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct JwtSubjectAuth {
+    /// `sub` starting with `spiffe://` (SPIFFE JWT-SVID). See `IdpAuthConfig::jwt_svid_auth`.
+    pub spiffe: bool,
+    /// Any `sub`, e.g. Kubernetes service account tokens. See `IdpAuthConfig::subject_auth`.
+    pub any: bool,
+}
+
 /// This structure is the context used by the server
 /// while it is running. There is a singleton instance
 /// shared between all threads.
@@ -269,10 +322,9 @@ pub struct ServerParams {
     /// The JWT Config if Auth is enabled
     pub identity_provider_configurations: Option<Vec<IdpConfig>>,
 
-    /// When `true`, JWTs from `identity_provider_configurations` issuers that have no
-    /// `email` claim are authenticated using their `sub` claim, provided it starts with
-    /// `spiffe://` (SPIFFE JWT-SVID support). See `IdpAuthConfig::jwt_svid_auth`.
-    pub jwt_svid_auth_enabled: bool,
+    /// Which JWTs with no `email` claim from `identity_provider_configurations` issuers are
+    /// authenticated using their `sub` claim.
+    pub jwt_subject_auth: JwtSubjectAuth,
 
     /// Web UI parameters.
     pub ui: UiParams,
@@ -520,6 +572,16 @@ pub struct ServerParams {
 
     /// SCEP (RFC 8894) parameters.
     pub scep: ScepParams,
+
+    /// TSP (RFC 3161) Timestamping Authority parameters.
+    pub tsp: TspParams,
+
+    /// CMC (RFC 5272) Certificate Management over CMS parameters.
+    pub cmc: CmcParams,
+    /// Issuance profiles by issuer key / certificate tag (`[issuer_profiles]` and the CA key
+    /// labels of the Vault PKI mounts): every `Certify` / `ReCertify` signed by an issuer
+    /// carrying one of these tags is checked against the profile.
+    pub issuer_profiles: HashMap<String, Arc<CertTemplate>>,
 }
 
 /// Resolved settings for signed audit checkpoints (validated by [`ServerParams::try_from`]).
@@ -829,7 +891,10 @@ impl ServerParams {
         let public_url_for_cors = conf.kms_public_url.clone();
 
         // Capture before `conf.idp_auth` is consumed by `extract_idp_configs` below.
-        let jwt_svid_auth_enabled = conf.idp_auth.jwt_svid_auth;
+        let jwt_subject_auth = JwtSubjectAuth {
+            spiffe: conf.idp_auth.jwt_svid_auth,
+            any: conf.idp_auth.subject_auth,
+        };
 
         // Try the new IdpAuthConfig first, then fall back to the deprecated JwtAuthConfig
         let identity_provider_configurations = conf
@@ -837,8 +902,18 @@ impl ServerParams {
             .extract_idp_configs()
             .context("failed initializing IdPs from idp_auth")?;
 
-        if jwt_svid_auth_enabled {
-            ensure_svid_providers_have_audience(identity_provider_configurations.as_deref())?;
+        if jwt_subject_auth.spiffe {
+            ensure_providers_have_audience(
+                "jwt_svid_auth",
+                identity_provider_configurations.as_deref(),
+            )?;
+        }
+        if jwt_subject_auth.any {
+            ensure_providers_have_audience(
+                "jwt_subject_auth",
+                identity_provider_configurations.as_deref(),
+            )?;
+            ensure_providers_have_distinct_issuers(identity_provider_configurations.as_deref())?;
         }
         for issuer in issuers_without_audience(identity_provider_configurations.as_deref()) {
             warn!(
@@ -892,6 +967,17 @@ impl ServerParams {
             &conf.vault.pki_mount,
         )?;
 
+        let mut reserved_mounts = vec![conf.vault.transit_mount.as_str()];
+        if conf.kv.enabled {
+            reserved_mounts.push(kv_mount.as_str());
+        }
+        let pki_mounts = PkiMountPolicy::resolve_all(
+            &conf.vault_pki,
+            &conf.vault.pki_mount,
+            &conf.vault.pki_ca_key_label,
+            &reserved_mounts,
+        )?;
+
         // EST / SCEP enrollment: resolve and validate the referenced certificate templates.
         let resolve_template =
             |cfg_key: &str, name: Option<&str>| -> KResult<Option<CertTemplate>> {
@@ -911,6 +997,35 @@ impl ServerParams {
             };
         let est_template = resolve_template("est_template", conf.est.template.as_deref())?;
         let scep_template = resolve_template("scep_template", conf.scep.template.as_deref())?;
+        let cmc_template = resolve_template("cmc_template", conf.cmc.template.as_deref())?;
+        let mut issuer_profiles = HashMap::new();
+        for (tag, name) in &conf.issuer_profiles {
+            // A padded tag would load but never match: the profile would silently not apply.
+            if tag.is_empty() || tag.trim() != tag {
+                return Err(KmsError::ServerError(format!(
+                    "[issuer_profiles]: the issuer tag \"{tag}\" must not be empty or start or end \
+                     with whitespace"
+                )));
+            }
+            if let Some(template) =
+                resolve_template(&format!("issuer_profiles.\"{tag}\""), Some(name))?
+            {
+                issuer_profiles.insert(tag.clone(), Arc::new(template));
+            }
+        }
+        for mount in &pki_mounts {
+            if let Some(profile) = &mount.profile
+                && issuer_profiles
+                    .insert(mount.ca_key_label.clone(), Arc::new(profile.clone()))
+                    .is_some()
+            {
+                return Err(KmsError::ServerError(format!(
+                    "the CA key label `{}` of vault PKI mount `{}` is also bound in \
+                     [issuer_profiles]: a CA key has one issuance profile",
+                    mount.ca_key_label, mount.name
+                )));
+            }
+        }
         // A shared enrollment secret is an online-guessable credential: refuse empty or very
         // short ones (lockout and the optional rate limiter slow guessing down, they do not
         // make a weak secret safe).
@@ -1000,6 +1115,44 @@ impl ServerParams {
             }
         }
 
+        if conf.tsp.enabled {
+            let policy_is_dotted_oid = conf.tsp.policy_oid.as_deref().is_some_and(|oid| {
+                oid.split('.').count() >= 2
+                    && oid
+                        .split('.')
+                        .all(|arc| !arc.is_empty() && arc.bytes().all(|b| b.is_ascii_digit()))
+                    && openssl::asn1::Asn1Object::from_str(oid).is_ok()
+            });
+            if conf
+                .tsp
+                .signing_key_uid
+                .as_deref()
+                .is_none_or(|uid| uid.trim().is_empty())
+                || !policy_is_dotted_oid
+            {
+                return Err(KmsError::ServerError(
+                    "tsp_enabled = true requires tsp_signing_key_uid and tsp_policy_oid (a dotted \
+                     OID such as 1.3.6.1.4.1.99999.1)"
+                        .to_owned(),
+                ));
+            }
+        }
+
+        if conf.cmc.enabled && conf.cmc.ca_uid.as_deref().is_none_or(str::is_empty) {
+            return Err(KmsError::ServerError(
+                "cmc_enabled = true requires cmc_ca_uid (the CA certificate that issues the \
+                 certificates)"
+                    .to_owned(),
+            ));
+        }
+        if conf.cmc.enabled && cmc_template.is_none() {
+            return Err(KmsError::ServerError(
+                "cmc_enabled = true requires cmc_template: a [templates.<name>] section that \
+                 sets subject_cn_regex (or allow_any_identity = true)"
+                    .to_owned(),
+            ));
+        }
+
         let key_wrapping_algorithm = parse_kek_wrapping_algorithm(
             conf.key_encryption_key_wrapping_algorithm.as_deref(),
             conf.key_encryption_key.as_deref(),
@@ -1012,10 +1165,12 @@ impl ServerParams {
 
         let hsm_transport_key =
             parse_hsm_transport_key(conf.hsm_transport_key, conf.key_encryption_key.as_deref())?;
+        let certify_default_ca_uid =
+            parse_certify_default_ca_uid(conf.kmip_policy.certify_default_ca_uid)?;
 
         let res = Self {
             identity_provider_configurations,
-            jwt_svid_auth_enabled,
+            jwt_subject_auth,
             ui: UiParams {
                 index_html_folder: ui_index_html_folder,
                 enable: conf.ui_config.enable,
@@ -1192,6 +1347,8 @@ impl ServerParams {
             },
             kmip_policy: KmipPolicyParams {
                 policy_id: kmip_policy_id,
+                json_spec_names: conf.kmip_policy.json_spec_names,
+                certify_default_ca_uid,
                 allowlists: KmipAllowlistsParams {
                     algorithms: kmip_allowlists.algorithms,
                     hashes: kmip_allowlists.hashes,
@@ -1286,6 +1443,7 @@ impl ServerParams {
                 transit_mount: conf.vault.transit_mount,
                 pki_mount: conf.vault.pki_mount,
                 pki_ca_key_label: conf.vault.pki_ca_key_label,
+                pki_mounts,
                 token_cache_ttl_secs: conf.vault.token_cache_ttl_secs,
             },
             kv: KvParams {
@@ -1335,6 +1493,19 @@ impl ServerParams {
                 allow_renewal_without_challenge: conf.scep.allow_renewal_without_challenge,
                 template: scep_template,
             },
+            tsp: TspParams {
+                enabled: conf.tsp.enabled,
+                signing_key_uid: conf.tsp.signing_key_uid,
+                policy_oid: conf.tsp.policy_oid,
+                accuracy_seconds: conf.tsp.accuracy_seconds,
+                include_tsa_name: conf.tsp.include_tsa_name,
+            },
+            cmc: CmcParams {
+                enabled: conf.cmc.enabled,
+                ca_uid: conf.cmc.ca_uid,
+                template: cmc_template,
+            },
+            issuer_profiles,
         };
 
         // Cross-field validation: force_default_username=true collapses all identities to a
@@ -1543,6 +1714,20 @@ fn parse_previous_kek(previous: Option<String>, kek: Option<&str>) -> KResult<Op
     Ok(Some(p))
 }
 
+/// Validate `[kmip] certify_default_ca_uid`: a padded or empty UID loads but never matches an
+/// object, so every CSR without issuer would fail at request time instead of at startup.
+fn parse_certify_default_ca_uid(value: Option<String>) -> KResult<Option<String>> {
+    if let Some(uid) = &value
+        && (uid.is_empty() || uid.trim() != uid)
+    {
+        return Err(KmsError::ServerError(format!(
+            "[kmip] certify_default_ca_uid \"{uid}\" must not be empty or start or end with \
+             whitespace"
+        )));
+    }
+    Ok(value)
+}
+
 /// Validate `hsm_transport_key`: the UID of one key or certificate of the KMS database, not the
 /// server key encryption key (the KEK never leaves the HSM, it cannot also be a transport key).
 /// The value is trimmed and a blank one means unset, as the wizard's "leave blank". A `,` is
@@ -1638,21 +1823,44 @@ fn issuers_without_audience(providers: Option<&[IdpConfig]>) -> impl Iterator<It
         .map(|idp| idp.jwt_issuer_uri.as_str())
 }
 
-/// `--jwt-svid-auth` is global: it makes EVERY `--jwt-auth-provider` issuer accept SPIFFE
-/// subjects. A JWT-SVID is minted for a specific audience and workloads hold SVIDs for many
-/// services, so without an expected audience any SVID issued for another service could be
-/// replayed against the KMS. Refuse to start rather than silently accept them.
-fn ensure_svid_providers_have_audience(providers: Option<&[IdpConfig]>) -> KResult<()> {
+/// `--jwt-svid-auth` and `--jwt-subject-auth` (named by `flag`) are global: they make EVERY
+/// `--jwt-auth-provider` issuer accept tokens identified by their `sub` claim alone. Such a
+/// token (a JWT-SVID, a Kubernetes service account token) is minted for a specific audience
+/// and workloads hold tokens for many services, so without an expected audience any token
+/// issued for another service could be replayed against the KMS. Refuse to start rather
+/// than silently accept them.
+fn ensure_providers_have_audience(flag: &str, providers: Option<&[IdpConfig]>) -> KResult<()> {
     let Some(providers) = providers else {
-        return Err(KmsError::ServerError(
-            "`jwt_svid_auth` is enabled but no `jwt_auth_provider` is configured".to_owned(),
-        ));
+        return Err(KmsError::ServerError(format!(
+            "`{flag}` is enabled but no `jwt_auth_provider` is configured"
+        )));
     };
     if let Some(provider) = providers.iter().find(|idp| idp.jwt_audience.is_none()) {
         return Err(KmsError::ServerError(format!(
-            "`jwt_svid_auth` requires an audience on every `jwt_auth_provider`, but the \
-             provider for issuer `{}` has none. Append the expected audience \
-             (`issuer,jwks_uri,audience`) so SVIDs minted for other services are rejected.",
+            "`{flag}` requires an audience on every `jwt_auth_provider`, but the provider for \
+             issuer `{}` has none. Append the expected audience (`issuer,jwks_uri,audience`) \
+             so tokens minted for other services are rejected.",
+            provider.jwt_issuer_uri
+        )));
+    }
+    Ok(())
+}
+
+/// With `--jwt-subject-auth`, users are `sub` or `sub#<issuer>`, and subjects such as
+/// `system:serviceaccount:<ns>:<name>` are only unique per issuer: two providers sharing an
+/// issuer (e.g. two clusters on the default Kubernetes issuer) would map their workloads to
+/// the same KMS user. Refuse to start rather than merge them.
+fn ensure_providers_have_distinct_issuers(providers: Option<&[IdpConfig]>) -> KResult<()> {
+    let mut issuers = HashSet::new();
+    if let Some(provider) = providers
+        .into_iter()
+        .flatten()
+        .find(|idp| !issuers.insert(idp.jwt_issuer_uri.as_str()))
+    {
+        return Err(KmsError::ServerError(format!(
+            "`jwt_subject_auth` requires a distinct issuer on every `jwt_auth_provider`, but \
+             issuer `{}` is configured twice: subjects of both providers would map to the same \
+             KMS users. Give each cluster its own service account issuer.",
             provider.jwt_issuer_uri
         )));
     }
@@ -1667,7 +1875,7 @@ impl fmt::Debug for ServerParams {
         if let Some(ref idp_configs) = self.identity_provider_configurations {
             debug_struct.field("identity_provider_configurations", idp_configs);
         }
-        debug_struct.field("jwt_svid_auth_enabled", &self.jwt_svid_auth_enabled);
+        debug_struct.field("jwt_subject_auth", &self.jwt_subject_auth);
 
         // Always show these non-optional fields
         debug_struct
@@ -1700,6 +1908,12 @@ impl fmt::Debug for ServerParams {
             debug_struct.field("default_unwrap_types", unwrap_types);
         }
 
+        if !self.kmip_policy.json_spec_names {
+            debug_struct.field("kmip_json_spec_names", &false);
+        }
+        if let Some(uid) = &self.kmip_policy.certify_default_ca_uid {
+            debug_struct.field("kmip_certify_default_ca_uid", uid);
+        }
         debug_struct.field("kmip_policy_id", &self.kmip_policy.policy_id);
         if self.kmip_policy.policy_id.is_none() {
             debug_struct.field(
@@ -1933,6 +2147,15 @@ impl fmt::Debug for ServerParams {
                 .field("vault_pki_mount", &self.vault.pki_mount)
                 .field("vault_pki_ca_key_label", &self.vault.pki_ca_key_label)
                 .field(
+                    "vault_pki_mounts",
+                    &self
+                        .vault
+                        .pki_mounts
+                        .iter()
+                        .map(|m| (&m.name, &m.ca_key_label))
+                        .collect::<Vec<_>>(),
+                )
+                .field(
                     "vault_token_cache_ttl_secs",
                     &self.vault.token_cache_ttl_secs,
                 );
@@ -1975,13 +2198,13 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        AuditBackendParams, BlockCipherMode, CryptographicAlgorithm, HashingAlgorithm,
-        PaddingMethod, ServerParams, ensure_svid_providers_have_audience, issuers_without_audience,
-        normalized_pg_authority, parse_hsm_transport_key, parse_kek_wrapping_algorithm,
-        parse_previous_kek, resolve_kv_mount,
+        AuditBackendParams, BlockCipherMode, CertTemplate, CryptographicAlgorithm,
+        HashingAlgorithm, PaddingMethod, ServerParams, ensure_providers_have_audience,
+        issuers_without_audience, normalized_pg_authority, parse_hsm_transport_key,
+        parse_kek_wrapping_algorithm, parse_previous_kek, resolve_kv_mount,
     };
     use crate::{
-        config::{ClapConfig, HttpConfig, IdpConfig, command_line::MainDBConfig},
+        config::{ClapConfig, HttpConfig, IdpAuthConfig, IdpConfig, command_line::MainDBConfig},
         tests::test_utils::https_clap_config,
     };
 
@@ -2014,14 +2237,104 @@ mod tests {
             provider("https://with-aud.example.org", Some("cosmian-kms")),
             provider("https://no-aud.example.org", None),
         ];
-        let error = ensure_svid_providers_have_audience(Some(&providers))
+        let error = ensure_providers_have_audience("jwt_svid_auth", Some(&providers))
             .expect_err("provider without audience must be refused");
         assert!(error.to_string().contains("https://no-aud.example.org"));
 
-        ensure_svid_providers_have_audience(Some(&providers[..1]))
+        ensure_providers_have_audience("jwt_svid_auth", Some(&providers[..1]))
             .expect("all providers have an audience");
-        ensure_svid_providers_have_audience(None)
+        ensure_providers_have_audience("jwt_svid_auth", None)
             .expect_err("jwt_svid_auth without any provider must be refused");
+    }
+
+    /// `minimal_config` with the given `[idp_auth]` providers and flags.
+    fn idp_config(
+        tmp_dir: &TempDir,
+        providers: Option<&[&str]>,
+        jwt_svid_auth: bool,
+        jwt_subject_auth: bool,
+    ) -> ClapConfig {
+        ClapConfig {
+            idp_auth: IdpAuthConfig {
+                jwt_auth_provider: providers
+                    .map(|providers| providers.iter().map(|p| (*p).to_owned()).collect()),
+                jwt_svid_auth,
+                subject_auth: jwt_subject_auth,
+            },
+            ..minimal_config(tmp_dir)
+        }
+    }
+
+    const WITH_AUD: &str = "https://k8s.example.org,https://k8s.example.org/jwks,cosmian-kms";
+    const NO_AUD: &str = "https://no-aud.example.org,https://no-aud.example.org/jwks";
+
+    /// `--jwt-subject-auth` starts when every provider has an audience and is carried to the
+    /// runtime parameters.
+    #[test]
+    fn jwt_subject_auth_starts_when_every_provider_has_an_audience() {
+        let tmp = TempDir::new().unwrap();
+        let params =
+            ServerParams::try_from(idp_config(&tmp, Some(&[WITH_AUD]), false, true)).unwrap();
+        assert!(params.jwt_subject_auth.any);
+        assert!(!params.jwt_subject_auth.spiffe);
+    }
+
+    /// `--jwt-subject-auth` refuses to start with a provider without audience, naming it and
+    /// the flag, or without any provider; with both flags one refusal is enough.
+    #[test]
+    fn jwt_subject_auth_requires_audience_on_every_provider() {
+        let tmp = TempDir::new().unwrap();
+        let error =
+            ServerParams::try_from(idp_config(&tmp, Some(&[WITH_AUD, NO_AUD]), false, true))
+                .expect_err("provider without audience must be refused");
+        let message = error.to_string();
+        assert!(message.contains("https://no-aud.example.org"), "{message}");
+        assert!(message.contains("jwt_subject_auth"), "{message}");
+
+        let error = ServerParams::try_from(idp_config(&tmp, None, false, true))
+            .expect_err("jwt_subject_auth without any provider must be refused");
+        assert!(error.to_string().contains("jwt_subject_auth"), "{error}");
+
+        let error = ServerParams::try_from(idp_config(&tmp, Some(&[NO_AUD]), true, true))
+            .expect_err("both flags without audience must be refused");
+        assert!(error.to_string().contains("jwt_svid_auth"), "{error}");
+    }
+
+    /// Subjects are unique per issuer only: two providers sharing an issuer would merge the
+    /// workloads of two clusters into the same KMS users, so `--jwt-subject-auth` refuses it.
+    #[test]
+    fn jwt_subject_auth_requires_distinct_issuers() {
+        const SAME_ISSUER_OTHER_JWKS: &str =
+            "https://k8s.example.org,https://other-cluster.example.org/jwks,cosmian-kms";
+        const OTHER_ISSUER: &str = "https://oidc.example.org,,cosmian-kms";
+        let tmp = TempDir::new().unwrap();
+        let providers = [OTHER_ISSUER, WITH_AUD, SAME_ISSUER_OTHER_JWKS];
+        let error = ServerParams::try_from(idp_config(&tmp, Some(&providers), false, true))
+            .expect_err("two providers with the same issuer must be refused");
+        assert!(
+            error
+                .to_string()
+                .contains("issuer `https://k8s.example.org` is configured twice"),
+            "{error}"
+        );
+
+        // Without the flag, the same providers still start (identities are email-based).
+        ServerParams::try_from(idp_config(
+            &tmp,
+            Some(&[WITH_AUD, SAME_ISSUER_OTHER_JWKS]),
+            false,
+            false,
+        ))
+        .expect("unchanged without --jwt-subject-auth");
+    }
+
+    /// Flag off: a provider without audience still starts (warning only, unchanged).
+    #[test]
+    fn provider_without_audience_starts_without_subject_flags() {
+        let tmp = TempDir::new().unwrap();
+        let params =
+            ServerParams::try_from(idp_config(&tmp, Some(&[NO_AUD]), false, false)).unwrap();
+        assert!(!params.jwt_subject_auth.any);
     }
 
     /// Build a minimal [`ClapConfig`] that uses a `SQLite` database in `tmp_dir`.
@@ -2050,6 +2363,70 @@ mod tests {
             err.to_string()
                 .contains("region_role = follower requires a multi-region database"),
             "{err}"
+        );
+    }
+
+    /// `cmc_enabled = true` needs the issuing CA and an existing issuance template: an absent
+    /// or empty `cmc_ca_uid`, an absent `cmc_template` or one naming no section is refused.
+    #[test]
+    fn cmc_enabled_requires_a_ca_uid_and_a_template() {
+        let cmc_conf = |tmp: &TempDir, ca_uid: Option<String>, template: Option<&str>| {
+            let mut conf = minimal_config(tmp);
+            conf.templates.insert(
+                "cmc".to_owned(),
+                CertTemplate {
+                    allow_any_identity: true,
+                    ..CertTemplate::default()
+                },
+            );
+            conf.cmc = crate::config::CmcConfig {
+                enabled: true,
+                ca_uid,
+                template: template.map(str::to_owned),
+            };
+            conf
+        };
+        for (ca_uid, template, expected) in [
+            (None, Some("cmc"), "cmc_enabled = true requires cmc_ca_uid"),
+            (
+                Some(String::new()),
+                Some("cmc"),
+                "cmc_enabled = true requires cmc_ca_uid",
+            ),
+            (
+                Some("ca".to_owned()),
+                None,
+                "cmc_enabled = true requires cmc_template",
+            ),
+            (
+                Some("ca".to_owned()),
+                Some("other"),
+                "cmc_template = \"other\" does not match any [templates.other] section",
+            ),
+            (
+                Some("ca".to_owned()),
+                Some(""),
+                "cmc_template = \"\" does not match any [templates.] section",
+            ),
+            (
+                Some("ca".to_owned()),
+                Some("CMC"),
+                "cmc_template = \"CMC\" does not match any [templates.CMC] section",
+            ),
+        ] {
+            let tmp = TempDir::new().unwrap();
+            let err = ServerParams::try_from(cmc_conf(&tmp, ca_uid, template))
+                .expect_err("an incomplete CMC configuration must be refused");
+            assert!(err.to_string().contains(expected), "{err}");
+        }
+        let tmp = TempDir::new().unwrap();
+        let params = ServerParams::try_from(cmc_conf(&tmp, Some("ca".to_owned()), Some("cmc")))
+            .expect("a CA uid and a template are enough");
+        assert!(params.cmc.enabled);
+        assert_eq!(params.cmc.ca_uid.as_deref(), Some("ca"));
+        assert_eq!(
+            params.cmc.template.map(|template| template.name).as_deref(),
+            Some("cmc")
         );
     }
 
@@ -2509,7 +2886,7 @@ mod hsm_debug_tests {
 
 #[cfg(test)]
 mod kmip_policy_id_tests {
-    use super::parse_kmip_policy;
+    use super::{parse_certify_default_ca_uid, parse_kmip_policy};
     use crate::config::ClapConfig;
 
     fn conf(policy_id: &str) -> ClapConfig {
@@ -2536,5 +2913,21 @@ mod kmip_policy_id_tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("DEFAULT, CUSTOM, PQC"), "{err}");
+    }
+
+    /// An empty or padded default CA UID would never match an object: refused at startup.
+    #[test]
+    fn certify_default_ca_uid_is_validated() {
+        for invalid in ["", "   ", " ca", "ca ", "\tca"] {
+            let err = parse_certify_default_ca_uid(Some(invalid.to_owned()))
+                .expect_err(invalid)
+                .to_string();
+            assert!(err.contains("certify_default_ca_uid"), "{err}");
+        }
+        assert_eq!(
+            parse_certify_default_ca_uid(Some("ca".to_owned())).expect("valid"),
+            Some("ca".to_owned())
+        );
+        assert_eq!(parse_certify_default_ca_uid(None).expect("unset"), None);
     }
 }

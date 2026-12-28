@@ -93,7 +93,7 @@ describe.sequential("Azure BYOK flow (import KEK → export .byok)", () => {
 
         try {
             // 3) Export the wrapped key using the imported Azure KEK.
-            const exportReq = wasm.export_ttlv_request(wrappedPrivId, false, "raw", kekId, "rsa-aes-key-wrap-sha1", undefined);
+            const exportReq = wasm.export_ttlv_request(wrappedPrivId, false, "raw", kekId, "rsa-aes-key-wrap-sha1", false);
             const exportStr = await sendKmipRequest(exportReq, null, KMS_URL);
             const wrappedKeyData = await wasm.parse_export_ttlv_response(exportStr, "raw");
 
@@ -133,6 +133,11 @@ describe.sequential("Azure BYOK flow (import KEK → export .byok)", () => {
             const revokeReq = wasmClient.revoke_ttlv_request(wrappedPrivId, "vitest revoke");
             const revokeStr = await sendKmipRequest(revokeReq, null, KMS_URL);
             await wasmClient.parse_revoke_ttlv_response(revokeStr);
+
+            // The export forms refuse a non-Active key from this State (same calls as AzureExportByok.tsx).
+            const stateStr = await sendKmipRequest(wasm.get_attributes_ttlv_request_with_options(wrappedPrivId, false), null, KMS_URL);
+            const attrs = (await wasm.parse_get_attributes_ttlv_response(stateStr, ["state"])) as Map<string, unknown>;
+            expect(attrs.get("state")).toBe("Deactivated");
 
             const destroyReq = wasmClient.destroy_ttlv_request(wrappedPrivId, true);
             const destroyStr = await sendKmipRequest(destroyReq, null, KMS_URL);

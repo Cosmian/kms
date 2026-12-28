@@ -186,6 +186,10 @@ status:
   message: "synced"       # human-readable last result
 ```
 
+A revoked (Deactivated or Compromised) KMS object is not synced: the reconcile fails with
+`Wrong_Key_Lifecycle_State` and the status shows `ready: "False"`. A target `Secret` synced
+before the revocation is left in place, with its last value.
+
 ---
 
 ## Using the admission webhook (inject mode)
@@ -193,7 +197,8 @@ status:
 The webhook mutates pods annotated with `kms.cosmian.com/inject: "true"`. It injects an
 init-container (`cosmian-kms-operator inject`) that:
 
-1. Fetches the requested KMS objects by UID.
+1. Fetches the requested KMS objects by UID. A revoked (Deactivated or Compromised) object
+   fails the init-container with `Wrong_Key_Lifecycle_State`, so the Pod does not start.
 2. Writes each secret value as a file inside a shared `emptyDir` volume.
 3. The main container finds the files at the configured mount path on startup.
 

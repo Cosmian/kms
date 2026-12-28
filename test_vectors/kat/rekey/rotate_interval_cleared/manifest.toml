@@ -27,7 +27,7 @@ operation = "GetAttributes"
 request = "step3_get_interval_before.json"
 assert_success = true
 [steps.assert_fields]
-RotateInterval = "0x0000000000000E10"
+RotateInterval = "3600"
 
 # Manual ReKey — clears the interval on the new key
 [[steps]]
@@ -43,7 +43,7 @@ operation = "GetAttributes"
 request = "step5_get_interval_after.json"
 assert_success = true
 [steps.assert_fields]
-RotateInterval = "0x0000000000000000"
+RotateInterval = "0"
 
 # Cleanup
 [[steps]]

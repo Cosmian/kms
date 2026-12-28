@@ -12,8 +12,56 @@ use crate::{
         symmetric::keys::create_key::CreateKeyAction,
     },
     error::{KmsCliError, result::KmsCliResult},
-    tests::shared::openssl_utils::{generate_rsa_keypair, rsa_aes_key_wrap_sha1_unwrap},
+    tests::shared::{
+        openssl_utils::{generate_rsa_keypair, rsa_aes_key_wrap_sha1_unwrap},
+        revoke_key,
+    },
 };
+
+/// KMIP 2.1 §4.57: a BYOK export hands the key to Azure Key Vault, where it protects new
+/// data, so a revoked (Deactivated) key is refused.
+#[tokio::test]
+async fn test_azure_byok_export_refuses_a_revoked_key() -> KmsCliResult<()> {
+    let ctx = start_default_test_kms_server().await;
+    let kms_client = ctx.get_owner_client();
+    let tmp_dir = TempDir::new()?;
+
+    let kek_pem_path = tmp_dir.path().join("kek_pub.pem");
+    let (_private_key, public_key) = generate_rsa_keypair()?;
+    let public_key_pem = public_key
+        .public_key_to_pem()
+        .map_err(|e| KmsCliError::Default(format!("Failed to serialize public key PEM: {e}")))?;
+    fs::write(&kek_pem_path, &public_key_pem)?;
+    let kek_id = Box::pin(
+        ImportKekAction {
+            kek_file: kek_pem_path,
+            kid: "https://unit.test/keys/KEK/revoked-wrapped-key".to_owned(),
+            key_id: None,
+        }
+        .run(kms_client.clone()),
+    )
+    .await?;
+
+    let sym_key_id = CreateKeyAction {
+        number_of_bits: Some(256),
+        ..CreateKeyAction::default()
+    }
+    .run(kms_client.clone())
+    .await?
+    .to_string();
+    revoke_key(kms_client.clone(), &sym_key_id).await?;
+
+    let err = ExportByokAction {
+        wrapped_key_id: sym_key_id,
+        kek_id: kek_id.to_string(),
+        byok_file: Some(tmp_dir.path().join("out.byok")),
+    }
+    .run(kms_client)
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("is not Active"), "{err}");
+    Ok(())
+}
 
 #[tokio::test]
 async fn test_azure_byok_import_kek_then_export_byok() -> KmsCliResult<()> {

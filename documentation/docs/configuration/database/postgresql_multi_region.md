@@ -82,6 +82,11 @@ and an equivalent of Spock delta-apply for `gcm_invocations.count`; it is not va
 
 See [Multi-region active-active deployment](./multi_region.md#scheduled-jobs-and-cluster-coordination) for why.
 
+## Operating
+
+WAL retention, apply-error behaviour, reconnection after a partition, clock synchronization, region rebuild and the
+health checks are in [Operating Spock](./multi_region.md#operating-spock).
+
 ## See also
 
 - [Databases overview](./configuration.md)

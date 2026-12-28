@@ -5,6 +5,7 @@ pub mod aws;
 pub mod azure;
 pub mod bench;
 pub mod certificates;
+pub mod cms;
 pub mod cng;
 pub(crate) mod cng_verify;
 pub mod console;
@@ -29,6 +30,7 @@ pub mod shared;
 pub mod ssh;
 pub mod support_bundle;
 pub mod symmetric;
+pub mod tsp;
 pub mod vault;
 pub mod version;
 

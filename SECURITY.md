@@ -6,7 +6,10 @@
   - [Known Vulnerabilities](#known-vulnerabilities)
     - [2026](#2026)
       - [COSMIAN-2026-091 — Vault token could be exposed over plaintext HTTP or sent to a redirect target](#cosmian-2026-091--vault-token-could-be-exposed-over-plaintext-http-or-sent-to-a-redirect-target)
+      - [COSMIAN-2026-092 — `ckms` wrote outputs in place: symbolic links followed, partial plaintext left by a failed decryption](#cosmian-2026-092--ckms-wrote-outputs-in-place-symbolic-links-followed-partial-plaintext-left-by-a-failed-decryption)
+      - [COSMIAN-2026-090 — Same UID created concurrently in two PostgreSQL multi-region regions kept different key material](#cosmian-2026-090--same-uid-created-concurrently-in-two-postgresql-multi-region-regions-kept-different-key-material)
       - [COSMIAN-2026-089 — CRL Number could decrease when several nodes or regions generated CRLs](#cosmian-2026-089--crl-number-could-decrease-when-several-nodes-or-regions-generated-crls)
+      - [COSMIAN-2026-088 — Vault PKI `sign-intermediate` checked a different PEM block than the CSR it signed](#cosmian-2026-088--vault-pki-sign-intermediate-checked-a-different-pem-block-than-the-csr-it-signed)
       - [COSMIAN-2026-087 — Windows installer upgrade backup of the configuration and data was readable by local users](#cosmian-2026-087--windows-installer-upgrade-backup-of-the-configuration-and-data-was-readable-by-local-users)
       - [COSMIAN-2026-086 — Object tags could be edited by users holding only a Get grant, and reserved system tags set through several operations](#cosmian-2026-086--object-tags-could-be-edited-by-users-holding-only-a-get-grant-and-reserved-system-tags-set-through-several-operations)
       - [COSMIAN-2026-085 — Windows server installer ran a LocalSystem service from a user-writable directory](#cosmian-2026-085--windows-server-installer-ran-a-localsystem-service-from-a-user-writable-directory)
@@ -156,8 +159,8 @@ We take the security of Cosmian KMS seriously. If you discover a security vulner
 | ---------- | ----- |
 | Severity   | High |
 | Published  | Pending |
-| Affected   | from 5.30.0 before next release |
-| Fixed in   | next release |
+| Affected   | from 5.30.0 before 5.32.0 |
+| Fixed in   | 5.32.0 |
 | Found by   | Security review |
 | References | [Branch changelog](CHANGELOG/feat_unattended-hsm-custody-1384.md) |
 
@@ -166,6 +169,39 @@ We take the security of Cosmian KMS seriously. If you discover a security vulner
 **Impact:** A network attacker able to observe or modify traffic between the KMS and a remote Vault endpoint could steal the Vault token and access secrets within its policy. A Vault endpoint that redirected could also cause the token to be sent to another host.
 
 **Mitigation:** Configure remote Vault endpoints with HTTPS and use the final endpoint URL directly. HTTP is appropriate only for loopback development endpoints. The fix rejects remote HTTP addresses and disables redirects for Vault requests.
+#### COSMIAN-2026-092 — `ckms` wrote outputs in place: symbolic links followed, partial plaintext left by a failed decryption
+
+| Field      | Value |
+| ---------- | ----- |
+| Severity   | Low |
+| Published  | Pending |
+| Affected   | before 5.32.0 |
+| Fixed in   | 5.32.0 |
+| Found by   | Adversarial review of #1694, December 2026 |
+| References | [#1837](https://github.com/Cosmian/kms/issues/1837), [Branch changelog](CHANGELOG/feat_ckms-write-command-outputs-atomically-1837.md) |
+
+**Summary:** `ckms` truncated each output file and wrote it in place. When the output path was a symbolic link, the data was written to the link target and, for secret outputs (decrypted data, exported keys) from 5.30.0, the target was changed to mode 0600. Before 5.30.0, a FIFO planted at the output path also received secret outputs. A client-side `ckms sym decrypt` streamed the plaintext to the output before checking the authentication tag, so a tampered ciphertext left unauthenticated partial plaintext on disk. An output hard-linked to (or equal to) the input destroyed the input.
+
+**Impact:** A local user able to create files in a shared directory where another user runs `ckms` (for example a predictable `<input>.plain` output, on systems without `fs.protected_symlinks` such as macOS) could have that user's decrypted data written to, or the permissions of, a file the attacker chose. A forged ciphertext could make `ckms sym decrypt` leave attacker-influenced, unauthenticated plaintext behind after a failed command.
+
+**Mitigation:** Upgrade to 5.32.0: outputs go to a temporary file in the destination directory that is renamed over the destination only once the command succeeded; a symbolic-link output is refused, and so is a secret output to a FIFO. Until then, write `ckms` outputs to directories only you can write to, pass an explicit `-o` path that does not exist yet, and delete the output of a failed decryption.
+
+#### COSMIAN-2026-090 — Same UID created concurrently in two PostgreSQL multi-region regions kept different key material
+
+| Field      | Value |
+| ---------- | ----- |
+| Severity   | Moderate |
+| Published  | Pending |
+| Affected   | from 5.30.0 before 5.32.0 |
+| Fixed in   | 5.32.0 |
+| Found by   | Multi-region field test, December 2026 |
+| References | [#1761](https://github.com/Cosmian/kms/issues/1761), [Branch changelog](CHANGELOG/fix_same-uid-created-concurrently-in-1761.md) |
+
+**Summary:** In a multi-region active-active deployment on PostgreSQL with Spock, when two regions created an object with the same client-chosen unique identifier before replication carried one creation to the other region (for example a client retrying a `Create` whose response was lost on the other region), the two regions could keep different `objects` rows for that identifier after replication, instead of converging on the last commit.
+
+**Impact:** For an affected identifier, the regions held different key material: data encrypted in one region could fail to decrypt in the other, and the divergence did not heal by itself. Identifiers generated by the server, and deployments with a single region, are not affected.
+
+**Mitigation:** Upgrade every region to 5.32.0. Until then, make client-chosen identifiers unique per region, or retry an ambiguous `Create` only on the region that received it. To repair an affected identifier, run `UPDATE objects SET object = object || '', attributes = attributes || '{}'::jsonb WHERE id = ANY(...)` on the node that holds the object to keep: its row then replaces the other regions' row.
 
 ---
 
@@ -178,13 +214,32 @@ We take the security of Cosmian KMS seriously. If you discover a security vulner
 | Affected   | from 5.27.0 before 5.32.0 |
 | Fixed in   | 5.32.0 |
 | Found by   | Multi-region field test, December 2026 |
-| References | [#1760](https://github.com/Cosmian/kms/issues/1760), [Branch changelog](CHANGELOG/fix_crl-number-decrease-multi-node-1760.md) |
+| References | [#1760](https://github.com/Cosmian/kms/issues/1760), [#1801](https://github.com/Cosmian/kms/issues/1801), [Branch changelog](CHANGELOG/fix_crl-number-decrease-multi-node-1760.md), [Branch changelog](CHANGELOG/fix_make-upsert-crl-conditional-1801.md) |
 
-**Summary:** Each KMS node numbered its CRLs from a counter seeded once at startup and never re-read the highest CRL Number stored in the database. When several KMS instances shared a database (a cluster since 5.27.0, or the old and new leader region of a multi-region deployment since 5.30.0), a node started earlier issued CRL Numbers lower than the ones another node had already published for the same issuer, contrary to RFC 5280 §5.2.3.
+**Summary:** Each KMS node numbered its CRLs from a counter seeded once at startup and never re-read the highest CRL Number stored in the database. When several KMS instances shared a database (a cluster since 5.27.0, or the old and new leader region of a multi-region deployment since 5.30.0), a node started earlier issued CRL Numbers lower than the ones another node had already published for the same issuer, contrary to RFC 5280 §5.2.3. In addition, every CRL generation replaced the stored CRL unconditionally, so of two concurrent generations the one with the lower CRL Number could overwrite the higher one.
 
 **Impact:** Relying parties use the CRL Number to decide which CRL supersedes another. A newer CRL carrying a lower number could be treated as older and ignored, so the revocations it added could be missed until the higher-numbered CRL expired.
 
-**Mitigation:** Upgrade to 5.32.0: each CRL Number is now at least the highest CRL Number stored in the database plus one. Until then, generate CRLs from a single node, and after a leader change restart the KMS of the new leader once the `crls` table has replicated, before it generates CRLs.
+**Mitigation:** Upgrade to 5.32.0: each CRL Number is now at least the highest CRL Number stored in the database plus one, and the stored CRL is replaced only by one with a higher CRL Number. Until then, generate CRLs from a single node, and after a leader change restart the KMS of the new leader once the `crls` table has replicated, before it generates CRLs.
+
+---
+
+#### COSMIAN-2026-088 — Vault PKI `sign-intermediate` checked a different PEM block than the CSR it signed
+
+| Field      | Value |
+| ---------- | ----- |
+| Severity   | Low |
+| Published  | Pending |
+| Affected   | 5.28.0, 5.29.0, 5.30.0, 5.31.0 |
+| Fixed in   | Unreleased ([PR #1596](https://github.com/Cosmian/kms/pull/1596)) |
+| Found by   | Self-review of PR #1596, December 2026 |
+| References | [#1364](https://github.com/Cosmian/kms/issues/1364), [Branch changelog](CHANGELOG/feat_multiple-intermediate-cas-per-kms-1364.md) |
+
+**Summary:** `POST|PUT /v1/<mount>/root/sign-intermediate` refuses a CSR that requests its own `basicConstraints`, because the server sets `CA:TRUE, pathlen:0` itself. The check and the signing parsed the `csr` PEM independently and could select different requests, so the request that was signed was not always the request that was checked.
+
+**Impact:** Only a caller holding the `certify` access right on the PKI CA key can call the route. Such a caller could obtain an intermediate CA certificate carrying a requester-chosen `basicConstraints` extension in addition to the server's one.
+
+**Mitigation:** The fix is not released yet ([PR #1596](https://github.com/Cosmian/kms/pull/1596)): the route accepts exactly one PEM `CERTIFICATE REQUEST` block and signs the DER it checked. Until a release ships it, grant `certify` on the PKI CA key only to trusted SPIRE servers, and inspect certificates issued by `sign-intermediate` for more than one `basicConstraints` extension.
 
 ---
 
@@ -2109,8 +2164,11 @@ This is a separate code path from COSMIAN-2026-009 (Google CSE `original_kacls_u
 
 | ID                  | Severity | Affected                                                                | Fixed in | Title                                                                                               |
 | ------------------- | -------- | ----------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------- |
-| COSMIAN-2026-091    | High     | from 5.30.0 before next release                                           | next release | Vault token could be exposed over plaintext HTTP or sent to a redirect target                     |
+| COSMIAN-2026-091    | High     | from 5.30.0 before 5.32.0 | 5.32.0 | Vault token could be exposed over plaintext HTTP or sent to a redirect target                     |
+| COSMIAN-2026-092    | Low | before 5.32.0 | 5.32.0 | `ckms` wrote outputs in place: symbolic links followed, partial plaintext left by a failed decryption |
+| COSMIAN-2026-090    | Moderate | from 5.30.0 before 5.32.0 | 5.32.0 | Same UID created concurrently in two PostgreSQL multi-region regions kept different key material |
 | COSMIAN-2026-089    | Moderate | from 5.27.0 before 5.32.0 | 5.32.0 | CRL Number could decrease when several nodes or regions generated CRLs |
+| COSMIAN-2026-088    | Low | 5.28.0, 5.29.0, 5.30.0, 5.31.0 | Unreleased (PR #1596) | Vault PKI `sign-intermediate` checked a different PEM block than the CSR it signed |
 | COSMIAN-2026-087    | Moderate | from 5.30.0 before 5.31.0 | 5.31.0 | Windows installer upgrade backup of the configuration and data was readable by local users |
 | COSMIAN-2026-086    | Moderate | before 5.31.0 | 5.31.0 | Object tags could be edited by users holding only a Get grant, and reserved system tags set through several operations |
 | COSMIAN-2026-085    | High | from 5.0.0 before 5.30.0 | 5.30.0 | Windows server installer ran a LocalSystem service from a user-writable directory |

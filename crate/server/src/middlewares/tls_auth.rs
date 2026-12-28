@@ -142,7 +142,7 @@ fn tls_auth(req: &ServiceRequest) -> KResult<AuthenticatedUser> {
 }
 
 /// `true` when `certificate` carries the [`ENROLLED_CERTIFICATE_POLICY_OID`] stamped on
-/// certificates issued through EST / SCEP. Fails closed when the certificate cannot be parsed.
+/// certificates issued through EST / SCEP / CMC. Fails closed when the certificate cannot be parsed.
 pub(crate) fn is_enrollment_issued(certificate: &X509Ref) -> KResult<bool> {
     let der = certificate.to_der()?;
     let (_, parsed) = X509Certificate::from_der(&der).map_err(|e| {
@@ -163,7 +163,7 @@ pub(crate) fn is_enrollment_issued(certificate: &X509Ref) -> KResult<bool> {
 /// Shared by the HTTPS mTLS middleware and the KMIP socket server so both apply the same
 /// rules: the CN must be present, UTF-8, non-empty, not the `*` wildcard, not a reserved
 /// internal service identity, and neither the certificate nor any issuer in its verified chain
-/// may have been issued through EST / SCEP enrollment. A device chooses its own CN in its CSR,
+/// may have been issued through EST / SCEP / CMC enrollment. A device chooses its own CN in its CSR,
 /// so an enrolled certificate is a device identity only: it can renew itself over EST but never
 /// authenticates as a KMS user, and neither can anything signed by a certificate it obtained.
 pub(crate) fn user_from_client_certificate(

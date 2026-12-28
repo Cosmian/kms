@@ -229,8 +229,9 @@ pub fn build_certify_request(
             };
         }
         CertificationSource::PublicKey { id, subject_name } => {
-            attributes.certificate_attributes =
-                Some(CertificateAttributes::parse_subject_line(subject_name)?);
+            attributes.certificate_attributes = Some(Box::new(
+                CertificateAttributes::parse_subject_line(subject_name)?,
+            ));
             unique_identifier = Some(UniqueIdentifier::TextString(id.clone()));
         }
         CertificationSource::ReCertify { certificate_id } => {
@@ -240,8 +241,9 @@ pub fn build_certify_request(
             subject_name,
             algorithm,
         } => {
-            attributes.certificate_attributes =
-                Some(CertificateAttributes::parse_subject_line(subject_name)?);
+            attributes.certificate_attributes = Some(Box::new(
+                CertificateAttributes::parse_subject_line(subject_name)?,
+            ));
             let algorithm = *algorithm;
             match algorithm {
                 #[cfg(feature = "non-fips")]

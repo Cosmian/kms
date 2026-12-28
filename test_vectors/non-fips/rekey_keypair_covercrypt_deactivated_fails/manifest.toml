@@ -1,0 +1,43 @@
+name = "Negative: ReKeyKeyPair Covercrypt Deactivated master key fails"
+description = """
+Verifies that ReKeyKeyPair on a revoked (Deactivated) Covercrypt master secret \
+key fails with Wrong_Key_Lifecycle_State: the in-place attribute rekey would \
+keep a retired master key pair in use (#1686).
+"""
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_keypair.json"
+assert_success = true
+[steps.capture]
+private_key_id = "PrivateKeyUniqueIdentifier"
+public_key_id = "PublicKeyUniqueIdentifier"
+
+# Revoke the master secret key (Active → Deactivated)
+[[steps]]
+operation = "Revoke"
+request = "step2_revoke_sk.json"
+assert_success = true
+
+[[steps]]
+operation = "ReKeyKeyPair"
+request = "step3_rekey_keypair.json"
+assert_success = false
+assert_error_reason = "Wrong_Key_Lifecycle_State"
+assert_error_contains = "not Active"
+
+# Cleanup
+[[steps]]
+operation = "Revoke"
+request = "step4_revoke_pk.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step5_destroy_sk.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step6_destroy_pk.json"
+assert_success = true

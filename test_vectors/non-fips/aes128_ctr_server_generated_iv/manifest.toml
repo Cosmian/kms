@@ -1,0 +1,28 @@
+name = "AES-128-CTR Encrypt and Decrypt of 45 bytes with a server-generated IV"
+description = "Creates an AES-128 key, encrypts 45 bytes (not a block multiple) with AES-CTR and no IV: the server returns a 16-byte initial counter block; decrypting with it returns the plaintext"
+
+[[steps]]
+operation = "Create"
+request = "step1_create_key.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Encrypt"
+request = "step2_encrypt.json"
+assert_success = true
+assert_fields_absent = ["AuthenticatedEncryptionTag"]
+
+[steps.capture]
+ciphertext = "Data"
+iv = "IVCounterNonce"
+
+[[steps]]
+operation = "Decrypt"
+request = "step3_decrypt.json"
+assert_success = true
+
+[steps.assert_fields]
+Data = "6BC1BEE22E409F96E93D7E117393172AAE2D8A571E03AC9C9EB76FAC45AF8E5130C81C46A35CE411E5FBC1191A"

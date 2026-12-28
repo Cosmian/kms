@@ -458,6 +458,102 @@ async fn integration_tests_use_ids_no_tags() -> KResult<()> {
     Ok(())
 }
 
+/// `ReKeyKeyPair` refuses a Covercrypt master secret key that is not Active with
+/// `Wrong_Key_Lifecycle_State`, whether revoked or past its Deactivation Date (stored state still
+/// Active). A caller without a grant on the key gets the not-found answer, not its state
+/// (COSMIAN-2026-037).
+#[tokio::test]
+async fn test_rekey_refuses_non_active_master_key() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::ErrorReason,
+        kmip_2_1::{kmip_attributes::Attribute, kmip_operations::SetAttribute},
+    };
+
+    use crate::{error::KmsError, middlewares::UserId, tests::test_utils::test_kms};
+
+    let kms = test_kms().await?;
+    let owner = UserId::from("cc_rekey_state_owner@example.com");
+    let intruder = UserId::from("cc_rekey_state_intruder@example.com");
+    let access_structure =
+        r#"{"Security Level::<":["Protected","Confidential"],"Department":["RnD","MKG"]}"#;
+    let create_msk = async || -> KResult<UniqueIdentifier> {
+        Ok(kms
+            .create_key_pair(
+                build_create_covercrypt_master_keypair_request(
+                    VENDOR_ID_COSMIAN,
+                    access_structure,
+                    EMPTY_TAGS,
+                    false,
+                    None,
+                )?,
+                &owner,
+            )
+            .await?
+            .private_key_unique_identifier)
+    };
+    let rekey = async |msk: &UniqueIdentifier, user: &UserId| {
+        kms.rekey_keypair(
+            build_rekey_keypair_request(
+                VENDOR_ID_COSMIAN,
+                &msk.to_string(),
+                &RekeyEditAction::RekeyAccessPolicy("Department::MKG".to_owned()),
+            )?,
+            user,
+        )
+        .await
+    };
+
+    let revoked = create_msk().await?;
+    kms.revoke(
+        Revoke {
+            unique_identifier: Some(revoked.clone()),
+            revocation_reason: RevocationReason {
+                revocation_reason_code: RevocationReasonCode::Unspecified,
+                revocation_message: None,
+            },
+            compromise_occurrence_date: None,
+            cascade: true,
+        },
+        &owner,
+    )
+    .await?;
+    let expired = create_msk().await?;
+    kms.set_attribute(
+        SetAttribute {
+            unique_identifier: Some(expired.clone()),
+            new_attribute: Attribute::DeactivationDate(
+                time::OffsetDateTime::now_utc() - time::Duration::seconds(1),
+            ),
+        },
+        &owner,
+    )
+    .await?;
+
+    for msk in [&revoked, &expired] {
+        let err = rekey(msk, &owner)
+            .await
+            .expect_err("a non-Active master key must not be rekeyed");
+        assert!(
+            matches!(
+                &err,
+                KmsError::Kmip21Error(ErrorReason::Wrong_Key_Lifecycle_State, m) if m.contains("not Active")
+            ),
+            "{msk}: {err:?}"
+        );
+        let err = rekey(msk, &intruder)
+            .await
+            .expect_err("the intruder must not rekey the owner's key");
+        assert!(
+            !matches!(
+                err,
+                KmsError::Kmip21Error(ErrorReason::Wrong_Key_Lifecycle_State, _)
+            ),
+            "{msk}: the state leaked to the intruder: {err:?}"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn test_access_policy_parsing() -> KResult<()> {
     let access_policy = "Security Level::Confidential && (Department::IT || Department::RnD)";

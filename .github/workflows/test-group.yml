@@ -52,8 +52,6 @@ on:
         type: boolean
         default: false
     secrets:
-      DOCKERHUB_USERNAME: {required: false}
-      DOCKERHUB_TOKEN: {required: false}
       EDB_SUBSCRIPTION_TOKEN: {required: false}
       IRIS_LICENSE_KEY: {required: false}
       AUDIT_COMPAT_SPLUNK_PASSWORD: {required: false}
@@ -99,9 +97,6 @@ jobs:
     environment: ${{ inputs.environment }}
     permissions:
       contents: read
-    env:
-      # `secrets` is unavailable in step-level `if:`; empty when the caller does not pass it.
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -134,13 +129,6 @@ jobs:
 
       - if: startsWith(inputs.suite, 'db:')
         uses: ./.github/actions/legs/db
-
-      - name: Docker login (Docker Hub)
-        if: ${{ env.DOCKERHUB_USERNAME != '' }}
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       # An upstream leaf fails, never skips, when a secret it needs is empty: a green upstream job proves it ran.
       - name: Test

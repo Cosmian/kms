@@ -10,10 +10,10 @@ This script:
 3. Parses OASIS KMIP specification HTML files to determine exact version support
 4. Determines baseline profile compliance
 5. Generates comprehensive tables showing support across KMIP versions
-6. Updates both documentation/docs/kmip/support.md and README.md
+6. Updates documentation/docs/kmip_support/support.md
 
 Usage:
-  python scripts/update_readme_kmip.py
+  python3 .mise/scripts/docs/update_readme_kmip.py
 
 Requirements:
   pip install --require-hashes -r .mise/scripts/docs/requirements.txt
@@ -44,12 +44,7 @@ ROOT = Path(__file__).resolve().parents[3]
 OPS_DIR = ROOT / 'crate' / 'server' / 'src' / 'core' / 'operations'
 ATTRS_FILE = ROOT / 'crate' / 'kmip' / 'src' / 'kmip_2_1' / 'kmip_attributes.rs'
 SUPPORT_MD = ROOT / 'documentation' / 'docs' / 'kmip_support' / 'support.md'
-README_MD = ROOT / 'README.md'
 KMIP_DIR = ROOT / 'kmip'
-
-
-START_MARKER = '<!-- KMIP_SUPPORT_START -->'
-END_MARKER = '<!-- KMIP_SUPPORT_END -->'
 
 # Map version to HTML file (relative to KMIP_DIR)
 SPEC_FILES = {
@@ -170,6 +165,7 @@ def parse_kmip_spec_with_bs4(version: str) -> Dict[str, Set[str]]:
             for name in (
                 'Activate',
                 'Add Attribute',
+                'Adjust Attribute',
                 'Archive',
                 'Cancel',
                 'Certify',
@@ -220,6 +216,7 @@ def parse_kmip_spec_with_bs4(version: str) -> Dict[str, Set[str]]:
                 'Revoke',
                 'Set Attribute',
                 'Set Constraints',
+                'Set Defaults',
                 'Sign',
                 'Signature Verify',
                 'Validate',
@@ -743,6 +740,8 @@ def _detect_ops_from_rust_content(rust_source: str) -> Set[str]:
     rust_to_op = {
         'Activate': 'Activate',
         'AddAttribute': 'Add Attribute',
+        'AdjustAttribute': 'Adjust Attribute',
+        'Archive': 'Archive',
         'Certify': 'Certify',
         'Check': 'Check',
         'Create': 'Create',
@@ -758,6 +757,7 @@ def _detect_ops_from_rust_content(rust_source: str) -> Set[str]:
         'GetAttributeList': 'Get Attribute List',
         'GetAttributes': 'Get Attributes',
         'GetConstraints': 'Get Constraints',
+        'GetUsageAllocation': 'Get Usage Allocation',
         'Hash': 'Hash',
         'Import': 'Import',
         'Locate': 'Locate',
@@ -773,12 +773,14 @@ def _detect_ops_from_rust_content(rust_source: str) -> Set[str]:
         'ReKey': 'Re-key',
         'ReCertify': 'Re-certify',
         'ReKeyKeyPair': 'Re-key Key Pair',
+        'Recover': 'Recover',
         'Register': 'Register',
         'Revoke': 'Revoke',
         'RNGRetrieve': 'RNG Retrieve',
         'RNGSeed': 'RNG Seed',
         'SetAttribute': 'Set Attribute (Modify)',
         'SetConstraints': 'Set Constraints',
+        'SetDefaults': 'Set Defaults',
         'Sign': 'Sign',
         'SignatureVerify': 'Signature Verify',
         'Validate': 'Validate',
@@ -1104,6 +1106,7 @@ def map_operation_support(ops: Set[str]) -> Dict[str, str]:
         'Get Attribute List',
         'Get Constraints',
         'Add Attribute',
+        'Adjust Attribute',
         'Set Attribute (Modify)',
         'Delete Attribute',
         'Obtain Lease',
@@ -1137,6 +1140,7 @@ def map_operation_support(ops: Set[str]) -> Dict[str, str]:
         'Logout',
         'Delegated Login',
         'Set Constraints',
+        'Set Defaults',
         'Log',
         'Ping',
     ]
@@ -1350,12 +1354,60 @@ LOGIN_CONSTRAINTS_SECTION = """
 - Tickets and constraints are held in memory only: they are lost on restart and not shared
   between server instances.
 
+### Archive, Adjust Attribute, usage allocations and defaults
+
+- **Archive** records the request only: it sets the Archive Date and the Last Change Date, and
+  the object stays on-line and usable. Only the owner or an active Crypto Officer may archive
+  (else `Permission Denied`); archiving an archived object returns `Object Archived`.
+  **Recover** deletes the Archive Date; on an object that is not archived it succeeds without
+  change. Objects stored on an HSM return `Feature Not Supported`, destroyed objects
+  `Item Not Found`. An Archive Date sent in a Create, Create Key Pair or Register request is
+  ignored, and a Re-key or Re-certify replacement starts without one.
+- **Adjust Attribute** follows the Set Attribute rules (Set Attribute grant, owner or Crypto
+  Officer; attribute and lifecycle checks) and is atomic:
+    - intervals (Protection Period, Rotate Interval, Rotate Offset): Increment or Decrement by
+    the Adjustment Value (default 1, absent attribute starts at 0); a result outside 0 to
+    2^32-1 returns `Numeric Range`;
+    - dates (Activation, Deactivation, Process Start and Protect Stop Date): Increment or Decrement
+    by a number of seconds; an absent date returns `Item Not Found`;
+    - booleans (Sensitive, Extractable, Quantum Safe, Rotate Automatic): Negate only (absent is
+    false);
+    - any other combination returns `Invalid Data Type`, a read-only attribute (including Lease
+    Time, not modifiable by clients) `Read Only Attribute`, a vendor attribute or HSM object
+    `Feature Not Supported`.
+- **Get Usage Allocation** takes a positive Usage Limits Count (else `Invalid Field`) from the
+  Usage Limits of an Active symmetric, private or public key that has an Encrypt, Sign, MAC
+  Generate or Wrap Key usage, before its Protect Stop Date (else `Wrong Key Lifecycle State`).
+  The Count is shared with server-side Encrypt, Sign and MAC. It needs the owner, the Crypto
+  Officer or an Encrypt/MAC (symmetric), Sign (private) or Encrypt (public) grant; a Get grant
+  implies them. A key without Usage Limits returns `Attribute Not Found`; a count above the
+  remaining one `Usage Limit Exceeded`.
+- **Set Defaults** requires the Crypto Officer role (`Permission Denied` otherwise or when none is
+  configured); missing or empty Defaults Information clears them. Allowed attributes:
+  Cryptographic Algorithm, Length, Domain Parameters and Parameters, Cryptographic Usage Mask,
+  Sensitive, Extractable, Object Group, Usage Limits, Protection Level, Protection Period and
+  Quantum Safe (else `Invalid Field`). Defaults fill omitted attributes of Create and Create Key
+  Pair requests only (Object Group defaults apply to the listed groups only; an empty Object
+  Groups structure returns `Invalid Field`) and are re-checked against the algorithm policy.
+  Query with Query Defaults Information returns them. They are held in memory only: lost on
+  restart and not shared between server instances.
+
 PKCS#11 needs an HSM and a configured Crypto Officer; Query lists it only when both are configured.
 
+- **Query Profiles** returns one Profile Information: Baseline Server (KMIP 2.0, 2.1); KMIP
+  1.3/1.4 clients receive the vendor extension `KMIP21` (`0x80000001`) instead.
+- **Query Validations** returns, in FIPS builds, the NIST CMVP certificate #5586 of the OpenSSL
+  FIPS Provider 3.5.9 (FIPS 140-3, level 1, software), fixed at build time even when
+  `OPENSSL_MODULES` points to another FIPS provider; non-FIPS builds return no Validation
+  Information (KMIP 2.1 §6.1.40 allows it).
 - **Ping** (KMIP 2.1 only) answers with an empty response; **Log** (KMIP 2.0 and 2.1) records
   the message in the server log.
 - **Derive Key** with Derivation Method `Asymmetric Key` is available in non-FIPS builds only;
   FIPS builds refuse it with `Feature Not Supported`.
+- **Derive Key** Derivation Methods: FIPS builds support `PBKDF2`, `HKDF`, `NIST800-108-C` (in the HSM
+  for an HSM base key, else in software) and `NIST800-108-F`; non-FIPS builds also support
+  `NIST800-108-DPI`, `ENCRYPT`, `AWS Signature Version 4`, `HASH`, `HMAC` and `Asymmetric Key`. See
+  [Key derivation](../certifications_and_compliance/cryptographic_algorithms/algorithms.md#key-derivation-kmip-derivekey).
 """
 
 # Behaviours that knowingly differ from the KMIP specification. Each quote is copied from
@@ -1399,6 +1451,12 @@ DEVIATIONS_SECTION = """
   Encrypt with a 3DES key returns `Unsupported Cryptographic Parameters`.
 - **Set Constraints requires the Crypto Officer role.** KMIP 2.1 §6.1.52 sets no authorization
   rule for it; requiring a configured Crypto Officer is an implementation choice.
+- **Set Defaults requires the Crypto Officer role.** KMIP 2.1 §6.1.53 sets no authorization
+  rule for it; requiring a configured Crypto Officer is an implementation choice.
+- **Archived objects stay on-line.** KMIP 2.1 §6.1.4: Archive "is used to specify that a Managed
+  Object MAY be archived." The server only records the Archive Date; a Locate with only
+  Archival Storage in its Storage Status Mask returns no object.
+- **Adjust Attribute does not adjust vendor attributes.** They return `Feature Not Supported`.
 - **JSON mask strings are not supported yet.** KMIP Profiles 2.1 §5.5.1.6.4: "Integer mask
   values can also be encoded as a String containing mask components. JSON uses | as the
   separator." The server accepts only a JSON number or a `0x` hex string for Cryptographic Usage
@@ -1984,48 +2042,6 @@ def update_support_md(content: str) -> int:
     return 0
 
 
-def update_readme_md(support_content: str) -> int:
-    """Update README.md with the support content between markers."""
-    if not README_MD.exists():
-        print(f'Error: README not found: {README_MD}', file=sys.stderr)
-        return 2
-
-    readme_text = README_MD.read_text(encoding='utf-8')
-
-    start_idx = readme_text.find(START_MARKER)
-    end_idx = readme_text.find(END_MARKER)
-
-    if start_idx == -1 or end_idx == -1:
-        print('Error: KMIP support markers not found in README.md', file=sys.stderr)
-        return 3
-
-    # Shift headings one level deeper for README
-    shifted_content = []
-    for line in support_content.split('\n'):
-        if line.startswith('#'):
-            shifted_content.append('#' + line)
-        else:
-            shifted_content.append(line)
-
-    support_for_readme = '\n'.join(shifted_content)
-
-    # Build replacement block
-    replacement = (
-        f'{START_MARKER}\n'
-        f'<!-- This section is auto-generated from documentation/docs/kmip/support.md by scripts/update_readme_kmip.py. Do not edit manually. -->\n'
-        f'{support_for_readme}\n'
-        f'{END_MARKER}'
-    )
-
-    new_readme = (
-        readme_text[:start_idx] + replacement + readme_text[end_idx + len(END_MARKER) :]
-    )
-
-    README_MD.write_text(new_readme, encoding='utf-8')
-    print(f'✓ Updated {README_MD}')
-    return 0
-
-
 def parse_rust_operation_structs(version: str) -> Dict[str, Set[str]]:
     """
     Parse Rust KMIP operation structs to extract field support.
@@ -2201,10 +2217,6 @@ def main() -> int:
 
     # Update files
     result = update_support_md(support_md)
-    if result != 0:
-        return result
-
-    result = update_readme_md(support_md)
     if result != 0:
         return result
 

@@ -311,9 +311,9 @@ async fn test_certify_subject_of_hsm_private_key_is_its_pk() -> KResult<()> {
         let request = Certify {
             unique_identifier: Some(UniqueIdentifier::TextString(sk.to_owned())),
             attributes: Some(Attributes {
-                certificate_attributes: Some(CertificateAttributes::parse_subject_line(
+                certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
                     "CN=HSM key",
-                )?),
+                )?)),
                 ..Attributes::default()
             }),
             ..Certify::default()

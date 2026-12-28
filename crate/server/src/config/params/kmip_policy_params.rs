@@ -20,6 +20,14 @@ pub struct KmipPolicyParams {
     ///
     /// When a list is `None`, no restriction is applied for that parameter.
     pub allowlists: KmipAllowlistsParams,
+
+    /// `POST /kmip` JSON responses use the KMIP Profiles 2.1 §5.5.1.1 tag and enumeration names.
+    pub json_spec_names: bool,
+
+    /// UID of the CA certificate that signs a PKCS#10 request certified without issuer link.
+    /// Validated at startup (not empty, no surrounding whitespace); resolved at each Certify,
+    /// under the requester's own `certify` rights, so the CA may be created after startup.
+    pub certify_default_ca_uid: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]

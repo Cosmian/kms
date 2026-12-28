@@ -108,6 +108,20 @@ usage bits. They are not supported for HSM-resident keys.
 created by `C_GenerateKey` gets those bits when its template sets `CKA_SIGN` / `CKA_VERIFY` to true,
 so it can be used with `CKM_AES_CMAC` and `CKM_AES_GMAC`.
 
+## EC private key attributes
+
+A `CKK_EC` private key (P-256, P-384, P-521, secp256k1) also serves `CKA_EC_POINT`: the DER
+`OCTET STRING` of the uncompressed public point, the same value as `CKA_EC_POINT` on the matching
+public key. PKCS#11 does not list this attribute for private keys, but the OpenSSL 3
+[`pkcs11-provider`](https://github.com/latchset/pkcs11-provider) reads it to load an EC key from a
+`pkcs11:` URI. It cannot use its fallback, a public key with the same `CKA_ID`, because each key of a
+KMS key pair has its own `CKA_ID`.
+
+The point comes from the public key the private key links to (KMIP `Public Key Link`), so no private
+key material leaves the KMS and sensitive keys work. A private key without a linked public key gets
+the point from its own key material; if that key is sensitive or not extractable, `CKA_EC_POINT` is
+unavailable. Ed25519, Ed448, X25519 and X448 private keys do not serve it.
+
 ## Backward compatibility
 
 No configuration change and no code change are required to keep using the PKCS#11 provider library

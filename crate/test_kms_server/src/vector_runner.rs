@@ -11,7 +11,7 @@ use cosmian_kms_client::{
         kmip_2_1::extra::tagging::VENDOR_ID_COSMIAN,
         ttlv::{KmipFlavor, TTLV, TTLValue, enum_lookup::lookup_enum_code},
     },
-    reexport::cosmian_kms_access::access::Access,
+    reexport::{cosmian_http_client::HttpClientConfig, cosmian_kms_access::access::Access},
 };
 use serde::Deserialize;
 use tokio::sync::{Mutex, OnceCell};
@@ -25,6 +25,18 @@ static ONCE_VECTOR_POSTGRESQL: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for the Set Constraints vector (`cert_constraints.toml`): the constraint set
 /// is server-wide, so it must not leak into other vectors.
 static ONCE_VECTOR_CERT_CONSTRAINTS: OnceCell<TestsContext> = OnceCell::const_new();
+/// Singleton server for the Set Defaults vector (`cert_defaults.toml`): the defaults are
+/// server-wide, so they must not leak into other vectors.
+static ONCE_VECTOR_CERT_DEFAULTS: OnceCell<TestsContext> = OnceCell::const_new();
+/// Singleton server for the issuance profile vector (`issuer_profile.toml`): `[issuer_profiles]`
+/// is server-wide, so it must not constrain other vectors.
+static ONCE_VECTOR_ISSUER_PROFILE: OnceCell<TestsContext> = OnceCell::const_new();
+/// Singleton server for the default CA vector (`certify_default_ca.toml`): the default issuer of
+/// a CSR without issuer link is server-wide, so it must not leak into other vectors.
+static ONCE_VECTOR_CERTIFY_DEFAULT_CA: OnceCell<TestsContext> = OnceCell::const_new();
+/// Singleton server for the TSA vector (`test/tsp.toml`): `tsp_enabled` reserves a key UID
+/// server-wide, so it must not leak into other vectors.
+static ONCE_VECTOR_TSP: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for vector tests on the `MySQL` backend.
 static ONCE_VECTOR_MYSQL: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for vector tests on the `Redis-findex` backend.
@@ -44,6 +56,11 @@ static ONCE_VECTOR_HSM_KEK: OnceCell<TestsContext> = OnceCell::const_new();
 static ONCE_VECTOR_HSM_KEK_UNCREATED: OnceCell<TestsContext> = OnceCell::const_new();
 /// Singleton server for vector tests requiring `SoftHSM2` **without** a KEK.
 static ONCE_VECTOR_HSM: OnceCell<TestsContext> = OnceCell::const_new();
+/// JWT server with `jwt_subject_auth = true` (`auth/jwt_subject.toml`): email-less tokens are
+/// identified by their `sub`, which must not leak into other vectors.
+static ONCE_VECTOR_JWT_SUBJECT: OnceCell<TestsContext> = OnceCell::const_new();
+/// Plain server with a `CUSTOM` KMIP policy allowing only 256-bit AES keys.
+static ONCE_VECTOR_KMIP_POLICY_AES256: OnceCell<TestsContext> = OnceCell::const_new();
 /// Serialises **all** HSM test vectors that target the same `SoftHSM2` slot
 /// (`hsm_kek`, `hsm_kek_uncreated`, and `hsm` server types all use
 /// `HSM_SLOT_ID`).
@@ -150,9 +167,10 @@ pub struct TestManifest {
     pub kmip_version: [i32; 2],
     /// Named client identities for multi-user tests.
     ///
-    /// Keys are identity names (e.g. "owner", "user"); values contain cert/key paths
-    /// relative to the repo root.  Steps reference identities via their `identity` field.
-    /// If a step's identity is not found here, the default owner client is used.
+    /// Keys are identity names (e.g. "owner", "user"); values contain either cert/key paths
+    /// relative to the repo root or a bearer `access_token`.  Steps reference identities via
+    /// their `identity` field.  If a step's identity is not found here, the default owner
+    /// client is used.
     ///
     /// Example:
     /// ```toml
@@ -163,6 +181,9 @@ pub struct TestManifest {
     /// [identities.user]
     /// client_cert = "test_data/certificates/client_server/user/user.client.acme.com.crt"
     /// client_key  = "test_data/certificates/client_server/user/user.client.acme.com.key"
+    ///
+    /// [identities.workload]
+    /// access_token = "<JWT>"
     /// ```
     #[serde(default)]
     pub identities: HashMap<String, IdentityConfig>,
@@ -184,18 +205,48 @@ pub struct TestManifest {
     pub steps: Vec<TestStep>,
 }
 
-/// TLS client-certificate identity for a specific user in a test vector.
-///
-/// Paths are relative to the repository root.
-/// On macOS (native-tls / Security.framework), PEM identity loading is not
-/// supported. The runner auto-detects a `.p12` file next to the `.crt` and
-/// uses it with password `"password"` (standard test infrastructure convention).
+/// Client identity for a specific user in a test vector: either a TLS client certificate
+/// (`client_cert` + `client_key`, paths relative to the repository root) or a bearer
+/// `access_token` (e.g. a JWT), never both.
 #[derive(Debug, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct IdentityConfig {
     /// Path to the PEM client certificate
-    pub client_cert: String,
+    pub client_cert: Option<String>,
     /// Path to the PEM client private key
-    pub client_key: String,
+    pub client_key: Option<String>,
+    /// Bearer token sent in the `Authorization` header instead of a client certificate
+    pub access_token: Option<String>,
+}
+
+impl IdentityConfig {
+    /// Point `http_config` (a clone of the owner's) at this identity: the certificate pair
+    /// replaces the owner's certificate, a token replaces the owner's token and drops any
+    /// certificate so the server authenticates the token alone.
+    fn apply(&self, http_config: &mut HttpClientConfig, root: &Path) -> Result<(), String> {
+        match (&self.client_cert, &self.client_key, &self.access_token) {
+            (Some(cert), Some(key), None) => {
+                http_config.tls_client_pem_cert_path =
+                    Some(root.join(cert).to_string_lossy().into_owned());
+                http_config.tls_client_pem_key_path =
+                    Some(root.join(key).to_string_lossy().into_owned());
+            }
+            (None, None, Some(token)) => {
+                http_config.access_token = Some(token.clone());
+                http_config.tls_client_pem_cert_path = None;
+                http_config.tls_client_pem_key_path = None;
+            }
+            _ => {
+                return Err(
+                    "needs exactly one of `client_cert` + `client_key` or `access_token`"
+                        .to_owned(),
+                );
+            }
+        }
+        http_config.tls_client_pkcs12_path = None;
+        http_config.tls_client_pkcs12_password = None;
+        Ok(())
+    }
 }
 
 /// Captures the Nth occurrence of a repeated TTLV tag from a response.
@@ -323,7 +374,8 @@ pub struct TestStep {
     /// `assert_success = false`, because a dropped connection may be a server crash.
     #[serde(default)]
     pub expect_transport_error: bool,
-    /// `RawHttp` only: required HTTP status code of the response.
+    /// `RawHttp` only: required HTTP status code of the response. A JSON response that is not
+    /// TTLV (a REST endpoint answer) is searched by member name in `assert_fields` and `capture`.
     pub assert_http_status: Option<u16>,
 }
 
@@ -826,23 +878,34 @@ fn find_all_fields_in_json(value: &serde_json::Value, tag: &str) -> Vec<String> 
     results
 }
 
+/// The text of a leaf value; `None` for an array or object.
+fn leaf_text(v: &serde_json::Value) -> Option<String> {
+    match v {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        serde_json::Value::Bool(b) => Some(b.to_string()),
+        serde_json::Value::Array(_) | serde_json::Value::Object(_) => None,
+        serde_json::Value::Null => Some(v.to_string()),
+    }
+}
+
 fn find_all_fields_impl(value: &serde_json::Value, tag: &str, out: &mut Vec<String>) {
     match value {
+        serde_json::Value::Object(map) if !map.contains_key("tag") => {
+            // A plain JSON body (REST answer of a `RawHttp` step): `tag` names a member.
+            if let Some(s) = map.get(tag).and_then(leaf_text) {
+                out.push(s);
+            }
+            for child in map.values() {
+                find_all_fields_impl(child, tag, out);
+            }
+        }
         serde_json::Value::Object(map) => {
             if let Some(serde_json::Value::String(t)) = map.get("tag")
                 && t == tag
-                && let Some(v) = map.get("value")
+                && let Some(s) = map.get("value").and_then(leaf_text)
             {
-                let s = match v {
-                    serde_json::Value::String(s) => Some(s.clone()),
-                    serde_json::Value::Number(n) => Some(n.to_string()),
-                    serde_json::Value::Bool(b) => Some(b.to_string()),
-                    serde_json::Value::Array(_) => None,
-                    _ => Some(v.to_string()),
-                };
-                if let Some(s) = s {
-                    out.push(s);
-                }
+                out.push(s);
             }
             if let Some(serde_json::Value::Array(children)) = map.get("value") {
                 for child in children {
@@ -856,6 +919,18 @@ fn find_all_fields_impl(value: &serde_json::Value, tag: &str, out: &mut Vec<Stri
             }
         }
         _ => {}
+    }
+}
+
+/// Whether any node of a TTLV JSON tree, leaf or Structure, carries the given tag.
+fn has_tag_in_json(value: &serde_json::Value, tag: &str) -> bool {
+    match value {
+        serde_json::Value::Object(map) => {
+            map.get("tag").and_then(serde_json::Value::as_str) == Some(tag)
+                || map.get("value").is_some_and(|v| has_tag_in_json(v, tag))
+        }
+        serde_json::Value::Array(items) => items.iter().any(|item| has_tag_in_json(item, tag)),
+        _ => false,
     }
 }
 
@@ -1331,6 +1406,36 @@ pub async fn run_test_vector(vector_dir: &str) -> Result<(), KmsClientError> {
                         .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
                         .await?
                 }
+                "test_configs/server/auth/cert_defaults.toml" => {
+                    ONCE_VECTOR_CERT_DEFAULTS
+                        .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
+                        .await?
+                }
+                "test_configs/server/test/issuer_profile.toml" => {
+                    ONCE_VECTOR_ISSUER_PROFILE
+                        .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
+                        .await?
+                }
+                "test_configs/server/test/certify_default_ca.toml" => {
+                    ONCE_VECTOR_CERTIFY_DEFAULT_CA
+                        .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
+                        .await?
+                }
+                "test_configs/server/test/tsp.toml" => {
+                    ONCE_VECTOR_TSP
+                        .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
+                        .await?
+                }
+                "test_configs/server/auth/jwt_subject.toml" => {
+                    ONCE_VECTOR_JWT_SUBJECT
+                        .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
+                        .await?
+                }
+                "test_configs/server/test/kmip_policy_aes256.toml" => {
+                    ONCE_VECTOR_KMIP_POLICY_AES256
+                        .get_or_try_init(|| crate::start_test_server_from_toml(&config_path))
+                        .await?
+                }
                 _ => {
                     // Default: auth/cert.toml and any future mTLS configs
                     ONCE_VECTOR_CERT_AUTH
@@ -1608,8 +1713,8 @@ async fn execute_generate_crl_step(
 
 /// Build one `KmsClient` per named identity declared in `manifest.identities`.
 ///
-/// Always uses PEM (`.crt` + `.key`) so the runner works in both FIPS and
-/// non-FIPS builds (PKCS12KDF is not available in FIPS mode).
+/// Certificate identities always use PEM (`.crt` + `.key`) so the runner works in both
+/// FIPS and non-FIPS builds (PKCS12KDF is not available in FIPS mode).
 fn build_identity_clients(
     context: &TestsContext,
     manifest: &TestManifest,
@@ -1617,13 +1722,10 @@ fn build_identity_clients(
 ) -> Result<HashMap<String, KmsClient>, KmsClientError> {
     let mut identity_clients: HashMap<String, KmsClient> = HashMap::new();
     for (name, id_cfg) in &manifest.identities {
-        let cert_path = root.join(&id_cfg.client_cert);
-        let key_path = root.join(&id_cfg.client_key);
         let mut http_cfg = context.owner_client_config.http_config.clone();
-        http_cfg.tls_client_pem_cert_path = Some(cert_path.to_string_lossy().into_owned());
-        http_cfg.tls_client_pem_key_path = Some(key_path.to_string_lossy().into_owned());
-        http_cfg.tls_client_pkcs12_path = None;
-        http_cfg.tls_client_pkcs12_password = None;
+        id_cfg.apply(&mut http_cfg, root).map_err(|e| {
+            KmsClientError::UnexpectedError(format!("Identity '{name}' in manifest: {e}"))
+        })?;
         let cfg = KmsClientConfig {
             http_config: http_cfg,
             vendor_id: VENDOR_ID_COSMIAN.to_owned(),
@@ -1940,7 +2042,7 @@ async fn execute_steps(
 
         // Assert that certain fields are absent
         for absent_tag in &step.assert_fields_absent {
-            if find_field_in_json(&response_json, absent_tag).is_some() {
+            if has_tag_in_json(&response_json, absent_tag) {
                 return Err(KmsClientError::UnexpectedError(format!(
                     "Step {i} '{}': field '{absent_tag}' should be absent but was found \
                      in response",
@@ -2013,6 +2115,76 @@ async fn execute_steps(
 mod tests {
     use super::*;
 
+    fn identity(cert: Option<&str>, key: Option<&str>, token: Option<&str>) -> IdentityConfig {
+        IdentityConfig {
+            client_cert: cert.map(str::to_owned),
+            client_key: key.map(str::to_owned),
+            access_token: token.map(str::to_owned),
+        }
+    }
+
+    /// An owner HTTP config holding both a token and a certificate (mTLS + JWT servers).
+    fn owner_http_config() -> HttpClientConfig {
+        HttpClientConfig {
+            access_token: Some("owner-token".to_owned()),
+            tls_client_pem_cert_path: Some("/owner.crt".to_owned()),
+            tls_client_pem_key_path: Some("/owner.key".to_owned()),
+            tls_client_pkcs12_path: Some("/owner.p12".to_owned()),
+            ..HttpClientConfig::default()
+        }
+    }
+
+    /// A token identity sends its own token and no certificate.
+    #[test]
+    fn token_identity_replaces_owner_credentials() {
+        let mut http = owner_http_config();
+        identity(None, None, Some("workload-token"))
+            .apply(&mut http, Path::new("/repo"))
+            .unwrap();
+        assert_eq!(http.access_token.as_deref(), Some("workload-token"));
+        assert!(http.tls_client_pem_cert_path.is_none());
+        assert!(http.tls_client_pem_key_path.is_none());
+        assert!(http.tls_client_pkcs12_path.is_none());
+    }
+
+    /// A certificate identity keeps its existing behaviour: the PEM pair, relative to the root.
+    #[test]
+    fn certificate_identity_uses_the_pem_pair() {
+        let mut http = owner_http_config();
+        let root = Path::new("/repo");
+        identity(Some("u.crt"), Some("u.key"), None)
+            .apply(&mut http, root)
+            .unwrap();
+        // Joined like the runner does, so the separator matches on Windows too.
+        assert_eq!(
+            http.tls_client_pem_cert_path.as_deref(),
+            root.join("u.crt").to_str()
+        );
+        assert_eq!(
+            http.tls_client_pem_key_path.as_deref(),
+            root.join("u.key").to_str()
+        );
+        assert!(http.tls_client_pkcs12_path.is_none());
+    }
+
+    /// Anything but exactly one credential kind is a manifest error, as is an unknown key.
+    #[test]
+    fn identity_requires_exactly_one_credential_kind() {
+        for invalid in [
+            identity(None, None, None),
+            identity(Some("u.crt"), Some("u.key"), Some("token")),
+            identity(Some("u.crt"), None, None),
+            identity(None, Some("u.key"), None),
+            identity(Some("u.crt"), None, Some("token")),
+        ] {
+            invalid
+                .apply(&mut owner_http_config(), Path::new("/repo"))
+                .expect_err("invalid identity must be refused");
+        }
+        toml::from_str::<IdentityConfig>(r#"bearer_token = "x""#)
+            .expect_err("unknown identity keys must be refused");
+    }
+
     #[test]
     fn test_kem_packed_part() {
         // 32-byte secret, then a 300-byte encapsulation with a two-byte LEB128 length (0xAC 0x02)
@@ -2040,6 +2212,14 @@ mod tests {
     }
 
     #[test]
+    fn plain_json_members_are_found_like_ttlv_tags() {
+        let body = serde_json::json!({"valid": true, "cms": "AQ", "inner": {"cms": "Ag"}});
+        assert_eq!(find_all_fields_in_json(&body, "valid"), ["true"]);
+        assert_eq!(find_all_fields_in_json(&body, "cms"), ["AQ", "Ag"]);
+        assert!(find_field_in_json(&body, "missing").is_none());
+    }
+
+    #[test]
     fn raw_http_body_concatenates_repeated_segments() {
         let segment = |text: Option<&str>, hex: Option<&str>, repeat| RawSegment {
             text: text.map(str::to_owned),
@@ -2050,6 +2230,30 @@ mod tests {
         assert_eq!(body.unwrap(), b"abab\x00\xff");
         raw_http_body(&[segment(Some("ab"), Some("00"), 1)]).unwrap_err();
         raw_http_body(&[segment(None, Some("zz"), 1)]).unwrap_err();
+    }
+
+    #[test]
+    fn has_tag_in_json_matches_structures_and_leaves() {
+        let json = serde_json::json!({
+            "tag": "GetAttributesResponse",
+            "value": [{
+                "tag": "Attributes",
+                "value": [{
+                    "tag": "X509CertificateSubject",
+                    "value": [{
+                        "tag": "SubjectDistinguishedName",
+                        "type": "ByteString",
+                        "value": "30"
+                    }]
+                }]
+            }]
+        });
+        assert!(has_tag_in_json(&json, "X509CertificateSubject"));
+        assert!(has_tag_in_json(&json, "SubjectDistinguishedName"));
+        assert!(has_tag_in_json(&json, "GetAttributesResponse"));
+        assert!(!has_tag_in_json(&json, "X509CertificateIssuer"));
+        assert!(!has_tag_in_json(&json, ""));
+        assert!(!has_tag_in_json(&serde_json::json!([]), "Attributes"));
     }
 
     #[test]

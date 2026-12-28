@@ -33,6 +33,7 @@ KMIPKIT_SHA="960bb2e5521118bae3a589826212e1aa2f9421a9"
 require_cmd git
 require_cmd cargo
 require_cmd openssl
+require_cmd python3
 
 _TMP_DIR=""
 cleanup() {
@@ -59,43 +60,25 @@ git -C "${KMIPKIT_DIR}" checkout -q FETCH_HEAD
 print_status "Generating mTLS PKI with KMIPKit's generator..."
 sh "${KMIPKIT_DIR}/verifications/cosmian/certs.sh" "${CERTS_DIR}"
 
-print_status "Building KMS server (${VARIANT})..."
+print_status "Building KMS server and ckms (${VARIANT})..."
 kms_build_server "${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"}"
+kms_build_cli
 
 HTTP_PORT=$(kms_pick_free_port)
 KMIP_PORT=$(kms_pick_free_port)
 KMS_CONF="${_TMP_DIR}/kms.toml"
 KMS_LOG_FILE="${_TMP_DIR}/kms.log"
-cat >"${KMS_CONF}" <<TOML
-default_username = "admin"
-
-[db]
-database_type  = "sqlite"
-sqlite_path    = "${_TMP_DIR}/db"
-clear_database = true
-
-[http]
-hostname = "127.0.0.1"
-port     = ${HTTP_PORT}
-
-[tls]
-tls_cert_file        = "${CERTS_DIR}/server.crt"
-tls_key_file         = "${CERTS_DIR}/server.key"
-clients_ca_cert_file = "${CERTS_DIR}/ca.crt"
-
-[roles]
-crypto_officer_users            = ["kmipkit"]
-crypto_officer_require_ceremony = false
-
-[socket_server]
-socket_server_start    = true
-socket_server_port     = ${KMIP_PORT}
-socket_server_hostname = "127.0.0.1"
-
-[logging]
-rust_log    = "warn,cosmian_kms_server=info"
-ansi_colors = false
-TOML
+# Complete fixture (rule 4.20); only the runtime values change: ports, data paths, KMIPKit's PKI
+cp "${REPO_ROOT}/test_configs/server/test/kmipkit.toml" "${KMS_CONF}"
+set_toml_value "${KMS_CONF}" port "${HTTP_PORT}"
+set_toml_value "${KMS_CONF}" socket_server_port "${KMIP_PORT}"
+set_toml_value "${KMS_CONF}" sqlite_path "\"${_TMP_DIR}/db\""
+set_toml_value "${KMS_CONF}" root_data_path "\"${_TMP_DIR}/workspace\""
+set_toml_value "${KMS_CONF}" tmp_path "\"${_TMP_DIR}/tmp\""
+set_toml_value "${KMS_CONF}" tls_cert_file "\"${CERTS_DIR}/server.crt\""
+set_toml_value "${KMS_CONF}" tls_key_file "\"${CERTS_DIR}/server.key\""
+set_toml_value "${KMS_CONF}" clients_ca_cert_file "\"${CERTS_DIR}/ca.crt\""
+mkdir -p "${_TMP_DIR}/workspace" "${_TMP_DIR}/tmp"
 
 print_status "Starting KMS (binary KMIP + mTLS on port ${KMIP_PORT}, HTTPS on ${HTTP_PORT})..."
 "$(get_kms_bin)" --config "${KMS_CONF}" >"${KMS_LOG_FILE}" 2>&1 &
@@ -107,6 +90,28 @@ for _port in "${KMIP_PORT}" "${HTTP_PORT}"; do
     print_error "KMS did not open port ${_port}"
   fi
 done
+
+# KMIPKit certifies a PKCS#10 request without issuer: the server signs it with the CA named by
+# `[kmip] certify_default_ca_uid` in kmipkit.toml, created here as the KMIPKit identity. KMIPKit
+# does not track these objects, so its "objects left on the server" check does not count them.
+print_status "Creating the default CA kmipkit-default-ca as kmipkit..."
+CKMS_CONF="${_TMP_DIR}/ckms.toml"
+cp "${REPO_ROOT}/test_configs/client/kmipkit.toml" "${CKMS_CONF}"
+set_toml_value "${CKMS_CONF}" server_url "\"https://127.0.0.1:${HTTP_PORT}\""
+set_toml_value "${CKMS_CONF}" tls_client_pem_cert_path "\"${CERTS_DIR}/client.crt\""
+set_toml_value "${CKMS_CONF}" tls_client_pem_key_path "\"${CERTS_DIR}/client.key\""
+# The paragraph is named v3_ca because that is the section name `ckms certificates certify` reads.
+printf '[ v3_ca ]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,crlSign\n' \
+  >"${_TMP_DIR}/default_ca.ext"
+# `rsa keys create` activates the key (a CA key must be Active to sign); `certify` self-signs it.
+CA_KEYS_JSON="$(COSMIAN_KMS_CLI_FORMAT=json "${CKMS_BIN}" --conf-path "${CKMS_CONF}" \
+  rsa keys create --size_in_bits 2048)" || print_error "cannot create the default CA key pair"
+CA_PUBLIC_KEY_ID="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["public_key_unique_identifier"])' "${CA_KEYS_JSON}")"
+"${CKMS_BIN}" --conf-path "${CKMS_CONF}" certificates certify \
+  --certificate-id kmipkit-default-ca --public-key-id-to-certify "${CA_PUBLIC_KEY_ID}" \
+  --subject-name "CN=KMIPKit default CA,O=Cosmian,C=FR" --days 30 \
+  --certificate-extensions "${_TMP_DIR}/default_ca.ext" >/dev/null ||
+  print_error "cannot create the default CA certificate"
 
 REPORT_DIR="$(get_cargo_target_dir)/kmipkit-report"
 rm -rf "${REPORT_DIR}"

@@ -233,6 +233,40 @@ async fn test_pgedge_leader_region_failover_drill() -> KResult<()> {
     Ok(())
 }
 
+/// A forced promotion rewrites the role, keeps a backup and flushes the file; no database is involved.
+#[cfg(unix)]
+#[tokio::test]
+async fn promote_region_script_writes_leader_role_and_flushes() -> KResult<()> {
+    let dir = tempfile::TempDir::new()?;
+    let config = dir.path().join("kms.toml");
+    let original = copy_config_fixture(&config)?;
+    let config_str = config.to_str().unwrap_or_default().to_owned();
+    let out = Command::new("bash")
+        .arg(promote_script())
+        .args(["--region-id", REGION_B, "--config", &config_str, "--force"])
+        .env("KMS_PROMOTE_SQL_CMD", "cat")
+        .output()
+        .await?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(stdout.contains("flushed to disk"), "{stdout}");
+    let promoted = std::fs::read_to_string(&config)?;
+    assert!(
+        promoted.starts_with("region_role = \"leader\"\nregion_id = \"region-b\"\n"),
+        "{promoted}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("kms.toml.bak"))?,
+        original,
+        "the previous configuration must be kept"
+    );
+    Ok(())
+}
+
 /// The script validates its arguments before touching the database or the configuration file.
 #[cfg(unix)]
 #[tokio::test]

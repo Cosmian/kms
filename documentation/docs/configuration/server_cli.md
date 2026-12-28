@@ -497,6 +497,15 @@ Options:
 
           [env: KMS_JWT_SVID_AUTH=]
 
+      --jwt-subject-auth
+          Accept JWTs with no `email` claim from the configured `--jwt-auth-provider` issuers, identified by their `sub` claim (e.g. Kubernetes projected service account tokens, whose `sub` is `system:serviceaccount:<namespace>:<name>`).
+
+          A token that validates successfully (signature, issuer, audience, expiry) and has no `email` claim is authenticated as its `sub`, suffixed `#<issuer>` for every provider but the first one. A verified `email` still takes priority, and SPIFFE subjects keep the JWT-SVID path when `--jwt-svid-auth` is also set. The token MUST carry a non-empty `aud` claim and a non-blank `sub`.
+
+          The flag is global: it applies to every `--jwt-auth-provider`, so enable it only when every provider's `sub` values can be trusted as KMS user ids. Every provider MUST specify an audience (`issuer,jwks_uri,audience`), since a token minted for another service could otherwise be replayed against the KMS, and a distinct issuer, since subjects are only unique per issuer; otherwise the server refuses to start.
+
+          [env: KMS_JWT_SUBJECT_AUTH=]
+
       --enable
           Disable the embedded web UI. When set to false, the UI HTML assets are not served and all `/ui/` routes return 404
 
@@ -795,6 +804,30 @@ Options:
           - `PQC`: enforce the built-in post-quantum allowlists (no classical asymmetric keys, AES-256, SHA-384+).
 
           [env: KMS_POLICY_ID=]
+
+      --kmip-json-spec-names [<JSON_SPEC_NAMES>]
+          Name tags and enumerations in `POST /kmip` JSON responses with the KMIP Profiles 2.1
+          §5.5.1.1 normalized names (e.g. `PKCS_12FriendlyName`, `PKCS1V1_5`, `SHA_256`) and send
+          extension values (0x80000000-0x8FFFFFFF) as hex (e.g. `0x80000001`).
+          On by default since 5.32. Set it to `false` for Rust clients up to 5.31 (e.g. the PKCS#11
+          provider) that post JSON to `/kmip` and cannot decode these names.
+          `/kmip/2_1` and binary TTLV responses are not affected.
+          The bare flag `--kmip-json-spec-names` still means `true`.
+
+          [env: KMS_KMIP_JSON_SPEC_NAMES=]
+          [default: true]
+          [possible values: true, false]
+
+      --kmip-certify-default-ca-uid <CERTIFY_DEFAULT_CA_UID>
+          UID of the CA certificate that signs a PKCS#10 request sent to Certify without issuer
+          (no `CertificateLink` and no `PrivateKeyLink` in the request Attributes, KMIP 2.1 §6.1.6).
+          The requester needs the `certify` right on this certificate and on its private key,
+          as with an explicit issuer link: grant it to `*` to let every user use it.
+          The Active key state, the KMIP algorithm policy and `[issuer_profiles]` still apply.
+          Unset (default): such a request is refused. Public keys, key pairs and certificates
+          certified without issuer are self-signed either way.
+
+          [env: KMS_KMIP_CERTIFY_DEFAULT_CA_UID=]
 
       --auto-rotation-check-interval-secs <AUTO_ROTATION_CHECK_INTERVAL_SECS>
           Interval in seconds between background auto-rotation checks.
@@ -1382,6 +1415,58 @@ Options:
           Required when `scep_enabled = true`. The template must set `subject_cn_regex` (or
           `allow_any_identity = true`): the enrollment secret authenticates a class of devices,
           not the name a device asks for.
+
+      --tsp-enabled
+          Enable the Timestamping Authority endpoint at `POST /tsp`.
+
+          When `false` (default) the `/tsp` route returns 404.
+
+      --tsp-signing-key-uid <TSP_SIGNING_KEY_UID>
+          UID of the TSA certificate in the KMS, or of its private key (an RSA or elliptic-curve
+          key held by the KMS, not in an HSM). Must be set when `tsp_enabled = true`.
+
+          The certificate must have an extended key usage whose only purpose is `timeStamping`,
+          marked critical (RFC 3161 §2.3), for example one issued with
+          `extendedKeyUsage = critical, timeStamping`, and be linked to the private key. The
+          `sign` right on the private key is required of every caller; grant it to the users of
+          the TSA. The certificate must not be a CA certificate: `cA`, `keyCertSign` and
+          `cRLSign` are refused.
+
+      --tsp-policy-oid <TSP_POLICY_OID>
+          TSA policy OID, in dotted form, put in every token (RFC 3161 §2.4.2).
+
+          A request that names another policy is refused. Use an OID of an arc you own.
+          Must be set when `tsp_enabled = true`.
+
+      --tsp-accuracy-seconds <TSP_ACCURACY_SECONDS>
+          `accuracy.seconds` put in every token: how far the TSA clock may differ from UTC
+          (RFC 3161 §2.4.2). `0` leaves the field out.
+
+          [default: 1]
+
+      --tsp-include-tsa-name <TSP_INCLUDE_TSA_NAME>
+          Put the subject of the TSA certificate in the token (`TSTInfo.tsa`, RFC 3161 §2.4.2).
+
+          [default: true]
+          [possible values: true, false]
+
+      --cmc-enabled
+          Enable the CMC endpoint at `POST /cmc`.
+
+          When `false` (default) the `/cmc` route returns 404.
+
+      --cmc-ca-uid <CMC_CA_UID>
+          UID of the CA certificate object in the KMS that signs the certificates issued through
+          CMC and the CMC responses. Its private key must be linked to the certificate and held by
+          the KMS (not a non-extractable HSM key). Must be set when `cmc_enabled = true`.
+
+      --cmc-template <CMC_TEMPLATE>
+          Name of the `[templates.<name>]` section whose issuance policy (key type and size,
+          EKU, Subject/SAN patterns, validity) is enforced on every CMC certification request.
+
+          Required when `cmc_enabled = true`. A PKCS#10 request may only ask for the extensions
+          the template allows (no CA certificate), and every issued certificate carries the
+          enrolled-certificate policy: it is never accepted as a KMS user.
 
   -h, --help
           Print help (see a summary with '-h')

@@ -58,11 +58,40 @@ IV and tag rules:
 - The server counts the server-generated AES-GCM IVs of each key (one per single-part request, per multi-part
   stream and per bulk item) and fails `Encrypt` with `Permission Denied` once a key has made 2^32 of them
   (SP 800-38D §8.3); decryption is not affected. See the [`gcm_invocations` table](../configuration/database/tables.md#gcm_invocations).
+- Pure ChaCha20 (non-FIPS builds only) takes an 8-byte nonce (the original variant used by the KMIP test vectors) or
+  a 12-byte nonce (RFC 8439 §2.4); the block counter starts at 0 and one nonce encrypts at most 2^32 blocks of
+  64 bytes. Other nonce lengths fail with `Invalid Field`. It needs a key whose Cryptographic Algorithm is ChaCha20
+  (or, for a legacy key, unset); any other key fails with `Bad Cryptographic Parameters` ("ChaCha20 requires a
+  ChaCha20 key"). Encrypt and Decrypt apply the same rules:
+    - The key's stored `IV Length` (in its Cryptographic Parameters) pins the nonce: `64` accepts only 8-byte nonces,
+    `96` only 12-byte nonces. Create, Register, Import, Re-Key and Derive Key refuse any other value with
+    `Invalid Attribute Value`, and a key stored with one before this check fails Encrypt and Decrypt with
+    `Invalid Field`. The pin (or its absence)
+    is fixed when the key is created, registered or imported: an Add, Set, Modify or Delete Attribute that would
+    change it fails with `Invalid Attribute Value` ("the IV Length of a ChaCha20 key is fixed at creation"; a
+    [deviation](./support.md#deviations-from-the-kmip-specification) from KMIP 2.1 §4.16); other Cryptographic
+    Parameters fields can still change. An Import with `Replace Existing` (allowed to the key owner only) replaces
+    the key material and all its attributes, the pin included. Re-Key gives the replacement key (new key material,
+    so a new keystream) the `IV Length` of the Re-Key request's Cryptographic Parameters, else the old key's.
+    - On a key without that pin, a 12-byte nonce whose first 4 bytes are zero fails with `Invalid Field`: it would
+    reuse the keystream of the 8-byte nonce made of its last 8 bytes. A key pinned to `96` accepts it.
+    - A request `IV Length` must be `64` or `96`, match the key's pin and match the length of a supplied nonce;
+    otherwise the request fails with `Invalid Field`.
+    - With no nonce in the request, the server generates 12 bytes with a non-zero prefix when the request or key
+    `IV Length` is `96`, else 8 bytes. Bulk encryption prefixes each item with a nonce of that length (a nonce
+    supplied for a single bulk item must have it), and bulk decryption reads a prefix of that length.
+- AES-CTR, AES-CFB (CFB-128) and AES-OFB (non-FIPS builds only, NIST SP 800-38A) take a 16-byte IV, which is the
+  whole initial counter block for CTR; AES-CCM (non-FIPS builds only, NIST SP 800-38C) takes a 12-byte nonce and
+  produces a 16-byte tag. A supplied IV or nonce of another length fails with `Invalid Field`. These four modes are
+  single-part only, ignore `Padding Method`, and CTR, CFB and OFB ignore additional authenticated data. See
+  [AES CTR, CFB and OFB](../certifications_and_compliance/cryptographic_algorithms/algorithms.md#aes-ctr-cfb-and-ofb)
+  and [AES CCM](../certifications_and_compliance/cryptographic_algorithms/algorithms.md#aes-ccm).
 - `Random IV` set to false with no IV in the request fails with `Missing Initialization Vector`.
 - `Fixed Field Length`, `Invocation Field Length`, `Counter Length` and `Initial Counter Value` fail with
+  `Unsupported Cryptographic Parameters`, for single, bulk and multi-part encryption.
+- For GCM and ChaCha20-Poly1305, `Tag Length` must be 12 to 16 bytes, and for CCM exactly 16
+  (`Bad Cryptographic Parameters` otherwise); a `Tag Length` on a non-AEAD mode fails with
   `Unsupported Cryptographic Parameters`.
-- For GCM and ChaCha20-Poly1305, `Tag Length` must be 12 to 16 bytes (`Bad Cryptographic Parameters` otherwise);
-  a `Tag Length` on a non-AEAD mode fails with `Unsupported Cryptographic Parameters`.
 - Unsupported block cipher modes and padding methods fail with `Unsupported Cryptographic Parameters`.
 
 A key in the wrong state fails with `Wrong Key Lifecycle State`, a usable object of the wrong type with

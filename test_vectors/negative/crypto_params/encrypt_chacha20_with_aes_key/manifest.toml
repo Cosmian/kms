@@ -1,0 +1,25 @@
+name = "Negative: Pure ChaCha20 Under An AES Key"
+description = "Encrypt and Decrypt naming pure ChaCha20 in their CryptographicParameters are refused on an AES-256 key: pure ChaCha20 runs only under a ChaCha20 key (key-usage separation, and the IV Length lock only covers ChaCha20 keys)"
+non_fips = true
+
+[[steps]]
+operation = "Create"
+request = "step1_create_aes_key.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Encrypt"
+request = "step2_encrypt_chacha20.json"
+assert_success = false
+assert_error_reason = "Bad_Cryptographic_Parameters"
+assert_error_contains = "ChaCha20 requires a ChaCha20 key"
+
+[[steps]]
+operation = "Decrypt"
+request = "step3_decrypt_chacha20.json"
+assert_success = false
+assert_error_reason = "Bad_Cryptographic_Parameters"
+assert_error_contains = "ChaCha20 requires a ChaCha20 key"

@@ -18,17 +18,24 @@ FIPS mode because they exercise algorithms that are not NIST-approved:
 In addition, specific individual tests inside otherwise-FIPS-compatible spec files
 are skipped because the underlying algorithm is not FIPS 140-3 approved:
 
-| Spec                 | Test                                             | Reason                                       |
-| -------------------- | ------------------------------------------------ | -------------------------------------------- |
-| `ec-encrypt-sign`    | ECIES encrypt then decrypt preserves plaintext   | ECIES KDF is not FIPS-approved               |
-| `ec-encrypt-sign`    | encrypt with wrong public key then decrypt fails | ECIES KDF is not FIPS-approved               |
-| `rsa-export-options` | wrap sym key with RSA PKCS v1.5                  | RSA PKCS1v15 encryption is not FIPS-approved |
-| `pqc-encaps-sign`    | Configurable Hybrid KEM key creation             | ConfigurableKEM is a non-FIPS software KEM   |
+| Spec                        | Test                                                                                                                                                   | Reason                                                 |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------ |
+| `ec-encrypt-sign`           | ECIES encrypt then decrypt preserves plaintext                                                                                                         | ECIES KDF is not FIPS-approved                         |
+| `ec-encrypt-sign`           | encrypt with wrong public key then decrypt fails                                                                                                       | ECIES KDF is not FIPS-approved                         |
+| `rsa-export-options`        | wrap sym key with RSA PKCS v1.5                                                                                                                        | RSA PKCS1v15 encryption is not FIPS-approved           |
+| `pqc-encaps-sign`           | Configurable Hybrid KEM key creation                                                                                                                   | ConfigurableKEM is a non-FIPS software KEM             |
+| `symmetric-encrypt-decrypt` | AES-CTR, AES-CFB, AES-OFB, AES-CCM round trips; AES-CCM caller nonce; non-hex or odd-length nonce refused; CTR/CCM form fields; AES-CCM mismatched key | NIST SP 800-38A/38C modes are non-FIPS only in the KMS |
+| `derive-key-flow`           | NIST SP 800-108 double pipeline mode                                                                                                                   | NIST800-108-DPI is not a FIPS service                  |
+| `derive-key-flow`           | ENCRYPT in ECB mode / not whole AES blocks                                                                                                             | ENCRYPT derivation is non-FIPS only                    |
+| `derive-key-flow`           | AWS Signature V4 signing key                                                                                                                           | AWS Signature V4 derivation is non-FIPS only           |
+
+`symmetric-encrypt-decrypt` also has one test that runs only in FIPS mode: it checks that neither form offers
+AES-CTR, AES-CFB, AES-OFB or AES-CCM.
 
 These skips are controlled by the `PLAYWRIGHT_FIPS_MODE=true` environment variable,
 which `test_ui.sh` injects automatically when run with `--variant fips`.
 
-All remaining specs (symmetric, RSA, EC/P-256 sign/verify, certificates, MAC, locate,
+All remaining specs and tests (RSA, EC/P-256 sign/verify, certificates, MAC, locate,
 attributes, access-rights, cloud integrations, …) run unchanged in FIPS mode.
 
 ### fips-menu
@@ -79,7 +86,12 @@ graph LR
     D -->|Match| E[Pass]
 ```
 
-Covers AES-GCM 128/256, nonce sizes, and authenticated data.
+Covers AES-GCM 128/256, nonce sizes, and authenticated data. In non-FIPS mode, also round-trips AES-CTR,
+AES-CFB, AES-OFB and AES-CCM (NIST SP 800-38A/38C), checks that CTR hides the nonce and AAD fields while
+CCM shows them, that an AES-CCM file encrypted with a caller nonce starts with that nonce and decrypts, that the
+form refuses a non-hex or odd-length nonce without sending anything, and that
+an AES-CCM file does not decrypt with another key. In FIPS mode, checks that
+neither form offers these four modes.
 
 ## RSA Keys
 
@@ -122,6 +134,8 @@ graph LR
     A[Create RSA pair] --> B[Export PKCS1/PKCS8/JWK]
     B --> C[Export wrapped RFC5649/SHA1/SHA256]
     C --> D[Verify formats]
+    D --> E[Revoked key: export without box]
+    E --> F[Destroyed key: refused without Allow destroyed objects, exported with it]
 ```
 
 ## Elliptic Curve Keys
@@ -266,6 +280,23 @@ graph LR
     subgraph "Optional cert ID"
         E1[Provide custom UUID] --> E2[Returned ID matches]
     end
+```
+
+### certificates-cms
+
+CMS (RFC 5652) round trips through Certificates > CMS:
+
+```mermaid
+graph LR
+    A[Create RSA pair] --> B[Certify pubKey]
+    B --> C[Sign SHA-512 attached]
+    C --> D[Verify against cert]
+    B --> E[Sign detached]
+    E --> F[Verify with content]
+    E --> G[Other content: not valid]
+    B --> H[Envelope AES-128-CBC]
+    H --> I[Open with privKey]
+    H --> J[Open with another key: error]
 ```
 
 ### certificates-csr
@@ -489,7 +520,7 @@ graph LR
 
 ## Post-Quantum Cryptography (PQC)
 
-_Skipped in FIPS mode._
+_Runs in FIPS mode; only the ConfigurableKEM test of `pqc-encaps-sign` is skipped (table above)._
 
 ### pqc-key-flow
 
@@ -499,11 +530,31 @@ graph LR
     B --> C[Export private key JSON-TTLV]
     C --> D[Revoke ML-KEM-768 key]
     D --> E[Destroy]
-    A --> F[Navigate import/encap/decap/sign/verify pages]
+    A --> F[Navigate import/encrypt/decrypt/encap/decap/sign/verify pages]
 ```
 
 Covers ML-KEM-512, ML-KEM-768 and ML-DSA-65 key-pair creation, export, revoke,
 destroy, and navigation to all PQC operation pages.
+
+### pqc-encrypt
+
+```mermaid
+graph LR
+    A[Create ML-KEM-768 or X25519MLKEM768 pair] --> B[PQC Encrypt file]
+    B --> C[PQC Decrypt .enc]
+    C --> D{Plaintext matches?}
+    B --> E[Decrypt with another private key]
+    E --> F[Error]
+```
+
+Covers the KEM-DEM pages, the Web UI side of `ckms pqc encrypt` / `ckms pqc decrypt`:
+
+- ML-KEM-768 and X25519MLKEM768 encrypt → decrypt roundtrip (downloaded `.enc` starts with format version `0x01`)
+- Decrypt with another key pair's private key → `wrong private key or altered data`
+- Encrypt without key ID → `Missing key identifier`
+- Decrypt of a file that is not a KEM-DEM file → error
+
+Byte compatibility with `ckms` is pinned by the shared vectors of `tests/unit/kem-dem.test.ts`.
 
 ### pqc-encaps-sign
 
@@ -578,6 +629,9 @@ graph LR
     F[Create two X25519 key pairs] --> B
     B --> G[X25519 ECDH derive → check UUID in response]
     F --> H[X25519 ECDH with custom output key ID]
+    A --> I[NIST800-108-C CMAC / -F HMAC derive from derivation data]
+    A --> J[non-FIPS: NIST800-108-DPI, ENCRYPT ECB, AWS-SIGV4 derive]
+    B --> K[missing derivation data / partial AES block → form error]
 ```
 
 Most tests create the base key directly via the KMIP API (with `CryptographicUsageMask:
@@ -590,7 +644,15 @@ ID are used to derive a shared secret (persisted as a Secret Data object).
 The NIST SP 800-108 (counter) tests check that the form shows the counter, label
 and wrapping key fields and no salt, that a database master key is refused by the
 server with "only supported for HSM base keys" (no HSM in the UI CI), and that a
-label over 64 bytes is refused by the form. One more test creates a key from the
+label over 64 bytes is refused by the form.
+
+The software derivation tests derive from a database AES key and the hex
+derivation data: NIST SP 800-108 counter mode with CMAC-AES (the form shows no
+counter, label, wrapping key or salt) and feedback mode with HMAC-SHA-256 and a
+32-byte IV, and outside FIPS mode double pipeline, ENCRYPT in ECB mode and AWS
+Signature V4 (`20120215/us-east-1/iam` in hex). The form refuses a missing
+derivation data and ENCRYPT data that is not whole 16-byte blocks; in FIPS mode
+the double pipeline, ENCRYPT and AWS Signature V4 radios are disabled. One more test creates a key from the
 UI with only the Derive Key usage and derives from it, which proves the usage
 selected in the create form reaches the server.
 

@@ -210,8 +210,11 @@ SPEC
     pkg="/tmp/rpm/check.rpm"
     cp "/tmp/rpm/signed-${signer}.rpm" "${pkg}"
     if [ "${mode}" = tampered ]; then
-      # One flipped bit in the compressed payload, far from the signed header.
-      printf '\xff' | dd of="${pkg}" bs=1 seek=$(($(stat -c %s "${pkg}") - 200)) conv=notrunc 2>/dev/null
+      # One inverted byte in the compressed payload, far from the signed header.
+      # Inverting (not overwriting) guarantees a change whatever the random payload byte is.
+      off=$(($(stat -c %s "${pkg}") - 200))
+      byte=$(od -An -tu1 -j "${off}" -N1 "${pkg}")
+      printf '%b' "\\0$(printf '%03o' $((byte ^ 255)))" | dd of="${pkg}" bs=1 seek="${off}" conv=notrunc 2>/dev/null
     fi
     rm -rf /tmp/rpmdb
     mkdir /tmp/rpmdb

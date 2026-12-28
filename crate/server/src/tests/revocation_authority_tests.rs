@@ -69,7 +69,9 @@ async fn certify(
         activation_date: Some(time::OffsetDateTime::now_utc() - time::Duration::seconds(1)),
         cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
         cryptographic_length: Some(2048),
-        certificate_attributes: Some(CertificateAttributes::parse_subject_line(subject)?),
+        certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(
+            subject,
+        )?)),
         ..Attributes::default()
     };
     if let Some((ca_id, ca_sk_id)) = issuer {

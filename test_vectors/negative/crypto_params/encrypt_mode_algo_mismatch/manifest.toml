@@ -1,5 +1,6 @@
 name = "Negative: Encrypt Mode-Algorithm Mismatch (ChaCha20 Key With AES CBC)"
 description = "Documents that encryption succeeds when CryptographicParameters algorithm differs from key algorithm — server uses the key's actual algorithm, ignoring algorithm field in CryptographicParameters"
+non_fips = true
 
 [[steps]]
 operation = "Create"

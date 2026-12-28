@@ -853,14 +853,12 @@ mod characterization_tests {
                 );
                 let uri_error = ctx.export_public_blob().unwrap_err().to_string();
                 assert!(
-                    uri_error
-                        .starts_with(&format!("KMS backend error: Get: {BACKEND_UNREACHABLE}")),
+                    uri_error.starts_with(&format!("KMS backend error: {BACKEND_UNREACHABLE}")),
                     "{uri_error}"
                 );
                 let pkcs8_error = ctx.export_private_pkcs8().unwrap_err().to_string();
                 assert!(
-                    pkcs8_error
-                        .starts_with(&format!("KMS backend error: Get: {BACKEND_UNREACHABLE}")),
+                    pkcs8_error.starts_with(&format!("KMS backend error: {BACKEND_UNREACHABLE}")),
                     "{pkcs8_error}"
                 );
             }

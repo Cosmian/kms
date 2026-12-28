@@ -85,6 +85,13 @@ const AwsExportKeyMaterialForm: React.FC = () => {
             }
             const wrappingAlgorithm = wrappingAlgTag.substring(19);
 
+            // Same as the CLI: only an Active key may be exported to protect new data.
+            const keyAttrsStr = await sendKmipRequest(wasm.get_attributes_ttlv_request_with_options(values.wrappedKeyId, false), serverUrl);
+            const keyState = (await wasm.parse_get_attributes_ttlv_response(keyAttrsStr, ["state"])).get("state");
+            if (keyState !== "Active") {
+                return t("awsExportKeyMaterial.keyNotActive", { id: values.wrappedKeyId, state: keyState ?? "unknown" });
+            }
+
             // Step 2: Export the wrapped key using the KEK
             const exportRequest = wasm.export_ttlv_request(
                 values.wrappedKeyId, // Key ID to wrap
@@ -92,6 +99,7 @@ const AwsExportKeyMaterialForm: React.FC = () => {
                 "raw", // Key format (raw bytes)
                 values.kekId, // Wrapping key ID
                 wrappingAlgorithm, // Wrapping algorithm
+                false, // allow_revoked: Get, as the CLI does without --allow-revoked
             );
 
             const exportResultStr = await sendKmipRequest(exportRequest, serverUrl);

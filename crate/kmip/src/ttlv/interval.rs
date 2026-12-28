@@ -137,6 +137,47 @@ where
     }
 }
 
+/// Serialize an `i64` number of seconds as a TTLV `Interval` when it fits the
+/// unsigned 32-bit range, else as a plain `i64` (`LongInteger`), so that legacy
+/// stored values outside the range stay readable. Used by the `Attribute` variants
+/// of the Interval-typed attributes (Protection Period, Rotate Interval, Rotate
+/// Offset); new out-of-range values are refused by the server on input.
+///
+/// # Errors
+/// Propagates the serializer error.
+pub fn serialize_secs_lenient<S>(value: &i64, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    match u32::try_from(*value) {
+        Ok(secs) => Interval(secs).serialize(serializer),
+        Err(_) => serializer.serialize_i64(*value),
+    }
+}
+
+/// `Option` form of [`serialize_secs_lenient`], for `Attributes` fields.
+///
+/// # Errors
+/// Propagates the serializer error.
+pub fn serialize_option_secs_lenient<S>(
+    value: &Option<i64>,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    struct Lenient(i64);
+    impl Serialize for Lenient {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            serialize_secs_lenient(&self.0, serializer)
+        }
+    }
+    match value {
+        Some(secs) => serializer.serialize_some(&Lenient(*secs)),
+        None => serializer.serialize_none(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Interval;

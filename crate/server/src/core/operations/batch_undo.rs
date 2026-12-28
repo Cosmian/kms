@@ -110,6 +110,12 @@ fn touched_object(operation: &Operation) -> Result<Option<(&UniqueIdentifier, Km
         Operation::Destroy(r) => (r.unique_identifier.as_ref(), KmipOperation::Destroy),
         Operation::Revoke(r) => (r.unique_identifier.as_ref(), KmipOperation::Revoke),
         Operation::SetAttribute(r) => (r.unique_identifier.as_ref(), KmipOperation::SetAttribute),
+        Operation::AdjustAttribute(r) => {
+            (r.unique_identifier.as_ref(), KmipOperation::SetAttribute)
+        }
+        // Archive and Recover only change the Archive Date: an attribute snapshot reverts them
+        Operation::Archive(r) => (r.unique_identifier.as_ref(), KmipOperation::ModifyAttribute),
+        Operation::Recover(r) => (r.unique_identifier.as_ref(), KmipOperation::ModifyAttribute),
         Operation::ModifyAttribute(r) => {
             (r.unique_identifier.as_ref(), KmipOperation::ModifyAttribute)
         }
@@ -132,7 +138,8 @@ fn touched_object(operation: &Operation) -> Result<Option<(&UniqueIdentifier, Km
         Operation::MAC(r) => (r.unique_identifier.as_ref(), KmipOperation::MAC),
         // Not revertible: a Crypto Officer split removes the source key and a join records a
         // ceremony activation; seeding the RNG, logging and PKCS#11 or Interop calls act
-        // outside the object store.
+        // outside the object store; Set Defaults changes server-wide state; a Get Usage
+        // Allocation hands units to the client, which an Undo cannot take back.
         _ => return Err(()),
     };
     Ok(uid.map(|uid| (uid, kmip_operation)))
@@ -396,9 +403,12 @@ async fn revert_inner(kms: &KMS, user: &UserId, record: &UndoRecord) -> KResult<
         {
             restored.usage_limits_count = Some(restored.remaining().min(after.remaining()));
         }
+        // The restored tag copy follows the restored index, even if the snapshot's copy was stale.
+        attributes.set_tags(kms.vendor_id(), &snapshot.tags)?;
         let mut object = owm.object().clone();
         if let Ok(a) = object.attributes_mut() {
             a.usage_limits.clone_from(&attributes.usage_limits);
+            a.set_tags(kms.vendor_id(), &snapshot.tags)?;
         }
         operations.push(AtomicOperation::UpdateObject((
             owm.id().to_owned(),
@@ -437,7 +447,10 @@ mod tests {
         extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
         kmip_attributes::Attribute,
         kmip_objects::ObjectType,
-        kmip_operations::{CreateSplitKey, Destroy, Encrypt, JoinSplitKey, SetAttribute},
+        kmip_operations::{
+            CreateSplitKey, Destroy, Encrypt, GetUsageAllocation, JoinSplitKey, SetAttribute,
+            SetDefaults,
+        },
         kmip_types::{Link, LinkType, SplitKeyMethod, UsageLimits, UsageLimitsUnit},
         requests::symmetric_key_create_request,
     };
@@ -680,6 +693,14 @@ mod tests {
                     protection_storage_masks: None,
                 })),
             ),
+            (
+                &owner,
+                Operation::GetUsageAllocation(GetUsageAllocation {
+                    unique_identifier: uid(&key),
+                    usage_limits_count: 1,
+                }),
+            ),
+            (&owner, Operation::SetDefaults(SetDefaults::default())),
         ];
         for (index, (user, operation)) in cases.into_iter().enumerate() {
             let mut budget = MAX_UNDO_SNAPSHOTS;
@@ -699,6 +720,63 @@ mod tests {
                 .0
                 .is_none()
         );
+        Ok(())
+    }
+
+    /// Adjust Attribute, Archive and Recover change one object's attributes: Undo restores them.
+    #[tokio::test]
+    async fn undo_reverts_adjust_attribute_and_archive() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+            kmip_operations::{AdjustAttribute, Archive},
+            kmip_types::{AdjustmentType, AdjustmentValue, AttributeReference, Tag},
+        };
+
+        let kms = test_kms().await?;
+        let owner = UserId::from("undo_adjust_owner@example.com");
+        let key = create_key(&kms, &owner).await?;
+        let uid = Some(UniqueIdentifier::TextString(key.clone()));
+
+        let adjust = AdjustAttribute {
+            unique_identifier: uid.clone(),
+            attribute_reference: AttributeReference::Standard(Tag::ProtectionPeriod),
+            adjustment_type: AdjustmentType::Increment,
+            adjustment_value: Some(AdjustmentValue::Interval(5)),
+        };
+        let mut budget = MAX_UNDO_SNAPSHOTS;
+        let pre_state = capture(
+            &kms,
+            &owner,
+            &Operation::AdjustAttribute(adjust.clone()),
+            &mut budget,
+        )
+        .await;
+        let response =
+            Operation::AdjustAttributeResponse(kms.adjust_attribute(adjust, &owner).await?);
+        let adjust_record = record(&kms, 0, pre_state, Some(&response))
+            .await
+            .ok_or_else(|| KmsError::InvalidRequest("must be undoable".to_owned()))?;
+        assert!(revert(&kms, &owner, &adjust_record).await);
+        let (_, attributes) = kms.database.retrieve_state(&key).await?.expect("key");
+        assert_eq!(attributes.protection_period, None);
+
+        let archive = Archive {
+            unique_identifier: uid,
+        };
+        let mut budget = MAX_UNDO_SNAPSHOTS;
+        let pre_state = capture(
+            &kms,
+            &owner,
+            &Operation::Archive(archive.clone()),
+            &mut budget,
+        )
+        .await;
+        let response = Operation::ArchiveResponse(kms.archive(archive, &owner).await?);
+        let archive_record = record(&kms, 0, pre_state, Some(&response))
+            .await
+            .ok_or_else(|| KmsError::InvalidRequest("must be undoable".to_owned()))?;
+        assert!(revert(&kms, &owner, &archive_record).await);
+        let (_, attributes) = kms.database.retrieve_state(&key).await?.expect("key");
+        assert_eq!(attributes.archive_date, None);
         Ok(())
     }
 

@@ -55,6 +55,7 @@ use crate::{
             rekey::versioned_update_op,
         },
         otel_metrics::outcome_label,
+        retrieve_object_utils::ensure_not_reserved_for_tsa,
         uid_utils::{
             KeysetVersion, ObjectHandle, as_keyset_ref, parse_keyset_identifier,
             resolve_keyset_to_single_uid, resolve_uids, walk_keyset_chain,
@@ -66,8 +67,9 @@ use crate::{
     result::{KResult, KResultHelper},
 };
 
-/// Attempts made to reserve usage limits against concurrent updates of the same key.
-const USAGE_LIMITS_MAX_ATTEMPTS: usize = 8;
+/// Attempts of a version-conditional attribute update against concurrent updates of the same
+/// object, before the request fails with `Conflict`.
+pub(crate) const VERSIONED_UPDATE_MAX_ATTEMPTS: usize = 8;
 
 // ─── Key lifecycle initialization ─────────────────────────────────────────────
 
@@ -281,6 +283,17 @@ pub(crate) trait CryptoOpSpec {
         prefix: &str,
     ) -> impl Future<Output = KResult<Self::Response>> + Send;
 
+    /// Execute the operation via a crypto oracle on the resolved object `owm`, so that its
+    /// stored attributes can complete the request.
+    fn execute_oracle_with_object(
+        kms: &KMS,
+        request: &Self::Request,
+        owm: &ObjectWithMetadata,
+        prefix: &str,
+    ) -> impl Future<Output = KResult<Self::Response>> + Send {
+        Self::execute_oracle(kms, request, owm.id(), prefix)
+    }
+
     /// Execute one oracle member of a keyset walk without unauthenticated default fallbacks.
     fn execute_oracle_for_keyset(
         kms: &KMS,
@@ -288,7 +301,7 @@ pub(crate) trait CryptoOpSpec {
         owm: &ObjectWithMetadata,
         prefix: &str,
     ) -> impl Future<Output = KResult<Self::Response>> + Send {
-        Self::execute_oracle(kms, request, owm.id(), prefix)
+        Self::execute_oracle_with_object(kms, request, owm, prefix)
     }
 }
 
@@ -326,6 +339,7 @@ fn ineligibility_reason(operation: KmipOperation, owm: &ObjectWithMetadata) -> O
         ],
         KmipOperation::Sign => &[ObjectType::PrivateKey, ObjectType::PGPKey],
         KmipOperation::SignatureVerify => &[
+            ObjectType::Certificate,
             ObjectType::PublicKey,
             ObjectType::PrivateKey,
             ObjectType::PGPKey,
@@ -596,6 +610,7 @@ impl KMS {
         // Algorithm policy enforcement only inspects `KeyBlock`/`Attributes` metadata
         // (algorithm, length, curve), which is identical whether the key is wrapped or
         // not, so it can run once on `owm`, before any unwrapping takes place.
+        ensure_not_reserved_for_tsa(self, owm, Op::KMIP_OP).await?;
         enforce_kmip_algorithm_policy_for_retrieved_key(&self.params, Op::OP_NAME, owm.id(), owm)?;
         owm.enforce_usage_limits(data_len)?;
 
@@ -671,7 +686,7 @@ impl KMS {
         let result = if keyset_member {
             Op::execute_oracle_for_keyset(self, request, owm, prefix).await
         } else {
-            Op::execute_oracle(self, request, uid, prefix).await
+            Op::execute_oracle_with_object(self, request, owm, prefix).await
         };
         if let Some(metrics) = &self.metrics {
             let model =
@@ -735,6 +750,7 @@ impl KMS {
                 continue;
             }
 
+            ensure_not_reserved_for_tsa(self, &owm, Op::KMIP_OP).await?;
             Op::check_keyset_walk(&owm, request)?;
 
             let result = if let ObjectHandle::Hsm { prefix, .. } = hsm {
@@ -881,25 +897,46 @@ impl KMS {
         op_name: &str,
         data_len: usize,
     ) -> KResult<()> {
-        let mut fresh: Option<Arc<ObjectWithMetadata>> = None;
-        for _ in 0..USAGE_LIMITS_MAX_ATTEMPTS {
-            // `Database::atomic` invalidates the cache on `Conflict`, so a re-read is fresh.
-            let current: &ObjectWithMetadata = fresh.as_deref().unwrap_or(owm);
+        self.update_attributes_versioned(owm, user, op_name, |current, target| {
             // The conflict may come from a concurrent disable: re-check the fresh copy.
             ensure_enabled(current)?;
             current.enforce_usage_limits(data_len)?;
-            // The limit may have been deleted concurrently.
-            let Some(mut limits) = current.attributes().usage_limits.clone() else {
-                return Ok(());
-            };
-            limits.consume(data_len);
+            // The limit may have been deleted concurrently: nothing to consume.
+            if let Some(mut limits) = current.attributes().usage_limits.clone() {
+                limits.consume(data_len);
+                target.usage_limits = Some(limits);
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// Persists an attribute change of the stored object, conditional on its stored version and
+    /// retried on a fresh read after a `Conflict`, so concurrent updates are never lost (the
+    /// Usage Limits Count can never be overrun).
+    ///
+    /// `apply(current, target)` derives the change from `current`, the stored object, and
+    /// writes it into `target`. It runs on the metadata attributes, then on the key-block copy
+    /// inside the object that Get and Export return, so both stay in step; a wrapped object has
+    /// no readable key-block attributes and stays untouched. An error from `apply` aborts the
+    /// update. The stored (still wrapped) object is persisted, never an unwrapped copy
+    /// (COSMIAN-2026-015).
+    pub(crate) async fn update_attributes_versioned(
+        &self,
+        owm: &ObjectWithMetadata,
+        user: &UserId,
+        op_name: &str,
+        apply: impl Fn(&ObjectWithMetadata, &mut Attributes) -> KResult<()>,
+    ) -> KResult<()> {
+        let mut fresh: Option<Arc<ObjectWithMetadata>> = None;
+        for _ in 0..VERSIONED_UPDATE_MAX_ATTEMPTS {
+            // `Database::atomic` invalidates the cache on `Conflict`, so a re-read is fresh.
+            let current: &ObjectWithMetadata = fresh.as_deref().unwrap_or(owm);
             let mut attributes = current.attributes().clone();
-            attributes.usage_limits = Some(limits.clone());
-            // Get and Export return the key-block copy inside the object: keep both in step.
-            // A wrapped object has no readable key-block attributes and stays untouched.
+            apply(current, &mut attributes)?;
             let mut object = current.object().clone();
             if let Ok(object_attributes) = object.attributes_mut() {
-                object_attributes.usage_limits = Some(limits);
+                apply(current, object_attributes)?;
             }
             let op = versioned_update_op(current, object, attributes);
             match self
@@ -919,13 +956,14 @@ impl KMS {
                 }
                 Err(e) => {
                     return Err(KmsError::ServerError(format!(
-                        "{op_name}: failed to persist updated usage limits: {e}"
+                        "{op_name}: failed to persist the updated attributes of {}: {e}",
+                        owm.id()
                     )));
                 }
             }
         }
         Err(KmsError::Conflict(format!(
-            "{op_name}: the usage limits of {} changed concurrently, retry the request",
+            "{op_name}: the attributes of {} changed concurrently, retry the request",
             owm.id()
         )))
     }

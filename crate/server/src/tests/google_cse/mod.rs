@@ -25,7 +25,7 @@ use cosmian_kms_server_database::reexport::{
         },
         ttlv::{TTLV, from_ttlv},
     },
-    cosmian_kms_crypto::crypto::is_fips_build,
+    cosmian_kms_crypto::crypto::{is_fips_build, symmetric::rfc5649::rfc5649_wrap},
 };
 use cosmian_logger::{debug, log_init};
 use hex::{FromHex, ToHex};
@@ -115,16 +115,30 @@ pub(crate) fn read_object_from_json_ttlv_bytes(bytes: &[u8]) -> KResult<Object> 
     Ok(object)
 }
 
+/// The `google_cse` key of the default test apps (and of KMS-A in the two-KACLS tests).
+pub(crate) const GOOGLE_CSE_KEY_FILE: &str =
+    "../../documentation/docs/google_cse/17fd53a2-a753-4ec4-800b-ccc68bc70480.demo.key.json";
+
+/// The `google_cse` key of KMS-B, the original KACLS of the two-KACLS tests.
+pub(crate) const ORIGINAL_KMS_CSE_KEY_FILE: &str =
+    "../../documentation/docs/google_cse/original_kms_cse_key.demo.key.json";
+
+/// A 34-byte Google DEK: protobuf field `0x1a 0x20` then 32 key bytes.
+pub(crate) const GOOGLE_DEK: &str = "GiBtiozOv+COIrEPxPUYH9gFKw1tY9kBzHaW/gSi7u9ZLA==";
+
+/// Wrap `dek` as KMS <= 4.18 did: RFC 5649 under the symmetric key of `key_file`, base64.
+pub(crate) fn legacy_wrapped_key(dek: &[u8], key_file: &str) -> KResult<String> {
+    let object = read_object_from_json_ttlv_bytes(&read_bytes_from_file(&key_file)?)?;
+    let kek = object.key_block()?.key_bytes()?;
+    Ok(general_purpose::STANDARD.encode(rfc5649_wrap(dek, &kek)?))
+}
+
 pub(crate) async fn import_google_cse_symmetric_key_with_access<B, S>(app: &S) -> KResult<()>
 where
     S: Service<Request, Response = ServiceResponse<B>, Error = actix_web::Error>,
     B: MessageBody,
 {
-    import_google_cse_key_file_with_access(
-        app,
-        "../../documentation/docs/google_cse/17fd53a2-a753-4ec4-800b-ccc68bc70480.demo.key.json",
-    )
-    .await
+    import_google_cse_key_file_with_access(app, GOOGLE_CSE_KEY_FILE).await
 }
 
 /// Import the KMIP JSON TTLV symmetric key stored in `key_file` as the `google_cse` key and
@@ -650,6 +664,7 @@ async fn test_google_cse_custom_jwt() -> KResult<()> {
             jwt_audience: Some(vec!["kacls-migration".to_owned()]),
             jwks: Arc::new(jwks_manager),
             accept_spiffe_subject: false,
+            accept_any_subject: false,
         }]),
         authorization: HashMap::new(),
     };
@@ -739,6 +754,7 @@ async fn test_google_cse_custom_jwt_multi_audience_match() -> KResult<()> {
             jwt_audience: Some(vec!["wrong-aud".to_owned(), "kacls-migration".to_owned()]),
             jwks: Arc::new(jwks_manager),
             accept_spiffe_subject: false,
+            accept_any_subject: false,
         }]),
         authorization: HashMap::new(),
     };
@@ -827,6 +843,7 @@ async fn test_google_cse_custom_jwt_multi_audience_nomatch() -> KResult<()> {
         jwt_audience: Some(vec!["wrong1".to_owned(), "wrong2".to_owned()]),
         jwks: Arc::new(jwks_manager),
         accept_spiffe_subject: false,
+        accept_any_subject: false,
     };
 
     wrong_audience_config

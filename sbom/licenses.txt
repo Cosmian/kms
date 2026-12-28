@@ -112,6 +112,7 @@ cosmian_kms_interfaces@5.31.0 (1): BUSL-1.1
 cosmian_kms_k8s_operator@5.31.0 (1): BUSL-1.1
 cosmian_kms_k8s_plugin@5.31.0 (1): BUSL-1.1
 cosmian_kms_k8s_plugin_proto@5.31.0 (1): BUSL-1.1
+cosmian_kms_python@5.31.0 (1): BUSL-1.1
 cosmian_kms_secret_backends@5.31.0 (1): BUSL-1.1
 cosmian_kms_server@5.31.0 (1): BUSL-1.1
 cosmian_kms_server_database@5.31.0 (1): BUSL-1.1
@@ -392,6 +393,12 @@ prost-types@0.14.4 (1): Apache-2.0
 proteccio_pkcs11_loader@5.31.0 (1): BUSL-1.1
 psl-types@2.0.11 (2): MIT, Apache-2.0
 publicsuffix@2.3.0 (2): MIT, Apache-2.0
+pyo3@0.30.1 (2): MIT, Apache-2.0
+pyo3-async-runtimes@0.30.0 (1): Apache-2.0
+pyo3-build-config@0.30.1 (2): MIT, Apache-2.0
+pyo3-ffi@0.30.1 (2): MIT, Apache-2.0
+pyo3-macros@0.30.1 (2): MIT, Apache-2.0
+pyo3-macros-backend@0.30.1 (2): MIT, Apache-2.0
 quanta@0.12.6 (1): MIT
 quick-xml@0.42.0 (1): MIT
 quote@1.0.47 (2): MIT, Apache-2.0
@@ -501,6 +508,7 @@ sync_wrapper@1.0.2 (1): Apache-2.0
 synstructure@0.13.2 (1): MIT
 syslog-tracing@0.3.1 (1): MIT
 tagptr@0.2.0 (2): MIT, Apache-2.0
+target-lexicon@0.13.6 (1): Apache-2.0 WITH LLVM-exception
 tempfile@3.27.0 (2): MIT, Apache-2.0
 test_kms_server@5.31.0 (1): BUSL-1.1
 thiserror@1.0.69 (2): MIT, Apache-2.0

@@ -115,6 +115,10 @@ pub(crate) async fn certify_for_owner(
         crate::core::operations::attributes::policy::check_attributes_rotate_name_type(
             "Certify", attrs,
         )?;
+        crate::core::operations::attributes::policy::check_generation_attributes(
+            kms.vendor_id(),
+            attrs,
+        )?;
     }
 
     // To generate the certificate, we really want to compose the following functions
@@ -132,6 +136,7 @@ pub(crate) async fn certify_for_owner(
         &subject,
         request,
         kms.params.kms_public_url.as_deref(),
+        user,
     ))
     .await?;
     // KMIP 2.1 §4.57 transition 1: a new object starts Pre-Active unless the request

@@ -1,0 +1,4 @@
+Logos: Simple Icons v13.21.0 (https://simpleicons.org/), CC0 1.0, recoloured with each brand's Simple Icons hex
+(near-black and very light brands set to #888888 so they stay visible on both light and dark themes).
+generic-*.svg: Eviden KMS diagram kit icons (documentation/diagram-kit/icons.svg) recoloured #888888, used where a brand has no Simple Icons logo.
+All trademarks and logos belong to their respective owners; their use here does not imply endorsement.

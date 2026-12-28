@@ -6,7 +6,7 @@ use std::{
 
 use clap::Parser;
 use cosmian_kms_client::{
-    ExportObjectParams, KmsClient, export_object,
+    ExportObjectParams, KmsClient, OutputFile, export_object,
     kmip_2_1::{
         kmip_attributes::Attributes,
         kmip_data_structures::KeyWrappingSpecification,
@@ -30,6 +30,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     actions::{
+        attributes::ensure_key_active,
         console,
         labels::KEY_ID,
         shared::get_key_uid,
@@ -54,6 +55,7 @@ use crate::{
 ///    The ephemeral DEK key has a size of 256 bits (512 bits for XTS).
 ///
 /// To encrypt the data server side, do not specify the key encryption algorithm.
+/// `aes-ccm` is server side only: client side file encryption streams the data, which CCM cannot.
 ///
 /// The bytes written to the output file are the concatenation of
 ///   - if client side encryption is used:
@@ -112,14 +114,15 @@ pub struct EncryptAction {
     #[clap(required = false, long, short = 'o')]
     pub(crate) output_file: Option<PathBuf>,
 
-    /// Optional nonce/IV (or tweak for XTS) as a hex string.
+    /// Optional nonce/IV (or tweak for XTS) as a hex string:
+    /// 16 bytes for aes-ctr, aes-cfb and aes-ofb, 12 bytes for aes-ccm.
     /// If not provided, a random value is generated.
     #[clap(required = false, long, short = 'n')]
     pub(crate) nonce: Option<String>,
 
     /// Optional additional authentication data as a hex string.
     /// This data needs to be provided back for decryption.
-    /// This data is ignored with XTS.
+    /// This data is ignored with XTS, CBC, CTR, CFB and OFB.
     #[clap(required = false, long, short = 'a')]
     pub(crate) authentication_data: Option<String>,
 }
@@ -161,8 +164,7 @@ impl EncryptAction {
             .output_file
             .clone()
             .unwrap_or_else(|| self.input_file.with_extension("enc"));
-        let mut output_file = File::create(&output_file_name)
-            .with_context(|| "failed to write the encrypted file")?;
+        let mut output_file = OutputFile::create(&output_file_name)?;
 
         if let Some(key_encryption_algorithm) = self.key_encryption_algorithm {
             self.client_side_encrypt_with_file(
@@ -182,17 +184,19 @@ impl EncryptAction {
             // Read the file to encrypt
             let plaintext = read_bytes_from_file(&self.input_file)
                 .with_context(|| "Cannot read bytes from the file to encrypt")?;
-            let (nonce, data, tag) = self
+            let (returned_nonce, data, tag) = self
                 .server_side_encrypt(
                     &kms_rest_client,
                     &id,
                     self.data_encryption_algorithm.into(),
-                    nonce,
+                    nonce.clone(),
                     plaintext,
                     authentication_data,
                 )
                 .await?;
-            if let Some(nonce) = nonce {
+            // The server returns only an IV it generated (KMIP 2.1 §6.1.17): write the caller's
+            // nonce otherwise, so the file stays decryptable.
+            if let Some(nonce) = returned_nonce.or(nonce) {
                 output_file
                     .write_all(&nonce)
                     .with_context(|| "failed to write the nonce")?;
@@ -206,6 +210,7 @@ impl EncryptAction {
                     .context("failed to write the authentication tag")?;
             }
         }
+        output_file.commit()?;
 
         let stdout = format!(
             "The encrypted file is available at {}",
@@ -276,7 +281,7 @@ impl EncryptAction {
         kms_rest_client: KmsClient,
         params: ClientSideEncryptParams<'_>,
         input_file_name: &Path,
-        output_file: &mut File,
+        output_file: &mut impl Write,
     ) -> KmsCliResult<Zeroizing<Vec<u8>>> {
         let ClientSideEncryptParams {
             kek_id,
@@ -406,6 +411,7 @@ impl EncryptAction {
         trace!("dek (len={})", dek.len());
 
         // First export the KEK locally
+        ensure_key_active(kms_rest_client, kek_id).await?;
         let wrapping_key = export_object(
             kms_rest_client,
             kek_id,

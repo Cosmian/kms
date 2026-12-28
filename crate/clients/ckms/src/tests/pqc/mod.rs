@@ -1,3 +1,4 @@
+mod kem_dem;
 mod rotation_policy;
 
 use std::{path::Path, process::Command};
@@ -65,7 +66,7 @@ fn pqc_encapsulate(
     cmd.env(CKMS_CONF_ENV, cli_conf_path);
 
     let output_str = output_file.to_str().unwrap();
-    let args = vec!["encrypt", "--key-id", public_key_id, "-o", output_str];
+    let args = vec!["encapsulate", "--key-id", public_key_id, "-o", output_str];
     cmd.arg(SUB_COMMAND).args(args);
 
     let output = recover_cmd_logs(&mut cmd);
@@ -91,7 +92,7 @@ fn pqc_decapsulate(
     let input_str = input_file.to_str().unwrap();
     let output_str = output_file.to_str().unwrap();
     let args = vec![
-        "decrypt",
+        "decapsulate",
         "--key-id",
         private_key_id,
         input_str,
@@ -178,7 +179,7 @@ fn test_kem(cli_conf_path: &str, name: &str, algorithm: &str) -> CosmianResult<(
         &encapsulation_file,
         &session_key_file,
     )?;
-    // `pqc encrypt` writes the shared secret next to the encapsulation, as `<output>.key`
+    // `pqc encapsulate` writes the shared secret next to the encapsulation, as `<output>.key`
     let shared_secret = std::fs::read(encapsulation_file.with_extension("key"))?;
     let session_key = std::fs::read(&session_key_file)?;
     assert_ne!(session_key.len(), 0);
@@ -225,6 +226,31 @@ async fn test_pqc_ml_kem_ckms() -> CosmianResult<()> {
     test_kem(&owner_conf_path, "PQC ML-KEM-768", "ml-kem-768")?;
     test_kem(&owner_conf_path, "PQC ML-KEM-1024", "ml-kem-1024")?;
 
+    Ok(())
+}
+
+/// ML-KEM implicit rejection: another private key yields another secret, not an error.
+#[tokio::test]
+async fn test_pqc_decapsulate_with_another_private_key() -> CosmianResult<()> {
+    let ctx = start_default_test_kms_server().await;
+    let owner_conf_path = owner_config(ctx);
+    let tmp_dir = TempDir::new()?;
+    let encapsulation_file = tmp_dir.path().join("encapsulation.enc");
+    let other_secret_file = tmp_dir.path().join("other.key");
+
+    let (_, ek_id) = create_pqc_key_pair(&owner_conf_path, "ml-kem-768", &[])?;
+    let (other_dk_id, _) = create_pqc_key_pair(&owner_conf_path, "ml-kem-768", &[])?;
+    pqc_encapsulate(&owner_conf_path, &ek_id, &encapsulation_file)?;
+    pqc_decapsulate(
+        &owner_conf_path,
+        &other_dk_id,
+        &encapsulation_file,
+        &other_secret_file,
+    )?;
+    assert_ne!(
+        std::fs::read(&other_secret_file)?,
+        std::fs::read(encapsulation_file.with_extension("key"))?
+    );
     Ok(())
 }
 

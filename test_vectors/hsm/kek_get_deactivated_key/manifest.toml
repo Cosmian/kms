@@ -1,0 +1,59 @@
+name = "KEK-wrapped: Get of a Deactivated key returns its current State"
+description = """\
+An AES-256 key created on a KMS server with the SoftHSM2 KEK enabled is stored wrapped at rest, \
+so Revoke cannot update the attributes inside its key block. KMIP 2.1 §6.1.19: Get still returns \
+the key with its current State (Deactivated), not the State it was wrapped with (Active). \
+The same holds when the server unwraps the key and wraps it again for the client with \
+TTLVEncoding (KMIP 2.1 §3.3), which seals the whole Key Value, attributes included: the \
+deterministic AES key wrap (RFC 5649) of the same request then differs before and after Revoke.\
+"""
+server_type = "hsm_kek"
+requires_env = ["HSM_SLOT_ID"]
+backends = ["sqlite"]
+
+[[steps]]
+operation = "Create"
+request = "step1_create.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Create"
+request = "step2_create_wrapping_key.json"
+assert_success = true
+
+[steps.capture]
+wrapping_key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Get"
+request = "step3_get_wrapped.json"
+assert_success = true
+
+[steps.capture]
+wrapped_active = "KeyValue"
+
+[[steps]]
+operation = "Revoke"
+request = "step4_revoke.json"
+assert_success = true
+
+# Same request: the wrapped Key Value must now encode the Deactivated State.
+[[steps]]
+operation = "Get"
+request = "step3_get_wrapped.json"
+assert_success = true
+
+[steps.assert_none_field]
+KeyValue = "{{wrapped_active}}"
+
+[[steps]]
+operation = "Get"
+request = "step6_get.json"
+assert_success = true
+
+[steps.assert_fields]
+ObjectType = "SymmetricKey"
+State = "Deactivated"

@@ -74,9 +74,9 @@ async fn make_root(kms: &KMS, owner: &UserId) -> KResult<(String, String)> {
         cryptographic_length: Some(2048),
         activation_date: Some(OffsetDateTime::now_utc() - time::Duration::seconds(1)),
         certificate_attributes: Some(
-            cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CertificateAttributes::parse_subject_line(
+            Box::new(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CertificateAttributes::parse_subject_line(
                 "C=FR, O=KMS Test, CN=Offline Root",
-            )?,
+            )?),
         ),
         vendor_attributes: Some(vec![extension_attribute()]),
         ..Attributes::default()
@@ -480,9 +480,9 @@ async fn make_leaf(kms: &KMS, owner: &UserId, root_id: &str, root_sk_id: &str) -
         cryptographic_length: Some(2048),
         activation_date: Some(OffsetDateTime::now_utc() - time::Duration::seconds(1)),
         certificate_attributes: Some(
-            cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CertificateAttributes::parse_subject_line(
+            Box::new(cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CertificateAttributes::parse_subject_line(
                 "C=FR, O=KMS Test, CN=Leaf",
-            )?,
+            )?),
         ),
         ..Attributes::default()
     };

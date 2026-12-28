@@ -14,8 +14,8 @@ use cosmian_kms_server_database::reexport::{
                 Sign, SignatureVerify,
             },
             kmip_types::{
-                CryptographicAlgorithm, CryptographicParameters, DigitalSignatureAlgorithm,
-                KeyFormatType, OperationEnumeration, RecommendedCurve,
+                CryptographicAlgorithm, CryptographicParameters, DerivationMethod,
+                DigitalSignatureAlgorithm, KeyFormatType, OperationEnumeration, RecommendedCurve,
             },
         },
         ttlv::{TTLV, TtlvDeserializer},
@@ -266,7 +266,8 @@ pub(crate) fn enforce_kmip_algorithm_policy_for_public_key<T: HasPublic>(
     let wl = KmipWhitelists::from_params(&params.kmip_policy);
     (|| -> KResult<()> {
         let (alg, curve) = match public_key.id() {
-            Id::RSA => {
+            // An `id-RSASSA-PSS` key (RFC 4055) is an RSA key restricted to PSS: same algorithm and sizes.
+            Id::RSA | Id::RSA_PSS => {
                 validate_algorithm(CryptographicAlgorithm::RSA, wl.algorithms.as_ref())?;
                 let bits = i32::try_from(public_key.bits()).map_err(|e| {
                     KmsError::InvalidRequest(format!("{operation_tag}: invalid RSA key size: {e}"))
@@ -320,26 +321,9 @@ pub(crate) fn enforce_kmip_algorithm_policy_for_public_key<T: HasPublic>(
     .map_err(|e| wrap_policy_error(e, operation_tag, "denied by algorithm policy"))
 }
 
-/// Certify from a PKCS#10 request: its public key and, for RSA and EC keys (whose signature
-/// names a hash), its signature algorithm must satisfy the active algorithm policy.
-pub(crate) fn enforce_kmip_algorithm_policy_for_csr(
-    params: &ServerParams,
-    csr: &X509ReqRef,
-) -> KResult<()> {
-    if params.kmip_policy.policy_id.is_none() {
-        return Ok(());
-    }
-    let key = csr.public_key()?;
-    enforce_kmip_algorithm_policy_for_public_key(params, "Certify", &key, None)?;
-    if !matches!(key.id(), Id::RSA | Id::EC) {
-        return Ok(());
-    }
-    let der = csr.to_der()?;
-    let (_, req) = X509CertificationRequest::from_der(&der)
-        .map_err(|e| KmsError::InvalidRequest(format!("CSR cannot be parsed: {e}")))?;
-    let oid = req.signature_algorithm.algorithm.to_id_string();
-    let nid = nid_of(&oid);
-    let sig = match nid {
+/// The KMIP Digital Signature Algorithm (KMIP 2.1 §11.17) of an X.509 signature algorithm NID.
+pub(crate) fn digital_signature_algorithm_of(nid: Nid) -> Option<DigitalSignatureAlgorithm> {
+    Some(match nid {
         Nid::MD5WITHRSAENCRYPTION => DigitalSignatureAlgorithm::MD5WithRSAEncryption,
         Nid::SHA1WITHRSAENCRYPTION => DigitalSignatureAlgorithm::SHA1WithRSAEncryption,
         Nid::SHA224WITHRSAENCRYPTION => DigitalSignatureAlgorithm::SHA224WithRSAEncryption,
@@ -353,20 +337,41 @@ pub(crate) fn enforce_kmip_algorithm_policy_for_csr(
         Nid::ECDSA_WITH_SHA384 => DigitalSignatureAlgorithm::ECDSAWithSHA384,
         Nid::ECDSA_WITH_SHA512 => DigitalSignatureAlgorithm::ECDSAWithSHA512,
         // `rust-openssl` has no constants for the RSA-with-SHA-3 NIDs: resolve them by name.
-        _ => SHA3_RSA_SIGNATURES
-            .iter()
-            .find(|(name, _)| nid != Nid::UNDEF && nid_by_name(name) == nid)
-            .map(|(_, sig)| *sig)
-            .ok_or_else(|| {
-                KmsError::Kmip21Error(
-                    ErrorReason::Constraint_Violation,
-                    format!(
-                        "Certify: CSR signature algorithm {oid} is not covered by the algorithm \
-                         policy"
-                    ),
-                )
-            })?,
-    };
+        _ => {
+            return SHA3_RSA_SIGNATURES
+                .iter()
+                .find(|(name, _)| nid != Nid::UNDEF && nid_by_name(name) == nid)
+                .map(|(_, sig)| *sig);
+        }
+    })
+}
+
+/// Certify from a PKCS#10 request: its public key and, for RSA and EC keys (whose signature
+/// names a hash), its signature algorithm must satisfy the active algorithm policy.
+pub(crate) fn enforce_kmip_algorithm_policy_for_csr(
+    params: &ServerParams,
+    csr: &X509ReqRef,
+) -> KResult<()> {
+    if params.kmip_policy.policy_id.is_none() {
+        return Ok(());
+    }
+    let key = csr.public_key()?;
+    enforce_kmip_algorithm_policy_for_public_key(params, "Certify", &key, None)?;
+    if !matches!(key.id(), Id::RSA | Id::RSA_PSS | Id::EC) {
+        return Ok(());
+    }
+    let der = csr.to_der()?;
+    let (_, req) = X509CertificationRequest::from_der(&der)
+        .map_err(|e| KmsError::InvalidRequest(format!("CSR cannot be parsed: {e}")))?;
+    let oid = req.signature_algorithm.algorithm.to_id_string();
+    let sig = digital_signature_algorithm_of(nid_of(&oid)).ok_or_else(|| {
+        KmsError::Kmip21Error(
+            ErrorReason::Constraint_Violation,
+            format!(
+                "Certify: CSR signature algorithm {oid} is not covered by the algorithm policy"
+            ),
+        )
+    })?;
     let wl = KmipWhitelists::from_params(&params.kmip_policy);
     validate_signature_algorithm(sig, wl.signature_algorithms.as_ref())
         .map_err(|e| wrap_policy_error(e, "Certify", "denied by algorithm policy"))
@@ -597,6 +602,16 @@ pub(crate) fn validate_ec_curve(params: &ServerParams, curve: RecommendedCurve) 
     }
     let wl = KmipWhitelists::from_params(&params.kmip_policy);
     validate_curve(curve, wl.curves.as_ref())
+}
+
+/// Enforce the AES key size allowlist on an AES key the KMS never stores, such as the
+/// content-encryption key of a CMS `EnvelopedData`, which no KMIP request names.
+pub(crate) fn validate_aes_key_size(params: &ServerParams, bits: i32) -> KResult<()> {
+    if params.kmip_policy.policy_id.is_none() {
+        return Ok(());
+    }
+    let wl = KmipWhitelists::from_params(&params.kmip_policy);
+    validate_key_size_bits(CryptographicAlgorithm::AES, bits, &wl)
 }
 
 /// Enforce the policy on the components of a `ConfigurableKEM` key as read from the key
@@ -847,7 +862,29 @@ fn validate_signature_verify(req: &SignatureVerify, wl: &KmipWhitelists) -> KRes
 }
 
 fn validate_derive_key(req: &DeriveKey, wl: &KmipWhitelists) -> KResult<()> {
-    validate_attributes(&req.attributes, wl)
+    validate_attributes(&req.attributes, wl)?;
+    let parameters = &req.derivation_parameters.cryptographic_parameters;
+    // Only the parameters a method uses are checked: clients (e.g. KMIPKit) send a Block
+    // Cipher Mode with every method, and only ENCRYPT encrypts.
+    match req.derivation_method {
+        DerivationMethod::ENCRYPT => validate_cryptographic_parameters(parameters, wl),
+        method => {
+            let Some(parameters) = parameters else {
+                return Ok(());
+            };
+            if let Some(alg) = parameters.cryptographic_algorithm {
+                validate_algorithm(alg, wl.algorithms.as_ref())?;
+            }
+            match parameters.hashing_algorithm {
+                Some(hash) if method == DerivationMethod::HASH => {
+                    validate_hashing_algorithm(hash, wl.hashes.as_ref())
+                }
+                // The other methods use the hash in an HMAC, as MAC does.
+                Some(hash) => validate_hashing_algorithm_for_mac(hash, wl.hashes.as_ref()),
+                None => Ok(()),
+            }
+        }
+    }
 }
 
 fn validate_create(req: &Create, wl: &KmipWhitelists) -> KResult<()> {
@@ -1368,8 +1405,11 @@ mod tests {
         cosmian_kmip::{
             kmip_0::kmip_types::State,
             kmip_2_1::{
-                extra::tagging::VENDOR_ID_COSMIAN, kmip_data_structures::KeyWrappingData,
-                kmip_objects::Object, requests::create_symmetric_key_kmip_object,
+                extra::tagging::VENDOR_ID_COSMIAN,
+                kmip_data_structures::{DerivationParameters, KeyWrappingData},
+                kmip_objects::Object,
+                kmip_types::{DerivationMethod, UniqueIdentifier},
+                requests::create_symmetric_key_kmip_object,
             },
         },
         cosmian_kms_crypto::openssl::openssl_private_key_to_kmip,
@@ -1378,10 +1418,11 @@ mod tests {
         ec::{EcGroup, EcKey},
         nid::Nid,
         pkey::PKey,
+        pkey_ctx::PkeyCtx,
     };
 
     use super::*;
-    use crate::config::{ClapConfig, KmipAllowlistsConfig};
+    use crate::config::{ClapConfig, KmipAllowlistsConfig, RsaKeySize};
 
     fn custom_policy(allowlists: KmipAllowlistsConfig) -> KResult<ServerParams> {
         let mut conf = ClapConfig::default();
@@ -1479,6 +1520,106 @@ mod tests {
         })?;
         let result =
             enforce_kmip_algorithm_policy_for_retrieved_key(&params, "Encrypt", "key", &owm);
+        assert!(is_denied(&result), "{result:?}");
+        Ok(())
+    }
+
+    /// An `id-RSASSA-PSS` public key (e.g. a CMS signer certificate) is checked like an RSA key:
+    /// its size against the RSA allowlist, not refused as an unknown key type.
+    #[test]
+    fn rsa_pss_public_key_is_checked_as_rsa() -> KResult<()> {
+        let mut ctx = PkeyCtx::new_id(Id::RSA_PSS)?;
+        ctx.keygen_init()?;
+        ctx.set_rsa_keygen_bits(2048)?;
+        let key = ctx.keygen()?;
+        assert_eq!(key.id(), Id::RSA_PSS);
+        let sizes = |sizes| {
+            custom_policy(KmipAllowlistsConfig {
+                rsa_key_sizes: Some(sizes),
+                ..KmipAllowlistsConfig::default()
+            })
+        };
+        enforce_kmip_algorithm_policy_for_public_key(
+            &sizes(vec![RsaKeySize::Rsa2048])?,
+            "CMS verify",
+            &key,
+            None,
+        )?;
+        let result = enforce_kmip_algorithm_policy_for_public_key(
+            &sizes(vec![RsaKeySize::Rsa3072])?,
+            "CMS verify",
+            &key,
+            None,
+        );
+        assert!(
+            matches!(&result, Err(KmsError::Kmip21Error(ErrorReason::Constraint_Violation, m)) if m.contains("RSA key size")),
+            "{result:?}"
+        );
+        Ok(())
+    }
+
+    /// The Cryptographic Parameters of a `DeriveKey` (PRF, hash, block cipher mode) are
+    /// checked like those of an `Encrypt`: ENCRYPT in ECB is refused when only GCM is allowed.
+    #[test]
+    fn derive_key_derivation_parameters_are_checked() -> KResult<()> {
+        let params = custom_policy(KmipAllowlistsConfig {
+            block_cipher_modes: Some(vec![BlockCipherMode::GCM]),
+            ..KmipAllowlistsConfig::default()
+        })?;
+        let derive = |method, mode, hashing_algorithm| {
+            Operation::DeriveKey(Box::new(DeriveKey::new_single_base(
+                ObjectType::SymmetricKey,
+                UniqueIdentifier::TextString("base".to_owned()),
+                method,
+                DerivationParameters {
+                    cryptographic_parameters: Some(CryptographicParameters {
+                        block_cipher_mode: Some(mode),
+                        hashing_algorithm,
+                        ..CryptographicParameters::default()
+                    }),
+                    ..DerivationParameters::default()
+                },
+                Attributes::default(),
+            )))
+        };
+        let result = enforce_kmip_algorithm_policy_for_request(
+            &params,
+            &derive(DerivationMethod::ENCRYPT, BlockCipherMode::ECB, None),
+        );
+        assert!(is_denied(&result), "{result:?}");
+        enforce_kmip_algorithm_policy_for_request(
+            &params,
+            &derive(DerivationMethod::ENCRYPT, BlockCipherMode::GCM, None),
+        )?;
+        // A method that does not encrypt ignores the Block Cipher Mode: not checked.
+        enforce_kmip_algorithm_policy_for_request(
+            &params,
+            &derive(DerivationMethod::HKDF, BlockCipherMode::CBC, None),
+        )?;
+        // The PRF hash is checked as for a MAC (HMAC-SHA-1 allowed when listed), HASH strictly.
+        let sha1_params = custom_policy(KmipAllowlistsConfig {
+            hashes: Some(vec![HashingAlgorithm::SHA1]),
+            ..KmipAllowlistsConfig::default()
+        })?;
+        let sha1 = Some(HashingAlgorithm::SHA1);
+        enforce_kmip_algorithm_policy_for_request(
+            &sha1_params,
+            &derive(DerivationMethod::NIST800_108F, BlockCipherMode::CBC, sha1),
+        )?;
+        let result = enforce_kmip_algorithm_policy_for_request(
+            &sha1_params,
+            &derive(DerivationMethod::HASH, BlockCipherMode::CBC, sha1),
+        );
+        assert!(is_denied(&result), "{result:?}");
+        // A hash outside the allow-list is still refused.
+        let result = enforce_kmip_algorithm_policy_for_request(
+            &sha1_params,
+            &derive(
+                DerivationMethod::PBKDF2,
+                BlockCipherMode::CBC,
+                Some(HashingAlgorithm::SHA384),
+            ),
+        );
         assert!(is_denied(&result), "{result:?}");
         Ok(())
     }

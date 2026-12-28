@@ -1,0 +1,18 @@
+name = "Negative: multi-part AES-CTR Encrypt"
+description = "AES-CTR is single-part only: an Encrypt with Init Indicator fails with Feature_Not_Supported"
+non_fips = true
+
+[[steps]]
+operation = "Create"
+request = "step1_create_key.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Encrypt"
+request = "step2_encrypt_init.json"
+assert_success = false
+assert_error_reason = "Feature_Not_Supported"
+assert_error_contains = "multi-part operations are not supported"

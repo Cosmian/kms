@@ -341,6 +341,9 @@ impl From<CryptoError> for DbError {
     fn from(e: CryptoError) -> Self {
         match e {
             CryptoError::Kmip(s) => Self::Kmip21Error(ErrorReason::Codec_Error, s),
+            CryptoError::BadCryptographicParameters(s) => {
+                Self::Kmip21Error(ErrorReason::Bad_Cryptographic_Parameters, s)
+            }
             CryptoError::InvalidSize(s)
             | CryptoError::InvalidTag(s)
             | CryptoError::Derivation(s)

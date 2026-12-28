@@ -1,0 +1,35 @@
+{
+  "tag": "SetAttribute",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{key_id}}"
+    },
+    {
+      "tag": "NewAttribute",
+      "value": [
+        {
+          "tag": "Attribute",
+          "value": [
+            {
+              "tag": "VendorIdentification",
+              "type": "TextString",
+              "value": "cosmian"
+            },
+            {
+              "tag": "AttributeName",
+              "type": "TextString",
+              "value": "x-cosmian-crypto-officer-ceremony"
+            },
+            {
+              "tag": "AttributeValue",
+              "type": "TextString",
+              "value": "true"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

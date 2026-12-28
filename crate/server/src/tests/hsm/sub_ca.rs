@@ -65,7 +65,8 @@ fn certify_request(subject: Option<&str>, links: &[(LinkType, &str)]) -> KResult
     let mut attributes = Attributes {
         certificate_attributes: subject
             .map(CertificateAttributes::parse_subject_line)
-            .transpose()?,
+            .transpose()?
+            .map(Box::new),
         vendor_attributes: Some(vec![VendorAttribute {
             vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
             attribute_name: VENDOR_ATTR_X509_EXTENSION.to_owned(),
@@ -509,7 +510,7 @@ pub(super) async fn test_hsm_sub_ca() -> KResult<()> {
     let kms = test_kms_with_config(clap_config).await?;
     let root = certificate(&kms, &owner, &root_id).await?;
     let sub = certificate(&kms, &owner, &sub_id).await?;
-    // ReCertify deactivated the original leaf (Get is refused): the renewed one is checked
+    // ReCertify deactivated the original leaf: the renewed one is checked
     let leaf = certificate(&kms, &owner, &renewed_id).await?;
     assert_eq!(
         ocsp_status(&kms, &root, &sub, &leaf).await?,

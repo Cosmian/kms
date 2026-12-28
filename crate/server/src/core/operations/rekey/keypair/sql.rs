@@ -518,6 +518,113 @@ mod tests {
         Ok(())
     }
 
+    /// Each replacement keeps the user tags of the key it replaces, and its own system tag.
+    ///
+    /// Guards: Cosmian/kms#1632
+    #[tokio::test]
+    async fn rotating_a_key_pair_keeps_user_tags() -> KResult<()> {
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("keypair_tags@example.com");
+        let request = create_ec_key_pair_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            ["signing", "team-b"],
+            RecommendedCurve::P256,
+            EcKeyUsage::SignAndKeyAgreement,
+            false,
+            None,
+        )?;
+        let pair = kms.create_key_pair(request, &user).await?;
+        let response = kms
+            .rekey_keypair(
+                ReKeyKeyPair {
+                    private_key_unique_identifier: Some(pair.private_key_unique_identifier.clone()),
+                    ..ReKeyKeyPair::default()
+                },
+                &user,
+            )
+            .await?;
+        for (new_uid, system_tag) in [
+            (response.private_key_unique_identifier.to_string(), "_sk"),
+            (response.public_key_unique_identifier.to_string(), "_pk"),
+        ] {
+            let tags = kms.database.retrieve_tags(&new_uid).await?;
+            for expected in ["signing", "team-b", system_tag] {
+                assert!(tags.contains(expected), "{expected} missing from {tags:?}");
+            }
+        }
+        // the user tags moved: the replaced pair only keeps its system tags
+        for (old_uid, system_tag) in [
+            (pair.private_key_unique_identifier.to_string(), "_sk"),
+            (pair.public_key_unique_identifier.to_string(), "_pk"),
+        ] {
+            let tags = kms.database.retrieve_tags(&old_uid).await?;
+            assert!(
+                tags.contains(system_tag),
+                "{system_tag} missing from {tags:?}"
+            );
+            assert!(
+                !tags.contains("signing") && !tags.contains("team-b"),
+                "user tags left on the replaced key: {tags:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// The JWKS endpoint serves Deactivated public keys so that tokens signed before a rotation
+    /// stay verifiable: the replaced public key keeps its `jwks` tag, and the replacement
+    /// inherits it, while the other user tags move.
+    #[tokio::test]
+    async fn rotating_a_key_pair_keeps_the_jwks_tag_on_both_public_keys() -> KResult<()> {
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("keypair_jwks@example.com");
+        let request = create_ec_key_pair_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            ["jwks", "team-jwks"],
+            RecommendedCurve::P256,
+            EcKeyUsage::SignAndKeyAgreement,
+            false,
+            None,
+        )?;
+        let pair = kms.create_key_pair(request, &user).await?;
+        let response = kms
+            .rekey_keypair(
+                ReKeyKeyPair {
+                    private_key_unique_identifier: Some(pair.private_key_unique_identifier.clone()),
+                    ..ReKeyKeyPair::default()
+                },
+                &user,
+            )
+            .await?;
+        let old_pk = kms
+            .database
+            .retrieve_tags(&pair.public_key_unique_identifier.to_string())
+            .await?;
+        assert!(old_pk.contains("jwks"), "{old_pk:?}");
+        assert!(!old_pk.contains("team-jwks"), "{old_pk:?}");
+        let new_pk = kms
+            .database
+            .retrieve_tags(&response.public_key_unique_identifier.to_string())
+            .await?;
+        assert!(
+            new_pk.contains("jwks") && new_pk.contains("team-jwks"),
+            "{new_pk:?}"
+        );
+        let old_object = kms
+            .database
+            .retrieve_object(&pair.public_key_unique_identifier.to_string())
+            .await?
+            .expect("the replaced public key is still stored");
+        assert!(
+            old_object
+                .attributes()
+                .get_tags(VENDOR_ID_COSMIAN)
+                .contains("jwks")
+        );
+        Ok(())
+    }
+
     /// A concurrent write to the public key alone rejects the whole rotation: neither
     /// replacement is persisted and the private key is not retired.
     #[tokio::test]

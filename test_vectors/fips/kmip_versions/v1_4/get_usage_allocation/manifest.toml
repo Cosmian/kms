@@ -1,0 +1,28 @@
+name = "KMIP 1.4 Get Usage Allocation"
+description = "Get Usage Allocation (KMIP 1.4 §4.18: Unique Identifier, Usage Limits Count) on an active key with Usage Limits, using KMIP 1.4 binary TTLV"
+wire_format = "binary"
+kmip_version = [1, 4]
+
+[[steps]]
+operation = "Create"
+request = "step1_create.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetUsageAllocation"
+request = "step2_get_usage_allocation.json"
+assert_success = true
+[steps.assert_fields]
+UniqueIdentifier = "{{key_id}}"
+
+[[steps]]
+operation = "Revoke"
+request = "step3_revoke.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step4_destroy.json"
+assert_success = true

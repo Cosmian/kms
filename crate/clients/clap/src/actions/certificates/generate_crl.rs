@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use clap::Parser;
-use cosmian_kms_client::KmsClient;
+use cosmian_kms_client::{KmsClient, write_bytes_to_file};
 
 use crate::{
     actions::{console, labels::CERTIFICATE_ID},
@@ -58,7 +58,7 @@ impl GenerateCrlAction {
             .get_bytes(&endpoint, Some(&query_params))
             .await?;
 
-        std::fs::write(&self.output_file, &bytes)?;
+        write_bytes_to_file(&bytes, &self.output_file)?;
 
         let stdout = console::Stdout::new(&format!(
             "CRL successfully generated and saved to {} ({} format, {} bytes)",

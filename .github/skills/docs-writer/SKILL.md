@@ -77,8 +77,12 @@ After writing the page, add nav entries to both `documentation/docs/SUMMARY.md` 
 
 If the page is in `documentation/docs/integrations/`, also:
 
-- Add a row to the matching README table with the correct relative link
+- Add a row to the matching table of the integrations overview `documentation/docs/integrations/index.md` (delegation model or KMIP version, status)
+- Add a logo + link item to the matching row of the README feature table (`<img src="./documentation/docs/images/logos/<brand>.svg" …>`; a `generic-*.svg` icon when the brand has no logo)
 - Never put an integration under a different category in README than in `SUMMARY.md`/`nav.yml`
+- Run `python3 .mise/scripts/docs/check_readme.py`: it fails on a broken README link or an overview integration missing from the README
+
+For any other page: when the README links to it (HSM support, quick start, use cases, benchmarks, certifications), update that link in the same change; never copy the page content into the README.
 
 ### 5. Technical Examples Sourcing Rule
 

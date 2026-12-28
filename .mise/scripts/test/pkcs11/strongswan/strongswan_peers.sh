@@ -75,7 +75,7 @@ charon-systemd {
     filelog { charon { path = ${dir}/charon.log  default = 1  ike = 2  cfg = 2  lib = 2  time_format = %H:%M:%S } }
 }
 CONF
-  # Authentication is RSA PKCS#1 v1.5 only: the KMS PKCS#11 library does not advertise RSA-PSS (#1584).
+  # Authentication is RSA PKCS#1 v1.5: the test does not cover strongSwan's rsa/pss-* schemes.
   cat >"${dir}/swanctl/swanctl.conf" <<CONF
 connections {
     ike {

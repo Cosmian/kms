@@ -1,7 +1,4 @@
-use cosmian_kmip::{
-    kmip_0::kmip_types::HashingAlgorithm as KmipHash,
-    kmip_2_1::kmip_types::{CryptographicParameters, DigitalSignatureAlgorithm, ValidityIndicator},
-};
+use cosmian_kmip::kmip_2_1::kmip_types::{CryptographicParameters, ValidityIndicator};
 #[cfg(feature = "non-fips")]
 use k256::ecdsa::{
     Signature as K256Signature, VerifyingKey as K256VerifyingKey,
@@ -17,7 +14,10 @@ use openssl::{
 
 #[cfg(feature = "non-fips")]
 use crate::crypto::elliptic_curves::VERIFY_256_DATA_LENGTH;
-use crate::error::{CryptoError, result::CryptoResult};
+use crate::{
+    crypto::{elliptic_curves::sign::ecdsa_digest, signature_scheme::SignInput},
+    error::{CryptoError, result::CryptoResult},
+};
 
 pub fn ecdsa_verify(
     verification_key: &PKey<Public>,
@@ -26,33 +26,14 @@ pub fn ecdsa_verify(
     crypto_params: &CryptographicParameters,
     is_digested: bool,
 ) -> CryptoResult<ValidityIndicator> {
-    let dsa = if let Some(dsa) = crypto_params.digital_signature_algorithm {
-        dsa
+    let input = if is_digested {
+        SignInput::Digested { len: data.len() }
     } else {
-        match crypto_params.hashing_algorithm.unwrap_or(KmipHash::SHA256) {
-            KmipHash::SHA256 => DigitalSignatureAlgorithm::ECDSAWithSHA256,
-            KmipHash::SHA384 => DigitalSignatureAlgorithm::ECDSAWithSHA384,
-            KmipHash::SHA512 => DigitalSignatureAlgorithm::ECDSAWithSHA512,
-            h => {
-                return Err(CryptoError::NotSupported(format!(
-                    "ECDSA unsupported hash: {h:?}"
-                )));
-            }
-        }
+        SignInput::Raw
     };
+    let md = ecdsa_digest(crypto_params, input)?;
 
-    let md = match dsa {
-        DigitalSignatureAlgorithm::ECDSAWithSHA256 => MessageDigest::sha256(),
-        DigitalSignatureAlgorithm::ECDSAWithSHA384 => MessageDigest::sha384(),
-        DigitalSignatureAlgorithm::ECDSAWithSHA512 => MessageDigest::sha512(),
-        _ => {
-            return Err(CryptoError::NotSupported(format!(
-                "ECDSA verify not supported: {dsa:?}"
-            )));
-        }
-    };
-
-    if is_secp256k1_prehashed_sha256(verification_key, dsa, is_digested) {
+    if is_secp256k1_prehashed_sha256(verification_key, md, is_digested) {
         return verify_secp256k1_prehashed(verification_key, data, signature);
     }
 
@@ -94,10 +75,10 @@ pub fn ecdsa_verify(
 #[cfg(feature = "non-fips")]
 fn is_secp256k1_prehashed_sha256(
     verification_key: &PKey<Public>,
-    dsa: DigitalSignatureAlgorithm,
+    md: MessageDigest,
     is_digested: bool,
 ) -> bool {
-    dsa == DigitalSignatureAlgorithm::ECDSAWithSHA256
+    md == MessageDigest::sha256()
         && is_digested
         && verification_key
             .ec_key()
@@ -107,7 +88,7 @@ fn is_secp256k1_prehashed_sha256(
 #[cfg(not(feature = "non-fips"))]
 const fn is_secp256k1_prehashed_sha256(
     _verification_key: &PKey<Public>,
-    _dsa: DigitalSignatureAlgorithm,
+    _md: MessageDigest,
     _is_digested: bool,
 ) -> bool {
     false
@@ -181,8 +162,12 @@ pub fn ed_verify(
 mod test {
     #[cfg(feature = "non-fips")]
     use {
-        super::*, crate::crypto::elliptic_curves::operation::ecdsa_sign,
-        cosmian_kmip::kmip_2_1::kmip_operations::Sign,
+        super::*,
+        crate::crypto::elliptic_curves::operation::ecdsa_sign,
+        cosmian_kmip::{
+            kmip_0::kmip_types::HashingAlgorithm as KmipHash,
+            kmip_2_1::{kmip_operations::Sign, kmip_types::DigitalSignatureAlgorithm},
+        },
     };
 
     #[cfg(feature = "non-fips")]

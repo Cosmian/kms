@@ -1,0 +1,70 @@
+{
+  "tag": "Create",
+  "value": [
+    {
+      "tag": "ObjectType",
+      "type": "Enumeration",
+      "value": "SymmetricKey"
+    },
+    {
+      "tag": "Attributes",
+      "value": [
+        {
+          "tag": "CryptographicAlgorithm",
+          "type": "Enumeration",
+          "value": "AES"
+        },
+        {
+          "tag": "CryptographicLength",
+          "type": "Integer",
+          "value": 256
+        },
+        {
+          "tag": "CryptographicUsageMask",
+          "type": "Integer",
+          "value": 12
+        },
+        {
+          "tag": "Attribute",
+          "value": [
+            {
+              "tag": "VendorIdentification",
+              "type": "TextString",
+              "value": "kmipkit"
+            },
+            {
+              "tag": "AttributeName",
+              "type": "TextString",
+              "value": "interop"
+            },
+            {
+              "tag": "AttributeValue",
+              "type": "TextString",
+              "value": "a vendor value"
+            }
+          ]
+        },
+        {
+          "tag": "Attribute",
+          "value": [
+            {
+              "tag": "VendorIdentification",
+              "type": "TextString",
+              "value": "cosmian"
+            },
+            {
+              "tag": "AttributeName",
+              "type": "TextString",
+              "value": "tag"
+            },
+            {
+              "tag": "AttributeValue",
+              "type": "TextString",
+              "value": "[\"vec-locate-vendor-1680\"]"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

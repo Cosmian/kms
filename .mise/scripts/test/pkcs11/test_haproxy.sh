@@ -9,13 +9,14 @@
 #   1. A KMS (test_data fixtures) creates an RSA-2048 key pair and a self-signed server certificate.
 #   2. HAProxy's `crt` file is the certificate followed by a PEM block that contains only a `pkcs11:`
 #      URI (pkcs11_tls_provision_key_cert). No private key is on disk.
-#   3. curl completes a verified TLS handshake through HAProxy and receives the backend's response,
-#      and the KMS server log shows the KMIP `Sign` operation(s) that served the handshake.
-#   4. After the KMS is stopped, a new handshake fails: HAProxy cannot sign without the KMS.
+#   3. curl and openssl s_client complete verified TLS 1.2 (s_client restricted to RSA PKCS#1 v1.5)
+#      and TLS 1.3 (RSA-PSS, CKM_SHA256_RSA_PKCS_PSS, #1584) handshakes through HAProxy, curl
+#      receives the backend's response, and the KMS server log shows the KMIP `Sign` operation(s)
+#      that served them.
+#   4. After the KMS is stopped, new TLS 1.2 and TLS 1.3 handshakes fail: HAProxy cannot sign
+#      without the KMS.
 #
-# Constraints of the current provider stack, reflected in the HAProxy configuration below:
-#   - TLS 1.2 with RSA PKCS#1 v1.5 signatures (#1584): `ssl-min-ver`/`ssl-max-ver TLSv1.2` and
-#     `sigalgs RSA+SHA256` on the `bind` line.
+# Constraint of the current provider stack, reflected in the HAProxy configuration below:
 #   - libcosmian_pkcs11 does not survive fork() (#1583): HAProxy must run as ONE process. It does
 #     when started in the foreground without `-W` (master-worker) and without `-D` (daemon); the TLS
 #     work is then done by the threads of that process (`nbthread`).
@@ -110,7 +111,7 @@ defaults
     timeout server 30s
 
 frontend https
-    bind 127.0.0.1:${HAPROXY_PORT} ssl crt ${PKI_DIR}/haproxy-tls.pem ssl-min-ver TLSv1.2 ssl-max-ver TLSv1.2 sigalgs RSA+SHA256
+    bind 127.0.0.1:${HAPROXY_PORT} ssl crt ${PKI_DIR}/haproxy-tls.pem ssl-min-ver TLSv1.2
     default_backend app
 
 backend app
@@ -136,29 +137,14 @@ if [ -n "$(pgrep -P "${HAPROXY_PID}" || true)" ]; then
   exit 1
 fi
 
-# ── TLS handshake served by the KMS ──────────────────────────────────────────
-sign_ops() { { grep -c '\[Sign\]' "${KMS_LOG_FILE}" || true; }; }
-signs_before="$(sign_ops)"
-
-response="$(curl --silent --show-error --max-time 30 --cacert "${PKI_DIR}/haproxy-tls.crt" \
-  "https://localhost:${HAPROXY_PORT}/")"
-echo "HAProxy answered: ${response}"
-[ "${response}" = "hello from the HAProxy backend, TLS key held by the KMS" ]
-
-signs_after="$(sign_ops)"
-if [ "${signs_after}" -le "${signs_before}" ]; then
-  echo "ERROR: no KMIP Sign operation reached the KMS during the TLS handshake" >&2
-  exit 1
-fi
-echo "OK: verified TLS handshake; the KMS served $((signs_after - signs_before)) KMIP Sign operation(s)."
+# ── TLS handshakes served by the KMS ─────────────────────────────────────────
+BODY="hello from the HAProxy backend, TLS key held by the KMS"
+pkcs11_tls_check_handshake "${HAPROXY_PORT}" "${PKI_DIR}/haproxy-tls.crt" "${BODY}" 1.2 'rsa_pkcs1|RSA$' RSA+SHA256
+pkcs11_tls_check_handshake "${HAPROXY_PORT}" "${PKI_DIR}/haproxy-tls.crt" "${BODY}" 1.3 'rsa_pss|RSA-PSS'
 
 # ── Negative control: without the KMS, HAProxy cannot complete a handshake ───
 kms_stop
-if curl --silent --max-time 30 --cacert "${PKI_DIR}/haproxy-tls.crt" "https://localhost:${HAPROXY_PORT}/" >/dev/null 2>&1; then
-  echo "ERROR: HAProxy completed a TLS handshake with the KMS stopped" >&2
-  exit 1
-fi
-echo "OK: with the KMS stopped, the TLS handshake fails."
+pkcs11_tls_check_handshakes_fail "${HAPROXY_PORT}" "${PKI_DIR}/haproxy-tls.crt" HAProxy
 
 echo "========================================="
 echo "HAProxy PKCS#11 TLS integration test passed!"

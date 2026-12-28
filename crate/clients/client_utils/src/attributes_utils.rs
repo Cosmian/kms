@@ -363,6 +363,9 @@ pub fn parse_selected_attributes(
             Tag::RotateAutomatic => {
                 insert_if_some!(results, tag, attributes.rotate_automatic.as_ref());
             }
+            Tag::State => {
+                insert_if_some!(results, tag, attributes.state.as_ref());
+            }
             Tag::RotateGeneration => {
                 insert_if_some!(results, tag, attributes.rotate_generation.as_ref());
             }

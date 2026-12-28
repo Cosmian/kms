@@ -932,6 +932,11 @@ async fn process_operation(
         | Operation::LoginResponse(_)
         | Operation::LogoutResponse(_)
         | Operation::SetConstraintsResponse(_)
+        | Operation::SetDefaultsResponse(_)
+        | Operation::AdjustAttributeResponse(_)
+        | Operation::ArchiveResponse(_)
+        | Operation::RecoverResponse(_)
+        | Operation::GetUsageAllocationResponse(_)
         | Operation::PingResponse(_)
         | Operation::GetConstraintsResponse(_) => {
             return Err(KmsError::Kmip21Error(
@@ -967,6 +972,21 @@ async fn process_operation(
         Operation::SetConstraints(kmip_request) => Operation::SetConstraintsResponse(
             super::constraints::set_constraints(kms, kmip_request, user)?,
         ),
+        Operation::SetDefaults(kmip_request) => Operation::SetDefaultsResponse(
+            super::defaults::set_defaults(kms, kmip_request, user)?,
+        ),
+        Operation::AdjustAttribute(kmip_request) => Operation::AdjustAttributeResponse(
+            kms.adjust_attribute(kmip_request, user).await?,
+        ),
+        Operation::Archive(kmip_request) => {
+            Operation::ArchiveResponse(kms.archive(kmip_request, user).await?)
+        }
+        Operation::Recover(kmip_request) => {
+            Operation::RecoverResponse(kms.recover(kmip_request, user).await?)
+        }
+        Operation::GetUsageAllocation(kmip_request) => Operation::GetUsageAllocationResponse(
+            kms.get_usage_allocation(kmip_request, user).await?,
+        ),
         Operation::Ping(_) => Operation::PingResponse(PingResponse),
         Operation::GetConstraints(_) => {
             Operation::GetConstraintsResponse(super::constraints::get_constraints(kms))
@@ -1000,14 +1020,14 @@ async fn process_operation(
                 kms.certify(*kmip_request, user)
                     .await?,
             ),
-            Operation::Create(kmip_request) => Operation::CreateResponse(
-                kms.create(*kmip_request, user)
-                    .await?,
-            ),
-            Operation::CreateKeyPair(kmip_request) => Operation::CreateKeyPairResponse(
-                kms.create_key_pair(*kmip_request, user)
-                    .await?,
-            ),
+            Operation::Create(mut kmip_request) => {
+                kms.apply_object_defaults_to_create(&mut kmip_request)?;
+                Operation::CreateResponse(kms.create(*kmip_request, user).await?)
+            }
+            Operation::CreateKeyPair(mut kmip_request) => {
+                kms.apply_object_defaults_to_create_key_pair(&mut kmip_request)?;
+                Operation::CreateKeyPairResponse(kms.create_key_pair(*kmip_request, user).await?)
+            }
             Operation::Decrypt(kmip_request) => {
                 Operation::DecryptResponse(
                     crate::core::operations::decrypt(kms, *kmip_request, user).await?,
@@ -1064,7 +1084,8 @@ async fn process_operation(
         }
             Operation::Query(kmip_request) => {
                 let mut response = kms.query(kmip_request).await?;
-                // Ping, Set/Get Constraints are KMIP 2.1 operations: a 2.0 client must not see them.
+                // Ping, Set/Get Constraints and Set Defaults are KMIP 2.1 operations: a 2.0
+                // client must not see them.
                 let is_kmip_2_0 = matches!(
                     protocol_version,
                     Some(ProtocolVersion {
@@ -1072,6 +1093,18 @@ async fn process_operation(
                         protocol_version_minor: 0,
                     })
                 );
+                // Profile, Validation and Capability Information appear in KMIP 1.3: a 1.0-1.2
+                // client (PyKMIP, Synology DSM) cannot decode them in the response.
+                if protocol_version.is_some_and(|v| {
+                    v < ProtocolVersion {
+                        protocol_version_major: 1,
+                        protocol_version_minor: 3,
+                    }
+                }) {
+                    response.profiles_information = None;
+                    response.validation_information = None;
+                    response.capability_information = None;
+                }
                 if is_kmip_2_0 && let Some(operations) = response.operation.as_mut() {
                     operations.retain(|op| {
                         !matches!(
@@ -1079,6 +1112,7 @@ async fn process_operation(
                             OperationEnumeration::Ping
                                 | OperationEnumeration::SetConstraints
                                 | OperationEnumeration::GetConstraints
+                                | OperationEnumeration::SetDefaults
                         )
                     });
                 }
@@ -1200,6 +1234,34 @@ fn resolve_id_placeholder_for_operation(
         }
         Operation::AddAttribute(request) => {
             resolve_required_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
+        }
+        Operation::AdjustAttribute(request) => {
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
+        }
+        Operation::Archive(request) => {
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
+        }
+        Operation::Recover(request) => {
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
+        }
+        Operation::GetUsageAllocation(request) => {
+            resolve_optional_id_placeholder(
                 &mut request.unique_identifier,
                 id_placeholder,
                 returned,
@@ -1616,6 +1678,10 @@ fn returned_unique_identifiers(item: &V21ResponseMessageBatchItem) -> ReturnedId
         Some(Operation::GetAttributesResponse(r)) => undesignated(&r.unique_identifier),
         Some(Operation::ActivateResponse(r)) => undesignated(&r.unique_identifier),
         Some(Operation::AddAttributeResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::AdjustAttributeResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::ArchiveResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::RecoverResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::GetUsageAllocationResponse(r)) => undesignated(&r.unique_identifier),
         Some(Operation::DecryptResponse(r)) => undesignated(&r.unique_identifier),
         Some(Operation::DeleteAttributeResponse(r)) => undesignated(&r.unique_identifier),
         Some(Operation::DestroyResponse(r)) => undesignated(&r.unique_identifier),
@@ -1708,7 +1774,19 @@ fn resolve_batch_relative_links(
         }
         Operation::CreateSplitKey(r) => links.extend(optional_attributes_links(&mut r.attributes)),
         Operation::JoinSplitKey(r) => links.extend(optional_attributes_links(&mut r.attributes)),
-        Operation::Locate(r) => links.extend(attributes_links(&mut r.attributes)),
+        Operation::Locate(r) => {
+            // A Unique Identifier filter designates an earlier item the same way (KMIP 2.1 §4.58)
+            if let Some(uid) = r
+                .attributes
+                .unique_identifier
+                .take_if(|uid| uid.as_str().is_none())
+            {
+                let mut link = LinkedObjectIdentifier::from(uid);
+                resolve_batch_relative_link(&mut link, returned, id_placeholder)?;
+                r.attributes.unique_identifier = Some(v21types::UniqueIdentifier::try_from(link)?);
+            }
+            links.extend(attributes_links(&mut r.attributes));
+        }
         Operation::AddAttribute(r) => links.extend(attribute_link(&mut r.new_attribute)),
         Operation::SetAttribute(r) => links.extend(attribute_link(&mut r.new_attribute)),
         Operation::ModifyAttribute(r) => {
@@ -2137,7 +2215,7 @@ mod batch_tests {
 
     fn subject(cn: &str) -> KResult<Attributes> {
         Ok(Attributes {
-            certificate_attributes: Some(CertificateAttributes::parse_subject_line(cn)?),
+            certificate_attributes: Some(Box::new(CertificateAttributes::parse_subject_line(cn)?)),
             ..Attributes::default()
         })
     }
@@ -2693,6 +2771,68 @@ mod batch_tests {
                 "{link_type:?}"
             );
         }
+        Ok(())
+    }
+
+    /// A Locate in a batch may designate an earlier item by an Enumeration or Integer Unique
+    /// Identifier (KMIP 2.1 §4.58, §11.58): it finds that object only.
+    #[tokio::test]
+    async fn locate_by_batch_relative_unique_identifier_2_1() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from(OWNER);
+        let locate = |uid: UniqueIdentifier| {
+            Operation::Locate(Box::new(Locate {
+                attributes: Attributes {
+                    unique_identifier: Some(uid),
+                    ..Attributes::default()
+                },
+                ..Locate::default()
+            }))
+        };
+        let items = vec![
+            create_aes(),
+            create_aes(),
+            locate(UniqueIdentifier::Enumeration(
+                UniqueIdentifierEnumeration::IDPlaceholder,
+            )),
+            // returned: [A, B, B]; -3 counts back from this item to A
+            locate(UniqueIdentifier::Integer(-3)),
+        ]
+        .into_iter()
+        .map(versioned)
+        .collect();
+
+        let response = message(&kms, batch(2, 1, items)?, &owner).await?;
+        let mut created = Vec::new();
+        let mut located = Vec::new();
+        for item in &response.batch_item {
+            let ResponseMessageBatchItemVersioned::V21(item) = item else {
+                return Err(KmsError::ServerError(format!(
+                    "unexpected item: {response}"
+                )));
+            };
+            assert_eq!(
+                item.result_status,
+                ResultStatusEnumeration::Success,
+                "{:?}",
+                item.result_message
+            );
+            match &item.response_payload {
+                Some(Operation::CreateResponse(create)) => {
+                    created.push(create.unique_identifier.clone());
+                }
+                Some(Operation::LocateResponse(found)) => {
+                    located.push(found.unique_identifier.clone());
+                }
+                _ => {}
+            }
+        }
+        let [a, b] = created.as_slice() else {
+            return Err(KmsError::ServerError(format!(
+                "expected 2 keys: {response}"
+            )));
+        };
+        assert_eq!(located, vec![Some(vec![b.clone()]), Some(vec![a.clone()])]);
         Ok(())
     }
 

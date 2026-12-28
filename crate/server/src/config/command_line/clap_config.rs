@@ -7,10 +7,13 @@ use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
-    AuditConfig, AuthVerifierConfig, CrlConfig, EstConfig, GoogleCseConfig, HsmConfig, HttpConfig,
-    IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig, MainDBConfig, OcspConfig, RolesConfig,
-    ScepConfig, WorkspaceConfig, kv_config::KvConfig, logging::LoggingConfig, ui_config::UiConfig,
-    vault_config::VaultConfig,
+    AuditConfig, AuthVerifierConfig, CmcConfig, CrlConfig, EstConfig, GoogleCseConfig, HsmConfig,
+    HttpConfig, IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig, MainDBConfig, OcspConfig,
+    RolesConfig, ScepConfig, TspConfig, WorkspaceConfig,
+    kv_config::KvConfig,
+    logging::LoggingConfig,
+    ui_config::UiConfig,
+    vault_config::{VaultConfig, VaultPkiConfig},
 };
 use crate::{
     config::{AzureEkmConfig, ProxyConfig, SocketServerConfig, TlsConfig},
@@ -190,7 +193,11 @@ impl Default for ClapConfig {
             ocsp: OcspConfig::default(),
             est: EstConfig::default(),
             scep: ScepConfig::default(),
+            tsp: TspConfig::default(),
+            cmc: CmcConfig::default(),
             templates: HashMap::new(),
+            issuer_profiles: HashMap::new(),
+            vault_pki: VaultPkiConfig::default(),
         }
     }
 }
@@ -530,11 +537,35 @@ pub struct ClapConfig {
     #[serde(default)]
     pub scep: ScepConfig,
 
-    /// Certificate templates (`[templates.<name>]`) selectable by `est_template` /
-    /// `scep_template`. TOML-only: nested map configuration has no flat CLI surface.
+    /// TSP (RFC 3161) Timestamping Authority endpoint settings.
+    #[command(flatten)]
+    #[serde(default)]
+    pub tsp: TspConfig,
+
+    /// CMC (RFC 5272) Certificate Management over CMS endpoint settings.
+    #[command(flatten)]
+    #[serde(default)]
+    pub cmc: CmcConfig,
+
+    /// Certificate templates (`[templates.<name>]`) selectable by `est_template`,
+    /// `scep_template` and `cmc_template`. TOML-only: nested map configuration has no flat CLI surface.
     #[clap(skip)]
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub templates: HashMap<String, CertTemplate>,
+
+    /// Certificate issuance profiles bound to issuers (`[issuer_profiles]`): maps the tag of
+    /// a CA private key or certificate to the name of a `[templates.<name>]` section, enforced
+    /// on every `Certify` / `ReCertify` it signs. TOML-only: nested map configuration has no
+    /// flat CLI surface.
+    #[clap(skip)]
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub issuer_profiles: HashMap<String, String>,
+
+    /// Vault PKI mounts (`[[vault_pki.mounts]]`), each with its own CA key and issuance policy.
+    /// TOML-only: nested tables have no flat CLI surface.
+    #[clap(skip)]
+    #[serde(default, skip_serializing_if = "VaultPkiConfig::is_empty")]
+    pub vault_pki: VaultPkiConfig,
 }
 
 impl ClapConfig {
@@ -1707,5 +1738,66 @@ mod tests {
             Some("tk_cert")
         );
         load("hsm_transport_key = [\"a\", \"b\"]\n").expect_err("a list is not a single UID");
+    }
+
+    /// `[kmip] certify_default_ca_uid` is read from the TOML file and the command line, and is
+    /// unset by default.
+    #[test]
+    fn kmip_certify_default_ca_uid_parses() {
+        with_clean_env(|| {
+            let uid = |args: &[&str]| {
+                ClapConfig::load_from_args(args.iter().copied())
+                    .expect("load from args")
+                    .kmip_policy
+                    .certify_default_ca_uid
+            };
+            assert_eq!(uid(&["kms"]), None);
+            assert_eq!(
+                uid(&["kms", "--kmip-certify-default-ca-uid", "ca"]).as_deref(),
+                Some("ca")
+            );
+
+            let dir = tempfile::tempdir().expect("tmp");
+            let path = dir.path().join("kms.toml");
+            std::fs::write(&path, "[kmip]\ncertify_default_ca_uid = \"ca\"\n").expect("write");
+            let path = path.display().to_string();
+            assert_eq!(uid(&["kms", "-c", &path]).as_deref(), Some("ca"));
+        });
+    }
+
+    /// `json_spec_names` is on by default (#1687): `false` turns it off from the command line,
+    /// and the bare flag accepted by 5.32 still means `true`. `KMS_KMIP_JSON_SPEC_NAMES` goes
+    /// through the same value parser; it is not set here because tests outside `ENV_MUTEX` also
+    /// parse the environment.
+    #[test]
+    fn kmip_json_spec_names_command_line() {
+        with_clean_env(|| {
+            let parse = |args: &[&str]| {
+                ClapConfig::load_from_args(args.iter().copied())
+                    .expect("load from args")
+                    .kmip_policy
+                    .json_spec_names
+            };
+            assert!(parse(&["kms"]));
+            assert!(parse(&["kms", "--kmip-json-spec-names"]));
+            assert!(parse(&["kms", "--kmip-json-spec-names", "--port", "1"]));
+            assert!(parse(&["kms", "--kmip-json-spec-names", "true"]));
+            assert!(!parse(&["kms", "--kmip-json-spec-names", "false"]));
+            assert!(!parse(&["kms", "--kmip-json-spec-names=false"]));
+            for invalid in ["maybe", "False", ""] {
+                let error = <ClapConfig as clap::Parser>::try_parse_from([
+                    "kms",
+                    "--kmip-json-spec-names",
+                    invalid,
+                ])
+                .map(|_| ())
+                .expect_err(invalid);
+                assert_eq!(
+                    error.kind(),
+                    clap::error::ErrorKind::InvalidValue,
+                    "{invalid}"
+                );
+            }
+        });
     }
 }

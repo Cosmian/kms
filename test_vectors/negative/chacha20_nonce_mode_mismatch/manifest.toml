@@ -1,0 +1,37 @@
+name = "Negative: ChaCha20 nonce mode mismatch"
+description = "A 12-byte ChaCha20 nonce whose first 4 bytes are zero is refused on a key without IV Length 96 (it would replay the 8-byte-nonce keystream), and a 12-byte nonce is refused on a key pinned to IV Length 64; both with Invalid_Field; changing the IV Length of a ChaCha20 key with SetAttribute is refused with Invalid_Attribute_Value"
+non_fips = true
+
+[[steps]]
+operation = "Create"
+request = "step1_create_unpinned_key.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Encrypt"
+request = "step2_encrypt_zero_prefix_nonce.json"
+assert_success = false
+assert_error_reason = "Invalid_Field"
+assert_error_contains = "first 4 bytes are zero"
+
+[[steps]]
+operation = "Import"
+request = "step3_import_pinned_64_key.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Encrypt"
+request = "step4_encrypt_12_byte_nonce.json"
+assert_success = false
+assert_error_reason = "Invalid_Field"
+
+[[steps]]
+operation = "SetAttribute"
+request = "step5_set_iv_length_96.json"
+assert_success = false
+assert_error_reason = "Invalid_Attribute_Value"
+assert_error_contains = "the IV Length of a ChaCha20 key is fixed at creation"

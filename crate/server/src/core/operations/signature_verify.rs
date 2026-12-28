@@ -3,7 +3,7 @@ use cosmian_kms_server_database::reexport::{
         kmip_0::kmip_types::{CryptographicUsageMask, ErrorReason, State},
         kmip_2_1::{
             KmipOperation,
-            kmip_objects::{Object, ObjectType},
+            kmip_objects::{Certificate, Object, ObjectType},
             kmip_operations::{SignatureVerify, SignatureVerifyResponse},
             kmip_types::{CryptographicParameters, UniqueIdentifier, ValidityIndicator},
         },
@@ -18,9 +18,12 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
 use cosmian_logger::{debug, trace};
-use openssl::pkey::{Id, PKey, Public};
+use openssl::{
+    pkey::{Id, PKey, Public},
+    x509::X509,
+};
 
-use super::pgp_ops;
+use super::{pgp_ops, sign::reject_contradictory_oracle_scheme};
 use crate::{
     core::{
         KMS,
@@ -78,10 +81,14 @@ impl CryptoOpSpec for SignatureVerifyOp {
             // the public component is extracted at execution time.
             // Use Verify mask with lenient=true so imported keys without an explicit mask
             // still work.
-            Object::PublicKey { .. } | Object::PrivateKey { .. } => {
+            // KMIP 2.1 §2.1: a Certificate is a Managed Cryptographic Object; its public key
+            // verifies (no chain or trust validation), as for Encrypt
+            Object::PublicKey { .. }
+            | Object::PrivateKey { .. }
+            | Object::PGPKey { .. }
+            | Object::Certificate { .. } => {
                 owm.has_usage_mask(CryptographicUsageMask::Verify, true)
             }
-            Object::PGPKey { .. } => owm.has_usage_mask(CryptographicUsageMask::Verify, true),
             _ => false,
         }
     }
@@ -209,45 +216,73 @@ impl CryptoOpSpec for SignatureVerifyOp {
         uid: &str,
         prefix: &str,
     ) -> KResult<Self::Response> {
-        reject_multi_part_for_oracle(
-            Self::OP_NAME,
-            Part::classify(
-                request.init_indicator,
-                request.final_indicator,
-                request.correlation_value.as_deref(),
-            )?,
-        )?;
-        let (data, input_is_digest) = resolve_oracle_verify_input(request)?;
-        let signature = request
-            .signature_data
-            .as_deref()
-            .ok_or_else(missing_signature)?;
-        let lock = kms.crypto_oracles.read().await;
-        let crypto_oracle = lock.get(prefix).ok_or_else(|| {
-            KmsError::InvalidRequest(format!(
-                "SignatureVerify: unknown crypto oracle prefix: {prefix}"
-            ))
-        })?;
-        let valid = crypto_oracle
-            .signature_verify(
-                uid,
-                data,
-                signature,
-                request.cryptographic_parameters.as_ref(),
-                input_is_digest,
-            )
-            .await?;
-        Ok(SignatureVerifyResponse {
-            unique_identifier: UniqueIdentifier::TextString(uid.to_owned()),
-            validity_indicator: Some(if valid {
-                ValidityIndicator::Valid
-            } else {
-                ValidityIndicator::Invalid
-            }),
-            data: None,
-            correlation_value: None,
-        })
+        verify_with_oracle(
+            kms,
+            request,
+            request.cryptographic_parameters.as_ref(),
+            uid,
+            prefix,
+        )
+        .await
     }
+
+    /// Request parameters override, stored attributes fill the missing ones (as Sign).
+    async fn execute_oracle_with_object(
+        kms: &KMS,
+        request: &Self::Request,
+        owm: &ObjectWithMetadata,
+        prefix: &str,
+    ) -> KResult<Self::Response> {
+        let params = CryptographicParameters::merged_with_object(
+            request.cryptographic_parameters.clone(),
+            owm.object(),
+        );
+        let (data, input_is_digest) = resolve_oracle_verify_input(request)?;
+        reject_contradictory_oracle_scheme(owm, &params, input_is_digest.then_some(data.len()))?;
+        verify_with_oracle(kms, request, Some(&params), owm.id(), prefix).await
+    }
+}
+
+/// Verify `request`'s signature on the crypto oracle owning `prefix`, with `params`.
+async fn verify_with_oracle(
+    kms: &KMS,
+    request: &SignatureVerify,
+    params: Option<&CryptographicParameters>,
+    uid: &str,
+    prefix: &str,
+) -> KResult<SignatureVerifyResponse> {
+    reject_multi_part_for_oracle(
+        SignatureVerifyOp::OP_NAME,
+        Part::classify(
+            request.init_indicator,
+            request.final_indicator,
+            request.correlation_value.as_deref(),
+        )?,
+    )?;
+    let (data, input_is_digest) = resolve_oracle_verify_input(request)?;
+    let signature = request
+        .signature_data
+        .as_deref()
+        .ok_or_else(missing_signature)?;
+    let lock = kms.crypto_oracles.read().await;
+    let crypto_oracle = lock.get(prefix).ok_or_else(|| {
+        KmsError::InvalidRequest(format!(
+            "SignatureVerify: unknown crypto oracle prefix: {prefix}"
+        ))
+    })?;
+    let valid = crypto_oracle
+        .signature_verify(uid, data, signature, params, input_is_digest)
+        .await?;
+    Ok(SignatureVerifyResponse {
+        unique_identifier: UniqueIdentifier::TextString(uid.to_owned()),
+        validity_indicator: Some(if valid {
+            ValidityIndicator::Valid
+        } else {
+            ValidityIndicator::Invalid
+        }),
+        data: None,
+        correlation_value: None,
+    })
 }
 
 fn missing_signature() -> KmsError {
@@ -308,6 +343,12 @@ fn resolve_oracle_verify_input(request: &SignatureVerify) -> KResult<(&[u8], boo
 ///
 /// Returns an error if the object is not a valid key type for verification.
 fn extract_verification_key(object: &Object) -> KResult<PKey<Public>> {
+    if let Object::Certificate(Certificate {
+        certificate_value, ..
+    }) = object
+    {
+        return Ok(X509::from_der(certificate_value)?.public_key()?);
+    }
     match object.object_type() {
         ObjectType::PublicKey => Ok(kmip_public_key_to_openssl(object)?),
         ObjectType::PrivateKey => {

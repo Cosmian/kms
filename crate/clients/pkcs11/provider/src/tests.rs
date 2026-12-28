@@ -4,7 +4,7 @@ use ckms::{
     config::{CKMS_CONF_ENV, ClientConfig},
     reexport::cosmian_kms_cli_actions::reexport::{
         cosmian_kmip::{
-            kmip_0::kmip_types::State,
+            kmip_0::kmip_types::{ErrorReason, State},
             kmip_2_1::{
                 extra::VENDOR_ID_COSMIAN,
                 kmip_attributes::Attributes,
@@ -33,25 +33,29 @@ use cosmian_config_utils::ConfigUtils;
 use cosmian_logger::{debug, log_init};
 use cosmian_pkcs11_module::{
     ModuleError,
+    core::{attribute::AttributeType, object::Object as Pkcs11Object},
     pkcs11::{
         C_CloseSession, C_Finalize, C_FindObjects, C_FindObjectsFinal, C_FindObjectsInit,
         C_GetAttributeValue, C_Initialize, C_Login, C_LoginUser, C_OpenSession,
-        C_SetAttributeValue, SLOT_ID,
+        C_SetAttributeValue, C_Sign, C_SignFinal, C_SignInit, C_VerifyFinal, C_VerifyInit, SLOT_ID,
     },
     test_decrypt, test_encrypt,
     traits::{
-        AES_GMAC_IV_SIZE, Backend, KeyAlgorithm, MacAlgorithm, MacUsage, SignatureAlgorithm,
-        backend as registered_backend,
+        AES_GMAC_IV_SIZE, Backend, DigestType, KeyAlgorithm, KeyProtection, MacAlgorithm, MacUsage,
+        PrivateKey as _, SearchOptions, SignatureAlgorithm, backend as registered_backend,
+        register_backend,
     },
 };
+use openssl::hash::MessageDigest;
 use pkcs11_sys::{
-    CK_ATTRIBUTE, CK_FUNCTION_LIST, CK_INTERFACE, CK_INVALID_HANDLE, CK_OBJECT_CLASS,
-    CK_PROFILE_ID, CK_ULONG, CK_USER_TYPE, CK_UTF8CHAR, CK_VERSION, CKA_CLASS, CKA_LABEL,
-    CKA_PRIVATE, CKA_PROFILE_ID, CKA_UNIQUE_ID, CKF_SERIAL_SESSION, CKO_DATA, CKO_PROFILE,
-    CKP_AUTHENTICATION_TOKEN, CKP_BASELINE_PROVIDER, CKP_EXTENDED_PROVIDER,
-    CKP_PUBLIC_CERTIFICATES_TOKEN, CKR_ARGUMENTS_BAD, CKR_ATTRIBUTE_READ_ONLY,
-    CKR_BUFFER_TOO_SMALL, CKR_OK, CKR_OPERATION_NOT_INITIALIZED, CKR_USER_TYPE_INVALID,
-    CKU_CONTEXT_SPECIFIC, CKU_SO, CKU_USER, CRYPTOKI_VERSION_MAJOR, CRYPTOKI_VERSION_MINOR,
+    CK_ATTRIBUTE, CK_FUNCTION_LIST, CK_INTERFACE, CK_INVALID_HANDLE, CK_MECHANISM, CK_OBJECT_CLASS,
+    CK_PROFILE_ID, CK_ULONG, CK_USER_TYPE, CK_UTF8CHAR, CK_VERSION, CKA_CLASS, CKA_ID, CKA_LABEL,
+    CKA_PRIVATE, CKA_PROFILE_ID, CKA_UNIQUE_ID, CKF_SERIAL_SESSION, CKM_SHA256_RSA_PKCS, CKO_DATA,
+    CKO_PRIVATE_KEY, CKO_PROFILE, CKO_PUBLIC_KEY, CKP_AUTHENTICATION_TOKEN, CKP_BASELINE_PROVIDER,
+    CKP_EXTENDED_PROVIDER, CKP_PUBLIC_CERTIFICATES_TOKEN, CKR_ARGUMENTS_BAD,
+    CKR_ATTRIBUTE_READ_ONLY, CKR_BUFFER_TOO_SMALL, CKR_OK, CKR_OPERATION_NOT_INITIALIZED,
+    CKR_SIGNATURE_INVALID, CKR_USER_TYPE_INVALID, CKU_CONTEXT_SPECIFIC, CKU_SO, CKU_USER,
+    CRYPTOKI_VERSION_MAJOR, CRYPTOKI_VERSION_MINOR,
 };
 use serial_test::serial;
 use test_kms_server::start_default_test_kms_server;
@@ -65,9 +69,10 @@ use crate::{
     error::{Pkcs11Error, result::Pkcs11Result},
     kms_object::{
         batch_export_skipping_denied, get_kms_disk_encryption_data_objects,
-        get_kms_disk_encryption_data_objects_async, kms_import_object_async,
-        kms_import_symmetric_key_async,
+        get_kms_disk_encryption_data_objects_async, get_kms_object, kms_import_object_async,
+        kms_import_symmetric_key_async, kms_revoke_object_async,
     },
+    pkcs11_private_key::Pkcs11PrivateKey,
 };
 
 pub(crate) fn save_pkcs11_client_config() -> String {
@@ -321,7 +326,7 @@ fn test_disk_encryption_listing_skips_non_exportable_keys() -> Result<(), Pkcs11
                 [COSMIAN_PKCS11_DISK_ENCRYPTION_TAG, "sensitive-vol"],
             )?)
             .await?;
-        Ok::<_, Pkcs11Error>(client)
+        Ok::<_, Pkcs11Error>(std::sync::Arc::new(client))
     })?;
 
     let labels: Vec<String> = get_kms_disk_encryption_data_objects(
@@ -344,6 +349,78 @@ fn test_disk_encryption_listing_skips_non_exportable_keys() -> Result<(), Pkcs11
         ExportObjectParams::default,
     ));
     assert!(missing.is_err(), "a missing object must be an error");
+    Ok(())
+}
+
+/// Get returns Deactivated objects (KMIP 2.1), so the token must drop a revoked key or
+/// certificate itself: PAM and Kerberos PKINIT must not find a revoked credential.
+#[test]
+#[serial]
+fn test_listing_skips_revoked_objects() -> Pkcs11Result<()> {
+    // own tag: the shared disk-encryption tag is counted by other tests on the same server
+    const TAG: &str = "revoked-listing-test";
+    log_init(None);
+    let rt = tokio::runtime::Runtime::new()?;
+    let (client, active_id, revoked_id) = rt.block_on(async {
+        let client = start_default_test_kms_server().await.get_owner_client();
+        let active_id = client
+            .create(requests::symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                128,
+                CryptographicAlgorithm::AES,
+                [TAG, "active-vol"],
+                false,
+                None,
+            )?)
+            .await?
+            .unique_identifier
+            .to_string();
+        let revoked_id = client
+            .create(requests::symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                128,
+                CryptographicAlgorithm::AES,
+                [TAG, "revoked-vol"],
+                false,
+                None,
+            )?)
+            .await?
+            .unique_identifier
+            .to_string();
+        kms_revoke_object_async(&client, &revoked_id).await?;
+        Ok::<_, Pkcs11Error>((std::sync::Arc::new(client), active_id, revoked_id))
+    })?;
+
+    let labels: Vec<String> =
+        get_kms_disk_encryption_data_objects(&client, VENDOR_ID_COSMIAN, TAG)?
+            .into_iter()
+            .map(|o| o.remote_id)
+            .collect();
+    assert!(
+        !labels.contains(&"revoked-vol".to_owned()),
+        "a revoked key must not be listed, got {labels:?}"
+    );
+    assert!(
+        labels.contains(&"active-vol".to_owned()),
+        "an active key must be listed, got {labels:?}"
+    );
+
+    // a lookup by id refuses the revoked key too
+    get_kms_object(&client, &active_id, KeyFormatType::Raw)?;
+    let revoked = get_kms_object(&client, &revoked_id, KeyFormatType::Raw);
+    assert!(
+        matches!(
+            revoked,
+            Err(Pkcs11Error::KmipError(
+                ErrorReason::Wrong_Key_Lifecycle_State,
+                _
+            ))
+        ),
+        "a revoked key must not be found by id, got {:?}",
+        revoked.map(|o| o.remote_id)
+    );
     Ok(())
 }
 
@@ -936,6 +1013,153 @@ fn test_ssh_rsa_sign() -> Pkcs11Result<()> {
     Ok(())
 }
 
+/// `CKM_SHA{256,384,512}_RSA_PKCS_PSS` (PKCS#11 v3.1 §6.1.17, used by TLS 1.3 through
+/// `pkcs11-provider`): the KMS signs the message with RSASSA-PSS. The signature verifies as bare
+/// `CKM_RSA_PKCS_PSS` over the message digest, so the message was hashed exactly once.
+#[test]
+#[serial]
+fn test_rsa_pss_hash_and_sign() -> Pkcs11Result<()> {
+    log_init(None);
+    let rt = tokio::runtime::Runtime::new()?;
+    let (owner_client_conf, sk_id, pk_id) = rt.block_on(async {
+        let ctx = start_default_test_kms_server().await;
+        let kms_rest_client = ctx.get_owner_client();
+        let (sk_id, pk_id) = create_rsa_ssh_keypair(&kms_rest_client, 2048).await;
+        (ctx.owner_client_config.clone(), sk_id, pk_id)
+    });
+    let backend = CliBackend::instantiate(KmsClient::new_with_config(owner_client_conf)?)?;
+    let message = b"TLS 1.3 CertificateVerify content";
+    let hashed = |digest: DigestType, salt_length: u64| SignatureAlgorithm::RsaPssHashed {
+        mask_generation_function: digest.clone(),
+        digest,
+        salt_length,
+    };
+
+    for (digest, md) in [
+        (DigestType::Sha256, MessageDigest::sha256()),
+        (DigestType::Sha384, MessageDigest::sha384()),
+        (DigestType::Sha512, MessageDigest::sha512()),
+    ] {
+        let salt_length = u64::try_from(md.size())?;
+        let algorithm = hashed(digest.clone(), salt_length);
+        let signature = backend.remote_sign(&sk_id, &algorithm, message, KeyAlgorithm::Rsa)?;
+        assert_eq!(signature.len(), 256, "RSA-2048 signature must be 256 bytes");
+        backend.remote_verify(&pk_id, &algorithm, message, &signature, KeyAlgorithm::Rsa)?;
+
+        let bare = SignatureAlgorithm::RsaPss {
+            digest: digest.clone(),
+            mask_generation_function: digest,
+            salt_length,
+        };
+        let message_digest =
+            openssl::hash::hash(md, message).map_err(|e| Pkcs11Error::Default(e.to_string()))?;
+        backend.remote_verify(
+            &pk_id,
+            &bare,
+            &message_digest,
+            &signature,
+            KeyAlgorithm::Rsa,
+        )?;
+
+        let mut tampered = signature.clone();
+        if let Some(first_byte) = tampered.first_mut() {
+            *first_byte ^= 0xFF;
+        }
+        for (data, signature) in [
+            (&message[..], &tampered[..]),
+            (b"another message", &signature[..]),
+        ] {
+            let error = backend
+                .remote_verify(&pk_id, &algorithm, data, signature, KeyAlgorithm::Rsa)
+                .expect_err("invalid signature must be rejected");
+            assert!(matches!(error, ModuleError::SignatureInvalid), "{error:?}");
+        }
+        // bare PSS takes a digest: the message itself is not what was signed
+        backend
+            .remote_verify(&pk_id, &bare, message, &signature, KeyAlgorithm::Rsa)
+            .expect_err("bare PSS over the message must not verify");
+    }
+
+    // edges: empty message, no salt, largest salt for RSA-2048/SHA-256 (k - 2 - hLen = 222)
+    for (data, salt_length) in [(&b""[..], 32), (&message[..], 0), (&message[..], 222)] {
+        let algorithm = hashed(DigestType::Sha256, salt_length);
+        let signature = backend.remote_sign(&sk_id, &algorithm, data, KeyAlgorithm::Rsa)?;
+        backend.remote_verify(&pk_id, &algorithm, data, &signature, KeyAlgorithm::Rsa)?;
+    }
+    let too_long_salt = hashed(DigestType::Sha256, 223);
+    backend
+        .remote_sign(&sk_id, &too_long_salt, message, KeyAlgorithm::Rsa)
+        .expect_err("a salt longer than k - 2 - hLen must be rejected");
+    Ok(())
+}
+
+/// `CKM_ECDSA_SHA{256,384,512}` (#1833): the KMS hashes the message and signs; the raw `r || s`
+/// signature verifies with the same mechanism and with bare `CKM_ECDSA` over the digest, and a
+/// tampered signature or another message is rejected.
+#[test]
+#[serial]
+fn test_ecdsa_hash_and_sign() -> Pkcs11Result<()> {
+    log_init(None);
+    let rt = tokio::runtime::Runtime::new()?;
+    let (owner_client_conf, p256, p384) = rt.block_on(async {
+        let ctx = start_default_test_kms_server().await;
+        let client = ctx.get_owner_client();
+        let p256 = create_ec_ssh_keypair(&client, RecommendedCurve::P256).await;
+        let p384 = create_ec_ssh_keypair(&client, RecommendedCurve::P384).await;
+        (ctx.owner_client_config.clone(), p256, p384)
+    });
+    let backend = CliBackend::instantiate(KmsClient::new_with_config(owner_client_conf)?)?;
+    let message = b"TLS 1.3 CertificateVerify content";
+
+    for ((sk_id, pk_id), key_algorithm, signature_len) in [
+        (&p256, KeyAlgorithm::EccP256, 64),
+        (&p384, KeyAlgorithm::EccP384, 96),
+    ] {
+        for (digest, md) in [
+            (DigestType::Sha256, MessageDigest::sha256()),
+            (DigestType::Sha384, MessageDigest::sha384()),
+            (DigestType::Sha512, MessageDigest::sha512()),
+        ] {
+            let algorithm = SignatureAlgorithm::EcdsaHashed { digest };
+            let signature = backend.remote_sign(sk_id, &algorithm, message, key_algorithm)?;
+            assert_eq!(signature.len(), signature_len, "raw r || s length");
+            backend.remote_verify(pk_id, &algorithm, message, &signature, key_algorithm)?;
+
+            let message_digest = openssl::hash::hash(md, message)
+                .map_err(|e| Pkcs11Error::Default(e.to_string()))?;
+            backend.remote_verify(
+                pk_id,
+                &SignatureAlgorithm::Ecdsa,
+                &message_digest,
+                &signature,
+                key_algorithm,
+            )?;
+
+            let mut tampered = signature.clone();
+            if let Some(last_byte) = tampered.last_mut() {
+                *last_byte ^= 0xFF;
+            }
+            for (data, signature) in [
+                (&message[..], &tampered[..]),
+                (b"another message", &signature[..]),
+            ] {
+                let error = backend
+                    .remote_verify(pk_id, &algorithm, data, signature, key_algorithm)
+                    .expect_err("invalid signature must be rejected");
+                assert!(matches!(error, ModuleError::SignatureInvalid), "{error:?}");
+            }
+        }
+    }
+
+    // edge: an empty message is hashed and signed like any other
+    let algorithm = SignatureAlgorithm::EcdsaHashed {
+        digest: DigestType::Sha256,
+    };
+    let signature = backend.remote_sign(&p256.0, &algorithm, b"", KeyAlgorithm::EccP256)?;
+    backend.remote_verify(&p256.1, &algorithm, b"", &signature, KeyAlgorithm::EccP256)?;
+    Ok(())
+}
+
 /// Test that a remote ECDSA P-256 signature can be produced for an
 /// `ssh-auth`-tagged EC P-256 private key stored in the KMS.
 /// The data passed is a pre-computed 32-byte SHA-256 digest, matching
@@ -965,6 +1189,95 @@ fn test_ssh_ecdsa_p256_sign() -> Pkcs11Result<()> {
         !signature.is_empty(),
         "ECDSA P-256 signature must not be empty"
     );
+    Ok(())
+}
+
+/// Issue #1833: OpenSSL's `pkcs11-provider` loads an EC key only if the private key object
+/// serves `CKA_EC_POINT`. It must equal the public key's, come from the linked public key (so
+/// sensitive keys work), and fall back to the private key material when no key is linked.
+#[test]
+#[serial]
+fn test_ec_private_key_serves_the_public_key_ec_point() -> Pkcs11Result<()> {
+    log_init(None);
+    let rt = tokio::runtime::Runtime::new()?;
+    let (owner_client_conf, pairs, sensitive_sk_id) = rt.block_on(async {
+        let ctx = start_default_test_kms_server().await;
+        let client = ctx.get_owner_client();
+        let p256 = create_ec_ssh_keypair(&client, RecommendedCurve::P256).await;
+        let p384 = create_ec_ssh_keypair(&client, RecommendedCurve::P384).await;
+        let req = create_ec_key_pair_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            [COSMIAN_PKCS11_SSH_KEY_TAG],
+            RecommendedCurve::P256,
+            EcKeyUsage::SignAndKeyAgreement,
+            true,
+            None,
+        )
+        .expect("failed to build sensitive EC key pair request");
+        let sensitive = client
+            .create_key_pair(req)
+            .await
+            .expect("failed to create sensitive EC key pair");
+        let sensitive_pair = (
+            sensitive.private_key_unique_identifier.to_string(),
+            sensitive.public_key_unique_identifier.to_string(),
+        );
+        (
+            ctx.owner_client_config.clone(),
+            [(p256, 65), (p384, 97), (sensitive_pair.clone(), 65)],
+            sensitive_pair.0,
+        )
+    });
+
+    let backend = CliBackend::instantiate(KmsClient::new_with_config(owner_client_conf.clone())?)?;
+    // `Pkcs11PrivateKey::ec_point` reaches the KMS through the registered backend.
+    register_backend(Box::new(CliBackend::instantiate(
+        KmsClient::new_with_config(owner_client_conf)?,
+    )?));
+    let private_keys = backend.find_all_private_keys()?;
+    let (p256_sk_id, p256_pk_id) = pairs[0].0.clone();
+    for ((sk_id, pk_id), point_len) in pairs {
+        let sk = private_keys
+            .iter()
+            .find(|k| k.remote_id() == sk_id)
+            .expect("private key listed")
+            .clone();
+        let pk = backend.find_public_key(SearchOptions::Id(pk_id))?;
+        let point = pk.ec_point()?;
+        assert_eq!(point.len(), point_len);
+        assert_eq!(sk.ec_point()?, point, "{sk_id}");
+        let private_attr = Pkcs11Object::PrivateKey(sk).attribute(AttributeType::EcPoint)?;
+        assert!(private_attr.is_some(), "{sk_id}");
+        assert_eq!(
+            private_attr,
+            Pkcs11Object::PublicKey(pk).attribute(AttributeType::EcPoint)?
+        );
+    }
+
+    // No `PublicKeyLink`: derived from the exportable private key...
+    let unlinked = Pkcs11PrivateKey::new(
+        p256_sk_id,
+        KeyAlgorithm::EccP256,
+        256,
+        KeyProtection::default(),
+        None,
+    );
+    assert_eq!(
+        unlinked.ec_point()?,
+        backend
+            .find_public_key(SearchOptions::Id(p256_pk_id))?
+            .ec_point()?
+    );
+    // ...and unavailable (not an error) when the private key cannot be exported.
+    let unlinked_sensitive = Pkcs11Object::PrivateKey(std::sync::Arc::new(Pkcs11PrivateKey::new(
+        sensitive_sk_id,
+        KeyAlgorithm::EccP256,
+        256,
+        KeyProtection::default(),
+        None,
+    )));
+    assert_eq!(unlinked_sensitive.attribute(AttributeType::EcPoint)?, None);
     Ok(())
 }
 
@@ -1679,5 +1992,124 @@ fn test_aes_gmac_known_answer_with_caller_iv() -> Pkcs11Result<()> {
             "{id}"
         );
     }
+    Ok(())
+}
+
+/// Finds the object of `class` whose `CKA_ID` is `id` through the C ABI.
+#[expect(unsafe_code, reason = "PKCS#11 provider C ABI")]
+fn find_handle_by_class_and_id(
+    session: pkcs11_sys::CK_SESSION_HANDLE,
+    class: CK_OBJECT_CLASS,
+    id: &str,
+) -> Pkcs11Result<pkcs11_sys::CK_OBJECT_HANDLE> {
+    let mut class = class;
+    let mut id = id.as_bytes().to_vec();
+    let mut template = [
+        CK_ATTRIBUTE {
+            type_: CKA_CLASS,
+            pValue: (&raw mut class).cast::<std::ffi::c_void>(),
+            ulValueLen: std::mem::size_of::<CK_OBJECT_CLASS>().try_into()?,
+        },
+        CK_ATTRIBUTE {
+            type_: CKA_ID,
+            pValue: id.as_mut_ptr().cast::<std::ffi::c_void>(),
+            ulValueLen: id.len().try_into()?,
+        },
+    ];
+    let template_len = template.len().try_into()?;
+    // SAFETY: `session` is open and the template references values alive for the call.
+    assert_eq!(
+        unsafe { C_FindObjectsInit(session, template.as_mut_ptr(), template_len) },
+        CKR_OK
+    );
+    let mut handles = [CK_INVALID_HANDLE; 4];
+    let mut count = 0;
+    let max_count = handles.len().try_into()?;
+    // SAFETY: output buffers are valid for the supplied lengths.
+    assert_eq!(
+        unsafe { C_FindObjects(session, handles.as_mut_ptr(), max_count, &raw mut count) },
+        CKR_OK
+    );
+    assert_eq!(C_FindObjectsFinal(session), CKR_OK);
+    assert_eq!(count, 1, "expected one object with CKA_ID {id:?}");
+    Ok(handles[0])
+}
+
+/// Issue #1835 against a live KMS: `C_SignInit` + `C_SignFinal` (no `C_SignUpdate`) signs the
+/// empty message, with the same deterministic `CKM_SHA256_RSA_PKCS` signature as a one-shot
+/// `C_Sign` of the empty message; `C_VerifyInit` + `C_VerifyFinal` verifies it and rejects a
+/// tampered signature.
+#[test]
+#[serial]
+#[expect(unsafe_code, reason = "PKCS#11 provider C ABI")]
+fn test_empty_message_multi_part_sign_verify_against_the_kms() -> Pkcs11Result<()> {
+    let (sk_id, pk_id) = tokio::runtime::Runtime::new()?.block_on(async {
+        let ctx = start_default_test_kms_server().await;
+        create_rsa_ssh_keypair(&ctx.get_owner_client(), 2048).await
+    });
+    test_init();
+    assert_eq!(C_Initialize(std::ptr::null_mut()), CKR_OK);
+    let mut session = CK_INVALID_HANDLE;
+    // SAFETY: `SLOT_ID` is the only valid slot; `session` is a valid stack out-parameter.
+    assert_eq!(
+        unsafe {
+            C_OpenSession(
+                SLOT_ID,
+                CKF_SERIAL_SESSION,
+                std::ptr::null_mut(),
+                None,
+                &raw mut session,
+            )
+        },
+        CKR_OK
+    );
+    let private_key = find_handle_by_class_and_id(session, CKO_PRIVATE_KEY, &sk_id)?;
+    let public_key = find_handle_by_class_and_id(session, CKO_PUBLIC_KEY, &pk_id)?;
+    let mut mechanism = CK_MECHANISM {
+        mechanism: CKM_SHA256_RSA_PKCS,
+        pParameter: std::ptr::null_mut(),
+        ulParameterLen: 0,
+    };
+    let mut multi_part = vec![0_u8; 256];
+    let mut one_shot = vec![0_u8; 256];
+    let mut empty = Vec::<u8>::new();
+    let mut len: CK_ULONG = 256;
+    // SAFETY: the mechanism and buffers outlive every call and match the lengths passed.
+    unsafe {
+        assert_eq!(C_SignInit(session, &raw mut mechanism, private_key), CKR_OK);
+        assert_eq!(
+            C_SignFinal(session, multi_part.as_mut_ptr(), &raw mut len),
+            CKR_OK
+        );
+        assert_eq!(C_SignInit(session, &raw mut mechanism, private_key), CKR_OK);
+        assert_eq!(
+            C_Sign(
+                session,
+                empty.as_mut_ptr(),
+                0,
+                one_shot.as_mut_ptr(),
+                &raw mut len
+            ),
+            CKR_OK
+        );
+        assert_eq!(multi_part, one_shot);
+
+        assert_eq!(
+            C_VerifyInit(session, &raw mut mechanism, public_key),
+            CKR_OK
+        );
+        assert_eq!(C_VerifyFinal(session, multi_part.as_mut_ptr(), len), CKR_OK);
+        multi_part[0] ^= 0xFF;
+        assert_eq!(
+            C_VerifyInit(session, &raw mut mechanism, public_key),
+            CKR_OK
+        );
+        assert_eq!(
+            C_VerifyFinal(session, multi_part.as_mut_ptr(), len),
+            CKR_SIGNATURE_INVALID
+        );
+    }
+    assert_eq!(C_CloseSession(session), CKR_OK);
+    assert_eq!(C_Finalize(std::ptr::null_mut()), CKR_OK);
     Ok(())
 }

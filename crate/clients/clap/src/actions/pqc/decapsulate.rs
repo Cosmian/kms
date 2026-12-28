@@ -1,8 +1,9 @@
-use std::{io::Write, path::PathBuf};
+use std::path::PathBuf;
 
 use clap::Parser;
 use cosmian_kms_client::{
-    KmsClient, create_private_file, kmip_2_1::requests::decrypt_request, read_bytes_from_file,
+    KmsClient, kmip_2_1::requests::decrypt_request, read_bytes_from_file,
+    write_private_bytes_to_file,
 };
 
 use crate::{
@@ -57,10 +58,7 @@ impl DecapsulateAction {
             .output_file
             .clone()
             .unwrap_or_else(|| self.input_file.with_extension("key"));
-        let mut buffer = create_private_file(&output_file)?;
-        buffer
-            .write_all(&shared_secret)
-            .with_context(|| "failed to write the shared secret file")?;
+        write_private_bytes_to_file(&shared_secret, &output_file)?;
 
         let stdout = format!(
             "The shared secret is available at {}",

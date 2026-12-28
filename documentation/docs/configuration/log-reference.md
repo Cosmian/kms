@@ -290,7 +290,6 @@ Crate path: `crate/server`
 | `trace` | `JWT Authentication...` | `src/middlewares/jwt/jwt_token_auth.rs` | — | — |
 | `trace` | `key id {}` | `src/core/operations/decrypt.rs` | — | — |
 | `trace` | `key_format_type: {key_format_type:?}` | `src/core/operations/export_get.rs` | `key_format_type` — … | — |
-| `trace` | `key_material key format: {:?}` | `src/core/operations/digest.rs` | — | — |
 | `trace` | `Leaf certificate extracted from PKCS12` | `src/core/operations/import.rs` | — | — |
 | `trace` | `Link: {}` | `src/core/operations/attributes/add.rs` | — | — |
 | `trace` | `Mac: algorithm: {algorithm:?}` | `src/core/operations/mac.rs` | `algorithm` — … | — |
@@ -325,7 +324,6 @@ Crate path: `crate/server`
 | `trace` | `Private key linked to leaf certificate` | `src/core/operations/import.rs` | — | — |
 | `trace` | `Private key operation created` | `src/core/operations/import.rs` | — | — |
 | `trace` | `Private key wrapped and cached` | `src/core/operations/import.rs` | — | — |
-| `trace` | `processing key_value` | `src/core/operations/digest.rs` | — | — |
 | `trace` | `Processing KMIP operation: {operation_name} with user: {user:?}` | `src/core/operations/message.rs` | `operation_name` — …<br>`user` — … | — |
 | `trace` | `Processing PKCS12 import` | `src/core/operations/import.rs` | — | — |
 | `trace` | `Public key extracted from PKCS12` | `src/core/operations/import.rs` | — | — |
@@ -488,7 +486,6 @@ Crate path: `crate/server`
 | `warn` | `vault_api_enabled = true but vault_auth_verifier_url is not set —                      Vault-compatible API will NOT be registered.                      Set vault_auth_verifier_url in the server config.` | `src/start_kms_server.rs` | - | - |
 | `warn` | `{log_prefix}: validation failed: {e}; rejecting request` | `src/middlewares/spire_token.rs` | `log_prefix`, `e` | - |
 | `info` | `OIDC: discovered endpoints from {discovery_url}` | `src/start_kms_server.rs` | `discovery_url` | - |
-| `info` | `Vault-compatible API enabled: transit at {transit_scope_path}, PKI at {pki_scope_path}, auth proxy at /v1/auth` | `src/start_kms_server.rs` | `transit_scope_path`, `pki_scope_path` | - |
 | `debug` | `AuthVerifier Middleware: an authenticated user was already found; skipping.` | `src/middlewares/auth_verifier/middleware.rs` | - | - |
 | `debug` | `` AuthVerifier Middleware: authenticated user `{}` `` | `src/middlewares/auth_verifier/middleware.rs` | - | - |
 | `debug` | `AuthVerifier Middleware: authentication failed: {e:?}` | `src/middlewares/auth_verifier/middleware.rs` | `e` | - |
@@ -497,7 +494,6 @@ Crate path: `crate/server`
 | `debug` | `OIDC: token_endpoint={token_endpoint}` | `src/start_kms_server.rs` | `token_endpoint` | - |
 | `debug` | `Session: request already authenticated, skipping` | `src/middlewares/session_auth.rs` | - | - |
 | `debug` | `SPIRE auth proxy → {target}` | `src/routes/spire/auth_proxy.rs` | `target` | - |
-| `debug` | `vault pki sign-intermediate: requested_validity_days={days} (from ttl='{ttl_str}')` | `src/routes/spire/pki.rs` | `days`, `ttl_str` | - |
 | `debug` | `vault pki: signed intermediate certificate uid={cert_uid}` | `src/routes/spire/pki.rs` | `cert_uid` | - |
 | `debug` | `vault pki: using CA private key uid={ca_private_key_uid}` | `src/routes/spire/pki.rs` | `ca_private_key_uid` | - |
 | `debug` | `vault transit: created EC key '{name}' type={}` | `src/routes/spire/transit.rs` | `name` | - |
@@ -542,7 +538,6 @@ Crate path: `crate/server`
 | `warn` | `` `force_default_username = true` combined with `privileged_users` is deprecated and will become an error in a future release. All requests run under the same identity, making Crypto Officer dual-control meaningless. Please migrate to `[roles] crypto_officer_users` and remove `force_default_username`. `` | `src/config/params/server_params.rs` | - | - |
 | `info` | `ceremony sealing key loaded from object store` | `src/core/kms/mod.rs` | - | - |
 | `warn` | `SigV4 failure: {sigv4_err}` | `src/routes/aws_xks/sigv4_middleware.rs` | `sigv4_err`: SigV4 validation error detail (signature mismatch, expired timestamp, bad credentials, etc.) | Authentication failure — check client SigV4 credentials, clock skew (±5 min), and signed headers. |
-| `info` | `` AWS XKS: granted usage on {migrated} pre-existing key(s) to the reserved service identity `{AWS_XKS_SERVICE_USER}` `` | `src/start_kms_server.rs` | `migrated`, `AWS_XKS_SERVICE_USER` | - |
 | `warn` | `[{idx}] CRL distribution point unreachable for '{:?}', skipping                          revocation check: {e}` | `src/core/operations/validate.rs` | `idx`, `e` | - |
 | `warn` | `CRL signature could not be verified against chain issuers;                          issuer: {crl_issuer:?}, path: {crl_path}.                          Continuing (trusted local delivery).` | `src/core/operations/validate.rs` | `crl_issuer`, `crl_path` | - |
 | `info` | `GET /certificates/{}/crl` | `src/routes/crl.rs` | - | - |
@@ -569,7 +564,6 @@ Crate path: `crate/server`
 | `info` | `POST /ocsp/ ({} bytes)` | `src/routes/ocsp/handler.rs` | - | - |
 | `debug` | `OCSP cache HIT` | `src/routes/ocsp/handler.rs` | - | - |
 | `debug` | `OCSP GET request path exceeds MAX_OCSP_GET_ENCODED_LEN` | `src/routes/ocsp/handler.rs` | - | - |
-| `warn` | `` AWS XKS: skipping migration for key `{uid}` because its owner could not be                      determined (object missing) `` | `src/start_kms_server.rs` | `uid` | - |
 | `error` | `AWS XKS: failed to spawn key access migration thread: {error}` | `src/start_kms_server.rs` | `error` | - |
 | `error` | `AWS XKS: failed to start key access migration runtime: {error}` | `src/start_kms_server.rs` | `error` | - |
 | `error` | `AWS XKS: pre-existing key access migration failed: {error}` | `src/start_kms_server.rs` | `error` | - |
@@ -589,7 +583,7 @@ Crate path: `crate/server`
 | `trace` | `Extractable: {:?}` | `src/core/operations/attributes/add.rs` | - | - |
 | `trace` | `Set Attribute: Extractable: {:?}` | `src/core/operations/attributes/set.rs` | - | - |
 | `debug` | `[crl-refresh-cron] Skipping background CRL refresh on follower region` | `src/cron.rs` | - | - |
-| `warn` | `no email in JWT` | `src/middlewares/jwt/jwt_token_auth.rs` | - | Emitted when a validated JWT has no email claim and `--jwt-svid-auth` is not enabled or sub is not a valid SPIFFE ID |
+| `warn` | `no email in JWT` | `src/middlewares/jwt/jwt_token_auth.rs` | - | Emitted when a validated JWT has no email claim, `--jwt-subject-auth` is not enabled, and `--jwt-svid-auth` is not enabled or sub is not a valid SPIFFE ID |
 | `debug` | `JWT-SVID access granted to {sub}!` | `src/middlewares/jwt/jwt_token_auth.rs` | `sub`: SPIFFE ID (URI) from JWT sub claim | Workload authenticated via SPIFFE JWT-SVID with full URI mapped to KMS UserId |
 | `debug` | `DeriveKey asymmetric operation completed successfully` | `src/core/operations/derive_key.rs` | - | Emitted after a non-FIPS X25519 ECDH `DeriveKey` request has validated both referenced keys, derived the shared secret, and persisted the resulting `SecretData` object. |
 | `warn` | `JWK serialization failed uid={uid}: {e}` | `src/routes/jwks.rs` | `uid`: unique identifier of the key object being published in the JWKS; `e`: the `serde_json` serialization error | Emitted when a typed `Jwk` fails to serialize to JSON; the affected key is skipped and omitted from the JWKS `keys` array rather than emitting an invalid `null` entry. |
@@ -829,12 +823,14 @@ Crate path: `crate/server`
 | `info` | `stored objects already bound for KEK {kek}: skipping the scan` | `src/core/wrapping/wrap.rs` | `kek` | - |
 | `debug` | `Azure EKM: key '{key_name}' resolved to '{}' for user {user}` | `src/routes/azure_ekm/handlers.rs` | `key_name`, `user` | - |
 | `info` | `GET /support/bundle {user}` | `src/routes/support_bundle.rs` | `user` | - |
+| `warn` | `` vault pki: mount `{}` refused a CSR from `{user}`: {reason} `` | `src/routes/spire/pki.rs` | `user`, `reason` | - |
+| `info` | `Vault-compatible API enabled: transit at {transit_scope_path}, PKI at {}, auth proxy at /v1/auth` | `src/start_kms_server.rs` | `transit_scope_path` | - |
+| `debug` | `vault pki sign-intermediate: requested_validity_days={days}` | `src/routes/spire/pki.rs` | `days` | - |
 | `warn` | `CBOM: certificate {uid} is not valid DER, classified from its attributes: {e}` | `src/core/inventory/mod.rs` | `uid`, `e` | - |
 | `info` | `GET /v1/inventory/cbom {user}` | `src/routes/inventory.rs` | `user` | - |
 | `error` | `cannot re-wrap stored object {uid} from the previous key encryption key {kek}: {e}` | `src/core/wrapping/wrap.rs` | `uid`, `kek`, `e` | `uid`: row that kept its old wrapping; `kek`: previous key encryption key; `e`: cause. Startup fails after the scan and the next start retries; keep the previous KEK available |
 | `error` | `cannot re-wrap stored object {uid} with rsa-aes-key-wrap: {e}` | `src/core/wrapping/wrap.rs` | `uid`, `e` | - |
 | `warn` | `Skipping key uid={uid} from JWKS (unwrap failed): {e}` | `src/routes/jwks.rs` | `uid`, `e` | - |
-| `info` | `Get of {} refused for {user}: the object is Deactivated; use Export (ckms --allow-revoked) or target the Active version` | `src/core/operations/export_get.rs` | `user` | - |
 | `info` | `key_encryption_key {kek} no longer uses rsa-aes-key-wrap: the re-wrap marker is cleared` | `src/core/wrapping/wrap.rs` | `kek` | - |
 | `info` | `migrating stored objects from the previous key encryption key {previous}{} to {kek}` | `src/core/wrapping/wrap.rs` | `previous`: previous key encryption key UID; `kek`: current `key_encryption_key` | Start of the one-time migration (`previous_key_encryption_key` or `kek_row_bound`) |
 | `info` | `re-wrapped {bound} stored objects from the previous key encryption key {kek} ({failed} failed)` | `src/core/wrapping/wrap.rs` | `bound`: rows re-wrapped under the new KEK; `kek`: previous KEK; `failed`: rows left wrapped by it | Any `failed` > 0 fails startup |
@@ -871,6 +867,8 @@ Crate path: `crate/server`
 | `warn` | `` JWT provider `{issuer}` has no audience: any token it issued for another application is accepted. Append the expected audience to `jwt_auth_provider` (`issuer,jwks_uri,audience`). `` | `src/config/params/server_params.rs` | `issuer` | - |
 | `warn` | `rolling log retention is not running: {e}` | `src/startup.rs` | `e` | - |
 | `info` | `deleted {n} rolling log file(s) older than the newest {keep}` | `src/startup.rs` | `n`, `keep` | - |
+| `debug` | `alternative names not reported: {e}` | `src/core/operations/attributes/get.rs` | `e` | - |
+| `debug` | `certificate metadata of {} not derived: {e}` | `src/core/operations/attributes/get.rs` | `e` | - |
 | `debug` | `Created Key Pair with cryptographic algorithm {:?}` | `src/core/operations/create_key_pair.rs` | - | - |
 | `debug` | `Created Object of type {:?}` | `src/core/operations/create.rs` | - | - |
 | `error` | `KEY_{}: object {action}d by an administrator` | `src/core/operations/disable_key.rs` | `action` | - |
@@ -878,6 +876,39 @@ Crate path: `crate/server`
 | `info` | `POST /keys/enable` | `src/routes/key_disable.rs` | - | - |
 | `debug` | `{action}d key {id}` | `src/core/operations/disable_key.rs` | `action`, `id` | - |
 | `debug` | `original KACLS is this KACLS: unwrapping locally` | `src/routes/google_cse/operations.rs` | - | - |
+| `warn` | `the TSA certificate {uid} has no PrivateKeyLink attribute` | `src/routes/tsp/signer.rs` | `uid` | - |
+| `info` | `POST /tsp: time-stamp response issued for {user}: serial {}, {} byte request` | `src/routes/tsp/mod.rs` | `user` | - |
+| `debug` | `POST /tsp from {user}: {} byte request` | `src/routes/tsp/mod.rs` | `user` | - |
+| `warn` | `CMC: request refused: {}` | `src/core/operations/cmc.rs` | - | - |
+| `warn` | `CMC: request {} refused: {}` | `src/core/operations/cmc.rs` | - | - |
+| `warn` | `CMC: revocation {} refused: {}` | `src/core/operations/cmc.rs` | - | - |
+| `warn` | `CMS verification failed: {reason}` | `src/routes/cms/mod.rs` | `reason` | - |
+| `info` | `POST /cmc: response for {user}: {} bytes` | `src/routes/cmc/mod.rs` | `user` | - |
+| `debug` | `CMC: request signed by {:?}` | `src/core/operations/cmc.rs` | - | - |
+| `debug` | `CMS open failed: {e}` | `src/core/operations/cms.rs` | `e` | - |
+| `debug` | `CMS open: invalid message: {e}` | `src/core/operations/cms.rs` | `e` | - |
+| `debug` | `CMS open: no certificate for the key: {e}` | `src/core/operations/cms.rs` | `e` | - |
+| `debug` | `CMS verify: invalid message: {e}` | `src/core/operations/cms.rs` | `e` | - |
+| `warn` | `JWT for subject {sub} rejected: missing or empty 'aud' claim` | `src/middlewares/jwt/jwt_token_auth.rs` | `sub` = `sub` claim of the token | `--jwt-subject-auth`: the token carries no usable audience; mint it for the KMS audience (e.g. a projected ServiceAccount token with `audience: cosmian-kms`). |
+| `debug` | `JWT subject access granted to {sub}` | `src/middlewares/jwt/jwt_token_auth.rs` | `sub` = `sub` claim of the token | - |
+| `debug` | `POST /cmc from {user}: {} byte request` | `src/routes/cmc/mod.rs` | `user` | - |
+| `trace` | `POST /v1/cms/envelope` | `src/routes/cms/mod.rs` | - | - |
+| `trace` | `POST /v1/cms/open` | `src/routes/cms/mod.rs` | - | - |
+| `trace` | `POST /v1/cms/sign` | `src/routes/cms/mod.rs` | - | - |
+| `trace` | `POST /v1/cms/verify` | `src/routes/cms/mod.rs` | - | - |
+| `warn` | `CMC: cannot delete the public key {key_uid}: {e}` | `src/core/operations/cmc.rs` | `key_uid`, `e` | - |
+| `error` | `certify audit: the profile refusal event could not be queued` | `src/core/operations/certify/build_certificate.rs` | - | - |
+| `warn` | `` certify audit: `{user}` refused by the issuance profile `{}` of issuer {}: {reason} `` | `src/core/operations/certify/build_certificate.rs` | `user`, `reason` | - |
+| `info` | `CRL {crl_number} for issuer '{issuer_certificate_id}' not stored: the database holds a CRL with a CRL Number greater than or equal to it` | `src/core/operations/generate_crl.rs` | `crl_number`, `issuer_certificate_id` | - |
+| `warn` | `` AWS XKS create: could not stamp `{AWS_XKS_SYSTEM_TAG}` on {uid}: {err} `` | `src/routes/aws_xks/key_metadata.rs` | `AWS_XKS_SYSTEM_TAG`, `uid`, `err` | - |
+| `warn` | `` AWS XKS create: key {uid} already exists with a direct `{AWS_XKS_SERVICE_USER}` grant; stamping `{AWS_XKS_SYSTEM_TAG}` and preserving existing grants. `` | `src/routes/aws_xks/key_metadata.rs` | `uid`, `AWS_XKS_SERVICE_USER`, `AWS_XKS_SYSTEM_TAG` | - |
+| `warn` | `` AWS XKS: failed to backfill `{AWS_XKS_SYSTEM_TAG}` on key `{uid}`: {error} `` | `src/start_kms_server.rs` | `AWS_XKS_SYSTEM_TAG`, `uid`, `error` | - |
+| `warn` | `` AWS XKS: found {} object(s) with mutable legacy tag `{AWS_XKS_LEGACY_TAG}` and no direct `{AWS_XKS_SERVICE_USER}` grant ({}); no ACLs were changed automatically. Verify provenance and grant `{AWS_XKS_SERVICE_USER}` explicitly if any UID is a genuine legacy XKS key. `` | `src/start_kms_server.rs` | `AWS_XKS_LEGACY_TAG`, `AWS_XKS_SERVICE_USER` | - |
+| `warn` | `` AWS XKS: skipping reconcile for key `{uid}` (grant check failed: {error}) `` | `src/start_kms_server.rs` | `uid`, `error` | - |
+| `warn` | `` AWS XKS: skipping reconcile for key `{uid}` (object lookup failed: {error}) `` | `src/start_kms_server.rs` | `uid`, `error` | - |
+| `info` | `` AWS XKS: backfilled `{AWS_XKS_SYSTEM_TAG}` on {stamped} existing key(s) already granted to `{AWS_XKS_SERVICE_USER}` `` | `src/start_kms_server.rs` | `AWS_XKS_SYSTEM_TAG`, `stamped`, `AWS_XKS_SERVICE_USER` | - |
+| `info` | `KMIP Set Defaults from user {user:?}: {} object default(s)` | `src/core/operations/defaults.rs` | `user` | - |
+| `debug` | `Certify: no issuer link on the certificate request, signing with the default CA '{uid}'` | `src/core/operations/certify/resolve_issuer.rs` | `uid`: the `[kmip] certify_default_ca_uid` certificate UID | A Certify of a PKCS#10 request without issuer link uses the configured default CA; the requester's `certify` rights are still checked |
 
 ### `cosmian_kms_server_database`
 
@@ -1376,10 +1407,8 @@ Crate path: `crate/clients/pkcs11/provider`
 
 | Level   | Message                                                                                                                                                                                                                                                                    | File                        | Variables                                                                                             | Notes                                                                                           |
 | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `error` | `Failed to parse EC P256 public key: {:?}`                                                                                                                                                                                                                                 | `src/pkcs11_public_key.rs`  | -                                                                                                     | HSM returned a malformed EC P256 key. Verify key generation parameters.                         |
 | `error` | `Failed to parse RSA private key: {:?}`                                                                                                                                                                                                                                    | `src/pkcs11_private_key.rs` | -                                                                                                     | -                                                                                               |
 | `error` | `Failed to parse RSA public key: {:?}`                                                                                                                                                                                                                                     | `src/pkcs11_public_key.rs`  | -                                                                                                     | -                                                                                               |
-| `error` | `Public key is not an EC P256 key`                                                                                                                                                                                                                                         | `src/pkcs11_public_key.rs` | -                                                                                                     | -                                                                                               |
 | `error` | `Public key is not an RSA key`                                                                                                                                                                                                                                             | `src/pkcs11_public_key.rs`  | -                                                                                                     | -                                                                                               |
 | `error` | `remote_sign failed for Pkcs11PrivateKey with remote_id {}: {e}`                                                                                                                                                                                                           | `src/pkcs11_private_key.rs` | `e`: caught error                                                                                     | Remote signing via PKCS#11 failed. Check KMS connectivity and key permissions.                  |
 | `error` | `Unsupported cryptographic algorithm: {:?}`                                                                                                                                                                                                                                | `src/kms_object.rs`         | -                                                                                                     | -                                                                                               |
@@ -1442,6 +1471,8 @@ Crate path: `crate/clients/pkcs11/provider`
 | `error` | `C_Login: Auth Verifier login failed for user '{user}': {e}` | `src/lib.rs` | `user` = user name taken from the `<user>:<password>` PIN; `e` = login error returned by the Auth Verifier | Wrong credentials or Auth Verifier unreachable. The password is never logged. |
 | `error` | `C_Login: Auth Verifier requires TOTP, not supported for PKCS#11 login` | `src/lib.rs` | - | The account has a second factor enabled; use an account without TOTP or log in with a bearer token as PIN. |
 | `error` | `C_Login: PIN has the form <user>:<password> but [http_config.cosmian_conf] is not set in ckms.toml` | `src/lib.rs` | - | Add `[http_config.cosmian_conf]` to `ckms.toml`, or pass a bearer token as PIN. |
+| `debug` | `skipping revoked object {id}` | `src/kms_object.rs` | `id` | - |
+| `error` | `Failed to parse {:?} public key: {:?}` | `src/pkcs11_public_key.rs` | - | - |
 
 ### `cosmian_pkcs11_module`
 
@@ -1527,6 +1558,8 @@ Crate path: `crate/clients/pkcs11/module`
 | `error` | `CKM_AES_CMAC takes no parameter but ulParameterLen is {parameter_len}` | `src/core/mechanism.rs` | `parameter_len` | - |
 | `debug` | `parse_mechanism: iv: {} bytes` | `src/core/mechanism.rs` | - | - |
 | `trace` | `Attribute::try_from: value: <{} bytes>` | `src/core/attribute.rs` | - | - |
+| `warn` | `private_key {}: CKA_EC_POINT unavailable: {e}` | `src/core/object.rs` | `e` | - |
+| `error` | `parse_mechanism: hashAlg {digest_algorithm:?} does not match the hash of mechanism {mechanism_type:#x} ({mechanism_digest:?})` | `src/core/mechanism.rs` | `digest_algorithm`, `mechanism_type`, `mechanism_digest` | - |
 
 ---
 

@@ -1,0 +1,25 @@
+{
+  "tag": "Locate",
+  "value": [
+    {
+      "tag": "Attributes",
+      "value": [
+        {
+          "tag": "ObjectType",
+          "type": "Enumeration",
+          "value": "Certificate"
+        },
+        {
+          "tag": "X509CertificateIssuer",
+          "value": [
+            {
+              "tag": "IssuerDistinguishedName",
+              "type": "ByteString",
+              "value": "30383117301506035504030C0E566563746F7220546573742043413110300E060355040A0C07436F736D69616E310B3009060355040613024652"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

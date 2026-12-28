@@ -21,7 +21,7 @@ use cosmian_kms_server_database::reexport::{
 };
 use cosmian_logger::trace;
 
-use super::KMS;
+use super::{KMS, with_indexed_tags};
 use crate::{
     core::{cover_crypt::locate_usk, operations::disable_key::ensure_enabled},
     error::KmsError,
@@ -267,22 +267,22 @@ async fn import_rekeyed_master_keys(
     mpk: KmipKeyUidObject,
 ) -> KResult<()> {
     let import_request = Import {
+        attributes: with_indexed_tags(kmip_server, &msk.0, msk.1.attributes()?.clone()).await?,
         unique_identifier: UniqueIdentifier::TextString(msk.0),
         object_type: ObjectType::PrivateKey,
         replace_existing: Some(true),
         key_wrap_type: None,
-        attributes: msk.1.attributes()?.clone(),
         object: msk.1,
     };
 
     kmip_server.import(import_request, owner).await?;
 
     let import_request = Import {
+        attributes: with_indexed_tags(kmip_server, &mpk.0, mpk.1.attributes()?.clone()).await?,
         unique_identifier: UniqueIdentifier::TextString(mpk.0),
         object_type: ObjectType::PublicKey,
         replace_existing: Some(true),
         key_wrap_type: None,
-        attributes: mpk.1.attributes()?.clone(),
         object: mpk.1,
     };
 
@@ -333,10 +333,17 @@ async fn update_usk(
         object_type: res.object_type,
         replace_existing: Some(true),
         key_wrap_type: None,
-        attributes: usk_obj
-            .attributes()
-            .map_err(|e| KmsError::Kmip21Error(ErrorReason::Attribute_Not_Found, e.to_string()))?
-            .clone(),
+        attributes: with_indexed_tags(
+            kmip_server,
+            usk_uid,
+            usk_obj
+                .attributes()
+                .map_err(|e| {
+                    KmsError::Kmip21Error(ErrorReason::Attribute_Not_Found, e.to_string())
+                })?
+                .clone(),
+        )
+        .await?,
         object: usk_obj,
     };
 

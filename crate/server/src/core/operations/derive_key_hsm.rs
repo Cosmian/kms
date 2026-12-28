@@ -5,6 +5,9 @@
 //! before it leaves: the KMS stores the wrapped blob as an `hsm-bound` object and never holds the
 //! plaintext. The same derivation is replayed by Re-Key with the next counter
 //! (see [`derive_hsm_bound_key`]).
+//!
+//! `derive_key` routes here only when the base key is an HSM key; a database base key derives
+//! with software SP 800-108 in `derive_key.rs` (issue #1856).
 
 use std::collections::HashSet;
 
@@ -75,12 +78,6 @@ pub(crate) async fn derive_key_nist800_108c(
         ));
     };
     let base_handle = ObjectHandle::try_from(base_identifier)?;
-    if !base_handle.is_hsm() {
-        kms_bail!(KmsError::Kmip21Error(
-            ErrorReason::Feature_Not_Supported,
-            "NIST800-108-C is only supported for HSM base keys".to_owned()
-        ));
-    }
 
     let params = &request.derivation_parameters;
     if params.salt.is_some()
@@ -175,10 +172,8 @@ pub(crate) async fn derive_key_nist800_108c(
     .await?;
     // Keep the requested names and tags next to the system `_derived_from` tag.
     derived.attributes.name = attributes.name.take();
-    // `_`-prefixed tags are system tags: a user-supplied `_derived_from` would pollute a family.
-    let user_tags = attributes.get_tags(kms.vendor_id());
-    Attributes::check_user_tags(&user_tags)?;
-    derived.tags.extend(user_tags);
+    // `derive_key` refused `_`-prefixed tags: a user-supplied `_derived_from` cannot pollute a family.
+    derived.tags.extend(attributes.get_tags(kms.vendor_id()));
     derived
         .attributes
         .set_tags(kms.vendor_id(), &derived.tags)?;
@@ -547,38 +542,6 @@ mod tests {
             derivation_parameters: parameters,
             attributes: Attributes::default(),
         }
-    }
-
-    /// There is no software SP 800-108 path: a database base key is refused with the documented
-    /// reason, whatever the rest of the request says.
-    #[tokio::test]
-    async fn nist800_108c_on_a_database_key_is_not_supported() -> KResult<()> {
-        let kms = crate::tests::test_utils::test_kms().await?;
-        let user = UserId::from("nist800_108c_db_key@example.com");
-        let data = encode_derivation_data(b"payments", 42)
-            .map_err(|e| KmsError::InvalidRequest(e.to_string()))?;
-        let err = derive_key(
-            &kms,
-            request(
-                "a-database-key",
-                DerivationParameters {
-                    derivation_data: Some(data.as_slice().into()),
-                    ..DerivationParameters::default()
-                },
-            ),
-            &user,
-        )
-        .await
-        .expect_err("a database base key must be refused");
-        assert!(
-            matches!(
-                &err,
-                KmsError::Kmip21Error(ErrorReason::Feature_Not_Supported, m)
-                    if m.contains("only supported for HSM base keys")
-            ),
-            "{err:?}"
-        );
-        Ok(())
     }
 
     /// Parameters that NIST800-108-C does not use, or derivation data that is not

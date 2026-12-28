@@ -45,6 +45,7 @@ pub mod pqc;
 pub mod rng;
 pub mod rsa;
 pub mod secret;
+pub mod signature_scheme;
 pub mod split_key;
 pub mod symmetric;
 pub mod wrap;

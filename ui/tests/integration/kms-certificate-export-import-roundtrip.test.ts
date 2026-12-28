@@ -77,7 +77,7 @@ describe.sequential("KMS certificate/export/import roundtrip", () => {
         };
 
         try {
-            const exportReq = wasm.export_ttlv_request(certId, false, "json-ttlv", undefined, undefined);
+            const exportReq = wasm.export_ttlv_request(certId, false, "json-ttlv", undefined, undefined, false);
             const exportStr = await sendKmipRequest(exportReq, null, KMS_URL);
             const exported = await wasm.parse_export_ttlv_response(exportStr, "json-ttlv");
             const exportedBytes = toBytes(exported);

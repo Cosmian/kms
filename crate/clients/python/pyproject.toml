@@ -1,0 +1,26 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "cosmian-kms"
+description = "Python client for the Cosmian KMS (KMIP 2.1), built from the Rust KMS client"
+readme = "README.md"
+requires-python = ">=3.9"
+dynamic = ["version"]
+classifiers = [
+  "Programming Language :: Rust",
+  "Programming Language :: Python :: Implementation :: CPython",
+  "Programming Language :: Python :: 3",
+  "Topic :: Security :: Cryptography",
+]
+
+[project.urls]
+Repository = "https://github.com/Cosmian/kms"
+Documentation = "https://docs.cosmian.com"
+
+[tool.maturin]
+# add the files of `python/cosmian_kms` (typing stubs, `py.typed`) to the wheel;
+# the Rust extension is `cosmian_kms.cosmian_kms`
+python-source = "python"
+module-name = "cosmian_kms.cosmian_kms"

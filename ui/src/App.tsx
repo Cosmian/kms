@@ -12,10 +12,12 @@ import AttributeGetForm from "./actions/Attributes/AttributeGet";
 import AttributeModifyForm from "./actions/Attributes/AttributeModify";
 import AttributeSetForm from "./actions/Attributes/AttributeSet";
 import CertificateCertifyForm from "./actions/Certificates/CertificateCertify";
+import CertificateCmsForm from "./actions/Certificates/CertificateCms";
 import CertificateDecryptForm from "./actions/Certificates/CertificateDecrypt";
 import CertificateEncryptForm from "./actions/Certificates/CertificateEncrypt";
 import CertificateExportForm from "./actions/Certificates/CertificateExport";
 import CertificateGenerateCrlForm from "./actions/Certificates/CertificateGenerateCrl";
+import CertificateTimestampForm from "./actions/Certificates/CertificateTimestamp";
 import CertificateGenerateCsrForm from "./actions/Certificates/CertificateGenerateCsr";
 import CertificateImportForm from "./actions/Certificates/CertificateImport";
 import CertificateReCertifyForm from "./actions/Certificates/CertificateReCertify";
@@ -63,7 +65,9 @@ import RevokeForm from "./actions/Objects/ObjectsRevoke";
 import OpaqueObjectForm from "./actions/Objects/OpaqueObject";
 import SecretDataCreateForm from "./actions/Objects/SecretDataCreate";
 import PqcDecapsulateForm from "./actions/PQC/PqcDecapsulate";
+import PqcDecryptForm from "./actions/PQC/PqcDecrypt";
 import PqcEncapsulateForm from "./actions/PQC/PqcEncapsulate";
+import PqcEncryptForm from "./actions/PQC/PqcEncrypt";
 import PqcKeysCreateForm from "./actions/PQC/PqcKeysCreate";
 import PqcSignForm from "./actions/PQC/PqcSign";
 import PqcVerifyForm from "./actions/PQC/PqcVerify";
@@ -386,6 +390,8 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                             <Route path="keys/enable" element={<DisableForm action="enable" />} />
                             <Route path="keys/revoke" element={<RevokeForm objectType="pqc" />} />
                             <Route path="keys/destroy" element={<DestroyForm objectType="pqc" />} />
+                            <Route path="encrypt" element={<PqcEncryptForm />} />
+                            <Route path="decrypt" element={<PqcDecryptForm />} />
                             <Route path="encapsulate" element={<PqcEncapsulateForm />} />
                             <Route path="decapsulate" element={<PqcDecapsulateForm />} />
                             <Route path="sign" element={<PqcSignForm />} />
@@ -499,6 +505,8 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                             <Route path="certs/validate" element={<CertificateValidateForm />} />
                             <Route path="certs/generate-crl" element={<CertificateGenerateCrlForm />} />
                             <Route path="certs/generate-csr" element={<CertificateGenerateCsrForm />} />
+                            <Route path="certs/timestamp" element={<CertificateTimestampForm />} />
+                            <Route path="certs/cms" element={<CertificateCmsForm />} />
                             <Route path="encrypt" element={<CertificateEncryptForm />} />
                             <Route path="decrypt" element={<CertificateDecryptForm />} />
                             <Route path="certs/certify" element={<CertificateCertifyForm />} />

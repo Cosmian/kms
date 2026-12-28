@@ -1,0 +1,20 @@
+name = "Negative: Locate by an X.509 Certificate Issuer Structure"
+description = """
+Locate by an X.509 Certificate Issuer Structure returns Feature_Not_Supported.
+The X.509 Certificate Issuer Structure (KMIP 2.1 §4.62) is response-only and never stored, so
+a Locate filtering on it cannot be evaluated. It returns Feature_Not_Supported instead of
+dropping the filter and returning every certificate (§6.1.28: "Returned objects SHALL match
+all of the attributes in the request").
+"""
+
+[[steps]]
+operation = "Register"
+request = "step1_register_certificate.json"
+assert_success = true
+
+[[steps]]
+operation = "Locate"
+request = "step2_locate_issuer_structure.json"
+assert_success = false
+assert_error_reason = "Feature_Not_Supported"
+assert_error_contains = "Locate cannot filter on X509CertificateIssuer structure"

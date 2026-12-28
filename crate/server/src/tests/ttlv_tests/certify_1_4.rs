@@ -193,9 +193,9 @@ fn test_certify_csr_1_4() {
                 key_pair.public_key_unique_identifier.clone(),
             )),
             attributes: Some(Attributes {
-                certificate_attributes: Some(
+                certificate_attributes: Some(Box::new(
                     CertificateAttributes::parse_subject_line("CN=spire-root").unwrap(),
-                ),
+                )),
                 vendor_attributes: Some(vec![VendorAttribute {
                     vendor_identification: VENDOR_ID_COSMIAN.to_owned(),
                     attribute_name: VENDOR_ATTR_X509_EXTENSION.to_owned(),

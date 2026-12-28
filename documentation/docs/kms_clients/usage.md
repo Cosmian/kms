@@ -18,7 +18,7 @@ Commands:
   bench          Run benchmarks using criterion for statistical analysis.
   cc             Manage Covercrypt keys and policies. Rotate attributes. Encrypt and decrypt data
   fpe            Manage FPE keys and perform FPE encryption/decryption through KMIP Encrypt/Decrypt
-  pqc            Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encapsulate, decapsulate, sign, and verify
+  pqc            Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encrypt, decrypt, encapsulate, decapsulate, sign, and verify
   pgp            Create, import, export and use `OpenPGP` keys (non-FIPS builds only)
   tokenize       Anonymization utilities: hash, noise, word masking, pattern masking, aggregation, and scaling
   certificates   Manage certificates. Create, import, destroy and revoke. Encrypt and decrypt data
@@ -43,6 +43,8 @@ Commands:
   secret-data    Create, import, export and destroy secret data
   sym            Manage symmetric keys. Encrypt and decrypt data
   vault          Vault-compatible `AppRole` identity management
+  tsp            Time-stamp data with the KMS Timestamping Authority (RFC 3161), or verify a time-stamp
+  cms            Sign and verify CMS `SignedData`, envelope and open CMS `EnvelopedData` (RFC 5652)
   markdown       Regenerate the CLI documentation in Markdown format
   configure      Configure the KMS CLI (create ckms.toml)
   help           Print this message or the help of the given subcommand(s)

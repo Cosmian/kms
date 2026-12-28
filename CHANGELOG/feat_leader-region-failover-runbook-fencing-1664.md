@@ -12,6 +12,9 @@
   and `.mise/scripts/ops/promote_region.sh`, which checks that the old leader is down (`--old-leader-url`, or `--force`
   once the operator fenced it), waits for (or with `--force` deletes) its claim, switches `region_role` and `region_id`
   in the configuration file and restarts the region. The claim detects a second leader; it does not fence a running one.
+- `promote_region.sh` flushes the rewritten configuration file with `sync`, and the runbook states two rules from the
+  field test: keep `region_role = "follower"` explicit on disk on every non-leader node, and run `sync` after any
+  role change; it also documents the planned switchover (demote, then promote).
 - Add a game-day drill to `mise run test:db:pgedge` (`test_pgedge_leader_region_failover_drill`): the leader region is
   lost, a second leader is refused, region B is promoted and generates CRLs, and the recovery time is printed.
 
