@@ -20,6 +20,7 @@ use openssl::{
     rsa::{Rsa, RsaPrivateKeyBuilder},
 };
 
+use super::pqc::pqc_algorithm;
 #[cfg(feature = "non-fips")]
 use super::public_key::{
     bigint, ffc_modulus, positive_bignum, positive_bignum_below, transparent_dh_q,
@@ -594,7 +595,7 @@ pub fn openssl_private_key_to_kmip(
                 Id::DSA => Some(CryptographicAlgorithm::DSA),
                 #[cfg(feature = "non-fips")]
                 Id::DH | Id::DHX => Some(CryptographicAlgorithm::DH),
-                _ => None,
+                _ => pqc_algorithm(private_key),
             };
 
             KeyBlock {

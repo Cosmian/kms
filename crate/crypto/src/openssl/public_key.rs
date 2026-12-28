@@ -27,7 +27,7 @@ use openssl::{
 };
 use zeroize::Zeroizing;
 
-use super::private_key::default_usage_mask;
+use super::{pqc::pqc_algorithm, private_key::default_usage_mask};
 use crate::{
     crypto_bail, crypto_error,
     error::{CryptoError, result::CryptoResultHelper},
@@ -397,7 +397,7 @@ pub fn openssl_public_key_to_kmip(
                 Id::DSA => Some(CryptographicAlgorithm::DSA),
                 #[cfg(feature = "non-fips")]
                 Id::DH | Id::DHX => Some(CryptographicAlgorithm::DH),
-                _ => None,
+                _ => pqc_algorithm(public_key),
             };
             KeyBlock {
                 key_format_type,

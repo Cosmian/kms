@@ -209,7 +209,7 @@ fn parse_propquery(propquery: Option<&str>) -> Result<Option<CString>, CryptoErr
 /// Seeded keys come from `EVP_PKEY_fromdata` with the `seed` parameter. SLH-DSA, whose seed parameter
 /// OpenSSL documents as testing-only (`EVP_PKEY-SLH-DSA(7)`), and every call with `rng`
 /// `None` use OpenSSL's internal DRBG through [`pqc_keygen_unseeded`].
-fn pqc_keygen(
+pub(crate) fn pqc_keygen(
     algorithm_name: &str,
     rng: Option<&KmsRng>,
     propquery: Option<&str>,
