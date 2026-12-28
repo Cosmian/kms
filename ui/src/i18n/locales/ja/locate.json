@@ -68,7 +68,9 @@
         "compromised": "侵害",
         "destroyed": "破棄済み",
         "destroyedCompromised": "破棄済み（侵害）",
-        "archived": "アーカイブ済み",
         "unknown": "不明"
+    },
+    "storage": {
+        "archived": "アーカイブ済み"
     }
 }

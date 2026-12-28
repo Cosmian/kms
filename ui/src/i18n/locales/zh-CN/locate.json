@@ -68,7 +68,9 @@
         "compromised": "已泄露",
         "destroyed": "已销毁",
         "destroyedCompromised": "已销毁（已泄露）",
-        "archived": "已归档",
         "unknown": "未知"
+    },
+    "storage": {
+        "archived": "已归档"
     }
 }

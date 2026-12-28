@@ -904,6 +904,28 @@
         "disableResponseTitle": "Réponse de désactivation",
         "enableResponseTitle": "Réponse de réactivation"
     },
+    "objectsArchive": {
+        "archiveTitle": "Archiver un objet",
+        "recoverTitle": "Restaurer un objet archivé",
+        "archiveIntro": "Marque l'objet comme archivé en renseignant sa date d'archivage (opération KMIP Archive). Archiver un objet déjà archivé échoue avec Object_Archived.",
+        "recoverIntro": "Supprime la date d'archivage posée par Archive (opération KMIP Recover). Restaurer un objet non archivé ne change rien.",
+        "notAState": "L'archivage ne modifie pas l'état du cycle de vie : l'objet reste en ligne et utilisable, et Localiser le renvoie toujours avec une étiquette Archivé à côté de son état.",
+        "ownerOnly": "Seul le propriétaire de l'objet ou un Crypto Officer peut l'archiver ou le restaurer.",
+        "identification": "Identification de l'objet (obligatoire)",
+        "objectIdLabel": "ID de l'objet",
+        "objectIdHelp": "L'identifiant unique de l'objet",
+        "enterObjectId": "Saisir l'ID de l'objet",
+        "tagsHelp": "Alternative à l'ID de l'objet : indiquez des tags qui identifient un seul objet",
+        "archiveSubmit": "Archiver l'objet",
+        "recoverSubmit": "Restaurer l'objet",
+        "missingIdentifier": "Identifiant d'objet ou tags manquants.",
+        "archiveSuccess": "{{objectId}} a été archivé.",
+        "recoverSuccess": "{{objectId}} a été restauré.",
+        "archiveError": "Échec de l'archivage : {{error}}",
+        "recoverError": "Échec de la restauration : {{error}}",
+        "archiveResponseTitle": "Réponse d'archivage",
+        "recoverResponseTitle": "Réponse de restauration"
+    },
     "objectsReKey": {
         "titleSymmetric": "Régénérer une clé symétrique",
         "descSymmetric": "Rafraîchir une clé symétrique existante en générant une nouvelle valeur de clé.",

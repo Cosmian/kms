@@ -3,6 +3,7 @@ import {
     ApartmentOutlined,
     AuditOutlined,
     CloudOutlined,
+    ContainerOutlined,
     CustomerServiceOutlined,
     DatabaseOutlined,
     ExperimentOutlined,
@@ -14,6 +15,7 @@ import {
     KeyOutlined,
     LockOutlined,
     MedicineBoxOutlined,
+    RollbackOutlined,
     SafetyCertificateOutlined,
     SearchOutlined,
     SolutionOutlined,
@@ -45,6 +47,16 @@ const baseMenu: MenuItem[] = [
         key: "locate",
         label: "Locate",
         icon: <SearchOutlined />,
+    },
+    {
+        key: "archive",
+        label: "Archive",
+        icon: <ContainerOutlined />,
+    },
+    {
+        key: "recover",
+        label: "Recover",
+        icon: <RollbackOutlined />,
     },
     {
         key: "sym",
