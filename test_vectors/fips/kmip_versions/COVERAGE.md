@@ -1,6 +1,6 @@
 # KMIP Version Matrix — Coverage Rationale
 
-These 174 vectors test a deliberate **subset** of KMIP operations across protocol
+These 177 vectors test a deliberate **subset** of KMIP operations across protocol
 versions 1.0–2.1. The purpose is to validate **wire format and enum serialization
 compatibility** across versions, not to exhaustively exercise every operation
 (that is already covered by the 500+ regression vectors in `test_vectors/fips/`
@@ -8,7 +8,7 @@ and `test_vectors/non-fips/`).
 
 ## Test scenario coverage matrix
 
-**174 vectors across 7 KMIP versions and 41 distinct scenarios.**
+**177 vectors across 7 KMIP versions and 42 distinct scenarios.**
 
 | # | Scenario | Cat | St | 1.0 | 1.1 | 1.2 | 1.3 | 1.4 | 2.0 | 2.1 |
 |---|----------|-----|----|-----|-----|-----|-----|-----|-----|-----|
@@ -51,6 +51,9 @@ and `test_vectors/non-fips/`).
 | 37 | `json_hex_tags` | JSON | 3 | — | — | — | — | — | — | ✓ |
 | 38 | `json_integer_uid_counts_get` | JSON | 5 | — | — | — | — | — | — | ✓ |
 | 39 | `json_normalized_response_enums` | JSON | 8 | — | — | — | — | — | — | ✓ |
+| 40 | `archive_recover` | Gen | 4 | — | — | — | — | ✓ | — | — |
+| 41 | `get_usage_allocation` | Gen | 4 | — | — | — | — | ✓ | — | — |
+| 42 | `adjust_attribute` | Gen | 4 | — | — | — | — | — | ✓ | — |
 
 > **Categories:** Gen = Generic lifecycle | Sym = Symmetric encrypt/decrypt | AsymS = Asymmetric sign/verify | AsymE = Asymmetric encrypt/decrypt | MAC | Hash | Derive
 > **St** = step count per vector (JSON request files)
@@ -63,8 +66,8 @@ and `test_vectors/non-fips/`).
 | 1.1 | 6 | + DiscoverVersions |
 | 1.2 | 25 | + AES-128/192/256 (GCM/CBC/ECB), EC-P256/P384 sign, RSA-2048 OAEP/PSS/PKCS1.5 sign, RSA-4096 OAEP, HMAC-SHA256/384/512, RNGRetrieve, Query Profiles (no Profile Information before 1.3) |
 | 1.3 | 32 | + Hash SHA256/384/512, SHA3-256/512 |
-| 1.4 | 32 | (same matrix as 1.3 — wire format unchanged) |
-| 2.0 | 34 | + HKDF derivation |
+| 1.4 | 34 | (same matrix as 1.3 — wire format unchanged) + Archive/Recover, Get Usage Allocation |
+| 2.0 | 35 | + HKDF derivation, Adjust Attribute |
 | 2.1 | 39 | + JSON wire-format vectors |
 
 ---
@@ -89,6 +92,9 @@ and `test_vectors/non-fips/`).
 | Get | Key Value never embeds Random Number Generator or other PyKMIP-undecodable attributes; Get Attributes still returns them |
 | Query (QueryRNGs) | RNGParameters / RNGAlgorithm / DRBGAlgorithm tag serialization (#1641) |
 | Query (QueryProfiles) | Profile Information per version: Baseline Server (`0x0000012B`) for 2.x, vendor name `KMIP21` (`0x80000001`) for 1.3–1.4, none for 1.2 (#1853) |
+| Archive / Recover (1.4) | 1.4 payloads (optional Unique Identifier) convert to 2.1 and back; full lifecycle in `kmip_operations/archive_recover` |
+| Get Usage Allocation (1.4) | 1.4 §4.18 payload (Unique Identifier, Usage Limits Count) and the 1.4 Usage Limits attribute |
+| Adjust Attribute (2.0) | Oldest version defining Adjust Attribute (absent from 1.x); `Interval` Adjustment Value and `AdjustmentType` enum |
 
 ## Operations tested implicitly
 

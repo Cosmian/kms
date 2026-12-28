@@ -916,6 +916,7 @@ Crate path: `crate/server`
 | `warn` | `HSM instance '{}': the PIN of slot(s) {:?} could not be checked: another session keeps the token logged in` | `src/core/kms/hsm_reload.rs` | `{}`: HSM instance prefix; `{:?}`: slot ids | The reload is applied; check the PIN with an operation on the slot |
 | `info` | `` AWS XKS: backfilled `{AWS_XKS_SYSTEM_TAG}` on {stamped} existing key(s) already granted to `{AWS_XKS_SERVICE_USER}` `` | `src/start_kms_server.rs` | `AWS_XKS_SYSTEM_TAG`, `stamped`, `AWS_XKS_SERVICE_USER` | - |
 | `info` | `HSM configuration reloaded ({}): added {:?}, removed {:?}, changed {:?}; every other setting keeps its startup value` | `src/core/kms/hsm_reload.rs` | `{}`: trigger; then the added, removed and changed HSM instance prefixes | Never contains a PIN |
+| `info` | `KMIP Set Defaults from user {user:?}: {} object default(s)` | `src/core/operations/defaults.rs` | `user` | - |
 | `info` | `POST /hsm/reload {user}` | `src/routes/mod.rs` | `user`: authenticated caller | - |
 | `info` | `SIGHUP received: reloading the HSM configuration` | `src/core/kms/hsm_reload.rs` | - | - |
 | `debug` | `Certify: no issuer link on the certificate request, signing with the default CA '{uid}'` | `src/core/operations/certify/resolve_issuer.rs` | `uid`: the `[kmip] certify_default_ca_uid` certificate UID | A Certify of a PKCS#10 request without issuer link uses the configured default CA; the requester's `certify` rights are still checked |

@@ -432,6 +432,7 @@ fn kmip_2_1_spec_enumeration_names_decode() {
         for (spec_name, code) in rows {
             let normalized = normalize(spec_name);
             let outcome = table!(title.as_str(), &tag, &normalized, *code;
+                "Adjustment Type" => k21::AdjustmentType,
                 "Alternative Name Type" => k0::AlternativeNameType,
                 "Asynchronous Indicator" => k0::AsynchronousIndicator,
                 "Attestation Type" => k0::AttestationType,

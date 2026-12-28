@@ -11,18 +11,18 @@ configuration	table	row	expected
 2.1 TTLV/TLS	Operations by KMIP version	Add Attribute	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Add Attribute	OK
 2.1 JSON/HTTPS	Operations by KMIP version	Add Attribute	OK
-2.0 TTLV/TLS	Operations by KMIP version	Adjust Attribute	FAIL
-2.0 TTLV/HTTPS	Operations by KMIP version	Adjust Attribute	FAIL
-2.0 JSON/HTTPS	Operations by KMIP version	Adjust Attribute	FAIL
-2.1 TTLV/TLS	Operations by KMIP version	Adjust Attribute	FAIL
-2.1 TTLV/HTTPS	Operations by KMIP version	Adjust Attribute	FAIL
-2.1 JSON/HTTPS	Operations by KMIP version	Adjust Attribute	FAIL
-2.0 TTLV/TLS	Operations by KMIP version	Archive	FAIL
-2.0 TTLV/HTTPS	Operations by KMIP version	Archive	FAIL
-2.0 JSON/HTTPS	Operations by KMIP version	Archive	FAIL
-2.1 TTLV/TLS	Operations by KMIP version	Archive	FAIL
-2.1 TTLV/HTTPS	Operations by KMIP version	Archive	FAIL
-2.1 JSON/HTTPS	Operations by KMIP version	Archive	FAIL
+2.0 TTLV/TLS	Operations by KMIP version	Adjust Attribute	OK
+2.0 TTLV/HTTPS	Operations by KMIP version	Adjust Attribute	OK
+2.0 JSON/HTTPS	Operations by KMIP version	Adjust Attribute	OK
+2.1 TTLV/TLS	Operations by KMIP version	Adjust Attribute	OK
+2.1 TTLV/HTTPS	Operations by KMIP version	Adjust Attribute	OK
+2.1 JSON/HTTPS	Operations by KMIP version	Adjust Attribute	OK
+2.0 TTLV/TLS	Operations by KMIP version	Archive	OK
+2.0 TTLV/HTTPS	Operations by KMIP version	Archive	OK
+2.0 JSON/HTTPS	Operations by KMIP version	Archive	OK
+2.1 TTLV/TLS	Operations by KMIP version	Archive	OK
+2.1 TTLV/HTTPS	Operations by KMIP version	Archive	OK
+2.1 JSON/HTTPS	Operations by KMIP version	Archive	OK
 2.0 TTLV/TLS	Operations by KMIP version	Cancel	FAIL
 2.0 TTLV/HTTPS	Operations by KMIP version	Cancel	FAIL
 2.0 JSON/HTTPS	Operations by KMIP version	Cancel	FAIL
@@ -167,12 +167,12 @@ configuration	table	row	expected
 2.1 TTLV/TLS	Operations by KMIP version	Get Constraints	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Get Constraints	OK
 2.1 JSON/HTTPS	Operations by KMIP version	Get Constraints	OK
-2.0 TTLV/TLS	Operations by KMIP version	Get Usage Allocation	FAIL
-2.0 TTLV/HTTPS	Operations by KMIP version	Get Usage Allocation	FAIL
-2.0 JSON/HTTPS	Operations by KMIP version	Get Usage Allocation	FAIL
-2.1 TTLV/TLS	Operations by KMIP version	Get Usage Allocation	FAIL
-2.1 TTLV/HTTPS	Operations by KMIP version	Get Usage Allocation	FAIL
-2.1 JSON/HTTPS	Operations by KMIP version	Get Usage Allocation	FAIL
+2.0 TTLV/TLS	Operations by KMIP version	Get Usage Allocation	OK
+2.0 TTLV/HTTPS	Operations by KMIP version	Get Usage Allocation	OK
+2.0 JSON/HTTPS	Operations by KMIP version	Get Usage Allocation	OK
+2.1 TTLV/TLS	Operations by KMIP version	Get Usage Allocation	OK
+2.1 TTLV/HTTPS	Operations by KMIP version	Get Usage Allocation	OK
+2.1 JSON/HTTPS	Operations by KMIP version	Get Usage Allocation	OK
 2.0 TTLV/TLS	Operations by KMIP version	Hash	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Hash	OK
 2.0 JSON/HTTPS	Operations by KMIP version	Hash	OK
@@ -335,12 +335,12 @@ configuration	table	row	expected
 2.1 TTLV/TLS	Operations by KMIP version	Re-key Key Pair	OK
 2.1 TTLV/HTTPS	Operations by KMIP version	Re-key Key Pair	OK
 2.1 JSON/HTTPS	Operations by KMIP version	Re-key Key Pair	OK
-2.0 TTLV/TLS	Operations by KMIP version	Recover	FAIL
-2.0 TTLV/HTTPS	Operations by KMIP version	Recover	FAIL
-2.0 JSON/HTTPS	Operations by KMIP version	Recover	FAIL
-2.1 TTLV/TLS	Operations by KMIP version	Recover	FAIL
-2.1 TTLV/HTTPS	Operations by KMIP version	Recover	FAIL
-2.1 JSON/HTTPS	Operations by KMIP version	Recover	FAIL
+2.0 TTLV/TLS	Operations by KMIP version	Recover	OK
+2.0 TTLV/HTTPS	Operations by KMIP version	Recover	OK
+2.0 JSON/HTTPS	Operations by KMIP version	Recover	OK
+2.1 TTLV/TLS	Operations by KMIP version	Recover	OK
+2.1 TTLV/HTTPS	Operations by KMIP version	Recover	OK
+2.1 JSON/HTTPS	Operations by KMIP version	Recover	OK
 2.0 TTLV/TLS	Operations by KMIP version	Register	OK
 2.0 TTLV/HTTPS	Operations by KMIP version	Register	OK
 2.0 JSON/HTTPS	Operations by KMIP version	Register	OK
@@ -368,9 +368,9 @@ configuration	table	row	expected
 2.0 TTLV/TLS	Operations by KMIP version	Set Defaults	N/A
 2.0 TTLV/HTTPS	Operations by KMIP version	Set Defaults	N/A
 2.0 JSON/HTTPS	Operations by KMIP version	Set Defaults	N/A
-2.1 TTLV/TLS	Operations by KMIP version	Set Defaults	FAIL
-2.1 TTLV/HTTPS	Operations by KMIP version	Set Defaults	FAIL
-2.1 JSON/HTTPS	Operations by KMIP version	Set Defaults	FAIL
+2.1 TTLV/TLS	Operations by KMIP version	Set Defaults	OK
+2.1 TTLV/HTTPS	Operations by KMIP version	Set Defaults	OK
+2.1 JSON/HTTPS	Operations by KMIP version	Set Defaults	OK
 2.0 TTLV/TLS	Operations by KMIP version	Set Endpoint Role	FAIL
 2.0 TTLV/HTTPS	Operations by KMIP version	Set Endpoint Role	FAIL
 2.0 JSON/HTTPS	Operations by KMIP version	Set Endpoint Role	FAIL
@@ -1158,30 +1158,30 @@ configuration	table	row	expected
 2.1 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-ECB	OK
 2.1 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-ECB	OK
 2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-ECB	OK
-2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-CTR	FAIL
-2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CTR	FAIL
-2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CTR	FAIL
-2.1 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-CTR	FAIL
-2.1 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CTR	FAIL
-2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CTR	FAIL
-2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-CFB	FAIL
-2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CFB	FAIL
-2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CFB	FAIL
-2.1 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-CFB	FAIL
-2.1 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CFB	FAIL
-2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CFB	FAIL
-2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-OFB	FAIL
-2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-OFB	FAIL
-2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-OFB	FAIL
-2.1 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-OFB	FAIL
-2.1 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-OFB	FAIL
-2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-OFB	FAIL
-2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-CCM	FAIL
-2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CCM	FAIL
-2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CCM	FAIL
-2.1 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-CCM	FAIL
-2.1 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CCM	FAIL
-2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CCM	FAIL
+2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-CTR	OK
+2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CTR	OK
+2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CTR	OK
+2.1 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-CTR	OK
+2.1 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CTR	OK
+2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CTR	OK
+2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-CFB	OK
+2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CFB	OK
+2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CFB	OK
+2.1 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-CFB	OK
+2.1 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CFB	OK
+2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CFB	OK
+2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-OFB	OK
+2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-OFB	OK
+2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-OFB	OK
+2.1 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-OFB	OK
+2.1 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-OFB	OK
+2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-OFB	OK
+2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-CCM	OK
+2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CCM	OK
+2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CCM	OK
+2.1 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-CCM	OK
+2.1 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CCM	OK
+2.1 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-CCM	OK
 2.0 TTLV/TLS	Algorithms and modes: Encrypt and Decrypt	AES-XTS	OK
 2.0 TTLV/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-XTS	OK
 2.0 JSON/HTTPS	Algorithms and modes: Encrypt and Decrypt	AES-XTS	OK
@@ -1662,12 +1662,12 @@ configuration	table	row	expected
 2.1 TTLV/TLS	Attributes	Application Specific Information	OK
 2.1 TTLV/HTTPS	Attributes	Application Specific Information	OK
 2.1 JSON/HTTPS	Attributes	Application Specific Information	OK
-2.0 TTLV/TLS	Attributes	Archive Date	FAIL
-2.0 TTLV/HTTPS	Attributes	Archive Date	FAIL
-2.0 JSON/HTTPS	Attributes	Archive Date	FAIL
-2.1 TTLV/TLS	Attributes	Archive Date	FAIL
-2.1 TTLV/HTTPS	Attributes	Archive Date	FAIL
-2.1 JSON/HTTPS	Attributes	Archive Date	FAIL
+2.0 TTLV/TLS	Attributes	Archive Date	OK
+2.0 TTLV/HTTPS	Attributes	Archive Date	OK
+2.0 JSON/HTTPS	Attributes	Archive Date	OK
+2.1 TTLV/TLS	Attributes	Archive Date	OK
+2.1 TTLV/HTTPS	Attributes	Archive Date	OK
+2.1 JSON/HTTPS	Attributes	Archive Date	OK
 2.0 TTLV/TLS	Attributes	Certificate Attributes	OK
 2.0 TTLV/HTTPS	Attributes	Certificate Attributes	OK
 2.0 JSON/HTTPS	Attributes	Certificate Attributes	OK
@@ -2124,12 +2124,12 @@ configuration	table	row	expected
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Re-key: the old key still decrypts	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: the old key still decrypts	OK
 2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: the old key still decrypts	OK
-2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Re-key: a new Cryptographic Length	FAIL
-2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: a new Cryptographic Length	FAIL
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: a new Cryptographic Length	FAIL
-2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Re-key: a new Cryptographic Length	FAIL
-2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: a new Cryptographic Length	FAIL
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: a new Cryptographic Length	FAIL
+2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Re-key: a new Cryptographic Length	OK
+2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: a new Cryptographic Length	OK
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: a new Cryptographic Length	OK
+2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Re-key: a new Cryptographic Length	OK
+2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: a new Cryptographic Length	OK
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Re-key: a new Cryptographic Length	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Locate by Name and State: the key in use after Re-key	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Locate by Name and State: the key in use after Re-key	OK
 2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Locate by Name and State: the key in use after Re-key	OK
