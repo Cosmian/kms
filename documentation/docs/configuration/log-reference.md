@@ -290,7 +290,6 @@ Crate path: `crate/server`
 | `trace` | `JWT Authentication...` | `src/middlewares/jwt/jwt_token_auth.rs` | — | — |
 | `trace` | `key id {}` | `src/core/operations/decrypt.rs` | — | — |
 | `trace` | `key_format_type: {key_format_type:?}` | `src/core/operations/export_get.rs` | `key_format_type` — … | — |
-| `trace` | `key_material key format: {:?}` | `src/core/operations/digest.rs` | — | — |
 | `trace` | `Leaf certificate extracted from PKCS12` | `src/core/operations/import.rs` | — | — |
 | `trace` | `Link: {}` | `src/core/operations/attributes/add.rs` | — | — |
 | `trace` | `Mac: algorithm: {algorithm:?}` | `src/core/operations/mac.rs` | `algorithm` — … | — |
@@ -325,7 +324,6 @@ Crate path: `crate/server`
 | `trace` | `Private key linked to leaf certificate` | `src/core/operations/import.rs` | — | — |
 | `trace` | `Private key operation created` | `src/core/operations/import.rs` | — | — |
 | `trace` | `Private key wrapped and cached` | `src/core/operations/import.rs` | — | — |
-| `trace` | `processing key_value` | `src/core/operations/digest.rs` | — | — |
 | `trace` | `Processing KMIP operation: {operation_name} with user: {user:?}` | `src/core/operations/message.rs` | `operation_name` — …<br>`user` — … | — |
 | `trace` | `Processing PKCS12 import` | `src/core/operations/import.rs` | — | — |
 | `trace` | `Public key extracted from PKCS12` | `src/core/operations/import.rs` | — | — |
