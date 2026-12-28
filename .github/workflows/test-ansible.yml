@@ -20,8 +20,22 @@ jobs:
           python-version: "3.12"
       - name: Install Ansible test tools
         run: python -m pip install -r requirements-test.txt
+      - name: Restore Ansible collections cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.ansible/collections
+          key: ansible-collections-${{ hashFiles('ansible/requirements.yml') }}-${{ github.run_id }}
+          restore-keys: ansible-collections-${{ hashFiles('ansible/requirements.yml') }}-
       - name: Install collection dependencies
-        run: ansible-galaxy collection install -r requirements.yml
+        run: |
+          ansible-galaxy collection install --upgrade -r requirements.yml && exit 0
+          # Galaxy outage (#1874): test with the collections restored from the cache.
+          if ansible-galaxy collection install --offline -r requirements.yml; then
+            echo "::warning::Ansible Galaxy (https://galaxy.ansible.com) is unreachable; testing with the cached collections"
+          else
+            echo "::error::Ansible Galaxy (https://galaxy.ansible.com) is unreachable and no cached collection satisfies requirements.yml"
+            exit 1
+          fi
       - name: Build collection for local Molecule testing
         run: ansible-galaxy collection build --force
       - name: Install collection for local Molecule testing
@@ -37,7 +51,7 @@ jobs:
           cd "$collection_dir"
           ansible-test sanity --python 3.12
       - name: Lint collection
-        run: ansible-lint
+        run: ansible-lint --offline
       - name: Test roles with Molecule
         run: molecule test --all
         working-directory: ansible/extensions
