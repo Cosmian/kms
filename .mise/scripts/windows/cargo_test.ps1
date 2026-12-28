@@ -33,7 +33,7 @@ function TestProject
     }
 
     # Run lib tests for all workspace crates.
-    cargo test --lib --workspace --features "non-fips" @excludes -- --nocapture
+    cargo test --lib --tests --workspace --features "non-fips" @excludes -- --nocapture
     if ($LASTEXITCODE -ne 0)
     {
         Write-Error "Workspace lib tests failed with exit code $LASTEXITCODE"

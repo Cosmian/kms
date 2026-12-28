@@ -76,8 +76,8 @@ cargo build                          # FIPS mode (default)
 cargo build --features non-fips      # non-FIPS: extra algorithms, PQC, Covercrypt
 
 # ── Test (cargo aliases defined in .cargo/config.toml) ───────────────────
-cargo test-fips                      # test --lib --workspace
-cargo test-non-fips                  # test --lib --workspace --features non-fips
+cargo test-fips                      # test --lib --tests --workspace
+cargo test-non-fips                  # test --lib --tests --workspace --features non-fips
 cargo test -p cosmian_kms_server     # single crate
 cargo test -p ckms --features non-fips   # ckms binary tests; without non-fips the non-FIPS-gated modules are skipped
 
@@ -99,8 +99,8 @@ curl -s -X POST -H "Content-Type: application/json" -d '{}' http://localhost:999
 | --------------- | ---------------------------------------------------------------- |
 | `format`        | `fmt --all -- --check`                                           |
 | `build-all`     | `build --workspace --all-targets --all-features --bins`          |
-| `test-fips`     | `test --lib --workspace`                                         |
-| `test-non-fips` | `test --lib --workspace --features non-fips`                     |
+| `test-fips`     | `test --lib --tests --workspace`                                 |
+| `test-non-fips` | `test --lib --tests --workspace --features non-fips`             |
 | `clippy-all`    | `clippy --workspace --all-targets --all-features -- -D warnings` |
 
 ### Database test environment

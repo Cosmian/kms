@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Run WASM build + tests"
+#MISE description="Run WASM build + tests, UI unit tests and UI integration tests"
 #USAGE flag "-v --variant <variant>" env="VARIANT" help="FIPS variant" default="fips" {
 #USAGE   choices "fips" "non-fips"
 #USAGE }
@@ -9,6 +9,7 @@
 set -euo pipefail
 source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
 source "${MISE_CONFIG_ROOT}/.mise/lib/nix_helpers.sh"
+source "${MISE_CONFIG_ROOT}/.mise/lib/kms_server.sh"
 kms_init_env "${usage_variant:-fips}" "${usage_link:-static}"
 setup_test_logging
 REPO_ROOT="$(get_repo_root "${MISE_CONFIG_ROOT}")"
@@ -36,6 +37,9 @@ WASM_CRATE="${REPO_ROOT}/crate/clients/wasm"
 
 require_cmd wasm-pack
 require_cmd corepack
+
+# Built before the RUSTFLAGS/LDFLAGS reset below; the UI integration tests (step 6) run against it.
+kms_build_server
 
 # wasm32-unknown-unknown does not accept macOS framework link flags (-F ...).
 # Clear any host-specific RUSTFLAGS/LDFLAGS set by ensure_macos_frameworks_ldflags.
@@ -72,7 +76,7 @@ printf '{"name":"cosmian_kms_client_wasm","repository":"https://github.com/Cosmi
 # 3. Copy to UI source tree
 rm -rf "${REPO_ROOT}/ui/src/wasm/pkg"
 mkdir -p "${REPO_ROOT}/ui/src/wasm"
-cp -r "${WASM_CRATE}/pkg/" "${REPO_ROOT}/ui/src/wasm/pkg/"
+cp -R "${WASM_CRATE}/pkg/" "${REPO_ROOT}/ui/src/wasm/pkg/"
 
 # 4. Ensure pkg/package.json has a "main" field (needed by Vite/Vitest)
 if [ -f "${REPO_ROOT}/ui/src/wasm/pkg/package.json" ]; then
@@ -95,5 +99,30 @@ echo "Running UI unit tests..."
   pnpm run check
   pnpm run test:unit
 )
+
+# 6. Run the UI integration tests (ui/tests/integration/) against a plain HTTP KMS. The server keeps the
+#    OPENSSL_CONF/OPENSSL_MODULES of the variant; only the node process below runs without them.
+echo "Running UI integration tests..."
+WORK_DIR="$(mktemp -d /tmp/kms-ui-integration-XXXXXX)"
+trap 'kms_stop; rm -rf "${WORK_DIR}"' EXIT
+cp "${REPO_ROOT}/test_configs/server/test/ui_integration.toml" "${WORK_DIR}/kms.toml"
+KMS_PORT="$(kms_pick_free_port)"
+# shellcheck disable=SC2034  # read by kms_start_from_bin/kms_stop (sourced .mise/lib/kms_server.sh)
+KMS_URL="http://127.0.0.1:${KMS_PORT}"
+# shellcheck disable=SC2034  # same
+KMS_LOG_FILE="${WORK_DIR}/kms.log"
+set_toml_value "${WORK_DIR}/kms.toml" port "${KMS_PORT}"
+set_toml_value "${WORK_DIR}/kms.toml" sqlite_path "\"${WORK_DIR}/kms-data\""
+kms_start_from_bin "$(get_kms_bin)" --config "${WORK_DIR}/kms.toml"
+(
+  cd "${REPO_ROOT}/ui"
+  export OPENSSL_CONF=/dev/null
+  unset OPENSSL_MODULES LD_PRELOAD OPENSSL_DIR OPENSSL_LIB_DIR OPENSSL_INCLUDE_DIR OPENSSL_STATIC PKG_CONFIG_PATH || true
+  KMS_URL="${KMS_URL}" pnpm run test:integration
+) || {
+  print_status "UI integration tests failed; KMS server log: ${KMS_LOG_FILE}"
+  tail -n 50 "${KMS_LOG_FILE}" || true
+  exit 1
+}
 
 print_success "WASM tests completed"

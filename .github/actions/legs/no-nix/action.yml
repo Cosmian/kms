@@ -29,4 +29,4 @@ runs:
           export FEATURES_FLAG="";
         fi
         # shellcheck disable=SC2086 # FEATURES_FLAG is an optional cargo flag
-        cargo test --workspace --lib $FEATURES_FLAG -- --nocapture
+        cargo test --workspace --lib --tests $FEATURES_FLAG -- --nocapture

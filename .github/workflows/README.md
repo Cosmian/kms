@@ -106,7 +106,7 @@ A leaf that fails only when grouped (port, Docker or environment leak) or only i
 |`test-all.yml` (job `test` of `main.yml`)|the legs the changed files trigger (Dependabot PRs: clippy, machete, no-nix, forward-proxy, docs only)|every unit whose `events` list the event|
 |real HSMs (`hsm:crypt2pay`, `hsm:proteccio`, `test-k8s-hsm`)|no legs (software simulators run)|run (upstream repository only)|
 |DB jobs other than sqlite|`cosmian_kms_server_database` DB tests plus the lib tests of the six crates that start `test_kms_server`|same|
-|sqlite job|whole workspace `--lib --bins` once per variant|same|
+|sqlite job|whole workspace `--lib --bins --tests` once per variant|same|
 |HSM benches (`bench:pkcs11`, `bench:hsm`)|skipped|run|
 |Windows `cargo test`|quick: `test_kms_server` and `ckms` lib tests excluded (covered on Linux); no Windows legs on fork PRs|full|
 |`cargo-publish-dry-run`|`--no-verify` (no compile); none on fork PRs|full `--all-features` compile, not on tags (the real publish runs there)|

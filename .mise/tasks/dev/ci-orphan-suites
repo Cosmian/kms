@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+#MISE description="List the test suites no CI job runs: Rust integration targets (tests/*.rs), UI Vitest configs, Python unittest/pytest files"
+#USAGE flag "--strict" help="Exit 1 when at least one suite is not run by CI"
+set -euo pipefail
+source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
+
+REPO_ROOT="$(get_repo_root)"
+PYTHON="$(pick_python312)"
+ARGS=()
+[ "${usage_strict:-false}" = "true" ] && ARGS+=(--strict)
+
+print_header "Test suites not run in CI"
+"${PYTHON}" "${REPO_ROOT}/.mise/scripts/dev/ci_coverage.py" suites ${ARGS[@]+"${ARGS[@]}"}
+print_success "Every test suite is run by CI"
