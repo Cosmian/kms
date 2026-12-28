@@ -167,7 +167,7 @@ Publish jobs run on fresh `ubuntu-24.04` runners in the `package-publish` enviro
 
 |Credential|Held by|Never present in|
 |---|---|---|
-|`PAT_TOKEN`|`generated-commit.yml` (last step only), `maint-rustsec-autofix.yml` `open-pr` (no checkout), `release.yml` `delete-release-branch` (no checkout), `sync-branches`, dispatch/wait steps|jobs that build, generate docs or hashes, or compile (`prepare-build`, `generate-nix-hashes`, `generate-docs`, `retrieve-sbom`, `maint-rustsec-autofix.yml` `fix`)|
+|`PAT_TOKEN`|`generated-commit.yml` (last step only), `maint-rustsec-autofix.yml` `open-pr` (no checkout), `release.yml` `prepare` and `finish` (shared `release-prepare.yml`/`release-finish.yml`), dispatch/wait steps|jobs that build, generate docs or hashes, or compile (`generate-nix-hashes`, `generate-docs`, `retrieve-sbom`, `maint-rustsec-autofix.yml` `fix`)|
 |`CRATES_IO`|`publish-cargo.yml` `publish` job (environment `crates-io`, `--no-verify`)|`verify` (the compiling `--dry-run`)|
 |PyPI trusted-publishing OIDC token (no stored secret)|`python-client.yml` `publish-pypi` job (environment `pypi`, tags only)|`build-wheels` (compiles the extension)|
 |`PACKAGE_COSMIAN_SSH_PRIVATE_KEY`|publish jobs in environment `package-publish`|every build, test and Git job|
