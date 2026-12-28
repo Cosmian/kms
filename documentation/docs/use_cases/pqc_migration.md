@@ -76,6 +76,8 @@ hash-based signatures. The KMS verifies these signatures but never signs with th
 private keys: each LMS one-time key must be used once, which a replicated KMS cannot guarantee. Keep the
 signing key in the signer (an HSM or an offline tool that manages the state).
 
+![Verifying an HSS/LMS firmware signature with ckms and the KMS](diagrams/pqc_migration_hss-lms-verify.svg)
+
 1. Prepare the public key in the RFC 8554 §6.1 HSS encoding: a 4-byte level count followed by the
    top-level LMS public key. A plain LMS public key is an HSS key with one level: prepend `00000001`.
    A plain LMS signature likewise gets the 4-byte prefix `00000000`.

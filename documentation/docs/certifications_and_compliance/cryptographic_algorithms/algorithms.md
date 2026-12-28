@@ -463,6 +463,8 @@ counter must never be reused. The KMS **verifies only**: it stores HSS/LMS publi
 `SignatureVerify`, but refuses HSS/LMS private keys (`Feature_Not_Supported`), key generation and
 `Sign`. A replicated KMS cannot guarantee that a one-time key is used once.
 
+![HSS/LMS SignatureVerify: one OpenSSL LMS verification per HSS level](diagrams/algorithms_hss-lms-verify.svg)
+
 - **Builds**: non-FIPS only. OpenSSL 3.6 verifies LMS in its default provider (configured with
   `enable-lms`); the pinned OpenSSL FIPS provider 3.5.9 has no LMS. Windows builds, whose OpenSSL
   comes from vcpkg without `enable-lms`, refuse HSS/LMS keys (`Feature_Not_Supported`).
