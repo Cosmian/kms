@@ -53,11 +53,6 @@ const SymmetricDecryptForm: React.FC = () => {
                   { label: "AES-CFB", value: "AesCfb" },
                   { label: "AES-OFB", value: "AesOfb" },
                   { label: "AES-CCM", value: "AesCcm" },
-              ]),
-        // Server-side only: never offered by FIPS builds.
-        ...(isFips
-            ? []
-            : [
                   { label: "Camellia-CBC", value: "CamelliaCbc" },
                   { label: "ARIA-CBC", value: "AriaCbc" },
                   { label: "ARIA-GCM", value: "AriaGcm" },
