@@ -54,7 +54,7 @@ test.describe("Non-FIPS algorithms", () => {
         await gotoAndWait(page, "/ui/sym/encrypt");
         await uploadFile(page, plainFile);
         await page.fill('input[placeholder="Enter key ID"]', keyId);
-        await selectOption(page, "sym-encrypt-algorithm-select", "ARIA-GCM");
+        await selectOption(page, "sym-encrypt-algorithm", "ARIA-GCM");
         const { text: encText, download: encDownload } = await submitAndWaitForDownload(page);
         expect(encText).toMatch(/encrypted/i);
         const encPath = await encDownload.path();
@@ -63,7 +63,7 @@ test.describe("Non-FIPS algorithms", () => {
         await gotoAndWait(page, "/ui/sym/decrypt");
         await uploadFile(page, encPath!);
         await page.fill('input[placeholder="Enter key ID"]', keyId);
-        await selectOption(page, "sym-decrypt-algorithm-select", "ARIA-GCM");
+        await selectOption(page, "sym-decrypt-algorithm", "ARIA-GCM");
         const { text: decText, download: decDownload } = await submitAndWaitForDownload(page);
         expect(decText).toMatch(/decrypted/i);
         const decPath = await decDownload.path();

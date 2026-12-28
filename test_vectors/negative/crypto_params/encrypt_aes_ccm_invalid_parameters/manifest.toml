@@ -1,0 +1,39 @@
+name = "Negative: AES-CCM and AES-CTR Encrypt with invalid parameters"
+description = "AES-CCM only takes a 96-bit nonce and a 128-bit tag, AES-CTR only a 16-byte initial counter block and no tag: Tag Length 12 on CCM, a 13-byte CCM nonce, a 12-byte CTR IV and a Tag Length on CTR are refused"
+non_fips = true
+
+[[steps]]
+operation = "Create"
+request = "step1_create_key.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Encrypt"
+request = "step2_encrypt_tag_length_12.json"
+assert_success = false
+assert_error_reason = "Bad_Cryptographic_Parameters"
+assert_error_contains = "invalid-tag-length"
+
+[[steps]]
+operation = "Encrypt"
+request = "step3_encrypt_nonce_13.json"
+assert_success = false
+assert_error_reason = "Invalid_Field"
+assert_error_contains = "invalid IV/nonce length"
+
+[[steps]]
+operation = "Encrypt"
+request = "step4_encrypt_ctr_iv_12.json"
+assert_success = false
+assert_error_reason = "Invalid_Field"
+assert_error_contains = "invalid IV/nonce length"
+
+[[steps]]
+operation = "Encrypt"
+request = "step5_encrypt_ctr_tag_length.json"
+assert_success = false
+assert_error_reason = "Unsupported_Cryptographic_Parameters"
+assert_error_contains = "TagLength is only supported for authenticated encryption modes"

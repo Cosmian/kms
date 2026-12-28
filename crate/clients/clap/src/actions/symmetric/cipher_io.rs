@@ -11,7 +11,8 @@ use zeroize::Zeroizing;
 use crate::error::{KmsCliError, result::KmsCliResult};
 
 /// Resolve the Additional Authenticated Data (AAD) based on the data encryption algorithm.
-/// XTS and CBC modes do not use AAD; AEAD modes (GCM, ChaCha20-Poly1305, GCM-SIV) use it.
+/// XTS, CBC, CTR, CFB and OFB modes do not use AAD; AEAD modes (GCM, ChaCha20-Poly1305,
+/// GCM-SIV, CCM) use it.
 #[must_use]
 pub(crate) fn resolve_aad(
     data_encryption_algorithm: DataEncryptionAlgorithm,
@@ -21,12 +22,15 @@ pub(crate) fn resolve_aad(
         DataEncryptionAlgorithm::AesCbc => vec![],
         DataEncryptionAlgorithm::AesGcm => aad.unwrap_or_default(),
         #[cfg(feature = "non-fips")]
-        DataEncryptionAlgorithm::Chacha20Poly1305 | DataEncryptionAlgorithm::AesGcmSiv => {
-            aad.unwrap_or_default()
-        }
-        // XTS has no AAD (SP 800-38E)
+        DataEncryptionAlgorithm::Chacha20Poly1305
+        | DataEncryptionAlgorithm::AesGcmSiv
+        | DataEncryptionAlgorithm::AesCcm => aad.unwrap_or_default(),
+        // XTS (SP 800-38E), CTR, CFB and OFB (SP 800-38A) authenticate nothing
         #[cfg(feature = "non-fips")]
-        DataEncryptionAlgorithm::AesXts => vec![],
+        DataEncryptionAlgorithm::AesXts
+        | DataEncryptionAlgorithm::AesCtr
+        | DataEncryptionAlgorithm::AesCfb
+        | DataEncryptionAlgorithm::AesOfb => vec![],
         #[cfg(feature = "non-fips")]
         DataEncryptionAlgorithm::AriaGcm => aad.unwrap_or_default(),
         #[cfg(feature = "non-fips")]
@@ -87,6 +91,14 @@ pub(crate) fn generate_dek(
         DataEncryptionAlgorithm::Chacha20Poly1305 => SymCipher::Chacha20Poly1305,
         #[cfg(feature = "non-fips")]
         DataEncryptionAlgorithm::AesGcmSiv => SymCipher::Aes256Gcm,
+        #[cfg(feature = "non-fips")]
+        DataEncryptionAlgorithm::AesCtr => SymCipher::Aes256Ctr,
+        #[cfg(feature = "non-fips")]
+        DataEncryptionAlgorithm::AesCfb => SymCipher::Aes256Cfb,
+        #[cfg(feature = "non-fips")]
+        DataEncryptionAlgorithm::AesOfb => SymCipher::Aes256Ofb,
+        #[cfg(feature = "non-fips")]
+        DataEncryptionAlgorithm::AesCcm => SymCipher::Aes256Ccm,
         #[cfg(feature = "non-fips")]
         DataEncryptionAlgorithm::CamelliaCbc
         | DataEncryptionAlgorithm::AriaCbc

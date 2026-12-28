@@ -1,0 +1,23 @@
+name = "Negative: AES-CCM Decrypt with a tampered or short tag"
+description = "Decrypting the AES-256-CCM KAT (Wycheproof tcId 168) with the last tag bit flipped fails with Cryptographic_Failure; a 12-byte tag fails with Invalid_Field (only 128-bit CCM tags are accepted)"
+non_fips = true
+
+[[steps]]
+operation = "Import"
+request = "step1_import_key.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Decrypt"
+request = "step2_decrypt.json"
+assert_success = false
+assert_error_reason = "Cryptographic_Failure"
+
+[[steps]]
+operation = "Decrypt"
+request = "step3_decrypt_short_tag.json"
+assert_success = false
+assert_error_reason = "Invalid_Field"
+assert_error_contains = "invalid Authenticated Encryption Tag length"

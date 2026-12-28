@@ -1,14 +1,14 @@
 import { Button, Card, Form, Input, Select, Space } from "antd";
 import React from "react";
 import { useTranslation } from "react-i18next";
+import { useOutletContext } from "react-router-dom";
+import type { LayoutOutletContext } from "../../components/layout/NonFipsRoute";
 import KeyIdInput from "../../components/common/KeyIdInput";
 import { FormUploadDragger } from "../../components/common/FormUpload";
 import { getMimeType, saveDecryptedFile, sendKmipRequest } from "../../utils/utils";
 import { decrypt_sym_ttlv_request, parse_decrypt_ttlv_response } from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
-import { useOutletContext } from "react-router-dom";
-import type { LayoutOutletContext } from "../../components/layout/NonFipsRoute";
 
 interface SymmetricDecryptFormData {
     inputFile: Uint8Array;
@@ -16,19 +16,29 @@ interface SymmetricDecryptFormData {
     keyId?: string;
     tags?: string[];
     dataEncryptionAlgorithm:
-        "AesGcm" | "AesGcmSiv" | "Chacha20Poly1305" | "AesXts" | "AesCbc" | "CamelliaCbc" | "AriaCbc" | "AriaGcm" | "Sm4Cbc";
+        | "AesGcm"
+        | "AesGcmSiv"
+        | "Chacha20Poly1305"
+        | "AesXts"
+        | "AesCbc"
+        | "AesCtr"
+        | "AesCfb"
+        | "AesOfb"
+        | "AesCcm"
+        | "CamelliaCbc"
+        | "AriaCbc"
+        | "AriaGcm"
+        | "Sm4Cbc";
     outputFile?: string;
     authenticationData?: Uint8Array;
 }
-
-// Modes without authenticated data.
-const NO_NONCE_OR_AAD = ["AesXts", "AesCbc", "CamelliaCbc", "AriaCbc", "Sm4Cbc"];
 
 const SymmetricDecryptForm: React.FC = () => {
     const [form] = Form.useForm<SymmetricDecryptFormData>();
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const selectedEncryptionAlgorithm = Form.useWatch("dataEncryptionAlgorithm", form);
     const { t } = useTranslation("actions");
+    // Fail closed: FIPS is assumed until the layout reports otherwise.
     const isFips = useOutletContext<LayoutOutletContext | undefined>()?.isFips ?? true;
     const DATA_ENCRYPTION_ALGORITHMS = [
         { label: t("symmetricDecrypt.algorithmDefault", { algorithm: "AES-GCM" }), value: "AesGcm" },
@@ -36,6 +46,14 @@ const SymmetricDecryptForm: React.FC = () => {
         { label: "AES-XTS", value: "AesXts" },
         { label: "AES-GCM-SIV", value: "AesGcmSiv" },
         { label: "ChaCha20-Poly1305", value: "Chacha20Poly1305" },
+        ...(isFips
+            ? []
+            : [
+                  { label: "AES-CTR", value: "AesCtr" },
+                  { label: "AES-CFB", value: "AesCfb" },
+                  { label: "AES-OFB", value: "AesOfb" },
+                  { label: "AES-CCM", value: "AesCcm" },
+              ]),
         // Server-side only: never offered by FIPS builds.
         ...(isFips
             ? []
@@ -46,6 +64,9 @@ const SymmetricDecryptForm: React.FC = () => {
                   { label: "SM4-CBC", value: "Sm4Cbc" },
               ]),
     ];
+    const unauthenticatedMode = ["AesXts", "AesCbc", "AesCtr", "AesCfb", "AesOfb", "CamelliaCbc", "AriaCbc", "Sm4Cbc"].includes(
+        selectedEncryptionAlgorithm,
+    );
 
     const onFinish = async (values: SymmetricDecryptFormData) => {
         const id = values.keyId ? values.keyId : values.tags ? JSON.stringify(values.tags) : undefined;
@@ -135,16 +156,16 @@ const SymmetricDecryptForm: React.FC = () => {
                             rules={[{ required: true }]}
                             help={t("symmetricDecrypt.algorithmHelp")}
                         >
-                            <Select options={DATA_ENCRYPTION_ALGORITHMS} data-testid="sym-decrypt-algorithm-select" />
+                            <Select options={DATA_ENCRYPTION_ALGORITHMS} data-testid="sym-decrypt-algorithm" />
                         </Form.Item>
 
-                        {!NO_NONCE_OR_AAD.includes(selectedEncryptionAlgorithm) && (
+                        {!unauthenticatedMode && (
                             <Form.Item
                                 name="authenticationData"
                                 label={t("symmetricDecrypt.authenticationData")}
                                 help={t("symmetricDecrypt.authenticationDataHelp")}
                             >
-                                <Input placeholder={t("symmetricDecrypt.enterAuthenticationData")} />
+                                <Input placeholder={t("symmetricDecrypt.enterAuthenticationData")} data-testid="sym-decrypt-aad" />
                             </Form.Item>
                         )}
                     </Card>

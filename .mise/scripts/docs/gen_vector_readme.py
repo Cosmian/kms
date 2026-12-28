@@ -304,6 +304,14 @@ def kat_reference(basename):
         return 'RFC 7539 §2.1'
     if 'xts' in basename:
         return 'IEEE 1619-2007'
+    if basename.endswith('_ccm'):
+        return 'SP 800-38C (Wycheproof tcId 168)'
+    if basename.endswith('_cfb128'):
+        return 'SP 800-38A F.3.17'
+    if basename.endswith('_ofb'):
+        return 'SP 800-38A F.4.5'
+    if basename.endswith('_ctr'):
+        return 'SP 800-38A F.5.5'
     if 'gcm' in basename:
         return 'SP 800-38D TC7'
     if 'ecb' in basename:
@@ -551,7 +559,7 @@ for subcat, vecs in kat_groups.items():
         is_non_fips = any(
             x in basename
             for x in ('gcm_siv', 'chacha20', 'ed448', 'secp256k1', 'covercrypt', 'xts')
-        )
+        ) or basename.endswith(('_ctr', '_cfb128', '_ofb', '_ccm'))
         cat_prefix = (
             f"{subcat.replace('_', ' ').title()} (non-FIPS)"
             if is_non_fips

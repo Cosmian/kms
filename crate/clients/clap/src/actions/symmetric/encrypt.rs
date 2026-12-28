@@ -55,6 +55,7 @@ use crate::{
 ///    The ephemeral DEK key has a size of 256 bits (512 bits for XTS).
 ///
 /// To encrypt the data server side, do not specify the key encryption algorithm.
+/// `aes-ccm` is server side only: client side file encryption streams the data, which CCM cannot.
 ///
 /// The bytes written to the output file are the concatenation of
 ///   - if client side encryption is used:
@@ -117,14 +118,15 @@ pub struct EncryptAction {
     #[clap(required = false, long, short = 'o')]
     pub(crate) output_file: Option<PathBuf>,
 
-    /// Optional nonce/IV (or tweak for XTS) as a hex string.
+    /// Optional nonce/IV (or tweak for XTS) as a hex string:
+    /// 16 bytes for aes-ctr, aes-cfb and aes-ofb, 12 bytes for aes-ccm.
     /// If not provided, a random value is generated.
     #[clap(required = false, long, short = 'n')]
     pub(crate) nonce: Option<String>,
 
     /// Optional additional authentication data as a hex string.
     /// This data needs to be provided back for decryption.
-    /// This data is ignored with XTS.
+    /// This data is ignored with XTS, CBC, CTR, CFB and OFB.
     #[clap(required = false, long, short = 'a')]
     pub(crate) authentication_data: Option<String>,
 }
@@ -186,17 +188,19 @@ impl EncryptAction {
             // Read the file to encrypt
             let plaintext = read_bytes_from_file(&self.input_file)
                 .with_context(|| "Cannot read bytes from the file to encrypt")?;
-            let (nonce, data, tag) = self
+            let (returned_nonce, data, tag) = self
                 .server_side_encrypt(
                     &kms_rest_client,
                     &id,
                     self.data_encryption_algorithm.into(),
-                    nonce,
+                    nonce.clone(),
                     plaintext,
                     authentication_data,
                 )
                 .await?;
-            if let Some(nonce) = nonce {
+            // The server returns only an IV it generated (KMIP 2.1 §6.1.17): write the caller's
+            // nonce otherwise, so the file stays decryptable.
+            if let Some(nonce) = returned_nonce.or(nonce) {
                 output_file
                     .write_all(&nonce)
                     .with_context(|| "failed to write the nonce")?;

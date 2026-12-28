@@ -544,6 +544,35 @@ mod characterization_tests {
         }
     }
 
+    /// CTR, CFB-128 and OFB stream across the same chunk boundaries as AES-GCM.
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn characterization_client_side_decrypt_with_file_chunk_boundaries_aes_stream_modes() {
+        let ctx = start_default_test_kms_server().await;
+        let client = ctx.get_owner_client();
+        let kek = Box::pin(new_kek(client.clone())).await;
+        for algo in [
+            DataEncryptionAlgorithm::AesCtr,
+            DataEncryptionAlgorithm::AesCfb,
+            DataEncryptionAlgorithm::AesOfb,
+        ] {
+            for len in [
+                0,
+                1,
+                15,
+                16,
+                17,
+                FILE_CHUNK_SIZE - 1,
+                FILE_CHUNK_SIZE,
+                FILE_CHUNK_SIZE + 1,
+                2 * FILE_CHUNK_SIZE + 1,
+            ] {
+                let out = round_trip(&kek, client.clone(), algo, len).await;
+                assert_eq!(out.len(), len, "{algo}");
+            }
+        }
+    }
+
     async fn encrypt_to_file(
         client: cosmian_kms_client::KmsClient,
         kek: &str,

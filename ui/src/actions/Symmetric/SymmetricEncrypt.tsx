@@ -5,7 +5,7 @@ import { useOutletContext } from "react-router-dom";
 import type { LayoutOutletContext } from "../../components/layout/NonFipsRoute";
 import KeyIdInput from "../../components/common/KeyIdInput";
 import { FormUploadDragger } from "../../components/common/FormUpload";
-import { downloadFile, sendKmipRequest } from "../../utils/utils";
+import { downloadFile, hexToBytes, sendKmipRequest } from "../../utils/utils";
 import { encrypt_sym_ttlv_request, parse_encrypt_ttlv_response } from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
@@ -16,14 +16,23 @@ interface SymmetricEncryptFormData {
     keyId?: string;
     tags?: string[];
     dataEncryptionAlgorithm:
-        "AesGcm" | "AesGcmSiv" | "Chacha20Poly1305" | "AesXts" | "AesCbc" | "CamelliaCbc" | "AriaCbc" | "AriaGcm" | "Sm4Cbc";
+        | "AesGcm"
+        | "AesGcmSiv"
+        | "Chacha20Poly1305"
+        | "AesXts"
+        | "AesCbc"
+        | "AesCtr"
+        | "AesCfb"
+        | "AesOfb"
+        | "AesCcm"
+        | "CamelliaCbc"
+        | "AriaCbc"
+        | "AriaGcm"
+        | "Sm4Cbc";
     outputFile?: string;
-    nonce?: Uint8Array;
+    nonce?: string;
     authenticationData?: Uint8Array;
 }
-
-// Modes with neither a caller nonce nor authenticated data.
-const NO_NONCE_OR_AAD = ["AesXts", "AesCbc", "CamelliaCbc", "AriaCbc", "Sm4Cbc"];
 
 const SymmetricEncryptForm: React.FC = () => {
     const [form] = Form.useForm<SymmetricEncryptFormData>();
@@ -34,6 +43,10 @@ const SymmetricEncryptForm: React.FC = () => {
     // Fail closed: FIPS is assumed until the layout reports otherwise.
     const isFips = useOutletContext<LayoutOutletContext | undefined>()?.isFips ?? true;
     const callerChoosesNonce = !(isFips && selectedEncryptionAlgorithm === "AesGcm");
+    // AES-CBC, XTS, CTR, CFB, OFB and Camellia, ARIA and SM4 CBC authenticate nothing: no AAD field (the nonce is server-generated).
+    const unauthenticatedMode = ["AesXts", "AesCbc", "AesCtr", "AesCfb", "AesOfb", "CamelliaCbc", "AriaCbc", "Sm4Cbc"].includes(
+        selectedEncryptionAlgorithm,
+    );
 
     const onFinish = async (values: SymmetricEncryptFormData) => {
         const id = values.keyId ? values.keyId : values.tags ? JSON.stringify(values.tags) : undefined;
@@ -41,17 +54,23 @@ const SymmetricEncryptForm: React.FC = () => {
             if (id == undefined) {
                 throw new Error(t("symmetricEncrypt.missingKeyId"));
             }
+            const nonce = callerChoosesNonce && values.nonce ? hexToBytes(values.nonce) : undefined;
             const request = encrypt_sym_ttlv_request(
                 id,
                 undefined,
                 values.inputFile,
-                callerChoosesNonce ? values.nonce : undefined,
+                nonce,
                 values.authenticationData,
                 values.dataEncryptionAlgorithm,
             );
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
-                const { IVCounterNonce, Data, AuthenticatedEncryptionTag } = await parse_encrypt_ttlv_response(result_str);
+                const response = await parse_encrypt_ttlv_response(result_str);
+                const Data: Uint8Array = response.Data;
+                // The server returns only an IV it generated (KMIP 2.1 Table 215): write the caller's otherwise.
+                const IVCounterNonce: Uint8Array = response.IVCounterNonce ?? nonce ?? new Uint8Array();
+                // Absent when the mode has none (CBC, XTS, CTR, CFB, OFB have no tag).
+                const AuthenticatedEncryptionTag: Uint8Array = response.AuthenticatedEncryptionTag ?? new Uint8Array();
                 const combinedData = new Uint8Array(IVCounterNonce.length + Data.length + AuthenticatedEncryptionTag.length);
                 combinedData.set(IVCounterNonce, 0);
                 combinedData.set(Data, IVCounterNonce.length);
@@ -132,12 +151,16 @@ const SymmetricEncryptForm: React.FC = () => {
                             rules={[{ required: true }]}
                             help={t("symmetricEncrypt.algorithmHelp")}
                         >
-                            <Select data-testid="sym-encrypt-algorithm-select">
+                            <Select data-testid="sym-encrypt-algorithm">
                                 <Select.Option value="AesGcm">AES-GCM</Select.Option>
                                 <Select.Option value="AesGcmSiv">AES-GCM-SIV</Select.Option>
                                 <Select.Option value="AesCbc">AES-CBC</Select.Option>
                                 <Select.Option value="Chacha20Poly1305">ChaCha20-Poly1305</Select.Option>
                                 <Select.Option value="AesXts">AES-XTS</Select.Option>
+                                {!isFips && <Select.Option value="AesCtr">AES-CTR</Select.Option>}
+                                {!isFips && <Select.Option value="AesCfb">AES-CFB</Select.Option>}
+                                {!isFips && <Select.Option value="AesOfb">AES-OFB</Select.Option>}
+                                {!isFips && <Select.Option value="AesCcm">AES-CCM</Select.Option>}
                                 {!isFips && <Select.Option value="CamelliaCbc">Camellia-CBC</Select.Option>}
                                 {!isFips && <Select.Option value="AriaCbc">ARIA-CBC</Select.Option>}
                                 {!isFips && <Select.Option value="AriaGcm">ARIA-GCM</Select.Option>}
@@ -145,11 +168,17 @@ const SymmetricEncryptForm: React.FC = () => {
                             </Select>
                         </Form.Item>
 
-                        {!NO_NONCE_OR_AAD.includes(selectedEncryptionAlgorithm) && (
+                        {!unauthenticatedMode && (
                             <>
                                 {callerChoosesNonce && (
-                                    <Form.Item name="nonce" label={t("symmetricEncrypt.nonceIv")} help={t("symmetricEncrypt.nonceHelp")}>
-                                        <Input placeholder={t("symmetricEncrypt.enterNonce")} />
+                                    <Form.Item
+                                        name="nonce"
+                                        label={t("symmetricEncrypt.nonceIv")}
+                                        help={t("symmetricEncrypt.nonceHelp")}
+                                        // hexToBytes maps non-hex pairs to 0: reject them, or a typo becomes a fixed zero nonce
+                                        rules={[{ pattern: /^([0-9a-fA-F]{2})*$/, message: t("symmetricEncrypt.enterNonce") }]}
+                                    >
+                                        <Input placeholder={t("symmetricEncrypt.enterNonce")} data-testid="sym-encrypt-nonce" />
                                     </Form.Item>
                                 )}
 
@@ -158,7 +187,7 @@ const SymmetricEncryptForm: React.FC = () => {
                                     label={t("symmetricEncrypt.authenticationData")}
                                     help={t("symmetricEncrypt.authenticationDataHelp")}
                                 >
-                                    <Input placeholder={t("symmetricEncrypt.enterAuthenticationData")} />
+                                    <Input placeholder={t("symmetricEncrypt.enterAuthenticationData")} data-testid="sym-encrypt-aad" />
                                 </Form.Item>
                             </>
                         )}

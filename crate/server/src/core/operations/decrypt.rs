@@ -44,7 +44,8 @@ use zeroize::Zeroizing;
 use super::{
     encrypt::{
         chacha20_key_parameters, chacha20_nonce_length, ensure_cipher_matches_key,
-        ensure_multi_part_cipher, openssl_padding, padding_method, tag_length,
+        ensure_multi_part_cipher, openssl_padding, padding_method,
+        reject_iv_construction_parameters, tag_length,
     },
     pgp_ops,
 };
@@ -373,6 +374,12 @@ fn decrypt_bulk(
 
         KeyFormatType::TransparentSymmetricKey | KeyFormatType::Raw => {
             let (key_bytes, sym_cipher) = get_aead_and_key(owm, request)?;
+            reject_iv_construction_parameters(
+                DecryptOp::OP_NAME,
+                sym_cipher,
+                request.cryptographic_parameters.as_ref(),
+                None,
+            )?;
             let chacha20_pin = if sym_cipher.is_chacha20() {
                 chacha20_key_parameters(owm.object(), owm.attributes())?
             } else {
@@ -645,6 +652,7 @@ fn decrypt_single_with_symmetric_key(
         )
     })?;
     let (key_bytes, aead) = get_aead_and_key(owm, request)?;
+    reject_iv_construction_parameters(DecryptOp::OP_NAME, aead, req_cp, None)?;
     trace!(
         "got key bytes of length: {}, aead: {:?}. Proceeding to get the nonce...",
         key_bytes.len(),
@@ -665,16 +673,11 @@ fn decrypt_single_with_symmetric_key(
         .authenticated_encryption_additional_data
         .as_deref()
         .map_or(EMPTY_SLICE, Vec::as_slice);
-    let tag = if aead.tag_size() == 0 {
-        EMPTY_SLICE
-    } else {
-        let tag = request
-            .authenticated_encryption_tag
-            .as_deref()
-            .map_or(EMPTY_SLICE, Vec::as_slice);
-        check_decryption_tag(request.cryptographic_parameters.as_ref(), aead, tag)?;
-        tag
-    };
+    let tag = request
+        .authenticated_encryption_tag
+        .as_deref()
+        .map_or(EMPTY_SLICE, Vec::as_slice);
+    check_decryption_tag(req_cp, aead, tag)?;
     let padding_method = padding_method(request.cryptographic_parameters.as_ref(), aead);
     if aead.nonce_size() == 0 {
         trace!(
@@ -764,7 +767,11 @@ fn chacha20_decryption_nonce<'a>(
     }
 }
 
-/// Authenticated Encryption Tag of an AEAD decryption (KMIP 2.1 §6.1.11, Table 198).
+/// Authenticated Encryption Tag of a decryption (KMIP 2.1 §6.1.11, Table 198).
+///
+/// A non-empty tag on a cipher without one (CBC, ECB, XTS, CTR, CFB, OFB, pure `ChaCha20`,
+/// key wrap) is an `Invalid Field`: ignoring it would hide a wrong mode, such as a KMIP 1.0–1.2
+/// Decrypt whose last 16 bytes were split off as a GCM tag, and return truncated plaintext.
 ///
 /// A declared `Tag Length` must be valid for the cipher (`Bad Cryptographic Parameters`) and
 /// equal the supplied tag's length; a supplied tag must be `min_tag_size()..=tag_size()` bytes
@@ -775,6 +782,15 @@ fn check_decryption_tag(
     cipher: SymCipher,
     tag: &[u8],
 ) -> KResult<()> {
+    if cipher.tag_size() == 0 {
+        if tag.is_empty() {
+            return Ok(());
+        }
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Field,
+            format!("Decrypt: {cipher:?} takes no Authenticated Encryption Tag"),
+        ));
+    }
     let declared = tag_length(cp, cipher)?;
     if !tag.is_empty()
         && (declared.is_some_and(|len| len != tag.len())
@@ -836,6 +852,12 @@ fn decrypt_multi_part(
             }
             let (key_bytes, cipher) = get_aead_and_key(owm, request)?;
             ensure_multi_part_cipher(DecryptOp::OP_NAME, cipher)?;
+            reject_iv_construction_parameters(
+                DecryptOp::OP_NAME,
+                cipher,
+                request.cryptographic_parameters.as_ref(),
+                None,
+            )?;
             let nonce = decryption_nonce(
                 request.i_v_counter_nonce.as_deref().map(Vec::as_slice),
                 cipher,
@@ -868,13 +890,7 @@ fn decrypt_multi_part(
                     .map(Vec::as_slice),
             )?;
             if let Some(tag) = &request.authenticated_encryption_tag {
-                if state.cipher.tag_size() > 0 {
-                    check_decryption_tag(
-                        state.fixed.cryptographic_parameters(),
-                        state.cipher,
-                        tag,
-                    )?;
-                }
+                check_decryption_tag(state.fixed.cryptographic_parameters(), state.cipher, tag)?;
                 state.tag = Some(tag.to_vec());
             }
             let mut output = Zeroizing::new(

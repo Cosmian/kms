@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="820" height="462" viewBox="0 0 820 462" role="img" aria-labelledby="t d" class="d">
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="748" viewBox="0 0 820 748" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
-  <title id="t">Algorithm families of the Eviden KMS and the KMIP operations that expose them</title>
-  <desc id="d">Clients using the KMS CLI or the JSON TTLV API send KMIP operations to the Eviden KMS. Key wrapping uses Import and Export, encryption uses Encrypt and Decrypt, signatures use Sign and Certify, key derivation uses DeriveKey, and message authentication uses MAC and MAC Verify. Hash functions cover the SHA-2 and SHA-3 families.</desc>
+  <title id="t">Algorithm families of the Eviden KMS, their KMIP operations and FIPS status</title>
+  <desc id="d">Clients (ckms, the Web UI or the JSON TTLV API) send KMIP operations to the Eviden KMS. Each card names an algorithm family and its KMIP operations, then lists what the FIPS build serves and what only the non-FIPS build adds.</desc>
   <defs>
     <style>
       .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
@@ -11,6 +11,8 @@
       .edge{fill:none;stroke:#57606a;stroke-width:1.6}
       .hot{stroke:#f14611;stroke-width:2}
       .pill{fill:#fff;stroke:#d0d7de}
+      .ok{fill:#1a7f37;font-weight:600}
+      .nf{fill:#6e7781;font-weight:600}
     </style>
     <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
       <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
@@ -30,19 +32,15 @@
       <path d="M0 0L9 4L0 8z" fill="#f14611"/>
     </marker>
     <clipPath id="c1">
-      <rect x="12" y="188" width="120" height="92" rx="10"/>
+      <rect x="12" y="144" width="150" height="92" rx="10"/>
     </clipPath>
     <clipPath id="c2">
-      <rect x="212" y="172" width="200" height="124" rx="10"/>
+      <rect x="12" y="308" width="150" height="76" rx="10"/>
     </clipPath>
-    <symbol id="i-app" viewBox="0 0 24 24">
+    <symbol id="i-terminal" viewBox="0 0 24 24">
       <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
-        <path d="M3.5 9h17"/>
-        <circle cx="6.5" cy="6.5" r=".6"/>
-        <circle cx="9" cy="6.5" r=".6"/>
-        <rect x="7" y="12" width="4" height="4" rx=".8"/>
-        <path d="M14 12.5h3M14 15.5h3"/>
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
       </g>
     </symbol>
     <symbol id="i-kms" viewBox="0 0 24 24">
@@ -56,52 +54,64 @@
   <g id="zones">
   </g>
   <g id="edges">
-    <path class="edge hot" d="M132 234L212 234" marker-end="url(#ah-hot)"/>
-    <path class="edge" d="M412 234L424 234Q432 234 432 226L432 58Q432 50 440 50L452 50" marker-end="url(#ah)"/>
-    <path class="edge" d="M412 234L424 234Q432 234 432 226L432 136Q432 128 440 128L452 128" marker-end="url(#ah)"/>
-    <path class="edge" d="M412 234L424 234Q432 234 432 226L432 208Q432 200 440 200L452 200" marker-end="url(#ah)"/>
-    <path class="edge" d="M412 234L424 234Q432 234 432 242L432 264Q432 272 440 272L452 272" marker-end="url(#ah)"/>
-    <path class="edge" d="M412 234L424 234Q432 234 432 242L432 336Q432 344 440 344L452 344" marker-end="url(#ah)"/>
-    <path class="edge" d="M412 234L424 234Q432 234 432 242L432 402Q432 410 440 410L452 410" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M87 236L87 308" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M162 346L182 346Q190 346 190 338L190 68Q190 60 198 60L220 60" marker-end="url(#ah)"/>
+    <path class="edge" d="M162 346L182 346Q190 346 190 338L190 160Q190 152 198 152L220 152" marker-end="url(#ah)"/>
+    <path class="edge" d="M162 346L182 346Q190 346 190 338L190 244Q190 236 198 236L220 236" marker-end="url(#ah)"/>
+    <path class="edge" d="M162 346L182 346Q190 346 190 338L190 328Q190 320 198 320L220 320" marker-end="url(#ah)"/>
+    <path class="edge" d="M162 346L182 346Q190 346 190 354L190 396Q190 404 198 404L220 404" marker-end="url(#ah)"/>
+    <path class="edge" d="M162 346L182 346Q190 346 190 354L190 480Q190 488 198 488L220 488" marker-end="url(#ah)"/>
+    <path class="edge" d="M162 346L182 346Q190 346 190 354L190 556Q190 564 198 564L220 564" marker-end="url(#ah)"/>
+    <path class="edge" d="M162 346L182 346Q190 346 190 354L190 624Q190 632 198 632L220 632" marker-end="url(#ah)"/>
   </g>
   <g id="nodes">
-    <rect x="12" y="188" width="120" height="92" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
-    <rect x="12" y="188" width="120" height="4" fill="#1565c0" clip-path="url(#c1)"/>
-    <use href="#i-app" x="62" y="198" width="20" height="20"/>
-    <text class="t" x="72" y="238" text-anchor="middle">Clients</text>
-    <text class="s" x="72" y="254" text-anchor="middle">KMS CLI,</text>
-    <text class="s" x="72" y="270" text-anchor="middle">JSON TTLV API</text>
-    <rect x="212" y="172" width="200" height="124" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
-    <rect x="212" y="172" width="200" height="4" fill="#f14611" clip-path="url(#c2)"/>
-    <use href="#i-kms" x="302" y="190" width="20" height="20"/>
-    <text class="t" x="312" y="230" text-anchor="middle">Eviden KMS</text>
-    <text class="s" x="312" y="246" text-anchor="middle">generate, import, export,</text>
-    <text class="s" x="312" y="262" text-anchor="middle">wrap, unwrap keys and</text>
-    <text class="s" x="312" y="278" text-anchor="middle">certificates</text>
-    <rect x="452" y="16" width="356" height="68" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
-    <text class="t" x="630" y="38" text-anchor="middle">Key wrapping (Import / Export)</text>
-    <text class="s" x="630" y="54" text-anchor="middle">AES-KW, AES-KWP, CKM_RSA_PKCS_OAEP,</text>
-    <text class="s" x="630" y="70" text-anchor="middle">CKM_RSA_AES_KEY_WRAP, Salsa Sealed Box, ECIES</text>
-    <rect x="452" y="94" width="356" height="68" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
-    <text class="t" x="630" y="116" text-anchor="middle">Encryption (Encrypt / Decrypt)</text>
-    <text class="s" x="630" y="132" text-anchor="middle">AES GCM, XTS, GCM-SIV, FPE FF1, ChaCha20-Poly1305,</text>
-    <text class="s" x="630" y="148" text-anchor="middle">Covercrypt, RSA OAEP, Salsa Sealed Box, ECIES</text>
-    <rect x="452" y="172" width="356" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
-    <text class="t" x="630" y="196" text-anchor="middle">Signatures (Sign / Certify)</text>
-    <text class="s" x="630" y="212" text-anchor="middle">RSASSA-PSS, ECDSA, EdDSA, ML-DSA, SLH-DSA</text>
-    <rect x="452" y="238" width="356" height="68" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
-    <text class="t" x="630" y="260" text-anchor="middle">Key derivation (DeriveKey)</text>
-    <text class="s" x="630" y="276" text-anchor="middle">PBKDF2, HKDF, HASH, HMAC</text>
-    <text class="s" x="630" y="292" text-anchor="middle">Passwords: Argon2, PBKDF2-HMAC SHA512 (FIPS)</text>
-    <rect x="452" y="316" width="356" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
-    <text class="t" x="630" y="340" text-anchor="middle">MAC (MAC / MAC Verify)</text>
-    <text class="s" x="630" y="356" text-anchor="middle">HMAC, AES-CMAC, AES-GMAC</text>
-    <rect x="452" y="382" width="356" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
-    <text class="t" x="630" y="406" text-anchor="middle">Hash functions</text>
-    <text class="s" x="630" y="422" text-anchor="middle">SHA-2 and SHA-3 families</text>
+    <rect x="12" y="144" width="150" height="92" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="144" width="150" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="77" y="154" width="20" height="20"/>
+    <text class="t" x="87" y="194" text-anchor="middle">Clients</text>
+    <text class="s" x="87" y="210" text-anchor="middle">ckms, Web UI,</text>
+    <text class="s" x="87" y="226" text-anchor="middle">JSON TTLV API</text>
+    <rect x="12" y="308" width="150" height="76" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="12" y="308" width="150" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="77" y="324" width="20" height="20"/>
+    <text class="t" x="87" y="364" text-anchor="middle">Eviden KMS</text>
+    <rect x="220" y="16" width="588" height="88" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="234" y="39">Symmetric encryption (Encrypt / Decrypt)</text>
+    <text class="s" x="234" y="55"><tspan class="ok">FIPS:</tspan> AES-GCM, AES-CBC, AES-ECB, AES-KW, AES-KWP</text>
+    <text class="s" x="234" y="71"><tspan class="nf">Non-FIPS only:</tspan> AES-XTS, AES-GCM-SIV, AES-CTR, AES-CFB, AES-OFB, AES-CCM,</text>
+    <text class="s" x="234" y="87">ChaCha20, ChaCha20-Poly1305, FPE FF1</text>
+    <rect x="220" y="116" width="588" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="234" y="139">Asymmetric and hybrid encryption (Encrypt / Decrypt)</text>
+    <text class="s" x="234" y="155"><tspan class="ok">FIPS:</tspan> CKM_RSA_PKCS_OAEP</text>
+    <text class="s" x="234" y="171"><tspan class="nf">Non-FIPS only:</tspan> CKM_RSA_PKCS, ECIES, Salsa Sealed Box, Covercrypt</text>
+    <rect x="220" y="200" width="588" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="234" y="223">Key wrapping (Import / Export)</text>
+    <text class="s" x="234" y="239"><tspan class="ok">FIPS:</tspan> AES-KW, AES-KWP, CKM_RSA_PKCS_OAEP, CKM_RSA_AES_KEY_WRAP</text>
+    <text class="s" x="234" y="255"><tspan class="nf">Non-FIPS only:</tspan> CKM_RSA_PKCS, ECIES, Salsa Sealed Box</text>
+    <rect x="220" y="284" width="588" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="234" y="307">Key encapsulation (Encrypt / Decrypt, ckms pqc)</text>
+    <text class="s" x="234" y="323"><tspan class="ok">FIPS:</tspan> ML-KEM-512/768/1024, X25519MLKEM768</text>
+    <text class="s" x="234" y="339"><tspan class="nf">Non-FIPS only:</tspan> X448MLKEM1024, Covercrypt hybrid KEMs</text>
+    <rect x="220" y="368" width="588" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="234" y="391">Signatures (Sign / Certify)</text>
+    <text class="s" x="234" y="407"><tspan class="ok">FIPS:</tspan> RSASSA-PSS, ECDSA P-256/384/521, EdDSA, ML-DSA, SLH-DSA</text>
+    <text class="s" x="234" y="423"><tspan class="nf">Non-FIPS only:</tspan> ECDSA secp256k1</text>
+    <rect x="220" y="452" width="588" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="234" y="475">Key derivation (DeriveKey)</text>
+    <text class="s" x="234" y="491"><tspan class="ok">FIPS:</tspan> PBKDF2, HKDF, NIST800-108-C, NIST800-108-F</text>
+    <text class="s" x="234" y="507"><tspan class="nf">Non-FIPS only:</tspan> HASH, HMAC, NIST800-108-DPI, ENCRYPT, AWS SigV4</text>
+    <rect x="220" y="536" width="588" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="234" y="559">MAC (MAC / MAC Verify)</text>
+    <text class="s" x="234" y="575"><tspan class="ok">FIPS:</tspan> HMAC, AES-CMAC, AES-GMAC</text>
+    <rect x="220" y="604" width="588" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="234" y="627">Hash functions</text>
+    <text class="s" x="234" y="643"><tspan class="ok">FIPS:</tspan> SHA-2 and SHA-3 families</text>
   </g>
   <g id="labels">
-    <rect class="pill" x="150" y="223" width="44" height="22" rx="9"/>
-    <text class="lbl" x="172" y="239" text-anchor="middle" fill="#1a1a1a">KMIP</text>
+    <rect class="pill" x="65" y="261" width="44" height="22" rx="9"/>
+    <text class="lbl" x="87" y="277" text-anchor="middle">KMIP</text>
+    <rect x="496" y="676" width="312" height="56" rx="6" fill="#ffffff" stroke="#d0d7de"/>
+    <text class="s" x="510" y="699"><tspan class="ok">FIPS:</tspan> served by the FIPS build</text>
+    <text class="s" x="510" y="715"><tspan class="nf">Non-FIPS only:</tspan> added by the non-FIPS build</text>
   </g>
 </svg>

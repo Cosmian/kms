@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="708" viewBox="0 0 820 708" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">PQC KEM-DEM file encryption and decryption with ckms and the KMS</title>
+  <desc id="d">To encrypt, ckms or the Web UI sends Encrypt with a KEM public key to the KMS, gets back a shared secret and an encapsulation, derives the key with HKDF-SHA256, encrypts with AES-256-GCM and writes the header, nonce, ciphertext and tag to the file. To decrypt, it sends Decrypt with the KEM private key and the encapsulation, gets back the shared secret, derives the same key and decrypts with AES-256-GCM, checking the tag.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .life{stroke:#8c959f;stroke-dasharray:4 4}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .num{font-size:12px;font-weight:700;fill:#fff}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="40" y="16" width="160" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="395" y="16" width="150" height="52" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="655" y="16" width="130" height="52" rx="10"/>
+    </clipPath>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect x="24" y="136" width="772" height="288" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M24 136h80v14l-8 8h-72z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <rect x="24" y="440" width="772" height="236" rx="4" fill="#fff" fill-opacity="0" stroke="#8c959f" stroke-width="1.2"/>
+    <path d="M24 440h80v14l-8 8h-72z" fill="#eceff1" stroke="#8c959f" stroke-width="1.2"/>
+    <line class="life" x1="120" y1="68" x2="120" y2="692"/>
+    <line class="life" x1="470" y1="68" x2="470" y2="692"/>
+    <line class="life" x1="720" y1="68" x2="720" y2="692"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M120 188H465" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M465 232H125" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M120 276H148Q156 276 156 284V292Q156 300 148 300H121" marker-end="url(#ah)"/>
+    <path class="edge" d="M120 328H148Q156 328 156 336V344Q156 352 148 352H121" marker-end="url(#ah)"/>
+    <path class="edge" d="M120 404H720" marker-end="url(#ah)"/>
+    <path class="edge" d="M120 492H465" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M465 536H125" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M120 580H148Q156 580 156 588V596Q156 604 148 604H121" marker-end="url(#ah)"/>
+    <path class="edge" d="M120 632H148Q156 632 156 640V648Q156 656 148 656H121" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="40" y="16" width="160" height="52" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="40" y="16" width="160" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="54" y="32" width="20" height="20"/>
+    <text class="t" x="82" y="47">ckms or Web UI</text>
+    <rect x="395" y="16" width="150" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="395" y="16" width="150" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="415" y="32" width="20" height="20"/>
+    <text class="t" x="443" y="47">Eviden KMS</text>
+    <rect x="655" y="16" width="130" height="52" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="655" y="16" width="130" height="4" fill="#2b8a94" clip-path="url(#c3)"/>
+    <use href="#i-doc" x="693" y="32" width="20" height="20"/>
+    <text class="t" x="721" y="47">File</text>
+    <rect x="40" y="88" width="320" height="32" rx="6" class="note" stroke-width="1.2"/>
+    <rect x="465" y="180" width="10" height="52" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+    <rect x="465" y="484" width="10" height="52" fill="#fff1ec" stroke="#f14611" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="s" x="200" y="108" text-anchor="middle">info = "Cosmian KMS PQC KEM-DEM v1", no salt</text>
+    <text class="zl" x="32" y="152">ENCRYPT</text>
+    <text class="lbl" x="295" y="180" text-anchor="middle">Encrypt (KEM public key)</text>
+    <circle cx="98" cy="188" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="192" text-anchor="middle">1</text>
+    <text class="lbl" x="295" y="224" text-anchor="middle">shared secret, encapsulation</text>
+    <circle cx="487" cy="232" r="10" fill="#f14611"/>
+    <text class="num" x="487" y="236" text-anchor="middle">2</text>
+    <text class="lbl" x="166" y="293">key = HKDF-SHA256(shared secret, info)</text>
+    <circle cx="98" cy="276" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="280" text-anchor="middle">3</text>
+    <text class="lbl" x="166" y="345">AES-256-GCM, 12-byte nonce, header as AAD</text>
+    <circle cx="98" cy="328" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="332" text-anchor="middle">4</text>
+    <text class="lbl" x="295" y="380" text-anchor="middle">0x01 ‖ LEB128(len) ‖ encapsulation ‖</text>
+    <text class="lbl" x="295" y="396" text-anchor="middle">nonce ‖ ciphertext ‖ tag</text>
+    <circle cx="98" cy="404" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="408" text-anchor="middle">5</text>
+    <text class="zl" x="32" y="456">DECRYPT</text>
+    <text class="lbl" x="295" y="484" text-anchor="middle">Decrypt (KEM private key, encapsulation)</text>
+    <circle cx="98" cy="492" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="496" text-anchor="middle">6</text>
+    <text class="lbl" x="295" y="528" text-anchor="middle">shared secret</text>
+    <circle cx="487" cy="536" r="10" fill="#f14611"/>
+    <text class="num" x="487" y="540" text-anchor="middle">7</text>
+    <text class="lbl" x="166" y="597">key = HKDF-SHA256(shared secret, info)</text>
+    <circle cx="98" cy="580" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="584" text-anchor="middle">8</text>
+    <text class="lbl" x="166" y="649">AES-256-GCM decrypt, tag check</text>
+    <circle cx="98" cy="632" r="10" fill="#f14611"/>
+    <text class="num" x="98" y="636" text-anchor="middle">9</text>
+  </g>
+</svg>

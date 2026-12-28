@@ -124,8 +124,7 @@ The following table shows operation support across all KMIP versions.
 PKCS#11 needs an HSM and a configured Crypto Officer; Query lists it only when both are configured.
 
 - **Query Profiles** returns one Profile Information: Baseline Server (KMIP 2.0, 2.1); KMIP
-  1.3/1.4 clients receive the vendor extension `KMIP21` (`0x80000001`) instead. KMIP 1.0–1.2
-  clients receive neither Profile nor Validation Information, which those versions do not define.
+  1.3/1.4 clients receive the vendor extension `KMIP21` (`0x80000001`) instead.
 - **Query Validations** returns, in FIPS builds, the NIST CMVP certificate #5586 of the OpenSSL
   FIPS Provider 3.5.9 (FIPS 140-3, level 1, software), fixed at build time even when
   `OPENSSL_MODULES` points to another FIPS provider; non-FIPS builds return no Validation
@@ -395,3 +394,8 @@ Notes:
   Encrypt with a 3DES key returns `Unsupported Cryptographic Parameters`.
 - **Set Constraints requires the Crypto Officer role.** KMIP 2.1 §6.1.52 sets no authorization
   rule for it; requiring a configured Crypto Officer is an implementation choice.
+- **JSON mask strings are not supported yet.** KMIP Profiles 2.1 §5.5.1.6.4: "Integer mask
+  values can also be encoded as a String containing mask components. JSON uses | as the
+  separator." The server accepts only a JSON number or a `0x` hex string for Cryptographic Usage
+  Mask and Storage Status Mask; a string such as `"Encrypt|Decrypt"` fails with
+  `Invalid value for integer hex String`.
