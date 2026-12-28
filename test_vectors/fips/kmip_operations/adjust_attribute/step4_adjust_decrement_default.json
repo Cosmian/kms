@@ -1,0 +1,20 @@
+{
+  "tag": "AdjustAttribute",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{key_id}}"
+    },
+    {
+      "tag": "AttributeReference",
+      "type": "Enumeration",
+      "value": "ProtectionPeriod"
+    },
+    {
+      "tag": "AdjustmentType",
+      "type": "Enumeration",
+      "value": "Decrement"
+    }
+  ]
+}

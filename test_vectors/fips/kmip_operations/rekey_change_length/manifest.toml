@@ -1,0 +1,57 @@
+name = "ReKey with a new Cryptographic Length"
+description = "Re-key of an AES-128 key with Cryptographic Length 256 generates a 256-bit replacement (KMIP 2.1 §6.1.44); changing the algorithm is still refused"
+
+[[steps]]
+operation = "Create"
+request = "step1_create_key.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "ReKey"
+request = "step2_rekey_256.json"
+assert_success = true
+[steps.capture]
+new_key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step3_get_attributes.json"
+assert_success = true
+[steps.assert_fields]
+CryptographicLength = "256"
+State = "Active"
+
+[[steps]]
+operation = "Encrypt"
+request = "step4_encrypt.json"
+assert_success = true
+
+# Negative: the algorithm cannot change on Re-key
+[[steps]]
+operation = "ReKey"
+request = "step5_rekey_change_algorithm.json"
+assert_success = false
+assert_error_reason = "Invalid_Field"
+assert_error_contains = "changing the cryptographic algorithm"
+
+[[steps]]
+operation = "Revoke"
+request = "step6_revoke_old.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step7_destroy_old.json"
+assert_success = true
+
+[[steps]]
+operation = "Revoke"
+request = "step8_revoke_new.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step9_destroy_new.json"
+assert_success = true

@@ -1,0 +1,30 @@
+name = "KMIP 1.4 Archive and Recover"
+description = "Archive then Recover a symmetric key using KMIP 1.4 binary TTLV"
+wire_format = "binary"
+kmip_version = [1, 4]
+
+[[steps]]
+operation = "Create"
+request = "step1_create.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Archive"
+request = "step2_archive.json"
+assert_success = true
+[steps.assert_fields]
+UniqueIdentifier = "{{key_id}}"
+
+[[steps]]
+operation = "Recover"
+request = "step3_recover.json"
+assert_success = true
+[steps.assert_fields]
+UniqueIdentifier = "{{key_id}}"
+
+[[steps]]
+operation = "Destroy"
+request = "step4_destroy.json"
+assert_success = true

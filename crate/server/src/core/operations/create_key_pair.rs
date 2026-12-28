@@ -65,11 +65,22 @@ pub(crate) async fn create_key_pair(
 /// both generated keys in the same database transaction while still validating client tags.
 pub(crate) async fn create_key_pair_with_system_tags(
     kms: &KMS,
-    request: CreateKeyPair,
+    mut request: CreateKeyPair,
     owner: &UserId,
     system_tags: &[&str],
 ) -> KResult<CreateKeyPairResponse> {
     debug!("CreateKeyPair request");
+    // Only an Archive sets the Archive Date (KMIP 2.1 §4.5): a new object is not archived.
+    for attrs in [
+        &mut request.common_attributes,
+        &mut request.private_key_attributes,
+        &mut request.public_key_attributes,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        attrs.archive_date = None;
+    }
 
     KMS::reject_protection_storage_masks(
         request.common_protection_storage_masks.is_some()

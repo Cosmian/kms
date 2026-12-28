@@ -1,0 +1,59 @@
+name = "Archive and Recover"
+description = "Archive records an Archive Date (record-only, the object stays usable); a second Archive is refused with Object_Archived; Recover deletes the Archive Date and is idempotent"
+
+[[steps]]
+operation = "Create"
+request = "step1_create_key.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Archive"
+request = "step2_archive.json"
+assert_success = true
+[steps.assert_fields]
+UniqueIdentifier = "{{key_id}}"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step3_get_attributes_archived.json"
+assert_success = true
+[steps.assert_count]
+ArchiveDate = 1
+
+# Negative: already archived
+[[steps]]
+operation = "Archive"
+request = "step4_archive_again.json"
+assert_success = false
+assert_error_reason = "Object_Archived"
+
+[[steps]]
+operation = "Recover"
+request = "step5_recover.json"
+assert_success = true
+[steps.assert_fields]
+UniqueIdentifier = "{{key_id}}"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step6_get_attributes_recovered.json"
+assert_success = true
+assert_fields_absent = ["ArchiveDate"]
+
+# Edge: Recover of an object that is not archived succeeds
+[[steps]]
+operation = "Recover"
+request = "step7_recover_again.json"
+assert_success = true
+
+[[steps]]
+operation = "Get"
+request = "step8_get.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step9_destroy.json"
+assert_success = true

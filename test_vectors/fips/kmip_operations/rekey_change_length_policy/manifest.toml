@@ -1,0 +1,27 @@
+name = "ReKey length change obeys the algorithm policy"
+description = "Under a CUSTOM KMIP policy allowing only 256-bit AES keys, Re-key of an AES-256 key to Cryptographic Length 128 is refused"
+server_config = "test_configs/server/test/kmip_policy_aes256.toml"
+
+[[steps]]
+operation = "Create"
+request = "step1_create_key.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+# Negative: 128 is outside aes_key_sizes
+[[steps]]
+operation = "ReKey"
+request = "step2_rekey_128.json"
+assert_success = false
+assert_error_reason = "Constraint_Violation"
+
+[[steps]]
+operation = "Revoke"
+request = "step3_revoke.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step4_destroy.json"
+assert_success = true

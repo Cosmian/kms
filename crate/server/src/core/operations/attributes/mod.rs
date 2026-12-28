@@ -1,6 +1,7 @@
 #[macro_use]
 mod dispatch_macros;
 mod add;
+mod adjust;
 mod delete;
 mod get;
 mod get_list;
@@ -9,6 +10,7 @@ pub(crate) mod policy;
 mod set;
 
 pub(crate) use add::add_attribute;
+pub(crate) use adjust::adjust_attribute;
 pub(crate) use delete::delete_attribute;
 pub(crate) use get::{
     clear_certificate_metadata, collect_attributes, get_attributes, reset_certificate_metadata,

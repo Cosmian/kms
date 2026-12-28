@@ -2841,6 +2841,8 @@ impl Attributes {
         attrs.destroy_date = None;
         attrs.compromise_date = None;
         attrs.compromise_occurrence_date = None;
+        // Only an Archive of the new key sets its Archive Date (KMIP 2.1 §4.5)
+        attrs.archive_date = None;
         // Generation format — let Create/CreateKeyPair choose
         attrs.key_format_type = None;
         // Rotation metadata — new key starts fresh; server re-stamps these
@@ -2921,13 +2923,40 @@ impl Attributes {
 
     /// Validate that the request attributes do not attempt to change cryptographic parameters.
     ///
-    /// Per KMIP §4.4 / §4.5, a rekey operation must preserve the algorithm, curve,
-    /// and key length of the original key. Changing these requires a new `Create` or
-    /// `CreateKeyPair` operation instead.
+    /// `ReKeyKeyPair` must preserve the algorithm, curve, and key length of the original key
+    /// pair. Changing these requires a new `CreateKeyPair` operation instead.
     ///
-    /// The `attrs_iter` yields each `Option<&Attributes>` from the request (one for
-    /// symmetric `ReKey`, up to three for `ReKeyKeyPair`).
+    /// The `attrs_iter` yields each `Option<&Attributes>` from the request (up to three for
+    /// `ReKeyKeyPair`).
     pub fn validate_no_crypto_param_change<'a>(
+        &self,
+        attrs_iter: impl IntoIterator<Item = Option<&'a Self>> + Clone,
+        operation_name: &str,
+    ) -> Result<(), KmipError> {
+        self.validate_same_algorithm_and_curve(attrs_iter.clone(), operation_name)?;
+        for req_attrs in attrs_iter.into_iter().flatten() {
+            if let Some(len) = req_attrs.cryptographic_length
+                && self.cryptographic_length.is_some()
+                && self.cryptographic_length != Some(len)
+            {
+                return Err(KmipError::InvalidKmip21Value(
+                    ErrorReason::Invalid_Field,
+                    format!(
+                        "{operation_name}: changing the cryptographic length is not allowed. \
+                             Use Create/CreateKeyPair for a different key size."
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Validate that the request attributes keep the algorithm and recommended curve.
+    ///
+    /// A symmetric `ReKey` is "analogous to the Create operation" (KMIP 2.1 §6.1.46) and may
+    /// request a new Cryptographic Length, but a different algorithm or curve is a different
+    /// kind of key: it requires a new `Create` or `CreateKeyPair`.
+    pub fn validate_same_algorithm_and_curve<'a>(
         &self,
         attrs_iter: impl IntoIterator<Item = Option<&'a Self>>,
         operation_name: &str,
@@ -2957,18 +2986,6 @@ impl Attributes {
                     ),
                 ));
             }
-            if let Some(len) = req_attrs.cryptographic_length
-                && self.cryptographic_length.is_some()
-                && self.cryptographic_length != Some(len)
-            {
-                return Err(KmipError::InvalidKmip21Value(
-                    ErrorReason::Invalid_Field,
-                    format!(
-                        "{operation_name}: changing the cryptographic length is not allowed. \
-                             Use Create/CreateKeyPair for a different key size."
-                    ),
-                ));
-            }
         }
         Ok(())
     }
@@ -2995,6 +3012,8 @@ impl Attributes {
         new_attrs.compromise_date = None;
         new_attrs.compromise_occurrence_date = None;
         new_attrs.revocation_reason = None;
+        // Only an Archive of the new key sets its Archive Date (KMIP 2.1 §4.5)
+        new_attrs.archive_date = None;
 
         // Remove any existing replacement/replaced links (from a previous rekey)
         new_attrs.remove_link(LinkType::ReplacementObjectLink);
@@ -3111,6 +3130,47 @@ mod tests {
         let old: Option<Attribute> =
             serde_json::from_value(serde_json::json!({"Pkcs12FriendlyName": "n"})).ok();
         assert_eq!(old, Some(Attribute::Pkcs12FriendlyName("n".to_owned())));
+    }
+
+    /// Symmetric Re-key may change the length but not the algorithm; Re-key Key Pair may
+    /// change neither.
+    #[test]
+    fn crypto_param_change_checks_split_length_from_algorithm() {
+        use crate::kmip_2_1::kmip_types::CryptographicAlgorithm;
+
+        let old = super::Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            cryptographic_length: Some(128),
+            ..super::Attributes::default()
+        };
+        let new_length = super::Attributes {
+            cryptographic_length: Some(256),
+            ..super::Attributes::default()
+        };
+        let new_algorithm = super::Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::ChaCha20),
+            ..super::Attributes::default()
+        };
+        assert!(matches!(
+            old.validate_same_algorithm_and_curve([Some(&new_length)], "ReKey"),
+            Ok(())
+        ));
+        assert!(
+            old.validate_same_algorithm_and_curve([Some(&new_algorithm)], "ReKey")
+                .is_err()
+        );
+        assert!(
+            old.validate_no_crypto_param_change([Some(&new_length)], "ReKeyKeyPair")
+                .is_err()
+        );
+        assert!(
+            old.validate_no_crypto_param_change([Some(&new_algorithm)], "ReKeyKeyPair")
+                .is_err()
+        );
+        assert!(matches!(
+            old.validate_no_crypto_param_change([None, Some(&old)], "ReKeyKeyPair"),
+            Ok(())
+        ));
     }
 
     #[test]
