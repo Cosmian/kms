@@ -50,6 +50,7 @@
 - Fix the documentation of the Web UI Authentication Verifier login (`configuration/ui.md` and the `/ui/login_as` description of the OpenAPI specification): the settings are `auth_verifier_url`, `auth_verifier_realm` and `auth_verifier_accept_invalid_certs` of the TOML-only `[auth_verifier]` table; the `[cosmian_auth]` table and the `--cosmian-auth-*` flags it described do not exist
 - Document the `OPA_DENIED` audit log and the `RUST_LOG` filter it needs, and correct the OPA RBAC ADRs where they differed from the implementation (claim names, Auditor operations, domain stamping, `ceremony_key_id` status, redirects)
 - Fix the debug query of `mode2.md`: the Rego rule that lists the matching rules is `/v1/data/kms/reasons`, not `/v1/data/kms/reason`
+- Restructure the documentation landing page ("Why use the Eviden KMS") to follow the root `README.md`: same sections, unique-features and HSM galaxy diagrams, and the same integrations feature table
 
 ## Refactor
 
