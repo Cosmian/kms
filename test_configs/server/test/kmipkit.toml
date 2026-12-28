@@ -1,7 +1,8 @@
 # Test KMS server for the KMIPKit verification battery (`mise run test:interop:kmipkit`):
 # KMIP socket server and HTTPS, both with mutual client-certificate authentication, the KMIPKit
 # client identity `kmipkit` as Crypto Officer, and KMIP Profiles 2.1 tag and enumeration names in
-# `/kmip` JSON responses (`[kmip] json_spec_names = true`).
+# `/kmip` JSON responses (`[kmip] json_spec_names = true`). A PKCS#10 request certified without issuer
+# is signed by the CA `kmipkit-default-ca` (`[kmip] certify_default_ca_uid`), which the task creates.
 # Bound to HTTPS port 12160 and KMIP socket port 12161 on 127.0.0.1.
 # Loaded by .mise/tasks/test/interop/kmipkit, which overrides the ports, the data paths and the
 # certificate paths (KMIPKit generates its own PKI with verifications/cosmian/certs.sh).
@@ -38,6 +39,7 @@ socket_server_hostname = "127.0.0.1"
 
 [kmip]
 json_spec_names = true
+certify_default_ca_uid = "kmipkit-default-ca"
 
 [logging]
 rust_log = "warn,cosmian_kms_server=info"

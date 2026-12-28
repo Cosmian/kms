@@ -1,0 +1,9 @@
+name = "Negative: Certify - PKCS#10 request without issuer and no default CA"
+description = "Without `[kmip] certify_default_ca_uid`, a Certify of a PKCS#10 request that names no issuer (no CertificateLink, no PrivateKeyLink) is refused with Feature_Not_Supported, and the message names the setting."
+
+[[steps]]
+operation = "Certify"
+request = "step1_certify_csr_without_issuer.json"
+assert_success = false
+assert_error_reason = "Feature_Not_Supported"
+assert_error_contains = "certify_default_ca_uid"

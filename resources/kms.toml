@@ -268,3 +268,7 @@ database_url = "redis://0.0.0.0:6379"
 # On by default since 5.32. Set it to `false` for Rust clients up to 5.31 (e.g. the PKCS#11
 # provider) that post JSON to `/kmip` and cannot decode them.
 ## json_spec_names = false
+# UID of the CA certificate that signs a PKCS#10 request sent to Certify without issuer link.
+# The requester needs the `certify` right on it and on its private key. Unset: such requests
+# are refused.
+## certify_default_ca_uid = "default-ca"
