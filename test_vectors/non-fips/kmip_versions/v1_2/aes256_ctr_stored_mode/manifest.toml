@@ -1,0 +1,45 @@
+name = "KMIP 1.2 AES-256 key storing CTR: Decrypt without Cryptographic Parameters"
+description = "A KMIP 1.2 Decrypt without Cryptographic Parameters is read as AES-GCM and its last 16 bytes are split off as a tag; on a key that stores AES-CTR this tag is refused with Invalid_Field instead of returning the plaintext without its last 16 bytes"
+wire_format = "binary"
+kmip_version = [1, 2]
+
+[[steps]]
+operation = "Create"
+request = "step1_create.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Activate"
+request = "step2_activate.json"
+assert_success = true
+
+# No parameters: the key's stored CTR mode is used, and there is no tag
+[[steps]]
+operation = "Encrypt"
+request = "step3_encrypt.json"
+assert_success = true
+assert_fields_absent = ["AuthenticatedEncryptionTag"]
+
+[steps.capture]
+ciphertext = "Data"
+nonce = "IVCounterNonce"
+
+[[steps]]
+operation = "Decrypt"
+request = "step4_decrypt.json"
+assert_success = false
+assert_error_reason = "Invalid_Field"
+assert_error_contains = "takes no Authenticated Encryption Tag"
+
+[[steps]]
+operation = "Revoke"
+request = "step5_revoke.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step6_destroy.json"
+assert_success = true

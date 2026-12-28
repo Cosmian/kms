@@ -1,0 +1,26 @@
+name = "KAT: AES-256-CCM (Wycheproof aes_ccm_test tcId 168)"
+description = "Known-Answer Test: AES-256-CCM (NIST SP 800-38C) with a 96-bit nonce, a 128-bit tag and AAD; values from C2SP Wycheproof 65ca494 testvectors_v1/aes_ccm_test.json tcId 168"
+non_fips = true
+
+[[steps]]
+operation = "Import"
+request = "step1_import_key.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Encrypt"
+request = "step2_encrypt.json"
+assert_success = true
+assert_fields_absent = ["IVCounterNonce"]
+[steps.assert_fields]
+Data = "AB01F92DB4F210BDB5EDAF0A1BD19EBA"
+AuthenticatedEncryptionTag = "621630C505D24E3B29294977D8FFA4B4"
+
+[[steps]]
+operation = "Decrypt"
+request = "step3_decrypt.json"
+assert_success = true
+[steps.assert_fields]
+Data = "55A465644F5B650928CBEE7C063214D6"

@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="856" viewBox="0 0 820 856" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">SP 800-108 DeriveKey: how the KMS selects the pseudorandom function</title>
+  <desc id="d">The Cryptographic Algorithm of the Cryptographic Parameters decides first: AES gives AES-CMAC when the base key is AES or of unknown algorithm, an HMAC_SHA* value gives that HMAC, anything else fails with Bad Cryptographic Parameters. Without it, a Hashing Algorithm gives HMAC with that hash; otherwise the base key algorithm gives AES-CMAC, its HMAC, or HMAC-SHA-256. In counter mode the PRF input of block i is the 32-bit counter i, the Derivation Data (Label, 0x00, Context) and the 32-bit derived length L in bits.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M170 60L170 100" marker-end="url(#ah)"/>
+    <path class="edge" d="M280 160L296 160Q304 160 304 152L304 80Q304 72 312 72L432 72" marker-end="url(#ah)"/>
+    <path class="edge" d="M280 160L440 160" marker-end="url(#ah)"/>
+    <path class="edge" d="M280 160L296 160Q304 160 304 168L304 278Q304 286 312 286L432 286" marker-end="url(#ah)"/>
+    <path class="edge" d="M624 160L688 160" marker-end="url(#ah)"/>
+    <path class="edge" d="M532 204L532 262" marker-end="url(#ah)"/>
+    <path class="edge" d="M170 220L170 320" marker-end="url(#ah)"/>
+    <path class="edge" d="M270 372L432 372" marker-end="url(#ah)"/>
+    <path class="edge" d="M170 424L170 468" marker-end="url(#ah)"/>
+    <path class="edge" d="M270 512L432 512" marker-end="url(#ah)"/>
+    <path class="edge" d="M270 512L296 512Q304 512 304 520L304 584Q304 592 312 592L432 592" marker-end="url(#ah)"/>
+    <path class="edge" d="M270 512L296 512Q304 512 304 520L304 664Q304 672 312 672L432 672" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="60" y="16" width="220" height="44" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="170" y="43" text-anchor="middle">SP 800-108 DeriveKey</text>
+    <polygon points="170,100 280,160 170,220 60,160" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="170" y="149" text-anchor="middle">Cryptographic</text>
+    <text class="lbl" x="170" y="165" text-anchor="middle">Algorithm</text>
+    <text class="lbl" x="170" y="181" text-anchor="middle">given?</text>
+    <rect x="432" y="50" width="200" height="44" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="532" y="77" text-anchor="middle">that HMAC</text>
+    <polygon points="532,116 624,160 532,204 440,160" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="532" y="157" text-anchor="middle">Base key AES</text>
+    <text class="lbl" x="532" y="173" text-anchor="middle">or unknown?</text>
+    <rect x="688" y="138" width="116" height="44" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="746" y="165" text-anchor="middle">AES-CMAC</text>
+    <rect x="432" y="262" width="200" height="48" rx="18" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="532" y="283" text-anchor="middle">Bad Cryptographic</text>
+    <text class="t" x="532" y="299" text-anchor="middle">Parameters</text>
+    <polygon points="170,320 270,372 170,424 70,372" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="170" y="361" text-anchor="middle">Hashing</text>
+    <text class="lbl" x="170" y="377" text-anchor="middle">Algorithm</text>
+    <text class="lbl" x="170" y="393" text-anchor="middle">set?</text>
+    <rect x="432" y="350" width="200" height="44" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="532" y="377" text-anchor="middle">HMAC with that hash</text>
+    <polygon points="170,468 270,512 170,556 70,512" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="170" y="509" text-anchor="middle">Base key</text>
+    <text class="lbl" x="170" y="525" text-anchor="middle">algorithm?</text>
+    <rect x="432" y="490" width="200" height="44" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="532" y="517" text-anchor="middle">AES-CMAC</text>
+    <rect x="432" y="570" width="200" height="44" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="532" y="597" text-anchor="middle">its HMAC</text>
+    <rect x="432" y="650" width="200" height="44" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="532" y="677" text-anchor="middle">HMAC-SHA-256</text>
+    <rect x="40" y="752" width="184" height="56" fill="#fff1ec" stroke="#f14611" stroke-width="1.5"/>
+    <rect x="224" y="752" width="372" height="56" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5"/>
+    <rect x="596" y="752" width="184" height="56" fill="#fff1ec" stroke="#f14611" stroke-width="1.5"/>
+  </g>
+  <g id="labels">
+    <rect x="321" y="61" width="86" height="22" rx="9" class="pill"/>
+    <text class="lbl" x="364" y="77" text-anchor="middle">HMAC_SHA*</text>
+    <rect x="342" y="149" width="44" height="22" rx="9" class="pill"/>
+    <text class="lbl" x="364" y="165" text-anchor="middle">AES</text>
+    <rect x="338" y="275" width="52" height="22" rx="9" class="pill"/>
+    <text class="lbl" x="364" y="291" text-anchor="middle">other</text>
+    <rect x="638" y="149" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="656" y="165" text-anchor="middle" fill="#1a7f37">yes</text>
+    <rect x="517" y="222" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="532" y="238" text-anchor="middle" fill="#cf222e">no</text>
+    <rect x="146" y="259" width="48" height="22" rx="9" class="pill"/>
+    <text class="lbl" x="170" y="275" text-anchor="middle">none</text>
+    <rect x="333" y="361" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="351" y="377" text-anchor="middle" fill="#1a7f37">yes</text>
+    <rect x="155" y="435" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="170" y="451" text-anchor="middle" fill="#cf222e">no</text>
+    <rect x="342" y="501" width="44" height="22" rx="9" class="pill"/>
+    <text class="lbl" x="364" y="517" text-anchor="middle">AES</text>
+    <rect x="321" y="581" width="86" height="22" rx="9" class="pill"/>
+    <text class="lbl" x="364" y="597" text-anchor="middle">HMAC_SHA*</text>
+    <rect x="338" y="661" width="52" height="22" rx="9" class="pill"/>
+    <text class="lbl" x="364" y="677" text-anchor="middle">other</text>
+    <text class="t" x="40" y="736">PRF input, block i (counter mode)</text>
+    <text class="t" x="132" y="776" text-anchor="middle">[i]<tspan dy="4">32</tspan></text>
+    <text class="s" x="132" y="796" text-anchor="middle">counter, 4 bytes</text>
+    <text class="t" x="410" y="776" text-anchor="middle">Derivation Data = Label || 0x00 || Context</text>
+    <text class="s" x="410" y="796" text-anchor="middle">caller-supplied</text>
+    <text class="t" x="688" y="776" text-anchor="middle">[L]<tspan dy="4">32</tspan></text>
+    <text class="s" x="688" y="796" text-anchor="middle">length in bits, 4 bytes</text>
+    <text class="s" x="410" y="836" text-anchor="middle">Feedback mode adds K(i−1) before [i]<tspan dy="4">32</tspan><tspan dy="-4">; K(0) is the Initialization Vector.</tspan></text>
+  </g>
+</svg>

@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="516" viewBox="0 0 820 516" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">ChaCha20: the 16-byte IV built from a 12-byte or an 8-byte nonce</title>
+  <desc id="d">With a 256-bit key, the KMS builds the 16-byte ChaCha20 IV from a 4-byte little-endian block counter starting at 0, followed by the nonce: a 12-byte nonce (RFC 8439) fills bytes 4 to 15, an 8-byte nonce (KMIP test vectors) fills bytes 8 to 15 after 4 zero bytes. A 12-byte nonce starting with 4 zero bytes gives the same IV as the 8-byte nonce and is refused on a key without IV Length; one nonce encrypts at most 2^32 blocks of 64 bytes.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .n{font-size:12.5px}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+      .tick{fill:none;stroke:#8c959f;stroke-width:1.2}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="tick" d="M58 128V136M234 128V136M762 128V136"/>
+    <path class="tick" d="M58 196V204H762V196M410 204V210"/>
+    <path class="tick" d="M58 294V302M234 294V302M410 294V302M762 294V302"/>
+    <path class="tick" d="M58 362V370H762V362M410 370V376"/>
+  </g>
+  <g id="nodes">
+    <rect x="58" y="16" width="180" height="52" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-key" x="72" y="32" width="20" height="20"/>
+    <text class="t" x="100" y="38">ChaCha20</text>
+    <text class="s" x="100" y="56">256-bit key</text>
+    <rect x="58" y="136" width="176" height="52" fill="#fff1ec" stroke="#f14611" stroke-width="1.5"/>
+    <rect x="234" y="136" width="528" height="52" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5"/>
+    <rect x="58" y="302" width="176" height="52" fill="#fff1ec" stroke="#f14611" stroke-width="1.5"/>
+    <rect x="234" y="302" width="176" height="52" fill="#fff" stroke="#8c959f" stroke-width="1.5"/>
+    <rect x="410" y="302" width="352" height="52" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5"/>
+    <rect x="58" y="416" width="704" height="52" rx="6" class="note" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <text class="t" x="58" y="100">12-byte nonce (RFC 8439)</text>
+    <text class="s" x="58" y="124" text-anchor="middle">0</text>
+    <text class="s" x="234" y="124" text-anchor="middle">4</text>
+    <text class="s" x="762" y="124" text-anchor="middle">16</text>
+    <text class="t" x="146" y="158" text-anchor="middle">Block counter</text>
+    <text class="s" x="146" y="176" text-anchor="middle">4 bytes, starts at 0</text>
+    <text class="t" x="498" y="158" text-anchor="middle">Nonce</text>
+    <text class="s" x="498" y="176" text-anchor="middle">12 bytes</text>
+    <text class="s" x="410" y="226" text-anchor="middle">16-byte IV</text>
+    <text class="t" x="58" y="266">8-byte nonce (KMIP test vectors)</text>
+    <text class="s" x="58" y="290" text-anchor="middle">0</text>
+    <text class="s" x="234" y="290" text-anchor="middle">4</text>
+    <text class="s" x="410" y="290" text-anchor="middle">8</text>
+    <text class="s" x="762" y="290" text-anchor="middle">16</text>
+    <text class="t" x="146" y="324" text-anchor="middle">Block counter</text>
+    <text class="s" x="146" y="342" text-anchor="middle">4 bytes, starts at 0</text>
+    <text class="t" x="322" y="324" text-anchor="middle">0x00 × 4</text>
+    <text class="s" x="322" y="342" text-anchor="middle">4 bytes</text>
+    <text class="t" x="586" y="324" text-anchor="middle">Nonce</text>
+    <text class="s" x="586" y="342" text-anchor="middle">8 bytes</text>
+    <text class="s" x="410" y="392" text-anchor="middle">16-byte IV</text>
+    <text class="n" x="410" y="438" text-anchor="middle">A 12-byte nonce starting with 4 zero bytes gives the same IV as the 8-byte nonce:</text>
+    <text class="n" x="410" y="454" text-anchor="middle">refused on a key without IV Length.</text>
+    <text class="s" x="410" y="496" text-anchor="middle">One nonce encrypts at most 2<tspan dy="-5">32</tspan><tspan dy="5" dx="4">blocks of 64 bytes.</tspan></text>
+  </g>
+</svg>
