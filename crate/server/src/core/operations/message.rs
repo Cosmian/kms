@@ -948,6 +948,11 @@ async fn process_operation(
         | Operation::LoginResponse(_)
         | Operation::LogoutResponse(_)
         | Operation::SetConstraintsResponse(_)
+        | Operation::SetDefaultsResponse(_)
+        | Operation::AdjustAttributeResponse(_)
+        | Operation::ArchiveResponse(_)
+        | Operation::RecoverResponse(_)
+        | Operation::GetUsageAllocationResponse(_)
         | Operation::PingResponse(_)
         | Operation::GetConstraintsResponse(_) => {
             return Err(KmsError::Kmip21Error(
@@ -983,6 +988,21 @@ async fn process_operation(
         Operation::SetConstraints(kmip_request) => Operation::SetConstraintsResponse(
             super::constraints::set_constraints(kms, kmip_request, user)?,
         ),
+        Operation::SetDefaults(kmip_request) => Operation::SetDefaultsResponse(
+            super::defaults::set_defaults(kms, kmip_request, user)?,
+        ),
+        Operation::AdjustAttribute(kmip_request) => Operation::AdjustAttributeResponse(
+            kms.adjust_attribute(kmip_request, user).await?,
+        ),
+        Operation::Archive(kmip_request) => {
+            Operation::ArchiveResponse(kms.archive(kmip_request, user).await?)
+        }
+        Operation::Recover(kmip_request) => {
+            Operation::RecoverResponse(kms.recover(kmip_request, user).await?)
+        }
+        Operation::GetUsageAllocation(kmip_request) => Operation::GetUsageAllocationResponse(
+            kms.get_usage_allocation(kmip_request, user).await?,
+        ),
         Operation::Ping(_) => Operation::PingResponse(PingResponse),
         Operation::GetConstraints(_) => {
             Operation::GetConstraintsResponse(super::constraints::get_constraints(kms))
@@ -1016,14 +1036,14 @@ async fn process_operation(
                 kms.certify(*kmip_request, user)
                     .await?,
             ),
-            Operation::Create(kmip_request) => Operation::CreateResponse(
-                kms.create(*kmip_request, user)
-                    .await?,
-            ),
-            Operation::CreateKeyPair(kmip_request) => Operation::CreateKeyPairResponse(
-                kms.create_key_pair(*kmip_request, user)
-                    .await?,
-            ),
+            Operation::Create(mut kmip_request) => {
+                kms.apply_object_defaults_to_create(&mut kmip_request)?;
+                Operation::CreateResponse(kms.create(*kmip_request, user).await?)
+            }
+            Operation::CreateKeyPair(mut kmip_request) => {
+                kms.apply_object_defaults_to_create_key_pair(&mut kmip_request)?;
+                Operation::CreateKeyPairResponse(kms.create_key_pair(*kmip_request, user).await?)
+            }
             Operation::Decrypt(kmip_request) => {
                 Operation::DecryptResponse(
                     crate::core::operations::decrypt(kms, *kmip_request, user).await?,
@@ -1080,7 +1100,8 @@ async fn process_operation(
         }
             Operation::Query(kmip_request) => {
                 let mut response = kms.query(kmip_request).await?;
-                // Ping, Set/Get Constraints are KMIP 2.1 operations: a 2.0 client must not see them.
+                // Ping, Set/Get Constraints and Set Defaults are KMIP 2.1 operations: a 2.0
+                // client must not see them.
                 let is_kmip_2_0 = matches!(
                     protocol_version,
                     Some(ProtocolVersion {
@@ -1107,6 +1128,7 @@ async fn process_operation(
                             OperationEnumeration::Ping
                                 | OperationEnumeration::SetConstraints
                                 | OperationEnumeration::GetConstraints
+                                | OperationEnumeration::SetDefaults
                         )
                     });
                 }
@@ -1228,6 +1250,34 @@ fn resolve_id_placeholder_for_operation(
         }
         Operation::AddAttribute(request) => {
             resolve_required_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
+        }
+        Operation::AdjustAttribute(request) => {
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
+        }
+        Operation::Archive(request) => {
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
+        }
+        Operation::Recover(request) => {
+            resolve_optional_id_placeholder(
+                &mut request.unique_identifier,
+                id_placeholder,
+                returned,
+            );
+        }
+        Operation::GetUsageAllocation(request) => {
+            resolve_optional_id_placeholder(
                 &mut request.unique_identifier,
                 id_placeholder,
                 returned,
@@ -1644,6 +1694,10 @@ fn returned_unique_identifiers(item: &V21ResponseMessageBatchItem) -> ReturnedId
         Some(Operation::GetAttributesResponse(r)) => undesignated(&r.unique_identifier),
         Some(Operation::ActivateResponse(r)) => undesignated(&r.unique_identifier),
         Some(Operation::AddAttributeResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::AdjustAttributeResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::ArchiveResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::RecoverResponse(r)) => undesignated(&r.unique_identifier),
+        Some(Operation::GetUsageAllocationResponse(r)) => undesignated(&r.unique_identifier),
         Some(Operation::DecryptResponse(r)) => undesignated(&r.unique_identifier),
         Some(Operation::DeleteAttributeResponse(r)) => undesignated(&r.unique_identifier),
         Some(Operation::DestroyResponse(r)) => undesignated(&r.unique_identifier),

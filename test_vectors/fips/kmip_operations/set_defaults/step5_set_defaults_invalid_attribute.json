@@ -1,0 +1,30 @@
+{
+  "tag": "SetDefaults",
+  "value": [
+    {
+      "tag": "DefaultsInformation",
+      "value": [
+        {
+          "tag": "ObjectDefaults",
+          "value": [
+            {
+              "tag": "ObjectType",
+              "type": "Enumeration",
+              "value": "SymmetricKey"
+            },
+            {
+              "tag": "Attributes",
+              "value": [
+                {
+                  "tag": "ActivationDate",
+                  "type": "DateTime",
+                  "value": "2024-01-01T00:00:00Z"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -132,6 +132,8 @@ replays the steps sequentially.
 | PQC | `slh_dsa_shake_256s_sign_verify` | Creates a SLH-DSA-SHAKE-256s key pair (non-FIPS), signs data, verifies the signature | 3 |
 | **KMIP Operations** | | | |
 | KMIP Operations | `activate` | Creates a pre-active key, verifies encrypt fails, activates it, encrypts successfully | 6 |
+| KMIP Operations | `adjust_attribute` | Protection Period 100 incremented by Interval 5 gives 105; Decrement without a value subtracts 1; an absent Rotate Offset starts at 0; a read-only attribute and Negate on an interval are refused | 9 |
+| KMIP Operations | `archive_recover` | Archive records an Archive Date (record-only, the object stays usable); a second Archive is refused with Object_Archived; Recover deletes the Archive Date and is idempotent | 9 |
 | KMIP Operations | `attribute_management` | Tests GetAttributes, SetAttribute, AddAttribute, DeleteAttribute, ModifyAttribute, GetAttributeList | 9 |
 | KMIP Operations | `batch_create_get` | Sends a single JSON RequestMessage with BatchCount=2: first BatchItem creates an AES-256 key, second BatchItem gets it back. Both items must succeed. Exercises the JSON batch endpoint. | 2 |
 | KMIP Operations | `batch_hash_query` | Sends a single binary KMIP RequestMessage with BatchCount=3: Hash(SHA-256), Hash(SHA-384), and Query in one binary request. All three BatchItems must succeed. Exercises the binary batch endpoint with BatchOrderOption=true and stateless independent operations. | 1 |
@@ -162,6 +164,7 @@ replays the steps sequentially.
 | KMIP Operations | `get_attributes_certificate_json_endpoints` | /kmip/2_1 leaves out the X.509 Certificate Issuer and Subject Structures; /kmip returns them unless json_spec_names = false. | 3 |
 | KMIP Operations | `get_attributes_certificate_server_set` | Get Attributes of a registered certificate and opaque object returns the server-set metadata. | 4 |
 | KMIP Operations | `get_deactivated_key` | KMIP 2.1 §6.1.19: Get does not forbid a Deactivated object (§4.57 only forbids applying protection with it). An active AES key revoked with reason Unspecified (Deactivated) is still returned by Get, with its key material and its current State. | 4 |
+| KMIP Operations | `get_usage_allocation` | An active AES key with Usage Limits Object total 1000 grants an allocation of 10 (Count 990); an allocation above the remaining count, a non-positive count and a key without Usage Limits are refused | 11 |
 | KMIP Operations | `get_x509_public_key` | Non-regression for #1702: Get of a public key with Key Format Type X509 returns the SubjectPublicKeyInfo DER instead of failing. | 4 |
 | KMIP Operations | `hash_sha256` | Computes a SHA-256 hash of data | 1 |
 | KMIP Operations | `hash_sha384` | Computes a SHA-384 hash of data | 1 |
@@ -202,6 +205,8 @@ replays the steps sequentially.
 | KMIP Operations | `register_export` | Registers a pre-existing AES key, retrieves it with Get, exports it, then destroys | 5 |
 | KMIP Operations | `register_transparent_symmetric_key_digest` | KMIP 2.1 §4.21: the mandatory Digest is the SHA-256 of the key in its default Key Format Type | 3 |
 | KMIP Operations | `rekey` | Creates an AES key, re-keys it, and verifies the new key works for encryption | 5 |
+| KMIP Operations | `rekey_change_length` | Re-key of an AES-128 key with Cryptographic Length 256 generates a 256-bit replacement (KMIP 2.1 §6.1.44); changing the algorithm is still refused | 9 |
+| KMIP Operations | `rekey_change_length_policy` | Under a CUSTOM KMIP policy allowing only 256-bit AES keys, Re-key of an AES-256 key to Cryptographic Length 128 is refused | 4 |
 | KMIP Operations | `rekey_compromised_succeeds` | Verifies that ReKey on a Compromised key succeeds. Per the spec, Active, Deactivated, and Compromised keys can be rotated. Only PreActive and Destroyed states are rejected. | 8 |
 | KMIP Operations | `rekey_deactivated_fails` | Verifies that ReKey on a Destroyed symmetric key fails: a Destroyed key behaves as not found. | 4 |
 | KMIP Operations | `rekey_deactivated_succeeds` | Verifies that ReKey on a Deactivated key succeeds. Per KMIP §6.1.46, Wrong_Key_Lifecycle_State is NOT listed in the Re-Key error table, meaning Deactivated keys are eligible for rotation. | 9 |
@@ -258,6 +263,7 @@ replays the steps sequentially.
 | KMIP Operations | `rng_retrieve` | Retrieves 32 random bytes from the server RNG | 1 |
 | KMIP Operations | `rng_seed` | Seeds the server RNG with entropy and verifies the response | 1 |
 | KMIP Operations | `secret_data` | Registers a password as SecretData, retrieves it with Get, then destroys | 5 |
+| KMIP Operations | `set_defaults` | A Crypto Officer sets a Symmetric Key default Cryptographic Length of 128: Query Defaults Information returns it and Create AES without a length gets 128; an attribute outside the allowlist is refused; clearing the defaults restores the server default (256) | 10 |
 | KMIP Operations | `short_unique_identifier_bytes` | KMIP 2.1 §4.56: the Short Unique Identifier SHALL be a 32 byte Byte String. The server | 3 |
 | KMIP Operations | `signature_verify_with_certificate` | KMIP 2.1 §2.1 / §6.1.56: a Certificate is a Managed Cryptographic Object; Signature Verify with a self-signed certificate's UID verifies a signature of its key pair (Valid) and rejects tampered data (Invalid) (#1686, KMIPKit item 21f) | 5 |
 | KMIP Operations | `validate_norevavail_with_crldp` | RFC 9608 section 3: a certificate carrying id-ce-noRevAvail MUST NOT carry CRL Distribution Points; the relying party MUST consider it invalid. The imported self-signed certificate has both extensions, so Validate must report it Invalid (not skip the CRL check). | 3 |
@@ -583,6 +589,7 @@ replays the steps sequentially.
 | Negative / Security | `negative/security/multipart_correlation_value_theft` | A user granted Sign cannot continue another user's multi-part Sign stream | 6 |
 | Negative / Security | `negative/security/not_extractable_get_export_wrap` | A key created Extractable=false cannot be Got, Exported or Got wrapped | 6 |
 | Negative / Security | `negative/security/operator_set_constraints_denied` | An Operator cannot change the server constraints | 2 |
+| Negative / Security | `negative/security/operator_set_defaults_denied` | An Operator cannot change the server defaults | 1 |
 | Negative / Security | `negative/security/sensitive_get_kmip_1_x` | A Sensitive key Get returns Sensitive (0x16) to KMIP 1.4 clients and Permission Denied (0x0C) to KMIP 1.0–1.3 clients, which do not define Sensitive. | 7 |
 | Negative / Security | `negative/security/sensitive_plaintext_get` | A Sensitive key can be neither Got nor Exported in plaintext, even by its owner | 4 |
 | Negative / Security | `negative/security/system_tag_rejected` | Non-regression for #1649: tags starting with `_` are reserved to the server and refused on Create, CreateKeyPair and AddAttribute; DeleteAttribute cannot remove a system tag; a grantee holding only Get cannot edit tags. | 9 |

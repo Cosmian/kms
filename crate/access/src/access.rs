@@ -99,8 +99,8 @@ impl Role {
     /// An `Operator` may use approved security functions, observe server state, call the
     /// stateless server services, and retrieve (`Get`) or `Export` an object it owns or was
     /// granted, and manage the lifecycle and attributes of such objects. It cannot reach
-    /// server-wide administration (`PKCS11`, `SetConstraints`, `RNGSeed`). Creating objects
-    /// needs the Create right.
+    /// server-wide administration (`PKCS11`, `SetConstraints`, `SetDefaults`, `RNGSeed`).
+    /// Creating objects needs the Create right.
     #[must_use]
     pub const fn decide(self, operation: OperationEnumeration) -> RoleDecision {
         use OperationEnumeration as Op;
@@ -141,9 +141,13 @@ impl Role {
             | Op::ModifyAttribute
             | Op::AddAttribute
             | Op::DeleteAttribute
+            | Op::AdjustAttribute
+            | Op::Archive
+            | Op::Recover
+            | Op::GetUsageAllocation
             | Op::JoinSplitKey => RoleDecision::Allow,
             // Server-wide administration: Crypto Officer only.
-            Op::PKCS11 | Op::RNGSeed | Op::SetConstraints => match self {
+            Op::PKCS11 | Op::RNGSeed | Op::SetConstraints | Op::SetDefaults => match self {
                 Self::Operator => RoleDecision::Deny,
                 Self::CryptoOfficer => RoleDecision::Allow,
             },
@@ -160,18 +164,13 @@ impl Role {
             },
             // Not served by this KMS: refused until their implementation decides a policy.
             Op::ObtainLease
-            | Op::GetUsageAllocation
-            | Op::Archive
-            | Op::Recover
             | Op::Cancel
             | Op::Poll
             | Op::Notify
             | Op::Put
             | Op::DelegatedLogin
-            | Op::AdjustAttribute
             | Op::SetEndpointRole
             | Op::ReProvision
-            | Op::SetDefaults
             | Op::QueryAsynchronousRequests
             | Op::Process => RoleDecision::Deny,
         }
@@ -489,6 +488,13 @@ mod tests {
             (Role::Operator, Op::RNGRetrieve, Allow),
             (Role::Operator, Op::Encrypt, Allow),
             (Role::Operator, Op::Poll, Deny),
+            (Role::Operator, Op::ObtainLease, Deny),
+            (Role::Operator, Op::Archive, Allow),
+            (Role::Operator, Op::Recover, Allow),
+            (Role::Operator, Op::AdjustAttribute, Allow),
+            (Role::Operator, Op::GetUsageAllocation, Allow),
+            (Role::Operator, Op::SetDefaults, Deny),
+            (Role::CryptoOfficer, Op::SetDefaults, Allow),
         ] {
             assert_eq!(role.decide(op), expected, "{role:?} / {op}");
         }

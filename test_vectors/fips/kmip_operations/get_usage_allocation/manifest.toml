@@ -1,0 +1,72 @@
+name = "Get Usage Allocation"
+description = "An active AES key with Usage Limits Object total 1000 grants an allocation of 10 (Count 990); an allocation above the remaining count, a non-positive count and a key without Usage Limits are refused"
+
+[[steps]]
+operation = "Create"
+request = "step1_create_key.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetUsageAllocation"
+request = "step2_get_usage_allocation.json"
+assert_success = true
+[steps.assert_fields]
+UniqueIdentifier = "{{key_id}}"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step3_get_attributes.json"
+assert_success = true
+[steps.assert_fields]
+UsageLimitsCount = "0x00000000000003DE"
+UsageLimitsTotal = "0x00000000000003E8"
+
+# Negative: 991 > 990 remaining
+[[steps]]
+operation = "GetUsageAllocation"
+request = "step4_allocation_exceeded.json"
+assert_success = false
+assert_error_reason = "Usage_Limit_Exceeded"
+
+# Negative: the count must be positive
+[[steps]]
+operation = "GetUsageAllocation"
+request = "step5_allocation_zero.json"
+assert_success = false
+assert_error_reason = "Invalid_Field"
+
+[[steps]]
+operation = "Create"
+request = "step6_create_unlimited_key.json"
+assert_success = true
+[steps.capture]
+unlimited_id = "UniqueIdentifier"
+
+# Negative: no Usage Limits on the key
+[[steps]]
+operation = "GetUsageAllocation"
+request = "step7_allocation_no_usage_limits.json"
+assert_success = false
+assert_error_reason = "Attribute_Not_Found"
+
+[[steps]]
+operation = "Revoke"
+request = "step8_revoke.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step9_destroy.json"
+assert_success = true
+
+[[steps]]
+operation = "Revoke"
+request = "step10_revoke_unlimited.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step11_destroy_unlimited.json"
+assert_success = true

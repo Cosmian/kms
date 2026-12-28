@@ -5,14 +5,14 @@ use cosmian_kms_server_database::reexport::{
         kmip_0::kmip_types::{ErrorReason, State},
         kmip_2_1::{
             KmipOperation,
-            kmip_attributes::Attribute,
-            kmip_objects::ObjectType,
+            kmip_attributes::{Attribute, Attributes},
+            kmip_objects::{Object, ObjectType},
             kmip_operations::{SetAttribute, SetAttributeResponse},
             kmip_types::UniqueIdentifier,
         },
         time_normalize,
     },
-    cosmian_kms_interfaces::SECS_PER_DAY,
+    cosmian_kms_interfaces::{ObjectWithMetadata, SECS_PER_DAY},
 };
 use cosmian_logger::{debug, trace};
 
@@ -118,6 +118,32 @@ pub(crate) async fn set_attribute(
         });
     }
 
+    let (id, object, attributes) = set_on_object(kms, owm, request.new_attribute, user).await?;
+    debug!("Set object attribute");
+    kms.database
+        .update_object(&id, &object, &attributes, None)
+        .await?;
+
+    Ok(SetAttributeResponse {
+        unique_identifier: UniqueIdentifier::TextString(id),
+    })
+}
+
+/// Applies `new_attribute` to the retrieved object `owm` with every Set Attribute rule (grant,
+/// lifecycle, one-way and rotation rules, HSM label and validity writes) and returns the
+/// object id, object and attributes to persist. The caller persists them, so Adjust Attribute
+/// can write them conditionally on the version it read.
+pub(super) async fn set_on_object(
+    kms: &KMS,
+    owm: ObjectWithMetadata,
+    new_attribute: Attribute,
+    user: &UserId,
+) -> KResult<(String, Object, Attributes)> {
+    // The body matches on `request.new_attribute`, as `set_attribute` did before the split.
+    let request = SetAttribute {
+        unique_identifier: None,
+        new_attribute,
+    };
     check_sql_rotate_name(owm.id(), &request.new_attribute, "SetAttribute", "object")?;
 
     // For HSM keys: rotate_name must be the key's full base UID (hsm::slot::key_id without
@@ -376,12 +402,5 @@ pub(crate) async fn set_attribute(
     if let Some(attribute) = &validity_attribute {
         apply_hsm_validity_date(kms, &id, attribute, "SetAttribute").await?;
     }
-    debug!("Set object attribute");
-    kms.database
-        .update_object(&id, &object, &attributes, None)
-        .await?;
-
-    Ok(SetAttributeResponse {
-        unique_identifier: UniqueIdentifier::TextString(id),
-    })
+    Ok((id, object, attributes))
 }
