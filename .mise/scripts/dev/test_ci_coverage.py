@@ -7,6 +7,7 @@ Run: python3 -m unittest discover -s .mise/scripts/dev -p 'test_ci_coverage.py' 
 
 from __future__ import annotations
 
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -67,6 +68,69 @@ class CargoTestRunsTest(unittest.TestCase):
             finally:
                 cov.cargo_aliases = original
         self.assertEqual(runs, [['test', '--lib', '--workspace', '--', '--nocapture']])
+
+
+class RepoFixture(unittest.TestCase):
+    """Points `cov.REPO` at a throwaway git repository for the duration of a test."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self._tmp.name)
+        subprocess.run(['git', 'init', '-q'], cwd=self.repo, check=True)
+        self._original = cov.REPO
+        cov.REPO = self.repo
+
+    def tearDown(self):
+        cov.REPO = self._original
+        self._tmp.cleanup()
+
+
+class VitestConfigTest(RepoFixture):
+    def setUp(self):
+        super().setUp()
+        (self.repo / 'ui' / 'tests').mkdir(parents=True)
+        write(
+            self.repo / 'ui',
+            'package.json',
+            '{"scripts": {"test:integration": "vitest run -c tests/vitest.int.config.ts"}}',
+        )
+        write(self.repo / 'ui' / 'tests', 'vitest.int.config.ts', '')
+
+    def test_config_whose_script_is_run_is_covered(self):
+        script = write(self.repo, 'run.sh', 'pnpm run test:integration\n')
+        self.assertEqual(cov.orphan_vitest_configs({script}), [])
+
+    def test_commented_or_prefix_script_leaves_config_orphan(self):
+        script = write(
+            self.repo,
+            'run.sh',
+            '# pnpm run test:integration\npnpm run test:integration-extra\n',
+        )
+        self.assertEqual(
+            cov.orphan_vitest_configs({script}),
+            ['ui/tests/vitest.int.config.ts  (package.json scripts: test:integration)'],
+        )
+
+
+class PythonTestFileTest(RepoFixture):
+    def setUp(self):
+        super().setUp()
+        (self.repo / 'a' / 'b').mkdir(parents=True)
+        write(self.repo / 'a' / 'b', 'test_x.py', '')
+        write(self.repo / 'a' / 'b', 'helper.py', '')
+        subprocess.run(['git', 'add', '.'], cwd=self.repo, check=True)
+
+    def test_discover_on_its_directory_covers_it(self):
+        runner = write(
+            self.repo, 'run.sh', "python3 -m unittest discover -s a/b -p 'test_*.py'\n"
+        )
+        self.assertEqual(cov.orphan_python_tests({runner}), [])
+
+    def test_runner_of_another_directory_leaves_it_orphan(self):
+        runner = write(
+            self.repo, 'run.sh', "python3 -m unittest discover -s c/d -p 'test_*.py'\n"
+        )
+        self.assertEqual(cov.orphan_python_tests({runner}), ['a/b/test_x.py'])
 
 
 if __name__ == '__main__':

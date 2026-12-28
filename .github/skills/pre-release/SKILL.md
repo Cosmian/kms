@@ -95,7 +95,7 @@ cargo test-fips           # workspace lib + integration tests (FIPS)
 cargo test-non-fips       # workspace lib + integration tests (non-FIPS)
 ```
 
-Both Cargo aliases select library test targets only. For each affected area, also run the integration and binary tests that cover the change and record the suite and build variant. A non-FIPS run does not cover FIPS-specific behavior. The `ckms` integration suite runs only with `non-fips` (`cargo test -p ckms --features non-fips`).
+Both Cargo aliases run the library, binary and integration test targets, not `#[ignore]` tests or doc tests. For each affected area, also run the ignored or feature-gated tests that cover the change and record the suite and build variant. A non-FIPS run does not cover FIPS-specific behavior. The `ckms` integration suite runs only with `non-fips` (`cargo test -p ckms --features non-fips`).
 
 ## Step 8 — CHANGELOG completeness
 
