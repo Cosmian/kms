@@ -17,6 +17,7 @@ use super::tokenize::TokenizeCommands;
 use crate::{
     actions::{
         access::AccessAction,
+        archive::{ArchiveAction, RecoverAction},
         attributes::AttributesCommands,
         audit::AuditCommands,
         aws::AwsCommands,
@@ -145,6 +146,8 @@ pub enum KmsActions {
     /// Generate a random password using the KMS.
     Password(PasswordAction),
     Locate(LocateObjectsAction),
+    Archive(ArchiveAction),
+    Recover(RecoverAction),
     Login(LoginAction),
     /// Logout from the Identity Provider.
     ///
@@ -224,6 +227,12 @@ impl KmsActions {
             Self::Ssh(action) => Box::pin(action.process(&kms_rest_client)).await?,
             Self::Password(action) => Box::pin(action.run(&kms_rest_client)).await?,
             Self::Locate(action) => {
+                Box::pin(action.run(kms_rest_client)).await?;
+            }
+            Self::Archive(action) => {
+                Box::pin(action.run(kms_rest_client)).await?;
+            }
+            Self::Recover(action) => {
                 Box::pin(action.run(kms_rest_client)).await?;
             }
             Self::Login(action) => match Box::pin(action.process(kms_rest_client.config)).await? {

@@ -56,13 +56,14 @@ use cosmian_kms_client_utils::{
                 OpaqueObject as KmipOpaqueObject, PrivateKey,
             },
             kmip_operations::{
-                Activate, ActivateResponse, CertifyResponse, CreateKeyPair, CreateKeyPairResponse,
-                CreateResponse, CreateSplitKeyResponse, Decrypt, DecryptResponse, DeleteAttribute,
-                DeleteAttributeResponse, DeriveKey, DeriveKeyResponse, Destroy, DestroyResponse,
-                EncryptResponse, ExportResponse, GetAttributes, GetAttributesResponse, GetResponse,
-                Hash, HashResponse, ImportResponse, JoinSplitKeyResponse, LocateResponse, MAC,
-                MACVerify, ModifyAttribute, ModifyAttributeResponse, Query, QueryResponse,
-                ReCertifyResponse, ReKey, ReKeyKeyPair, ReKeyKeyPairResponse, ReKeyResponse,
+                Activate, ActivateResponse, Archive, ArchiveResponse, CertifyResponse,
+                CreateKeyPair, CreateKeyPairResponse, CreateResponse, CreateSplitKeyResponse,
+                Decrypt, DecryptResponse, DeleteAttribute, DeleteAttributeResponse, DeriveKey,
+                DeriveKeyResponse, Destroy, DestroyResponse, EncryptResponse, ExportResponse,
+                GetAttributes, GetAttributesResponse, GetResponse, Hash, HashResponse,
+                ImportResponse, JoinSplitKeyResponse, LocateResponse, MAC, MACVerify,
+                ModifyAttribute, ModifyAttributeResponse, Query, QueryResponse, ReCertifyResponse,
+                ReKey, ReKeyKeyPair, ReKeyKeyPairResponse, ReKeyResponse, Recover, RecoverResponse,
                 RevokeResponse, SetAttribute, SetAttributeResponse, Sign, SignResponse,
                 SignatureVerify, SignatureVerifyResponse, Validate, ValidateResponse,
             },
@@ -1561,6 +1562,37 @@ pub fn activate_ttlv_request(unique_identifier: String) -> Result<JsValue, JsVal
 }
 
 wasm_response_parser!(parse_activate_ttlv_response, ActivateResponse);
+
+/// Builds an Archive request (KMIP 2.1 §6.1.4) for `unique_identifier` (a UID or a JSON
+/// array of tags).
+///
+/// Archive is not a lifecycle State: the server only sets the Archive Date. The State is
+/// unchanged and the object stays on-line and usable (Locate still returns it). Archiving an
+/// already archived object fails with `Object_Archived`.
+#[wasm_bindgen]
+pub fn archive_ttlv_request(unique_identifier: String) -> Result<JsValue, JsValue> {
+    let request = Archive {
+        unique_identifier: Some(UniqueIdentifier::TextString(unique_identifier)),
+    };
+    to_wasm_ttlv(&request)
+}
+
+wasm_response_parser!(parse_archive_ttlv_response, ArchiveResponse);
+
+/// Builds a Recover request (KMIP 2.1 §6.1.42) for `unique_identifier` (a UID or a JSON
+/// array of tags).
+///
+/// Recover deletes the Archive Date set by Archive; the State is unchanged. Recovering an
+/// object that is not archived succeeds and changes nothing.
+#[wasm_bindgen]
+pub fn recover_ttlv_request(unique_identifier: String) -> Result<JsValue, JsValue> {
+    let request = Recover {
+        unique_identifier: Some(UniqueIdentifier::TextString(unique_identifier)),
+    };
+    to_wasm_ttlv(&request)
+}
+
+wasm_response_parser!(parse_recover_ttlv_response, RecoverResponse);
 
 // Destroy request
 #[wasm_bindgen]

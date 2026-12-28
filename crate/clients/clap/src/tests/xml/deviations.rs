@@ -372,13 +372,9 @@ pub(crate) fn is_unimplemented_attribute(name: &str) -> bool {
 pub(crate) const UNSUPPORTED_OPERATIONS: &[&str] = &[
     "Poll",
     "Cancel",
-    "GetUsageAllocation",
-    "Archive",
-    "Recover",
     "ObtainLease",
     "Notify",
     "Put",
-    "AdjustAttribute",
     "SetEndpointRole",
 ];
 /// See `UNSUPPORTED_OPERATIONS`; Template was deprecated in KMIP 1.3 and removed in 2.0.

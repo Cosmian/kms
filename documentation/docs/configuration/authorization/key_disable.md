@@ -6,7 +6,9 @@ material, its lifecycle state (`Active`, `Deactivated`, ...) and its attributes 
 were, so `enable` restores the previous behaviour exactly.
 
 This differs from the lifecycle operations: `Revoke` and `Destroy` are final, and a
-`Deactivated` key can still decrypt (KMIP 2.1). Disable is the reversible block.
+`Deactivated` key can still decrypt (KMIP 2.1). Disable is the reversible block. How the flag
+combines with the KMIP states and the Archive Date is described in the
+[managed-object lifecycle](../../kmip_support/lifecycle.md).
 
 ![Disabling and enabling a key](diagrams/key_disable_sequence.svg)
 

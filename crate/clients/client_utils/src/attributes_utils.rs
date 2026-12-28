@@ -138,6 +138,14 @@ pub fn parse_selected_attributes(
                     );
                 }
             }
+            Tag::ArchiveDate => {
+                if let Some(v) = attributes.archive_date.as_ref() {
+                    results.insert(
+                        tag.to_string(),
+                        serde_json::to_value(v.unix_timestamp() * 1000_i64).unwrap_or_default(),
+                    );
+                }
+            }
             Tag::CertificateLength => {
                 if let Some(v) = attributes.certificate_length.as_ref() {
                     results.insert(tag.to_string(), serde_json::to_value(v).unwrap_or_default());
@@ -425,6 +433,7 @@ pub const LOCATE_ENRICH_ATTRIBUTE_KEYS: &[&str] = &[
     "certificate_id",
     "initial_date",
     "activation_date",
+    "archive_date",
     "original_creation_date",
     "rotate_date",
     "rotate_name",
@@ -455,6 +464,14 @@ pub fn parse_selected_attributes_flatten(
         match selected_attribute_name {
             "activation_date" => {
                 if let Some(v) = attributes.activation_date.as_ref() {
+                    results.insert(
+                        selected_attribute_name.to_owned(),
+                        serde_json::to_value(v.unix_timestamp() * 1000_i64).unwrap_or_default(),
+                    );
+                }
+            }
+            "archive_date" => {
+                if let Some(v) = attributes.archive_date.as_ref() {
                     results.insert(
                         selected_attribute_name.to_owned(),
                         serde_json::to_value(v.unix_timestamp() * 1000_i64).unwrap_or_default(),

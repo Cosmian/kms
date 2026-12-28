@@ -353,6 +353,21 @@ graph LR
 
 ## Locate & Filters
 
+### archive-recover-flow
+
+```mermaid
+graph LR
+    A[Create tagged sym key] --> B[Archive at /ui/archive]
+    B --> C[Locate: State Active + Archived tag]
+    C --> D[Archive again: Object_Archived]
+    D --> E[Recover at /ui/recover]
+    E --> F[Locate: no Archived tag]
+```
+
+Archive only sets the Archive Date, so the key keeps its State and stays on-line. Also covers Archive by tags,
+Recover of a key that is not archived (no-op), an unknown object id (server error shown), an empty form (missing
+identifier) and the Locate State filter offering only the six KMIP states (no `Archived`).
+
 ### locate-flow
 
 ```mermaid

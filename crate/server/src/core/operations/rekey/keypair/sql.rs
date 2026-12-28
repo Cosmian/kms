@@ -392,6 +392,17 @@ mod tests {
         result::KResult,
     };
 
+    /// Re-key Key Pair row of the state × operation matrix
+    /// (`documentation/docs/kmip_support/lifecycle.md`).
+    #[test]
+    fn accepted_states_matrix() {
+        use crate::core::operations::key_ops::KeySelectionSpec;
+        assert_eq!(
+            SqlKeypairRekeyer::accepted_states(),
+            [State::Active, State::Deactivated, State::Compromised]
+        );
+    }
+
     /// Rekeyer that lets another writer modify the public key after the rotation read it.
     struct PublicKeyWrittenConcurrently {
         inner: SqlKeypairRekeyer,

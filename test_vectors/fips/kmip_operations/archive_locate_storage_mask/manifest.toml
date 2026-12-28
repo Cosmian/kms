@@ -1,0 +1,63 @@
+name = "Archive keeps objects on-line for Locate"
+description = "Archive only sets the Archive Date: a default Locate still returns the archived key, a Storage Status Mask with only Archival Storage returns nothing, On-line plus Archival returns it, and Recover leaves it on-line"
+
+[[steps]]
+operation = "Create"
+request = "step1_create_key.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Archive"
+request = "step2_archive.json"
+assert_success = true
+[steps.assert_fields]
+UniqueIdentifier = "{{key_id}}"
+
+# Positive: no Storage Status Mask means on-line objects, and an archived object is on-line
+[[steps]]
+operation = "Locate"
+request = "step3_locate_default.json"
+assert_success = true
+[steps.assert_fields]
+UniqueIdentifier = "{{key_id}}"
+[steps.assert_count]
+UniqueIdentifier = 1
+
+# Negative: Archival Storage alone matches nothing (no object is in archival storage)
+[[steps]]
+operation = "Locate"
+request = "step4_locate_archival_only.json"
+assert_success = true
+assert_fields_absent = ["UniqueIdentifier"]
+
+# Edge: On-line | Archival returns the archived object once
+[[steps]]
+operation = "Locate"
+request = "step5_locate_online_and_archival.json"
+assert_success = true
+[steps.assert_fields]
+UniqueIdentifier = "{{key_id}}"
+[steps.assert_count]
+UniqueIdentifier = 1
+
+[[steps]]
+operation = "Recover"
+request = "step6_recover.json"
+assert_success = true
+[steps.assert_fields]
+UniqueIdentifier = "{{key_id}}"
+
+[[steps]]
+operation = "Locate"
+request = "step7_locate_default_after_recover.json"
+assert_success = true
+[steps.assert_fields]
+UniqueIdentifier = "{{key_id}}"
+
+# The key is Pre-Active (no Activation Date): it is destroyed without a Revoke
+[[steps]]
+operation = "Destroy"
+request = "step8_destroy.json"
+assert_success = true

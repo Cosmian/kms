@@ -99,7 +99,13 @@ Locate allows finding objects:
   Deactivation Date, Rotate Name, Rotate Date, Rotate Interval, Rotate Generation, the `hsm-label` vendor attribute
   and tags only.
   A filter on any other attribute, or a date range, returns no HSM key.
-- by storage status: online by default, or destroyed when `Destroyed Storage` is requested. Eviden KMS has no archival tier, so `Archival Storage` matches no objects.
+- by storage status: online by default, or destroyed when `Destroyed Storage` is requested.
+
+!!! note "Archived objects stay on-line"
+    The Specification above is the KMIP text. Eviden KMS keeps archived objects on-line: [Archive](_archive.md) only
+    sets the Archive Date. A default Locate therefore returns archived objects, and a Storage Status Mask with only
+    `Archival Storage` matches nothing. See the [deviation](support.md#deviations-from-the-kmip-specification) and the
+    [managed-object lifecycle](lifecycle.md#storage-status-and-the-disabled-flag).
 
 When `Maximum Items`, `Offset Items`, or the server result cap limits a response, Eviden KMS omits `Located Items` rather than report a partial count.
 
