@@ -457,6 +457,14 @@ const covercryptSection: MenuItem = {
     ],
 };
 
+/**
+ * True for the Create / Import entries, which the Sidebar and the quick jump disable
+ * when the caller lacks the KMIP Create right.
+ */
+export function isCreateOrImportItem(item: Pick<MenuItem, "key" | "label">): boolean {
+    return item.key.includes("/create") || item.key.includes("/import") || item.label === "Create" || item.label === "Import";
+}
+
 function filterFeatures(menu: MenuItem[], features: UiFeatures | null | undefined): MenuItem[] {
     return menu.flatMap((item) => {
         if (item.feature && (features === null || features?.[item.feature] === false)) return [];

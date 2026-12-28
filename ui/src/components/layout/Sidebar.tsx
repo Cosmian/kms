@@ -1,11 +1,9 @@
 import { Layout, Menu, MenuProps } from "antd";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { useAuth } from "../../contexts/useAuth";
 import { useBranding } from "../../contexts/useBranding";
-import { MenuItem, getMenuItems } from "../../menuItems.tsx";
-import { AuthMethod, fetchAuthMethod, getNoTTLVRequest } from "../../utils/utils.ts";
+import { MenuItem, getMenuItems, isCreateOrImportItem } from "../../menuItems.tsx";
 import type { UiFeatures } from "../../utils/uiConfig";
 
 const { Sider } = Layout;
@@ -15,10 +13,11 @@ interface LevelKeysProps {
     children?: LevelKeysProps[];
 }
 
-const Sidebar: React.FC<{ isFips?: boolean; isDarkMode?: boolean; features?: UiFeatures | null }> = ({
+const Sidebar: React.FC<{ isFips?: boolean; isDarkMode?: boolean; features?: UiFeatures | null; hasCreateAccess?: boolean }> = ({
     isFips = false,
     isDarkMode = false,
     features,
+    hasCreateAccess = true,
 }) => {
     const [collapsed, setCollapsed] = useState(false);
     const navigate = useNavigate();
@@ -29,8 +28,6 @@ const Sidebar: React.FC<{ isFips?: boolean; isDarkMode?: boolean; features?: UiF
         () => getMenuItems({ enableCovercrypt: branding.enableCovercrypt, pqcLabel: branding.pqcLabel, isFips, features }),
         [branding.enableCovercrypt, branding.pqcLabel, isFips, features],
     );
-    const [hasCreateAccess, setHasCreateAccess] = useState(true);
-    const { serverUrl } = useAuth();
 
     // Process menu items to disable "Create" and "Import" options based on access rights
     const processedMenuItems = useMemo(() => {
@@ -38,14 +35,8 @@ const Sidebar: React.FC<{ isFips?: boolean; isDarkMode?: boolean; features?: UiF
             return items.map((item) => {
                 const newItem = { ...item };
 
-                // Check if item is a Create item
-                const isCreateItem = item.key && (item.key.includes("/create") || item.key.includes("/create-") || item.label === "Create");
-
-                // // Check if item is an Import item
-                const isImportItem = item.key && (item.key.includes("/import") || item.key.includes("/import-") || item.label === "Import");
-
-                // // Handle disabled state based on access rights
-                if (isCreateItem || isImportItem) {
+                // Handle disabled state based on access rights
+                if (isCreateOrImportItem(item)) {
                     newItem.disabled = !hasCreateAccess;
                 }
 
@@ -59,34 +50,6 @@ const Sidebar: React.FC<{ isFips?: boolean; isDarkMode?: boolean; features?: UiF
 
         return processItems(menuItems);
     }, [menuItems, hasCreateAccess]);
-
-    useEffect(() => {
-        let cancelled = false;
-        (async () => {
-            let method: AuthMethod | null = null;
-            try {
-                method = await fetchAuthMethod(serverUrl);
-            } catch {
-                /* ignore */
-            }
-            // In no-auth mode ("None") grant create/import access immediately
-            // without calling the permissions API. Also grant if the auth method
-            // could not be determined (e.g. server not yet reachable).
-            if (method === "None" || method === null) {
-                if (!cancelled) setHasCreateAccess(true);
-            } else {
-                try {
-                    const response = await getNoTTLVRequest("/access/create", serverUrl);
-                    if (!cancelled) setHasCreateAccess(response.has_create_permission);
-                } catch {
-                    if (!cancelled) setHasCreateAccess(false);
-                }
-            }
-        })();
-        return () => {
-            cancelled = true;
-        };
-    }, [serverUrl]);
 
     const getLevelKeys = (items1: LevelKeysProps[]) => {
         const key: Record<string, number> = {};

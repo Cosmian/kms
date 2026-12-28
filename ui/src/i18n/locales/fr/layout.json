@@ -1,14 +1,30 @@
 {
     "footer": {
         "version": "Version du serveur KMS : {{version}}",
-        "apiDocumentation": "Documentation de l'API"
+        "apiDocumentation": "Documentation de l'API",
+        "hsmSummary_one": "HSM : {{instances}} ({{count}} slot)",
+        "hsmSummary_other": "HSM : {{instances}} ({{count}} slots)"
     },
     "header": {
-        "hsmSlot": "slot"
+        "hsmSlot": "slot",
+        "shortTitle": "KMS",
+        "homeLink": "{{name}} — aller à Localiser",
+        "preferences": "Préférences",
+        "theme": "Thème",
+        "themeLight": "Clair",
+        "themeDark": "Sombre",
+        "language": "Langue",
+        "help": "Aide",
+        "documentation": "Documentation",
+        "userMenu": "Menu utilisateur",
+        "authNone": "Sans authentification",
+        "moreActions": "Plus d'actions",
+        "switchToLight": "Passer en mode clair",
+        "switchToDark": "Passer en mode sombre"
     },
     "main": {
         "devUnrestricted": "Mode DEV sans restriction actif",
-        "devUiConfigUnavailable": "Paramètres du serveur indisponibles. Le menu par défaut est affiché.",
+        "devUiConfigUnavailable": "Paramètres du serveur (/ui/config) indisponibles : le menu par défaut est affiché. Le serveur est peut-être plus ancien que cette UI.",
         "downloadCli": "Télécharger le CLI",
         "logout": "Déconnexion",
         "authDisabledTitle": "L'authentification est désactivée sur ce serveur KMS",
@@ -41,5 +57,17 @@
         "spiffeGatewayNotice": "Ce serveur authentifie les sessions du navigateur avec des JWT-SVID SPIFFE. La session est établie par la passerelle d'entrée placée devant le KMS ; ouvrez l'interface web via cette passerelle.",
         "accessKms": "ACCÉDER AU KMS",
         "certErrorDescription": "Aucun certificat client n'a été fourni ou il est invalide. Si le problème persiste, fermez toutes les instances de votre navigateur et relancez-le avec le certificat client correct préalablement chargé."
+    },
+    "quickJump": {
+        "triggerLabel": "Accès rapide à une page ou un outil…",
+        "dialogTitle": "Accès rapide",
+        "inputLabel": "Rechercher une page ou un outil",
+        "inputPlaceholder": "Saisissez une action ou un outil, par exemple chiffrer, rekey ou csr",
+        "resultsLabel": "Pages et outils correspondants",
+        "resultsCount_one": "{{count}} résultat",
+        "resultsCount_other": "{{count}} résultats",
+        "noResults": "Aucune page ou aucun outil correspondant.",
+        "truncated": "Affichage des {{count}} premiers résultats. Affinez la recherche pour en voir plus.",
+        "hint": "↑ ↓ pour naviguer · Entrée pour ouvrir · Échap pour fermer"
     }
 }
