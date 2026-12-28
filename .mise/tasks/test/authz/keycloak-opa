@@ -16,9 +16,10 @@ source "${MISE_CONFIG_ROOT}/.mise/lib/nix_helpers.sh"
 kms_init_env "${usage_variant:-non-fips}" "${usage_link:-static}"
 setup_test_logging
 REPO_ROOT="$(get_repo_root "${MISE_CONFIG_ROOT}")"
-# The KMS fetches the Keycloak JWKS with native-tls: OpenSSL on Linux honours SSL_CERT_FILE (the
-# test CA), the macOS keychain backend ignores it, so a host KMS cannot trust Keycloak there.
-[ "$(uname -s)" = Linux ] || skip_test "Linux only: on macOS the KMS JWKS client ignores SSL_CERT_FILE"
+# The KMS fetches the Keycloak JWKS with native-tls. On Linux it is OpenSSL, which trusts the test CA
+# through SSL_CERT_FILE. On macOS it is Security.framework, which ignores SSL_CERT_FILE and also
+# rejects the 3000-day keycloak.localhost certificate (Apple caps TLS server certificates at 398 days).
+[ "$(uname -s)" = Linux ] || skip_test "Linux only: the macOS JWKS client ignores SSL_CERT_FILE and rejects the test certificate"
 if [ "${CI:-}" != true ]; then
   docker_ready || skip_test "Docker is not running"
   has_cmd jq || skip_test "jq is not installed"
@@ -32,6 +33,8 @@ WORK_DIR="$(mktemp -d -t kms-keycloak-opa-XXXXXX)"
 KMS_PID=""
 
 cleanup() {
+  mkdir -p "${REPO_ROOT}/target"
+  "${COMPOSE[@]}" logs --no-color keycloak opa >"${REPO_ROOT}/target/keycloak-opa-compose.log" 2>&1 || true
   if [ -n "${KMS_PID}" ]; then
     kill "${KMS_PID}" 2>/dev/null || true
     wait "${KMS_PID}" 2>/dev/null || true
