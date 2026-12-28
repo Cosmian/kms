@@ -112,7 +112,7 @@ test.describe("SAML single sign-on — Keycloak, Auth Verifier, KMS", () => {
         // Real, correctly signed `_ea_` token of the Auth Verifier admin realm `_` (dev super-admin).
         const av = await playwrightRequest.newContext({ ignoreHTTPSErrors: true });
         const login = await av.post(`${AUTH_VERIFIER_URL}/login?realm=_`, {
-            headers: { Authorization: `Basic ${Buffer.from("admin:change_me").toString("base64")}` },
+            headers: { Authorization: `Basic ${Buffer.from("admin:kms-test-admin-password").toString("base64")}` },
             data: {},
         });
         expect(login.status()).toBe(200);

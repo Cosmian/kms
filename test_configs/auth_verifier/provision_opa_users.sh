@@ -42,10 +42,10 @@
 #     eval "$(AUTH_URL=… CA_CERT=… bash provision_opa_users.sh)"
 #
 #   Manual (opa.toml setup) — custom realms, read the summary table:
-#     REALM_A=acme.com REALM_B=partner.acme.com \
+#     REALM_A=acme REALM_B=partner-acme \
 #       bash ../test_configs/auth_verifier/provision_opa_users.sh
 #     # Then login in the KMS Web UI with:
-#     #   realm: acme.com   username: kms-opa-officer   password: change_me
+#     #   realm: acme   username: kms-opa-officer   password: change_me
 #
 # ── Environment ───────────────────────────────────────────────────────────────
 #
@@ -53,7 +53,8 @@
 #   REALM_A    — primary realm ID                 (default: kms-opa-test)
 #   REALM_B    — secondary realm ID               (default: kms-opa-other)
 #   PASSWORD   — password for all provisioned users (default: change_me)
-#   ADMIN_PASSWORD — password of the built-in `admin` super-admin (default: change_me)
+#   ADMIN_PASSWORD — password of the `admin` super-admin, the [bootstrap_admin] password of the
+#                    Auth Verifier fixtures (default: kms-test-admin-password)
 #   CA_CERT    — path to the server CA certificate
 #                (default: authentication/server/src/tests/certificates/ec/auth.ca.pem
 #                 relative to the repo root; override via env when running from an
@@ -71,7 +72,7 @@ REALM_A="${REALM_A:-kms-opa-test}"
 REALM_B="${REALM_B:-kms-opa-other}"
 # Obviously fake fixture credentials for a throw-away test auth verifier.
 PASSWORD="${PASSWORD:-change_me}"
-ADMIN_PASSWORD="${ADMIN_PASSWORD:-change_me}"
+ADMIN_PASSWORD="${ADMIN_PASSWORD:-kms-test-admin-password}"
 REPO_ROOT="${REPO_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
 CA_CERT="${CA_CERT:-${REPO_ROOT}/authentication/server/src/tests/certificates/ec/auth.ca.pem}"
 

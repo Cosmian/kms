@@ -8,7 +8,7 @@
  *
  * Prerequisites (see `.mise/scripts/test/ui/test_ui_auth.sh`):
  *   - Auth Verifier server running on https://localhost:8443 with the bundled
- *     dev seed (admin `admin` / `change_me` in realm "_"); the script provisions
+ *     bootstrap admin (`admin` / `kms-test-admin-password` in realm "_"); the script provisions
  *     realm "kms" and user `kms-user` / `change_me` (admin-realm tokens are rejected by the KMS).
  *   - KMS server running on http://localhost:9998, serving the UI itself
  *     (same-origin — required for the session cookie to work), built WITHOUT

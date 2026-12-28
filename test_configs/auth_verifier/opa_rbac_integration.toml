@@ -16,6 +16,9 @@
 
 host_name = "127.0.0.1"
 host_port = 18451
+# The TLS and JWT keys below are the public fixtures of the authentication source tree, which
+# Authentication 0.6.0 refuses at startup unless this test-only switch is set.
+insecure_allow_test_keys = true
 roles = ["SuperAdmin", "DomainAdmin", "CryptoOfficer", "Auditor", "User"]
 admin_ui_path = "admin-ui/dist"
 allowed_origins = ["http://127.0.0.1:19981"]
@@ -37,3 +40,8 @@ jwt_ec_public_key  = "server/src/tests/certificates/ec/auth.server.cert.pem"
 auto_init_schema = true
 backend = "sqlite"
 connection_url = "sqlite:///tmp/kms_opa_rbac_integration_auth.db"
+
+# Super admin `admin` of realm "_" used by provision_opa_users.sh (its ADMIN_PASSWORD default).
+# Authentication 0.6.0 has no default password and refuses `change_me`. Public test value.
+[bootstrap_admin]
+password = "kms-test-admin-password"

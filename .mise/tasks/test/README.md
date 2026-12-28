@@ -2700,7 +2700,7 @@ sequenceDiagram
 
 **Orchestrator:** `test:ui` runs the five suites above, each on its own (they are also separate CI legs). The auth and SAML suites are non-FIPS only (the auth-verifier is not FIPS-aware) and are skipped when the `authentication` submodule is absent; the SAML suite also needs a running Docker daemon; the OIDC suite needs Auth0 secrets and skips cleanly without them.
 
-**Auth Verifier login:** `test:ui:auth` loads the paired `test_configs/auth_verifier/ui_auth.toml` and `test_configs/server/auth/ui_auth.toml` fixtures. It uses the Auth Verifier admin API to provision realm `kms` and user `kms-user` (`change_me`, test only), then exercises UI and Rust login flows as that non-admin user. Admin-realm tokens are never used to authenticate to KMS.
+**Auth Verifier login:** `test:ui:auth` loads the paired `test_configs/auth_verifier/ui_auth.toml` and `test_configs/server/auth/ui_auth.toml` fixtures. It logs in as the bootstrap admin of the fixture (`[bootstrap_admin]`, Authentication 0.6.0 has no default admin password) and uses the admin API to provision realm `kms` and user `kms-user` (`change_me`, test only), then exercises UI and Rust login flows as that non-admin user. Admin-realm tokens are never used to authenticate to KMS.
 
 **Windows standard E2E:** `test_ui.ps1` disables the embedded UI for the test KMS. Vite serves the UI and exercises the fallback menu when `/ui/config` is absent, regardless of local KMS installations. It installs the UI dependencies with `--package-import-method=copy`: hardlinked `node_modules` files resolve to the pnpm store path under TypeScript's native realpath on ReFS volumes (TS6231).
 

@@ -9,9 +9,9 @@
 #
 #   docker compose --profile auth-verifier up -d auth-verifier
 #
-# Default super-admin credentials (realm "_"):
+# Super-admin credentials (realm "_"), from [bootstrap_admin] below:
 #   username : admin
-#   password : change_me
+#   password : kms-test-admin-password
 #
 # KMS realm seeded on first start:
 #   realm    : kms
@@ -21,6 +21,9 @@
 
 host_name = "127.0.0.1"
 host_port = 8443
+# The keys mounted under /certs are the public fixtures of the authentication source tree, which
+# Authentication 0.6.0 refuses at startup unless this test-only switch is set.
+insecure_allow_test_keys = true
 
 # ---------------------------------------------------------------------------
 # RBAC role names — must match the role names used in test_configs/opa/kms.rego.
@@ -87,3 +90,8 @@ allowed_origins = [
   "http://localhost:9998",
   "http://127.0.0.1:9998",
 ]
+
+# Super admin `admin` of realm "_", created on the first start. Authentication 0.6.0 has no
+# default password and refuses `change_me` (12 characters minimum). Public test value.
+[bootstrap_admin]
+password = "kms-test-admin-password"

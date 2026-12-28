@@ -17,7 +17,7 @@ The KMS reads these JWT claims for RBAC:
 | `email` | OIDC standard claim | User identity of a third-party IdP token, forwarded to OPA as `input.user`. Used when present and not blank, and only with `email_verified: true`. Authentication Verifier tokens carry none | `"alice@acme.com"` |
 | `sub` | RFC 7519 §4.1.2 | Identity of an Authentication Verifier token. A third-party token without a verified `email` is rejected, except a SPIFFE JWT-SVID (`spiffe://` subject) of a provider configured with `--jwt-svid-auth` | `"alice"` |
 | `roles` | RFC 9068 §2.2.3.1 | Array of role strings | `["CryptoOfficer"]` |
-| `as_rid` | private (RFC 7519 §4.3) | Realm ID = tenant domain (forwarded as `input.user_domain`) | `"acme.com"` |
+| `as_rid` | private (RFC 7519 §4.3) | Realm ID = tenant domain (forwarded as `input.user_domain`) | `"acme"` |
 
 !!! note "Domain claim"
     The KMS reads the domain from **`as_rid`** (Cosmian Authentication Verifier) and accepts **`as_domain`** as a legacy alias. A bare `domain` claim is **not** read: a token that only carries `domain` has no domain, and every domain-scoped role denies it. Third-party IdPs must map their tenant field to `as_rid`.
@@ -33,7 +33,15 @@ realms (= domains) and per-user role assignment natively, and emits the `roles` 
 
 → **[Authentication Verifier installation and configuration](https://docs.cosmian.com/authentication_verifier/installation.html)**
 
-Once the Authentication Verifier is running, provision a realm and users. Export the administrator password and the user password first (`AUTH_ADMIN_PASSWORD`, `ALICE_PASSWORD`): the snippets read them from the environment and need `curl` and `jq`.
+The super admin `admin` (realm `_`) is created on the first start with the password of the `[bootstrap_admin]` section of the Authentication Verifier configuration (`password`, or `password_env` to read it from an environment variable). It must have at least 12 characters, and `change_me` is refused. Without the section, the Authentication Verifier generates a random password, writes it once to its log and asks for a new one at the first login.
+
+```toml
+# auth_verifier.toml
+[bootstrap_admin]
+password_env = "AUTH_BOOTSTRAP_ADMIN_PASSWORD"
+```
+
+Once the Authentication Verifier is running, provision a realm and users. Export the administrator password and the user password first (`AUTH_ADMIN_PASSWORD`, `ALICE_PASSWORD`): the snippets read them from the environment and need `curl` and `jq`. A realm ID may only contain letters, digits, `_` and `-`, so a domain such as `acme.com` is written `acme`.
 
 ```bash
 CA=/path/to/auth-verifier/certs/auth.ca.pem
@@ -47,12 +55,12 @@ curl -s --cacert "$CA" -c "$COOKIE_JAR" \
   -H "Content-Type: application/json" \
   -d '{"public_key_pem":null,"totp_code":null}'
 
-# 2 — Create realm "acme.com"
+# 2 — Create realm "acme"
 curl -s --cacert "$CA" -b "$COOKIE_JAR" \
   -X POST "https://localhost:8443/admins/realms" \
   -H "Content-Type: application/json" \
   -d '{
-    "id": "acme.com",
+    "id": "acme",
     "auth_params": {
       "username_password_params": {"allow_expired_passwords": false}
     },
@@ -63,14 +71,14 @@ curl -s --cacert "$CA" -b "$COOKIE_JAR" \
 # 3 — Create a user with role CryptoOfficer (the server hashes the password)
 #     jq reads the password from the environment, so it never appears in a process argument list
 jq -n '{
-    realm: "acme.com",
+    realm: "acme",
     username: "alice",
     password_input: {plaintext: env.ALICE_PASSWORD},
     change_password: false,
     roles: ["CryptoOfficer"]
   }' |
   curl -s --cacert "$CA" -b "$COOKIE_JAR" \
-    -X POST "https://localhost:8443/realms/acme.com/userpass" \
+    -X POST "https://localhost:8443/realms/acme/userpass" \
     -H "Content-Type: application/json" \
     --data-binary @-
 ```
@@ -81,7 +89,7 @@ The realm ID is the domain of its users: the Authentication Verifier puts it in 
 
 ```bash
 JWT=$(curl -s --cacert "$CA" -D - \
-  -X POST "https://localhost:8443/login?realm=acme.com" \
+  -X POST "https://localhost:8443/login?realm=acme" \
   -u "alice:${ALICE_PASSWORD}" \
   -H "Content-Type: application/json" \
   -d '{"public_key_pem":null,"totp_code":null}' \
@@ -108,7 +116,7 @@ opa_mode = "enforcing"
 
 The tokens of the Authentication Verifier carry no `iss`, `aud` or `email` claim and no `kid` header: the identity of the user is the `sub` claim. They are validated by the `[auth_verifier]` table, not by `jwt_auth_provider`, which is meant for third-party OpenID Connect providers and answers HTTP `401` to a token without `kid` header or `iss` claim.
 
-`[auth_verifier]` is set in the configuration file only: it has no command-line flag and no environment variable. Add `auth_verifier_realm = ["acme.com"]` to enable the login form of the Web UI; bearer-token validation does not need it.
+`[auth_verifier]` is set in the configuration file only: it has no command-line flag and no environment variable. Add `auth_verifier_realm = ["acme"]` to enable the login form of the Web UI; bearer-token validation does not need it.
 
 The KMS verifies the TLS certificate of the Authentication Verifier when it fetches the signing keys and when it calls `whoami`, so the certificate must chain to a CA that the KMS trusts. `auth_verifier_accept_invalid_certs = true` turns this check off: use it for a throw-away test only. While the KMS cannot reach `auth_verifier_url`, it refuses every Authentication Verifier token, and a session that was revoked on the Authentication Verifier is refused within 30 seconds: see the last note of the SAML section of [the KMS User Interface page](../ui.md).
 
@@ -242,7 +250,7 @@ RUST_LOG="cosmian_kms_server=info,audit=warn" cosmian_kms -c kms.toml
 CA=/path/to/auth-verifier/certs/auth.ca.pem
 
 JWT=$(curl -s --cacert "$CA" -D - \
-  -X POST "https://auth.acme.com/login?realm=acme.com" \
+  -X POST "https://auth.acme.com/login?realm=acme" \
   -u "alice:${ALICE_PASSWORD}" \
   -H "Content-Type: application/json" \
   -d '{"public_key_pem":null,"totp_code":null}' \

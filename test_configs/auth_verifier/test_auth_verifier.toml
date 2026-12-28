@@ -16,15 +16,18 @@
 #   cargo run --bin auth_verifier -- \
 #     ../test_configs/auth_verifier/test_auth_verifier.toml
 #
-# Default credentials seeded at first start (realm = "_"):
+# Super admin created at first start (realm = "_"), from [bootstrap_admin] below:
 #   username: admin
-#   password: change_me
+#   password: kms-test-admin-password
 #
 # =============================================================================
 
 # Bind to localhost only — never expose this test server externally.
 host_name = "127.0.0.1"
 host_port = 8443   # overridden at runtime to a free OS-assigned port
+# The TLS keys below are the public fixtures of the authentication source tree, which
+# Authentication 0.6.0 refuses at startup unless this test-only switch is set.
+insecure_allow_test_keys = true
 
 # ---------------------------------------------------------------------------
 # Console logging
@@ -48,3 +51,8 @@ server_ca_chain    = "server/src/tests/certificates/ec/auth.ca.pem"
 [database_params]
 backend        = "sqlite"
 connection_url = "sqlite::memory:"
+
+# Super admin `admin` of realm "_". Authentication 0.6.0 has no default password and refuses
+# `change_me` (12 characters minimum). Public test value.
+[bootstrap_admin]
+password = "kms-test-admin-password"
