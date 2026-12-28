@@ -1,0 +1,10 @@
+name = "Negative: Create - SM4 Invalid Length"
+description = "Tests that Create rejects an SM4 key of 256 bits (SM4 keys are 128 bits) with Invalid_Attribute_Value (non-FIPS)"
+non_fips = true
+
+[[steps]]
+operation = "Create"
+request = "step1_create.json"
+assert_success = false
+assert_error_reason = "Invalid_Attribute_Value"
+assert_error_contains = "SM4"

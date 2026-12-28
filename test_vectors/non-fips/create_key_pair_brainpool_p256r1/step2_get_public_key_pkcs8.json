@@ -1,0 +1,15 @@
+{
+  "tag": "Get",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{bp_public_key_id}}"
+    },
+    {
+      "tag": "KeyFormatType",
+      "type": "Enumeration",
+      "value": "PKCS8"
+    }
+  ]
+}

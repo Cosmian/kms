@@ -39,6 +39,9 @@ with GCM, GCM-SIV or CCM mode, or AES with no mode. Before KMIP 1.3, a Decrypt w
 is treated as AES-GCM; a KMIP 1.3 Decrypt without them keeps the whole `Data`, so send the block cipher mode.
 On a key whose stored mode has no tag (CTR, CBC, ECB, …), such a split tag fails with `Invalid Field`.
 
+Camellia-CBC, ARIA-GCM, ARIA-CBC and SM4-CBC (non-FIPS) take the IV, tag and padding described in
+[`Encrypt`](./_encrypt.md).
+
 Pure ChaCha20 (non-FIPS) follows the nonce rules of [`Encrypt`](./_encrypt.md): it needs a ChaCha20 key
 (`Bad Cryptographic Parameters` otherwise), the key's stored `IV Length` pins the nonce to 8 or 12 bytes, and a
 12-byte nonce (an empty IV included) whose first 4 bytes are zero fails with `Invalid Field` on a key not pinned to 96.
@@ -55,8 +58,8 @@ request sets `Init Indicator`, the following ones send back the returned `Correl
 part that changes them fails with `Invalid Field`. `Init Indicator` and `Final Indicator` together without a
 `Correlation Value` make a single-part request. The `Correlation Value` is bound to the user, the operation and the
 key. The AEAD tag may be sent on the first or the final part; a final part with no tag fails with `Invalid Field`.
-Non-symmetric keys, HSM keys, XTS, key wrapping, GCM-SIV, CTR, CFB, OFB, CCM and pure ChaCha20 fail with
-`Feature Not Supported`.
+Non-symmetric keys, HSM keys, XTS, key wrapping, GCM-SIV, CTR, CFB, OFB, CCM, pure ChaCha20, Camellia, ARIA and SM4
+fail with `Feature Not Supported`.
 
 ![Multi-part decryption: init, correlation value and final part](diagrams/decrypt_multi-part.svg)
 

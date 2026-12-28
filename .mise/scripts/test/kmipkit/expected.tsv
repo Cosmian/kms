@@ -720,18 +720,18 @@ configuration	table	row	expected
 2.1 TTLV/TLS	Transparent key structures	RSA Public Key	OK
 2.1 TTLV/HTTPS	Transparent key structures	RSA Public Key	OK
 2.1 JSON/HTTPS	Transparent key structures	RSA Public Key	OK
-2.0 TTLV/TLS	Transparent key structures	DH Private Key	FAIL
-2.0 TTLV/HTTPS	Transparent key structures	DH Private Key	FAIL
-2.0 JSON/HTTPS	Transparent key structures	DH Private Key	FAIL
-2.1 TTLV/TLS	Transparent key structures	DH Private Key	FAIL
-2.1 TTLV/HTTPS	Transparent key structures	DH Private Key	FAIL
-2.1 JSON/HTTPS	Transparent key structures	DH Private Key	FAIL
-2.0 TTLV/TLS	Transparent key structures	DH Public Key	FAIL
-2.0 TTLV/HTTPS	Transparent key structures	DH Public Key	FAIL
-2.0 JSON/HTTPS	Transparent key structures	DH Public Key	FAIL
-2.1 TTLV/TLS	Transparent key structures	DH Public Key	FAIL
-2.1 TTLV/HTTPS	Transparent key structures	DH Public Key	FAIL
-2.1 JSON/HTTPS	Transparent key structures	DH Public Key	FAIL
+2.0 TTLV/TLS	Transparent key structures	DH Private Key	OK
+2.0 TTLV/HTTPS	Transparent key structures	DH Private Key	OK
+2.0 JSON/HTTPS	Transparent key structures	DH Private Key	OK
+2.1 TTLV/TLS	Transparent key structures	DH Private Key	OK
+2.1 TTLV/HTTPS	Transparent key structures	DH Private Key	OK
+2.1 JSON/HTTPS	Transparent key structures	DH Private Key	OK
+2.0 TTLV/TLS	Transparent key structures	DH Public Key	OK
+2.0 TTLV/HTTPS	Transparent key structures	DH Public Key	OK
+2.0 JSON/HTTPS	Transparent key structures	DH Public Key	OK
+2.1 TTLV/TLS	Transparent key structures	DH Public Key	OK
+2.1 TTLV/HTTPS	Transparent key structures	DH Public Key	OK
+2.1 JSON/HTTPS	Transparent key structures	DH Public Key	OK
 2.0 TTLV/TLS	Transparent key structures	EC Private Key	OK
 2.0 TTLV/HTTPS	Transparent key structures	EC Private Key	OK
 2.0 JSON/HTTPS	Transparent key structures	EC Private Key	OK
@@ -984,24 +984,24 @@ configuration	table	row	expected
 2.1 TTLV/TLS	Algorithms: symmetric key generation (Create)	3DES-168	OK
 2.1 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	3DES-168	OK
 2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	3DES-168	OK
-2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	Camellia-256	FAIL
-2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	Camellia-256	FAIL
-2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	Camellia-256	FAIL
-2.1 TTLV/TLS	Algorithms: symmetric key generation (Create)	Camellia-256	FAIL
-2.1 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	Camellia-256	FAIL
-2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	Camellia-256	FAIL
-2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	ARIA-256	FAIL
-2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	ARIA-256	FAIL
-2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	ARIA-256	FAIL
-2.1 TTLV/TLS	Algorithms: symmetric key generation (Create)	ARIA-256	FAIL
-2.1 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	ARIA-256	FAIL
-2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	ARIA-256	FAIL
-2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	SM4-128	FAIL
-2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	SM4-128	FAIL
-2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	SM4-128	FAIL
-2.1 TTLV/TLS	Algorithms: symmetric key generation (Create)	SM4-128	FAIL
-2.1 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	SM4-128	FAIL
-2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	SM4-128	FAIL
+2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	Camellia-256	OK
+2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	Camellia-256	OK
+2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	Camellia-256	OK
+2.1 TTLV/TLS	Algorithms: symmetric key generation (Create)	Camellia-256	OK
+2.1 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	Camellia-256	OK
+2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	Camellia-256	OK
+2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	ARIA-256	OK
+2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	ARIA-256	OK
+2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	ARIA-256	OK
+2.1 TTLV/TLS	Algorithms: symmetric key generation (Create)	ARIA-256	OK
+2.1 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	ARIA-256	OK
+2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	ARIA-256	OK
+2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	SM4-128	OK
+2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	SM4-128	OK
+2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	SM4-128	OK
+2.1 TTLV/TLS	Algorithms: symmetric key generation (Create)	SM4-128	OK
+2.1 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	SM4-128	OK
+2.1 JSON/HTTPS	Algorithms: symmetric key generation (Create)	SM4-128	OK
 2.0 TTLV/TLS	Algorithms: symmetric key generation (Create)	Twofish-256	FAIL
 2.0 TTLV/HTTPS	Algorithms: symmetric key generation (Create)	Twofish-256	FAIL
 2.0 JSON/HTTPS	Algorithms: symmetric key generation (Create)	Twofish-256	FAIL
@@ -1074,12 +1074,12 @@ configuration	table	row	expected
 2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	EC secp256k1	OK
 2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	EC secp256k1	OK
 2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC secp256k1	OK
-2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	EC brainpoolP256r1	FAIL
-2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	EC brainpoolP256r1	FAIL
-2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC brainpoolP256r1	FAIL
-2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	EC brainpoolP256r1	FAIL
-2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	EC brainpoolP256r1	FAIL
-2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC brainpoolP256r1	FAIL
+2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	EC brainpoolP256r1	OK
+2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	EC brainpoolP256r1	OK
+2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC brainpoolP256r1	OK
+2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	EC brainpoolP256r1	OK
+2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	EC brainpoolP256r1	OK
+2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	EC brainpoolP256r1	OK
 2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	X25519	OK
 2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	X25519	OK
 2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	X25519	OK
@@ -1104,18 +1104,18 @@ configuration	table	row	expected
 2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	Ed448	OK
 2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	Ed448	OK
 2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	Ed448	OK
-2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	DSA-2048	FAIL
-2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	DSA-2048	FAIL
-2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	DSA-2048	FAIL
-2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	DSA-2048	FAIL
-2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	DSA-2048	FAIL
-2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	DSA-2048	FAIL
-2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	DH-2048	FAIL
-2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	DH-2048	FAIL
-2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	DH-2048	FAIL
-2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	DH-2048	FAIL
-2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	DH-2048	FAIL
-2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	DH-2048	FAIL
+2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	DSA-2048	OK
+2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	DSA-2048	OK
+2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	DSA-2048	OK
+2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	DSA-2048	OK
+2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	DSA-2048	OK
+2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	DSA-2048	OK
+2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	DH-2048	OK
+2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	DH-2048	OK
+2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	DH-2048	OK
+2.1 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	DH-2048	OK
+2.1 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	DH-2048	OK
+2.1 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	DH-2048	OK
 2.0 TTLV/TLS	Algorithms: key pairs (Create Key Pair)	ML-KEM-768	OK
 2.0 TTLV/HTTPS	Algorithms: key pairs (Create Key Pair)	ML-KEM-768	OK
 2.0 JSON/HTTPS	Algorithms: key pairs (Create Key Pair)	ML-KEM-768	OK

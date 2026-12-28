@@ -832,8 +832,23 @@ mod tests {
             &owner,
         )
         .await?;
+        assert_eq!(
+            rekey_and_read_curve(&kms, &bp_uid, &owner).await?,
+            Some(RecommendedCurve::BRAINPOOLP256R1)
+        );
+
+        let secp160r1_group = EcGroup::from_curve_name(Nid::SECP160R1)?;
+        let secp160r1 = PKey::from_ec_key(EcKey::generate(&secp160r1_group)?)?;
+        let unsupported_uid = import_pkcs8_key_pair(
+            &kms,
+            "secp160r1",
+            &secp160r1,
+            CryptographicUsageMask::Sign,
+            &owner,
+        )
+        .await?;
         assert!(matches!(
-            rekey_and_read_curve(&kms, &bp_uid, &owner).await,
+            rekey_and_read_curve(&kms, &unsupported_uid, &owner).await,
             Err(KmsError::NotSupported(_))
         ));
         Ok(())

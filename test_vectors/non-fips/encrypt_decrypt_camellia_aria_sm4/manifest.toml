@@ -1,0 +1,123 @@
+name = "Camellia-CBC, ARIA-GCM and SM4-CBC Encrypt and Decrypt"
+description = "Non-FIPS round trips: Camellia-256-CBC with PKCS#5 padding, ARIA-256-GCM with additional authenticated data (a changed AAD fails the tag check) and SM4-128 with the default mode (CBC); SM4-GCM is refused"
+
+[[steps]]
+operation = "Create"
+request = "step01_create_camellia.json"
+assert_success = true
+
+[steps.capture]
+camellia_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Encrypt"
+request = "step02_encrypt_camellia_cbc.json"
+assert_success = true
+
+[steps.capture]
+camellia_ct = "Data"
+camellia_iv = "IVCounterNonce"
+
+[[steps]]
+operation = "Decrypt"
+request = "step03_decrypt_camellia_cbc.json"
+assert_success = true
+
+[steps.assert_fields]
+Data = "48656C6C6F2C20576F726C642120546869732069732061207465737420666F72206E6F6E2D4649505320626C6F636B2063697068657273"
+
+[[steps]]
+operation = "Create"
+request = "step04_create_aria.json"
+assert_success = true
+
+[steps.capture]
+aria_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Encrypt"
+request = "step05_encrypt_aria_gcm.json"
+assert_success = true
+
+[steps.capture]
+aria_ct = "Data"
+aria_nonce = "IVCounterNonce"
+aria_tag = "AuthenticatedEncryptionTag"
+
+[[steps]]
+operation = "Decrypt"
+request = "step06_decrypt_aria_gcm.json"
+assert_success = true
+
+[steps.assert_fields]
+Data = "48656C6C6F2C20576F726C642120546869732069732061207465737420666F72206E6F6E2D4649505320626C6F636B2063697068657273"
+
+[[steps]]
+operation = "Decrypt"
+request = "step07_decrypt_aria_gcm_wrong_aad.json"
+assert_success = false
+assert_error_reason = "Cryptographic_Failure"
+
+[[steps]]
+operation = "Create"
+request = "step08_create_sm4.json"
+assert_success = true
+
+[steps.capture]
+sm4_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Encrypt"
+request = "step09_encrypt_sm4_default_mode.json"
+assert_success = true
+
+[steps.capture]
+sm4_ct = "Data"
+sm4_iv = "IVCounterNonce"
+
+[[steps]]
+operation = "Decrypt"
+request = "step10_decrypt_sm4_default_mode.json"
+assert_success = true
+
+[steps.assert_fields]
+Data = "48656C6C6F2C20576F726C642120546869732069732061207465737420666F72206E6F6E2D4649505320626C6F636B2063697068657273"
+
+[[steps]]
+operation = "Encrypt"
+request = "step11_encrypt_sm4_gcm.json"
+assert_success = false
+assert_error_reason = "Unsupported_Cryptographic_Parameters"
+assert_error_contains = "SM4 is not supported with mode"
+
+# Cleanup
+
+[[steps]]
+operation = "Revoke"
+request = "step12_revoke_camellia.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step13_destroy_camellia.json"
+assert_success = true
+
+[[steps]]
+operation = "Revoke"
+request = "step14_revoke_aria.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step15_destroy_aria.json"
+assert_success = true
+
+[[steps]]
+operation = "Revoke"
+request = "step16_revoke_sm4.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step17_destroy_sm4.json"
+assert_success = true

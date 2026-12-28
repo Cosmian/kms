@@ -155,7 +155,10 @@ impl CaCreateAction {
             | Curve::X448
             | Curve::Secp256k1
             | Curve::Secp192k1
-            | Curve::Secp224k1 => {
+            | Curve::Secp224k1
+            | Curve::BrainpoolP256r1
+            | Curve::BrainpoolP384r1
+            | Curve::BrainpoolP512r1 => {
                 cli_bail!("an SSH CA key must use NIST P-256, P-384, P-521 or Ed25519")
             }
             Curve::Ed448 => {

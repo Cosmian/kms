@@ -160,3 +160,41 @@ async fn ecdsa_sign_explicit_curve_cli() -> CosmianResult<()> {
     assert!(std::str::from_utf8(&output.stderr)?.contains("cannot be used for signing"));
     Ok(())
 }
+
+/// Brainpool r1 key pairs are created on the three curves and each signs with its curve's
+/// digest (`--curve`). `sign-verify` takes no curve and verifies with SHA-256, so only the
+/// P-256r1 signature is verified.
+#[tokio::test]
+async fn brainpool_create_sign_verify_cli() -> CosmianResult<()> {
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+    let tmp_dir = TempDir::new()?;
+    let input_file = "../../../test_data/plain.txt";
+
+    for curve in ["brainpool-p256r1", "brainpool-p384r1", "brainpool-p512r1"] {
+        let (private_key_id, public_key_id) = create_ec_key_pair(&conf, curve, &[], false)?;
+        let sig_file = tmp_dir.path().join(format!("plain.{curve}.sig"));
+        let sig_path = sig_file.to_str().unwrap();
+        let mut cmd = ckms_bin();
+        cmd.env(CKMS_CONF_ENV, &conf).arg(SUB_COMMAND).args([
+            "sign",
+            input_file,
+            "--key-id",
+            &private_key_id,
+            "--curve",
+            curve,
+            "-o",
+            sig_path,
+        ]);
+        let output = recover_cmd_logs(&mut cmd);
+        assert!(
+            output.status.success(),
+            "{curve} sign failed: {}",
+            std::str::from_utf8(&output.stderr)?
+        );
+        if curve == "brainpool-p256r1" {
+            ec_sign_verify(&conf, input_file, sig_path, &public_key_id, false)?;
+        }
+    }
+    Ok(())
+}

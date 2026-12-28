@@ -1,0 +1,25 @@
+{
+  "tag": "CreateKeyPair",
+  "value": [
+    {
+      "tag": "CommonAttributes",
+      "value": [
+        {
+          "tag": "CryptographicAlgorithm",
+          "type": "Enumeration",
+          "value": "EC"
+        },
+        {
+          "tag": "CryptographicDomainParameters",
+          "value": [
+            {
+              "tag": "RecommendedCurve",
+              "type": "Enumeration",
+              "value": "BRAINPOOLP256R1"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

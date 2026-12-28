@@ -82,6 +82,10 @@ pub struct EncryptAction {
     /// The data encryption algorithm.
     /// If not specified, `aes-gcm` is used.
     ///
+    /// Camellia, ARIA and SM4 keys need the matching value (`camellia-cbc`,
+    /// `aria-cbc`/`aria-gcm`, `sm4-cbc`): the server refuses any other algorithm
+    /// with `Bad_Cryptographic_Parameters`.
+    ///
     /// If no key encryption algorithm is specified, the data will be sent to the server
     /// and will be encrypted server side.
     #[clap(

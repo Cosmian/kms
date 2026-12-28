@@ -7,9 +7,9 @@ use openssl::{
     sign::{Signer, Verifier},
 };
 
-use super::{PqcKeyMaterial, PqcKeyPolicy, create_pqc_key_pair, ml_dsa_algorithm_name, pqc_keygen};
+use super::{ml_dsa_algorithm_name, pqc_keygen};
 use crate::{
-    crypto::{KeyPair, KeyPairIdentity},
+    crypto::{DerKeyMaterial, DerKeyPolicy, KeyPair, KeyPairIdentity, create_der_key_pair},
     error::CryptoError,
 };
 
@@ -28,15 +28,15 @@ pub fn create_ml_dsa_key_pair(
 ) -> Result<KeyPair, CryptoError> {
     let algorithm_name = ml_dsa_algorithm_name(algorithm)?;
     let (private_key_der, public_key_der, num_bits) = pqc_keygen(algorithm_name, rng, None)?;
-    create_pqc_key_pair(
+    create_der_key_pair(
         identity,
-        PqcKeyMaterial {
+        DerKeyMaterial {
             private_key_der: &private_key_der,
             public_key_der: &public_key_der,
             cryptographic_length: i32::try_from(num_bits)?,
             key_format_type: KeyFormatType::PKCS8,
         },
-        PqcKeyPolicy {
+        DerKeyPolicy {
             cryptographic_algorithm: algorithm,
             private_key_usage_mask: CryptographicUsageMask::Sign,
             public_key_usage_mask: CryptographicUsageMask::Verify,

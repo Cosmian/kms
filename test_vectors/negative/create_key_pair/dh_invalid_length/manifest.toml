@@ -1,0 +1,10 @@
+name = "Negative: Create Key Pair - DH Invalid Length"
+description = "Tests that Create Key Pair rejects a 1024-bit DH key pair (the server offers the 2048, 3072 and 4096-bit RFC 3526 MODP groups) with Invalid_Attribute_Value (non-FIPS)"
+non_fips = true
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_createkeypair.json"
+assert_success = false
+assert_error_reason = "Invalid_Attribute_Value"
+assert_error_contains = "1024"

@@ -1,0 +1,90 @@
+{
+  "tag": "Register",
+  "value": [
+    {
+      "tag": "ObjectType",
+      "type": "Enumeration",
+      "value": "PrivateKey"
+    },
+    {
+      "tag": "Attributes",
+      "value": [
+        {
+          "tag": "CryptographicAlgorithm",
+          "type": "Enumeration",
+          "value": "DH"
+        },
+        {
+          "tag": "CryptographicLength",
+          "type": "Integer",
+          "value": 2048
+        },
+        {
+          "tag": "CryptographicUsageMask",
+          "type": "Integer",
+          "value": 2048
+        }
+      ]
+    },
+    {
+      "tag": "PrivateKey",
+      "value": [
+        {
+          "tag": "KeyBlock",
+          "value": [
+            {
+              "tag": "KeyFormatType",
+              "type": "Enumeration",
+              "value": "TransparentDHPrivateKey"
+            },
+            {
+              "tag": "KeyValue",
+              "value": [
+                {
+                  "tag": "KeyMaterial",
+                  "value": [
+                    {
+                      "tag": "P",
+                      "type": "BigInteger",
+                      "value": "0x000000000000000087A8E61DB4B6663CFFBBD19C651959998CEEF608660DD0F25D2CEED4435E3B00E00DF8F1D61957D4FAF7DF4561B2AA3016C3D91134096FAA3BF4296D830E9A7C209E0C6497517ABD5A8A9D306BCF67ED91F9E6725B4758C022E0B1EF4275BF7B6C5BFC11D45F9088B941F54EB1E59BB8BC39A0BF12307F5C4FDB70C581B23F76B63ACAE1CAA6B7902D52526735488A0EF13C6D9A51BFA4AB3AD8347796524D8EF6A167B5A41825D967E144E5140564251CCACB83E6B486F6B3CA3F7971506026C0B857F689962856DED4010ABD0BE621C3A3960A54E710C375F26375D7014103A4B54330C198AF126116D2276E11715F693877FAD7EF09CADB094AE91E1A1597"
+                    },
+                    {
+                      "tag": "Q",
+                      "type": "BigInteger",
+                      "value": "0x00000000000000008CF83642A709A097B447997640129DA299B1A47D1EB3750BA308B0FE64F5FBD3"
+                    },
+                    {
+                      "tag": "G",
+                      "type": "BigInteger",
+                      "value": "0x3FB32C9B73134D0B2E77506660EDBD484CA7B18F21EF205407F4793A1A0BA12510DBC15077BE463FFF4FED4AAC0BB555BE3A6C1B0C6B47B1BC3773BF7E8C6F62901228F8C28CBB18A55AE31341000A650196F931C77A57F2DDF463E5E9EC144B777DE62AAAB8A8628AC376D282D6ED3864E67982428EBC831D14348F6F2F9193B5045AF2767164E1DFC967C1FB3F2E55A4BD1BFFE83B9C80D052B985D182EA0ADB2A3B7313D3FE14C8484B1E052588B9B7D2BBD2DF016199ECD06E1557CD0915B3353BBB64E0EC377FD028370DF92B52C7891428CDC67EB6184B523D1DB246C32F63078490F00EF8D647D148D47954515E2327CFEF98C582664B4C0F6CC41659"
+                    },
+                    {
+                      "tag": "J",
+                      "type": "BigInteger",
+                      "value": "0x0000000000000000F65B7EA7706034A28A29B9436AF161BBF3632483671C60AEE9B1A6A496FFF904FCB09731B6C6E16B551CEC2C063910B04E40795D4BEB474DB762E28CC923AE40FDBAF05BF7501D0314C3CBE4BAD7329DD473BDF441E7B8B387B402CD0BE7DC534FA6D3C039BDAD133F59DC899FD570A667C453D08150A35CF5E845087BD9ACFA8333343375E8EE52965A84C699C59DFEF852EFB96023BEF0FFB2F99C53AC2D94CD2969764698B8DDE401DA6AA6BDB3B03B5506D287090F8E852C05EC0BDB3C0C4FBEC1A4AB9FE141E8A7C9EADB17D335921B673615A7FC0C92384946B9AB6452"
+                    },
+                    {
+                      "tag": "X",
+                      "type": "BigInteger",
+                      "value": "0x0881382CDB87660C6DC13E614938D5B9C8B2F248581CC5E31B35454397FCE50E"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "tag": "CryptographicAlgorithm",
+              "type": "Enumeration",
+              "value": "DH"
+            },
+            {
+              "tag": "CryptographicLength",
+              "type": "Integer",
+              "value": 2048
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
