@@ -99,7 +99,8 @@ object is on-line.
   Get, Export, Locate and the cryptographic operations behave as before. Recover deletes the
   Archive Date. Archiving an archived object returns `Object_Archived`; recovering an object
   that is not archived succeeds without change. See the
-  [deviation](support.md#deviations-from-the-kmip-specification).
+  [deviation](support.md#deviations-from-the-kmip-specification). With the CLI:
+  `ckms archive -i <id>` and `ckms recover -i <id>`.
 - **Locate.** Since archived objects stay on-line, a default [Locate](_locate.md) returns them,
   and a Storage Status Mask with only Archival Storage matches nothing.
 - **Disabled.** The disabled flag is a vendor extension, set and cleared by the

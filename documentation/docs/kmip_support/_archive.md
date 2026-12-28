@@ -36,6 +36,12 @@ Archive is not a state: see the [managed-object lifecycle](lifecycle.md) and the
 
 Archiving key `44c90cbe-5375-4474-9a49-1c98f9d265ed`.
 
+Corresponding [KMS CLI](../kms_clients/index.md) command (`--id` or `--tag` selects any object type):
+
+```bash
+  ckms archive -i 44c90cbe-5375-4474-9a49-1c98f9d265ed
+```
+
 === "Request"
 
     ```json
@@ -93,6 +99,12 @@ Archiving it again returns `Object_Archived`: `Archive: object 44c90cbe-5375-447
 archived`.
 
 ## Example - Recover a symmetric key
+
+Corresponding [KMS CLI](../kms_clients/index.md) command:
+
+```bash
+  ckms recover -i 44c90cbe-5375-4474-9a49-1c98f9d265ed
+```
 
 === "Request"
 
