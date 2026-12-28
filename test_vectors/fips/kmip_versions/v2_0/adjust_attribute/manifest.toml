@@ -1,0 +1,27 @@
+name = "KMIP 2.0 Adjust Attribute"
+description = "Adjust Attribute (added in KMIP 2.0) increments a Protection Period using KMIP 2.0"
+kmip_version = [2, 0]
+
+[[steps]]
+operation = "Create"
+request = "step1_create.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "AdjustAttribute"
+request = "step2_adjust.json"
+assert_success = true
+
+[[steps]]
+operation = "GetAttributes"
+request = "step3_get_attributes.json"
+assert_success = true
+[steps.assert_fields]
+ProtectionPeriod = "105"
+
+[[steps]]
+operation = "Destroy"
+request = "step4_destroy.json"
+assert_success = true

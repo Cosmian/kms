@@ -2383,3 +2383,289 @@ fn vendor_attribute_byte_string_round_trips_through_ttlv_json() {
         }
     }
 }
+
+/// KMIP 2.1 Table 374: an Object Defaults scoped to Object Groups decodes from its wire form,
+/// an `ObjectGroups` structure of `ObjectGroup` text strings.
+#[test]
+fn test_object_defaults_with_object_groups_decode() {
+    use crate::{
+        kmip_2_1::kmip_operations::{ObjectGroups, SetDefaults},
+        ttlv::KmipFlavor,
+    };
+
+    let structure = |tag: &'static str, value: Vec<TTLV>| TTLV {
+        tag: tag.into(),
+        value: TTLValue::Structure(value),
+    };
+    // A Set Defaults request payload, as carried in a Request Message batch item.
+    let ttlv = structure(
+        "RequestPayload",
+        vec![structure(
+            "DefaultsInformation",
+            vec![structure(
+                "ObjectDefaults",
+                vec![
+                    TTLV {
+                        tag: "ObjectType".into(),
+                        value: TTLValue::Enumeration(KmipEnumerationVariant {
+                            value: 0x02,
+                            name: "SymmetricKey".into(),
+                        }),
+                    },
+                    structure(
+                        "ObjectGroups",
+                        vec![TTLV {
+                            tag: "ObjectGroup".into(),
+                            value: TTLValue::TextString("finance".to_owned()),
+                        }],
+                    ),
+                ],
+            )],
+        )],
+    );
+    let bytes = ttlv.to_bytes(KmipFlavor::Kmip2).unwrap();
+    for ttlv in [ttlv, TTLV::from_bytes(&bytes, KmipFlavor::Kmip2).unwrap()] {
+        let request: SetDefaults = from_ttlv(&ttlv).unwrap();
+        let defaults = request
+            .defaults_information
+            .and_then(|d| d.object_defaults)
+            .unwrap();
+        assert_eq!(
+            defaults[0].object_groups,
+            Some(ObjectGroups {
+                object_group: vec!["finance".to_owned()]
+            })
+        );
+    }
+}
+
+/// KMIP 2.1 §6.1.3, §6.1.4, §6.1.23, §6.1.42 and §6.1.53: Adjust Attribute, Archive, Get Usage
+/// Allocation, Recover and Set Defaults decode as their own operations (not as unsupported ones)
+/// through binary TTLV and JSON TTLV, and the Adjustment Value keeps its TTLV type.
+#[test]
+fn test_optional_operations_round_trip() {
+    use crate::{
+        kmip_2_1::{
+            kmip_data_structures::{DefaultsInformation, ObjectDefaults},
+            kmip_operations::{
+                AdjustAttribute, AdjustAttributeResponse, Archive, ArchiveResponse,
+                GetUsageAllocation, GetUsageAllocationResponse, ObjectGroups, Recover,
+                RecoverResponse, SetDefaults, SetDefaultsResponse,
+            },
+            kmip_types::{AdjustmentType, AdjustmentValue, AttributeReference, Tag},
+        },
+        ttlv::KmipFlavor,
+    };
+
+    fn round_trip<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(value: &T) {
+        let mut ttlv = to_ttlv(value).unwrap();
+        // A response batch item is encoded under the `BatchItem` tag in a message.
+        if ttlv.tag == "MessageResponseBatchItem" {
+            ttlv.tag = "BatchItem".into();
+        }
+        let bytes = ttlv.to_bytes(KmipFlavor::Kmip2).unwrap();
+        let from_bytes: T =
+            from_ttlv(&TTLV::from_bytes(&bytes, KmipFlavor::Kmip2).unwrap()).unwrap();
+        assert_eq!(&from_bytes, value);
+        let json = serde_json::to_string(&ttlv).unwrap();
+        let from_json: T = from_ttlv(&serde_json::from_str::<TTLV>(&json).unwrap()).unwrap();
+        assert_eq!(&from_json, value);
+    }
+
+    let uid = || UniqueIdentifier::TextString("uid-1".to_owned());
+    let adjust = |adjustment_type, adjustment_value| {
+        Operation::AdjustAttribute(AdjustAttribute {
+            unique_identifier: Some(uid()),
+            attribute_reference: AttributeReference::Standard(Tag::ProtectionPeriod),
+            adjustment_type,
+            adjustment_value,
+        })
+    };
+    let requests = vec![
+        Operation::Archive(Archive {
+            unique_identifier: Some(uid()),
+        }),
+        Operation::Archive(Archive {
+            unique_identifier: None,
+        }),
+        Operation::Recover(Recover {
+            unique_identifier: Some(uid()),
+        }),
+        Operation::Recover(Recover {
+            unique_identifier: None,
+        }),
+        adjust(
+            AdjustmentType::Increment,
+            Some(AdjustmentValue::Interval(5)),
+        ),
+        adjust(
+            AdjustmentType::Decrement,
+            Some(AdjustmentValue::Integer(-3)),
+        ),
+        adjust(
+            AdjustmentType::Increment,
+            Some(AdjustmentValue::LongInteger(i64::MAX)),
+        ),
+        adjust(AdjustmentType::Negate, None),
+        Operation::GetUsageAllocation(GetUsageAllocation {
+            unique_identifier: Some(uid()),
+            usage_limits_count: 10,
+        }),
+        Operation::GetUsageAllocation(GetUsageAllocation {
+            unique_identifier: None,
+            usage_limits_count: 1,
+        }),
+        Operation::SetDefaults(SetDefaults {
+            defaults_information: Some(DefaultsInformation {
+                object_defaults: Some(vec![
+                    ObjectDefaults {
+                        object_type: ObjectType::SymmetricKey,
+                        attributes: Some(Attributes {
+                            cryptographic_length: Some(256),
+                            ..Attributes::default()
+                        }),
+                        object_groups: None,
+                    },
+                    ObjectDefaults {
+                        object_type: ObjectType::SymmetricKey,
+                        attributes: Some(Attributes {
+                            cryptographic_length: Some(128),
+                            ..Attributes::default()
+                        }),
+                        object_groups: Some(ObjectGroups {
+                            object_group: vec!["finance".to_owned(), "hr".to_owned()],
+                        }),
+                    },
+                ]),
+            }),
+        }),
+        Operation::SetDefaults(SetDefaults::default()),
+    ];
+    let request = RequestMessage {
+        request_header: RequestMessageHeader {
+            protocol_version: ProtocolVersion {
+                protocol_version_major: 2,
+                protocol_version_minor: 1,
+            },
+            batch_count: i32::try_from(requests.len()).unwrap(),
+            ..Default::default()
+        },
+        batch_item: requests
+            .into_iter()
+            .map(|op| {
+                RequestMessageBatchItemVersioned::V21(Box::new(RequestMessageBatchItem::new(op)))
+            })
+            .collect(),
+    };
+    round_trip(&request);
+
+    for response in [
+        Operation::ArchiveResponse(ArchiveResponse {
+            unique_identifier: uid(),
+        }),
+        Operation::RecoverResponse(RecoverResponse {
+            unique_identifier: uid(),
+        }),
+        Operation::AdjustAttributeResponse(AdjustAttributeResponse {
+            unique_identifier: uid(),
+        }),
+        Operation::GetUsageAllocationResponse(GetUsageAllocationResponse {
+            unique_identifier: uid(),
+        }),
+        Operation::SetDefaultsResponse(SetDefaultsResponse),
+    ] {
+        round_trip(&ResponseMessageBatchItem::new_with_response(
+            ResultStatusEnumeration::Success,
+            response,
+        ));
+    }
+}
+
+/// The Adjustment Value is encoded with the TTLV type of its variant (a JSON TTLV client sends
+/// `{"tag":"AdjustmentValue","type":"Interval","value":5}`); an unknown Adjustment Type or an
+/// Adjustment Value of another TTLV type is a decode error.
+#[test]
+fn test_adjust_attribute_wire_types() {
+    use crate::kmip_2_1::{
+        kmip_operations::AdjustAttribute,
+        kmip_types::{AdjustmentType, AdjustmentValue, AttributeReference, Tag},
+    };
+
+    let request = AdjustAttribute {
+        unique_identifier: None,
+        attribute_reference: AttributeReference::Standard(Tag::ProtectionPeriod),
+        adjustment_type: AdjustmentType::Increment,
+        adjustment_value: Some(AdjustmentValue::Interval(5)),
+    };
+    let ttlv = to_ttlv(&request).unwrap();
+    let TTLValue::Structure(fields) = &ttlv.value else {
+        panic!("AdjustAttribute must be a structure");
+    };
+    let value = fields.iter().find(|f| f.tag == "AdjustmentValue").unwrap();
+    assert_eq!(value.value, TTLValue::Interval(5));
+
+    let with = |tag: &str, value: serde_json::Value| -> TTLV {
+        let mut json = serde_json::to_value(&ttlv).unwrap();
+        let fields = json["value"].as_array_mut().unwrap();
+        let field = fields.iter_mut().find(|f| f["tag"] == tag).unwrap();
+        *field = value;
+        serde_json::from_value(json).unwrap()
+    };
+    for (ttlv_type, json_value, expected) in [
+        (
+            "Interval",
+            serde_json::json!(5),
+            AdjustmentValue::Interval(5),
+        ),
+        (
+            "Integer",
+            serde_json::json!(-2),
+            AdjustmentValue::Integer(-2),
+        ),
+        (
+            "LongInteger",
+            serde_json::json!(7),
+            AdjustmentValue::LongInteger(7),
+        ),
+    ] {
+        let decoded: AdjustAttribute = from_ttlv(&with(
+            "AdjustmentValue",
+            serde_json::json!({"tag": "AdjustmentValue", "type": ttlv_type, "value": json_value}),
+        ))
+        .unwrap();
+        assert_eq!(decoded.adjustment_value, Some(expected), "{ttlv_type}");
+        let reencoded = to_ttlv(&decoded).unwrap();
+        let TTLValue::Structure(fields) = &reencoded.value else {
+            panic!("AdjustAttribute must be a structure");
+        };
+        let value = fields.iter().find(|f| f.tag == "AdjustmentValue").unwrap();
+        assert_eq!(
+            serde_json::to_value(value).unwrap()["type"],
+            ttlv_type,
+            "{ttlv_type} re-encoded with another type"
+        );
+    }
+
+    from_ttlv::<AdjustAttribute>(&with(
+        "AdjustmentValue",
+        serde_json::json!({"tag": "AdjustmentValue", "type": "TextString", "value": "5"}),
+    ))
+    .unwrap_err();
+
+    // Unknown Adjustment Type, by name (JSON) and by value (binary TTLV).
+    from_ttlv::<AdjustAttribute>(&with(
+        "AdjustmentType",
+        serde_json::json!({"tag": "AdjustmentType", "type": "Enumeration", "value": "Multiply"}),
+    ))
+    .unwrap_err();
+    let mut unknown = with(
+        "AdjustmentType",
+        serde_json::json!({"tag": "AdjustmentType", "type": "Enumeration", "value": "0x00000007"}),
+    );
+    unknown.tag = "RequestPayload".into();
+    let bytes = unknown.to_bytes(crate::ttlv::KmipFlavor::Kmip2).unwrap();
+    from_ttlv::<AdjustAttribute>(
+        &TTLV::from_bytes(&bytes, crate::ttlv::KmipFlavor::Kmip2).unwrap(),
+    )
+    .unwrap_err();
+}

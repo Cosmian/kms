@@ -1,0 +1,15 @@
+{
+  "tag": "GetUsageAllocation",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{unlimited_id}}"
+    },
+    {
+      "tag": "UsageLimitsCount",
+      "type": "LongInteger",
+      "value": 1
+    }
+  ]
+}
