@@ -163,7 +163,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
 
     const isSessionAuth =
         authMethod === "JWT" || authMethod === "AUTH_VERIFIER" || authMethod === "AUTH_VERIFIER_SAML" || authMethod === "SPIFFE";
-    const hasUserMenu = Boolean(isSessionAuth ? userId : currentUser) || isSessionAuth || Boolean(onCertLogout);
+    const hasUserMenu = isSessionAuth || Boolean(currentUser) || Boolean(onCertLogout);
     const hasHsm = (serverInfo?.hsm_instances?.length ?? 0) > 0;
     const showTourHsmPreview = tourOpen && !hasHsm && tourStepId === "hsm";
 
