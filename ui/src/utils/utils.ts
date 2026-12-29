@@ -19,14 +19,17 @@ export const stripHtml = (text: string): string =>
         .replace(/\s+/g, " ")
         .trim();
 
+/** The server, or a proxy in front of it, answered with a body that is not the expected JSON. */
+export class UnexpectedResponseError extends Error {}
+
 /** Parse a 2xx response body as JSON, throwing a readable error when a proxy returns HTML or an empty body. */
-export const parseJsonResponse = async (response: Response): Promise<unknown> => {
+export const parseJsonResponse = async (response: Response): ReturnType<Response["json"]> => {
     const text = await response.text();
     try {
         return JSON.parse(text);
     } catch {
         const snippet = stripHtml(text).slice(0, 120);
-        throw new Error(`Expected JSON (HTTP ${response.status}): ${snippet || "empty response"}`);
+        throw new UnexpectedResponseError(`Expected JSON (HTTP ${response.status}): ${snippet || "empty response"}`);
     }
 };
 
@@ -235,7 +238,7 @@ export const loginAuthVerifier = async (
         throw new Error(message ?? `Login failed (${response.status})`);
     }
 
-    const data = await parseJsonResponse(response);
+    const data: unknown = await parseJsonResponse(response);
     const step = data && typeof data === "object" && "next_step" in data ? data.next_step : undefined;
     if (step !== "Authenticated" && step !== "TotpRequired") {
         throw new Error(`Unexpected login response (HTTP ${response.status})`);

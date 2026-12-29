@@ -1,4 +1,6 @@
-import { getNoTTLVRequest, stripHtml } from "./utils";
+import { getNoTTLVRequest, parseJsonResponse, stripHtml, UnexpectedResponseError } from "./utils";
+
+export { UnexpectedResponseError };
 
 type HealthStatus = "UP" | "DEGRADED" | "DOWN";
 
@@ -33,9 +35,6 @@ export interface ClusterStatus {
     nodes: ClusterNode[];
     leader: string | null;
 }
-
-/** The server, or a proxy in front of it, answered with a body that is not the expected JSON. */
-export class UnexpectedResponseError extends Error {}
 
 const STATUSES: readonly string[] = ["UP", "DEGRADED", "DOWN"];
 
@@ -88,7 +87,7 @@ export const fetchHealth = async (serverUrl: string, timeoutMs: number): Promise
         if (response.status !== 200 && response.status !== 503) {
             throw new Error(`${response.status}: ${stripHtml(await response.text())}`);
         }
-        const body: unknown = await response.json().catch(() => undefined);
+        const body: unknown = await parseJsonResponse(response);
         if (!isHealthResponse(body)) {
             throw new UnexpectedResponseError();
         }
@@ -100,10 +99,7 @@ export const fetchHealth = async (serverUrl: string, timeoutMs: number): Promise
 
 /** GET /cluster/status (authenticated). It can hang when the node cannot reach the database, hence the timeout. */
 export const fetchClusterStatus = async (serverUrl: string, timeoutMs: number): Promise<ClusterStatus> => {
-    const body: unknown = await getNoTTLVRequest("/cluster/status", serverUrl, timeoutMs).catch((e: unknown) => {
-        if (e instanceof Error && e.message.startsWith("Expected JSON")) throw new UnexpectedResponseError();
-        throw e;
-    });
+    const body: unknown = await getNoTTLVRequest("/cluster/status", serverUrl, timeoutMs);
     if (!isClusterStatus(body)) {
         throw new UnexpectedResponseError();
     }
