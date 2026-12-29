@@ -1,0 +1,33 @@
+{
+  "tag": "Import",
+  "value": [
+    { "tag": "UniqueIdentifier", "type": "TextString", "value": "" },
+    { "tag": "ObjectType", "type": "Enumeration", "value": "PrivateKey" },
+    { "tag": "ReplaceExisting", "type": "Boolean", "value": false },
+    {
+      "tag": "Attributes",
+      "value": [
+        { "tag": "CryptographicUsageMask", "type": "Integer", "value": 8 },
+        { "tag": "ObjectType", "type": "Enumeration", "value": "PrivateKey" },
+        { "tag": "ActivationDate", "type": "DateTime", "value": "2024-01-01T00:00:00Z" }
+      ]
+    },
+    {
+      "tag": "PrivateKey",
+      "value": [
+        {
+          "tag": "KeyBlock",
+          "value": [
+            { "tag": "KeyFormatType", "type": "Enumeration", "value": "PKCS8" },
+            {
+              "tag": "KeyValue",
+              "value": [
+                { "tag": "KeyMaterial", "type": "ByteString", "value": "{{private_der}}" }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
