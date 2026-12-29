@@ -1221,6 +1221,44 @@ async fn objects_row(pg: &PgPool, uid: &str) -> DbResult<Option<String>> {
         .map(|row| row.get(0)))
 }
 
+/// Fail unless both nodes hold one identical `objects` row for `uid` (#1761 invariant): a
+/// cross-region checksum of `objects` must not report a row that the merge left different.
+/// The row holds key material, so the error names only the columns that differ.
+async fn expect_identical_objects_row(
+    label: &str,
+    pg1: &PgPool,
+    pg2: &PgPool,
+    uid: &str,
+) -> DbResult<()> {
+    let (Some(row1), Some(row2)) = (objects_row(pg1, uid).await?, objects_row(pg2, uid).await?)
+    else {
+        return Err(DbError::ServerError(format!(
+            "{label}: objects row of {uid} is missing on a node"
+        )));
+    };
+    let (row1, row2): (serde_json::Value, serde_json::Value) =
+        (serde_json::from_str(&row1)?, serde_json::from_str(&row2)?);
+    let (Some(cols1), Some(cols2)) = (row1.as_object(), row2.as_object()) else {
+        return Err(DbError::ServerError(format!(
+            "{label}: objects row of {uid} is not a JSON object"
+        )));
+    };
+    let differing: Vec<&str> = cols1
+        .keys()
+        .chain(cols2.keys().filter(|column| !cols1.contains_key(*column)))
+        .filter(|column| cols1.get(*column) != cols2.get(*column))
+        .map(String::as_str)
+        .collect();
+    if differing.is_empty() {
+        Ok(())
+    } else {
+        Err(DbError::ServerError(format!(
+            "{label}: objects row of {uid} differs between pg1 and pg2 in column(s) {}",
+            differing.join(", ")
+        )))
+    }
+}
+
 /// How many rows of `uid` every table that keys rows by an object identifier holds.
 async fn uid_rows(pg: &PgPool, uid: &str) -> DbResult<i64> {
     pg.raw_pool()
@@ -1459,6 +1497,7 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
     sync_both(&pg1, &pg2).await?;
     expect("S1 pg1", state_on(&pg1, &uid).await?, State::Destroyed)?;
     expect("S1 pg2", state_on(&pg2, &uid).await?, State::Destroyed)?;
+    expect_identical_objects_row("S1", &pg1, &pg2, &uid).await?;
 
     // S2: pg2 Destroyed vs pg1 Deactivated (the later commit is the lower state).
     let uid = new_object(false).await?;
@@ -1479,6 +1518,7 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
     sync_both(&pg1, &pg2).await?;
     expect("S2 pg1", state_on(&pg1, &uid).await?, State::Destroyed)?;
     expect("S2 pg2", state_on(&pg2, &uid).await?, State::Destroyed)?;
+    expect_identical_objects_row("S2", &pg1, &pg2, &uid).await?;
 
     // S3: Compromised on one node, Destroyed on the other.
     let uid = new_object(false).await?;
@@ -1507,6 +1547,69 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
         state_on(&pg2, &uid).await?,
         State::Destroyed_Compromised,
     )?;
+    expect_identical_objects_row("S3", &pg1, &pg2, &uid).await?;
+
+    // S17: the same conflicts as S1–S3, written the way the server's Destroy and Revoke write
+    // them: one transaction that rewrites the object and its attributes (state, dates), then
+    // the state. Each region writes different attributes; the whole `objects` row, attributes
+    // included, must end identical (#1908), not only the merged state.
+    let now = time::OffsetDateTime::now_utc();
+    let lifecycle_write = |state: State| {
+        let mut attributes = Attributes {
+            state: Some(state),
+            ..Attributes::default()
+        };
+        match state {
+            State::Destroyed => attributes.destroy_date = Some(now),
+            State::Compromised => attributes.compromise_date = Some(now),
+            _ => attributes.deactivation_date = Some(now + time::Duration::seconds(1)),
+        }
+        let object = if state == State::Destroyed {
+            zeroized_object.clone()
+        } else {
+            key_obj.clone()
+        };
+        (object, attributes)
+    };
+    for (label, (node_a, state_a), (node_b, state_b), merged) in [
+        (
+            "S17a",
+            (&pg1, State::Destroyed),
+            (&pg2, State::Deactivated),
+            State::Destroyed,
+        ),
+        (
+            "S17b",
+            (&pg2, State::Destroyed),
+            (&pg1, State::Deactivated),
+            State::Destroyed,
+        ),
+        (
+            "S17c",
+            (&pg1, State::Compromised),
+            (&pg2, State::Destroyed),
+            State::Destroyed_Compromised,
+        ),
+    ] {
+        let uid = new_object(false).await?;
+        set_replication(&pg1, &pg2, false).await?;
+        for (node, state) in [(node_a, state_a), (node_b, state_b)] {
+            let (object, attributes) = lifecycle_write(state);
+            node.atomic(
+                &owner,
+                &[
+                    AtomicOperation::UpdateObject((uid.clone(), object, attributes, None)),
+                    AtomicOperation::UpdateState((uid.clone(), state)),
+                ],
+            )
+            .await?;
+        }
+        set_replication(&pg1, &pg2, true).await?;
+        sync_both(&pg1, &pg2).await?;
+        expect(label, state_on(&pg1, &uid).await?, merged)?;
+        expect(label, state_on(&pg2, &uid).await?, merged)?;
+        expect_identical_objects_row(label, &pg1, &pg2, &uid).await?;
+    }
 
     // S4: a concurrent payload write must not bring key material back on a Destroyed row.
     let uid = new_object(false).await?;
