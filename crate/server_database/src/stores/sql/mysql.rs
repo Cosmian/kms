@@ -139,14 +139,15 @@ fn my_sql_row_to_owm(row: &mysql_async::Row) -> Result<ObjectWithMetadata, DbErr
     let attrs_json: Value = row.get(2).context("missing attributes")?;
     let owner: String = row.get(3).context("missing owner")?;
     let state_str: String = row.get(4).context("missing state")?;
+    let domain: String = row.get(5).unwrap_or_default();
+    let version: u64 = row.get(6).context("missing version")?;
     let object: Object =
         serde_json::from_str(&object_json).context("failed deserializing the object")?;
     let object = migrate_block_cipher_mode_if_needed(object);
     let attributes: Attributes =
         serde_json::from_value(attrs_json).context("failed deserializing the Attributes")?;
     let state = State::try_from(state_str.as_str()).context("failed converting the state")?;
-    let version: u64 = row.get(5).context("missing version")?;
-    Ok(ObjectWithMetadata::new(id, object, owner, state, attributes).with_version(version))
+    Ok(ObjectWithMetadata::new(id, object, owner, state, attributes, domain).with_version(version))
 }
 
 /// MySQL error codes meaning "this column / key already exists" (`ER_DUP_FIELDNAME`, `ER_DUP_KEYNAME`).
@@ -736,6 +737,7 @@ impl ObjectsStore for MySqlPool {
         object: &Object,
         attributes: &Attributes,
         tags: &HashSet<String>,
+        domain: &str,
     ) -> InterfaceResult<String> {
         async fn transact(
             tx: &mut Transaction<'_>,
@@ -744,8 +746,9 @@ impl ObjectsStore for MySqlPool {
             object: &Object,
             attributes: &Attributes,
             tags: &HashSet<String>,
+            domain: &str,
         ) -> DbResult<String> {
-            create_(uid, owner, object, attributes, tags, tx).await
+            create_(uid, owner, object, attributes, tags, domain, tx).await
         }
         let max_retries = MYSQL_DEADLOCK_MAX_RETRIES;
         for attempt in 0..max_retries {
@@ -754,7 +757,17 @@ impl ObjectsStore for MySqlPool {
                 .start_transaction(mysql_async::TxOpts::default())
                 .await
                 .map_err(DbError::from)?;
-            match transact(&mut tx, uid.clone(), owner, object, attributes, tags).await {
+            match transact(
+                &mut tx,
+                uid.clone(),
+                owner,
+                object,
+                attributes,
+                tags,
+                domain,
+            )
+            .await
+            {
                 Ok(v) => match tx.commit().await {
                     Ok(()) => return Ok(v),
                     Err(e) => {
@@ -1539,6 +1552,19 @@ impl Migrate for MySqlPool {
             ddl_if_missing(&mut conn, add_col).await?;
         }
 
+        // Add the authorization domain to legacy object tables.
+        let has_domain_sql = queries.get("has-column-domain").ok_or_else(|| {
+            DbError::DatabaseError("Missing SQL query: has-column-domain".to_owned())
+        })?;
+        let rows: Vec<mysql_async::Row> =
+            conn.query(has_domain_sql).await.map_err(DbError::from)?;
+        if rows.is_empty() {
+            let add_col = queries.get("add-column-domain").ok_or_else(|| {
+                DbError::DatabaseError("Missing SQL query: add-column-domain".to_owned())
+            })?;
+            ddl_if_missing(&mut conn, add_col).await?;
+        }
+
         // Add activated_by column to crypto_officer_activations if not present.
         // MySQL 8.0 does not support ADD COLUMN IF NOT EXISTS.
         let has_co_col_sql = queries.get("has-column-co-activated-by").ok_or_else(|| {
@@ -1685,7 +1711,7 @@ impl PermissionsStore for MySqlPool {
             .get_conn()
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-        let mut tx: Transaction<'_> = conn
+        let mut tx = conn
             .start_transaction(mysql_async::TxOpts::default())
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
@@ -1728,11 +1754,14 @@ impl PermissionsStore for MySqlPool {
             .get_conn()
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-        let count: Option<i64> = conn
+        let count: Option<u64> = conn
             .exec_first(sql, ())
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-        Ok(count.unwrap_or(0) > 0)
+        let count = count.ok_or_else(|| {
+            InterfaceError::Db("active crypto officer count query returned no rows".to_owned())
+        })?;
+        Ok(count > 0)
     }
 
     async fn revoke_crypto_officer_activation(
@@ -1973,6 +2002,7 @@ pub(super) async fn create_(
     object: &Object,
     attributes: &Attributes,
     tags: &HashSet<String>,
+    domain: &str,
     tx: &mut Transaction<'_>,
 ) -> DbResult<String> {
     let object_json = serde_json::to_string(object).map_err(|e| {
@@ -1992,6 +2022,7 @@ pub(super) async fn create_(
             attributes.state.unwrap_or(State::PreActive).to_string(),
             owner.to_owned(),
             wrapping_key_id,
+            domain.to_owned(),
         ),
     )
     .await
@@ -2264,14 +2295,18 @@ pub(super) async fn delete_(uid: &str, tx: &mut Transaction<'_>) -> DbResult<()>
 }
 
 pub(super) async fn upsert_(
-    uid: &str,
     owner: &str,
-    object: &Object,
-    attributes: &Attributes,
-    tags: Option<&HashSet<String>>,
-    state: State,
+    (uid, object, attributes, tags, state, domain): &(
+        String,
+        Object,
+        Attributes,
+        Option<HashSet<String>>,
+        State,
+        String,
+    ),
     tx: &mut Transaction<'_>,
 ) -> DbResult<()> {
+    let (uid, tags, state) = (uid.as_str(), tags.as_ref(), *state);
     let object_json = serde_json::to_string(object).map_err(|e| {
         DbError::ConversionError(format!("failed serializing the object to JSON: {e}").into())
     })?;
@@ -2316,6 +2351,8 @@ pub(super) async fn upsert_(
                 state.to_string(),
                 owner,
                 wrapping_key_id,
+                // Only a new row takes the domain; the update branch above keeps the stored one.
+                domain.as_str(),
             ),
         )
         .await
@@ -2575,9 +2612,17 @@ pub(super) async fn atomic_(
     let mut uids = Vec::with_capacity(operations.len());
     for operation in operations {
         match operation {
-            AtomicOperation::Create((uid, _owner_field, object, attributes, tags)) => {
-                if let Err(e) =
-                    create_(Some(uid.clone()), owner, object, attributes, tags, tx).await
+            AtomicOperation::Create((uid, _owner_field, object, attributes, tags, domain)) => {
+                if let Err(e) = create_(
+                    Some(uid.clone()),
+                    owner,
+                    object,
+                    attributes,
+                    tags,
+                    domain,
+                    tx,
+                )
+                .await
                 {
                     // Keep the typed reason so callers still see `ObjectAlreadyExists`.
                     if matches!(
@@ -2667,9 +2712,9 @@ pub(super) async fn atomic_(
                 }
                 uids.push(uid.clone());
             }
-            AtomicOperation::Upsert((uid, object, attributes, tags, state)) => {
-                upsert_(uid, owner, object, attributes, tags.as_ref(), *state, tx).await?;
-                uids.push(uid.clone());
+            AtomicOperation::Upsert(upsert) => {
+                upsert_(owner, upsert, tx).await?;
+                uids.push(upsert.0.clone());
             }
             AtomicOperation::Delete(uid) => {
                 if let Err(e) = delete_(uid, tx).await {
@@ -2796,6 +2841,7 @@ mod tests {
                 &object,
                 object.attributes()?,
                 &HashSet::new(),
+                "",
             )
             .await?;
         let mut conn = pool.pool.get_conn().await.map_err(DbError::from)?;

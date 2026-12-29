@@ -85,8 +85,11 @@ On the primary, archive the WAL, then take a base backup while the KMS runs:
 wal_level = replica
 archive_mode = on
 archive_timeout = 5                                   # seconds; bounds the loss window
-archive_command = 'test ! -f /wal/%f && cp %p /wal/%f'
+archive_command = 'test ! -f /wal/%f && cp %p /wal/%f.tmp && mv /wal/%f.tmp /wal/%f'
 ```
+
+The copy goes to a temporary name and is renamed once complete: a crash during the copy never leaves a truncated
+segment in the archive, which would stop the recovery with `archive file ... has wrong size`.
 
 ```sh
 pg_basebackup --username kms --pgdata /backup/base --wal-method stream --checkpoint fast

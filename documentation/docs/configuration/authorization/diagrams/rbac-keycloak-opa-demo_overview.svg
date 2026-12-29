@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="408" viewBox="0 0 820 408" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Keycloak, KMS and OPA in the deploy/rbac_rego Docker Compose stack</title>
+  <desc id="d">A client on the host (verify.sh, curl or the Web UI) gets an access token from Keycloak realm kms with the password grant; the token carries iss, aud, email, roles from the user groups and as_rid from the domain attribute. The client calls the KMS on localhost:9998 with the token, the KMS validates it against the Keycloak JWKS, and asks OPA at opa:8181 whether kms.rego allows the operation (exclusive mode).</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="310" y="264" width="170" height="104" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="640" y="264" width="156" height="104" rx="10"/>
+    </clipPath>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="280" y="16" width="530" height="376" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="292" y="36" fill="#f14611">DOCKER COMPOSE deploy/rbac_rego · PORTS ON 127.0.0.1</text>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M186 88L310 88" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M310 128L186 128" marker-end="url(#ah-open)"/>
+    <path class="edge hot" d="M101 152L101 316L310 316" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M395 264L395 152" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M480 288L640 288" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M640 344L480 344" marker-end="url(#ah-open)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="48" width="170" height="104" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-user" x="91" y="54.5" width="20" height="20"/>
+    <text class="t" x="101" y="94" text-anchor="middle">Client (host)</text>
+    <text class="s" x="101" y="110" text-anchor="middle">verify.sh, curl</text>
+    <text class="s" x="101" y="126" text-anchor="middle">or browser (Web UI)</text>
+    <rect x="310" y="48" width="170" height="104" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-shield" x="385" y="54.5" width="20" height="20"/>
+    <text class="t" x="395" y="94" text-anchor="middle">Keycloak</text>
+    <text class="s" x="395" y="110" text-anchor="middle">keycloak.localhost:8443</text>
+    <text class="s" x="395" y="126" text-anchor="middle">realm kms</text>
+    <text class="s" x="395" y="142" text-anchor="middle">groups = roles</text>
+    <rect x="310" y="264" width="170" height="104" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="310" y="264" width="170" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="385" y="270.5" width="20" height="20"/>
+    <text class="t" x="395" y="310" text-anchor="middle">KMS server</text>
+    <text class="s" x="395" y="326" text-anchor="middle">localhost:9998</text>
+    <text class="s" x="395" y="342" text-anchor="middle">opa_mode = exclusive</text>
+    <text class="s" x="395" y="358" text-anchor="middle">jwt_auth_provider</text>
+    <rect x="640" y="264" width="156" height="104" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="640" y="264" width="156" height="4" fill="#6e7781" clip-path="url(#c2)"/>
+    <use href="#i-server" x="708" y="270.5" width="20" height="20"/>
+    <text class="t" x="718" y="310" text-anchor="middle">OPA server</text>
+    <text class="s" x="718" y="326" text-anchor="middle">opa:8181</text>
+    <text class="s" x="718" y="342" text-anchor="middle">test_configs/opa/kms.rego</text>
+    <rect class="note" x="530" y="64" width="266" height="72" rx="6" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <rect x="192" y="77" width="112" height="22" rx="9" fill="#fff" stroke="#d0d7de"/>
+    <text class="lbl" x="248" y="93" text-anchor="middle">password grant</text>
+    <rect x="198" y="117" width="100" height="22" rx="9" fill="#fff" stroke="#d0d7de"/>
+    <text class="lbl" x="248" y="133" text-anchor="middle">access token</text>
+    <rect x="140" y="297" width="100" height="38" rx="9" fill="#fff" stroke="#d0d7de"/>
+    <text class="lbl" x="190" y="313" text-anchor="middle">Bearer token</text>
+    <text class="lbl" x="190" y="329" text-anchor="middle">HTTPS :9998</text>
+    <rect x="307" y="189" width="176" height="38" rx="9" fill="#fff" stroke="#d0d7de"/>
+    <text class="lbl" x="395" y="205" text-anchor="middle">GET &lt;issuer&gt;/protocol/</text>
+    <text class="lbl" x="395" y="221" text-anchor="middle">openid-connect/certs</text>
+    <rect x="490" y="269" width="140" height="38" rx="9" fill="#fff" stroke="#d0d7de"/>
+    <text class="lbl" x="560" y="285" text-anchor="middle">POST</text>
+    <text class="lbl" x="560" y="301" text-anchor="middle">/v1/data/kms/allow</text>
+    <rect x="483" y="333" width="154" height="22" rx="9" fill="#fff" stroke="#d0d7de"/>
+    <text class="lbl" x="560" y="349" text-anchor="middle">{result: true/false}</text>
+    <text class="s" x="663" y="86" text-anchor="middle">Access token claims: iss, aud,</text>
+    <text class="s" x="663" y="102" text-anchor="middle">email, roles (group names),</text>
+    <text class="s" x="663" y="118" text-anchor="middle">as_rid (domain attribute)</text>
+  </g>
+</svg>

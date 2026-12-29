@@ -33,7 +33,7 @@ Every runnable test task is a **leaf script** under `.mise/tasks/test/<group>/<n
 | Command | Effect |
 |---------|--------|
 | `mise run test` | Runs every group's `_default` (and `spire`) |
-| `mise run test:<group>` | Runs the leaves listed in that group's `_default`: `db`, `hsm`, `pkcs11`, `interop`, `pki`, `obs`, `ui`, `cloud`, `k8s`, `pkg` |
+| `mise run test:<group>` | Runs the leaves listed in that group's `_default`: `authz`, `db`, `hsm`, `pkcs11`, `interop`, `pki`, `obs`, `ui`, `cloud`, `k8s`, `pkg` |
 | `mise run test:<group>:<name>` | Runs one leaf; exit 77 means it was skipped |
 
 A leaf that cannot run here (unsupported `--variant`, missing tool, Docker, cluster, credentials or submodule) is skipped with its reason instead of failing. In CI (`CI=true`) the local probes (`nix`, `docker`, `cmd`, `file`, Kubernetes) are not evaluated, so the leaf runs and fails on its own, and a missing secret of an upstream leaf calls `print_error` before the skip, so a green upstream leg proves its leaves ran. The summary lists the `[PASS]`, `[SKIP]` and `[FAIL]` leaves; `run_test_leaves` returns 1 if any leaf failed, and a failing leaf never stops the others.
@@ -247,7 +247,7 @@ Schema invariants are checked against the running databases, not the location of
 [Task](db/backup-restore), backed by [run_db_backup_restore.sh](../../scripts/test/db/run_db_backup_restore.sh): accepts `--variant fips|non-fips`, `--backend sqlite|postgresql|pgbackrest|mysql|galera|spock|all` (default `all`, one process per backend in parallel), `--kms` and `--ckms` (default: the cargo-built branch binaries) and `--artifacts-dir` (default `target/db-backup-restore/<variant>`). The PostgreSQL, pgBackRest, MySQL, Galera and Spock backends need a running Docker daemon (Spock also needs GNU `timeout`, from coreutils on macOS); without one the task is skipped (exit 77). It proves the procedures of [Back up and restore](../../../documentation/docs/installation/backup_restore.md) end to end:
 
 - **SQLite**: online backup through the SQLite backup API while the server runs.
-- **PostgreSQL**: `pg_basebackup` plus continuous WAL archiving (`archive_timeout` 5 s). Three restores into a fresh data directory: the base backup alone, point-in-time recovery to a chosen time, and recovery to the end of the archive.
+- **PostgreSQL**: `pg_basebackup` plus continuous WAL archiving (`archive_timeout` 5 s, each segment copied to a temporary name and renamed, so killing the server mid-copy never archives a truncated segment). Three restores into a fresh data directory: the base backup alone, point-in-time recovery to a chosen time, and recovery to the end of the archive.
 - **pgBackRest**: the PostgreSQL image plus the `pgbackrest` package of its signed PGDG apt repository (a derived image built by the script and removed on exit), `archive_command = pgbackrest ... archive-push`, a full backup into a repository on a volume, then three restores with `pgbackrest restore`: `--type=immediate`, `--type=time --target=...` and the default replay of the whole archive.
 - **MySQL**: `mysqldump --single-transaction` plus the binary log streamed with `mysqlbinlog --stop-never` (run from the Percona XtraDB Cluster image, the `mysql` image has no `mysqlbinlog`). Three restores into a new server: the dump alone, replay up to a chosen position, and replay to the end of the archive.
 - **Galera**: a two-node Percona XtraDB Cluster started with `docker run` on a private network (cluster-traffic TLS from `target/galera-certs`, as the `galera` compose profile), backed up on one node with the XtraBackup bundled in the image (`--backup`, then `--prepare`). Scenarios: `node-loss` (one node removed with its data and restarted empty: it rejoins by SST and serves every object, markers included), then, after destroying both nodes, `cluster-restore` (`--copy-back` on a new volume, bootstrap of one node) and `sst-second-node` (the second node starts empty and receives the restored data by SST).
@@ -2700,7 +2700,7 @@ sequenceDiagram
 
 **Orchestrator:** `test:ui` runs the five suites above, each on its own (they are also separate CI legs). The auth and SAML suites are non-FIPS only (the auth-verifier is not FIPS-aware) and are skipped when the `authentication` submodule is absent; the SAML suite also needs a running Docker daemon; the OIDC suite needs Auth0 secrets and skips cleanly without them.
 
-**Auth Verifier login:** `test:ui:auth` loads the paired `test_configs/auth_verifier/ui_auth.toml` and `test_configs/server/auth/ui_auth.toml` fixtures. It uses the Auth Verifier admin API to provision realm `kms` and user `kms-user` (`change_me`, test only), then exercises UI and Rust login flows as that non-admin user. Admin-realm tokens are never used to authenticate to KMS.
+**Auth Verifier login:** `test:ui:auth` loads the paired `test_configs/auth_verifier/ui_auth.toml` and `test_configs/server/auth/ui_auth.toml` fixtures. It logs in as the bootstrap admin of the fixture (`[bootstrap_admin]`, Authentication 0.6.0 has no default admin password) and uses the admin API to provision realm `kms` and user `kms-user` (`change_me`, test only), then exercises UI and Rust login flows as that non-admin user. Admin-realm tokens are never used to authenticate to KMS.
 
 **Windows standard E2E:** `test_ui.ps1` disables the embedded UI for the test KMS. Vite serves the UI and exercises the fallback menu when `/ui/config` is absent, regardless of local KMS installations. It installs the UI dependencies with `--package-import-method=copy`: hardlinked `node_modules` files resolve to the pnpm store path under TypeScript's native realpath on ReFS volumes (TS6231).
 
@@ -3056,6 +3056,35 @@ sequenceDiagram
         end
     end
     Gen-->>Task: N added, M existing left untouched
+```
+
+---
+
+### `test:authz:opa-rbac`
+
+**Description:** OPA RBAC end-to-end tests (non-FIPS only; skipped without Docker; listed in `test:authz`). The task first builds `auth_verifier` from the `authentication` submodule with the host toolchain, before entering the nix shell, whose rustc is older than the one the submodule needs. `.mise/scripts/test/authz/test_opa_rbac.sh` starts an OPA container loading `test_configs/opa/kms.rego` and runs the policy checks that pin its rules (Phase 1), starts a KMS from the fixture `test_configs/server/rbac/opa_rbac_integration.toml` and checks KMIP requests against OPA (Phase 2), then starts the Authentication Verifier from the fixture `test_configs/auth_verifier/opa_rbac_integration.toml`, provisions its users and realms with `test_configs/auth_verifier/provision_opa_users.sh` and runs the `test_vectors/opa/*` vectors (hand-written tests in `crate/test_kms_server/src/vector_runner.rs`, `custom_test = true`) (Phase 3). Phase 3 is skipped with a warning when the `auth_verifier` binary cannot be built.
+
+---
+
+### `test:authz:keycloak-opa`
+
+**Description:** Keycloak + OPA + KMS RBAC end-to-end test (both variants; Linux only, because on macOS the native-tls client of the KMS reads the keychain, ignores `SSL_CERT_FILE` and rejects the 3000-day `keycloak.localhost` certificate (Apple caps TLS server certificates at 398 days); the compose logs are kept in `target/keycloak-opa-compose.log`; skipped without Docker or `jq`; listed in `test:authz`). It starts the `keycloak` and `opa` services of `deploy/rbac_rego/docker-compose.yml` with the demo values of its `.env.example`, builds the KMS from source and starts it from the fixture `test_configs/server/rbac/keycloak_opa.toml` (only the port, `opa_url`, `sqlite_path` and `root_data_path` are substituted, and `SSL_CERT_FILE` trusts the test CA of the Keycloak certificate), then runs `deploy/rbac_rego/verify.sh`: every sample user gets a real Keycloak token, and the KMIP outcome of each operation must match both the documented role matrix and a direct OPA query. `keycloak.localhost` must resolve to the loopback address, because the token issuer is pinned to `https://keycloak.localhost:8443`; ports 8443 and 8181 must be free.
+
+```mermaid
+sequenceDiagram
+    participant Task as test:authz:keycloak-opa
+    participant Compose as docker compose
+    participant Kms as KMS (host)
+    participant Verify as verify.sh
+    Task->>Compose: up --wait keycloak opa
+    Task->>Kms: start with keycloak_opa.toml (per-run port and paths)
+    Task->>Verify: run with KMS_URL and DEMO_USER_PASSWORD
+    Verify->>Compose: Keycloak password grant per sample user
+    Verify->>Kms: KMIP requests with each bearer token
+    Kms->>Compose: JWKS from Keycloak, decision from OPA
+    Verify->>Compose: direct OPA query per case
+    Verify-->>Task: OK when KMS, role matrix and OPA agree
+    Task->>Compose: down -v
 ```
 
 ---

@@ -385,8 +385,9 @@ Key rules:
 - `documentation/docs/` — canonical docs; `documentation/docs/SUMMARY.md` (mdBook) and `documentation/nav.yml` (combined site, PDF) — navigation; keep both in the same order, `nav.yml` wins on order (see `docs.instructions.md`).
 - `README.md` — landing page: feature table and short sections linking to the mdBook pages; never copy mdBook content (see `docs.instructions.md`; the `check-readme` hook checks links and integration coverage).
 - `REPOSITORY.md` — binaries, crates, top-level directories and build/test from source; update it in the same change as the items it lists (see `docs.instructions.md`).
+- `documentation/docs/index.md` mirrors `README.md` sections, images and feature table (see `docs.instructions.md`).
 - Every vendor attribute name (a `VENDOR_ATTR_*` constant or an `x-cosmian-*` name) has a row in `documentation/docs/kmip_support/vendor_attributes.md` (8 columns, in the section of its feature); the `check-vendor-attributes` hook and sync rule 4.14 enforce it.
-- Integrations: doc file in `documentation/docs/integrations/`, nav in `SUMMARY.md` and `nav.yml`, row in `documentation/docs/integrations/index.md`, item in the README feature table — all must match.
+- Integrations: doc file in `documentation/docs/integrations/`, nav in `SUMMARY.md` and `nav.yml`, row in `documentation/docs/integrations/index.md`, item in the README and `documentation/docs/index.md` feature tables — all must match.
 - Technical examples: copy from test `assert_eq!` first; live KMS output second; never invent examples.
 - Algorithm/OID/spec references: verify against rfc-editor.org (IETF), OASIS (KMIP), csrc.nist.gov (FIPS), oidref.com (ASN.1). Do not rely on training-data recall for spec section numbers or OID values.
 

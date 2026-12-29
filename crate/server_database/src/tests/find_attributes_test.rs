@@ -65,6 +65,7 @@ pub(super) async fn find_attributes<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
             &symmetric_key,
             symmetric_key.attributes()?,
             &HashSet::new(),
+            "",
         )
         .await?;
     assert_eq!(&uid, &uid_);
@@ -203,6 +204,7 @@ pub(super) async fn find_attributes<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
         &unnamed,
         unnamed.attributes()?,
         &HashSet::new(),
+        "",
     )
     .await?;
     for (rotate_name_type, named_expected) in [
@@ -316,7 +318,7 @@ pub(super) async fn find_attributes<DB: ObjectsStore>(db: &DB) -> DbResult<()> {
         name_value: "metadata-only".to_owned(),
     }]);
     let key_uid = db
-        .create(None, &owner, &key, &metadata, &HashSet::new())
+        .create(None, &owner, &key, &metadata, &HashSet::new(), "")
         .await?;
     let found = db.find(None, None, &owner, true, VENDOR_ID_COSMIAN).await?;
     let found_all = db.find_all(None, None, VENDOR_ID_COSMIAN).await?;

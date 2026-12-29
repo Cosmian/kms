@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+#MISE description="Keycloak (OIDC) + OPA + KMS RBAC end-to-end test of the deploy/rbac_rego stack (requires Docker)"
+#USAGE flag "-v --variant <variant>" env="VARIANT" help="FIPS variant" default="non-fips" {
+#USAGE   choices "fips" "non-fips"
+#USAGE }
+#USAGE flag "-l --link <link>" env="LINK" help="Linkage type" default="static" {
+#USAGE   choices "static" "dynamic"
+#USAGE }
+# Starts Keycloak and OPA from deploy/rbac_rego/docker-compose.yml, a KMS built from source
+# with test_configs/server/rbac/keycloak_opa.toml, then runs deploy/rbac_rego/verify.sh: real
+# Keycloak tokens, KMIP requests, the documented role matrix and direct OPA queries must agree.
+set -euo pipefail
+source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
+source "${MISE_CONFIG_ROOT}/.mise/lib/kms_server.sh"
+source "${MISE_CONFIG_ROOT}/.mise/lib/nix_helpers.sh"
+kms_init_env "${usage_variant:-non-fips}" "${usage_link:-static}"
+setup_test_logging
+REPO_ROOT="$(get_repo_root "${MISE_CONFIG_ROOT}")"
+# The KMS fetches the Keycloak JWKS with native-tls. On Linux it is OpenSSL, which trusts the test CA
+# through SSL_CERT_FILE. On macOS it is Security.framework, which ignores SSL_CERT_FILE and also
+# rejects the 3000-day keycloak.localhost certificate (Apple caps TLS server certificates at 398 days).
+[ "$(uname -s)" = Linux ] || skip_test "Linux only: the macOS JWKS client ignores SSL_CERT_FILE and rejects the test certificate"
+if [ "${CI:-}" != true ]; then
+  docker_ready || skip_test "Docker is not running"
+  has_cmd jq || skip_test "jq is not installed"
+fi
+ensure_nix_shell
+
+STACK_DIR="${REPO_ROOT}/deploy/rbac_rego"
+# The demo placeholders of .env.example (Keycloak admin, sample-user password); KMS_IMAGE is unused.
+COMPOSE=(docker compose -p kms-test-authz-keycloak -f "${STACK_DIR}/docker-compose.yml" --env-file "${STACK_DIR}/.env.example")
+WORK_DIR="$(mktemp -d -t kms-keycloak-opa-XXXXXX)"
+KMS_PID=""
+
+cleanup() {
+  mkdir -p "${REPO_ROOT}/target"
+  "${COMPOSE[@]}" logs --no-color keycloak opa >"${REPO_ROOT}/target/keycloak-opa-compose.log" 2>&1 || true
+  if [ -n "${KMS_PID}" ]; then
+    kill "${KMS_PID}" 2>/dev/null || true
+    wait "${KMS_PID}" 2>/dev/null || true
+  fi
+  "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
+  rm -rf "${WORK_DIR}"
+}
+trap cleanup EXIT
+
+# The token issuer is pinned to https://keycloak.localhost:8443: the KMS resolves that name itself.
+python3 -c 'import socket; socket.getaddrinfo("keycloak.localhost", 8443)' 2>/dev/null ||
+  print_error "keycloak.localhost does not resolve: add '127.0.0.1 keycloak.localhost' to /etc/hosts"
+
+print_header "Keycloak + OPA + KMS (${VARIANT_NAME})"
+kms_build_server
+"${COMPOSE[@]}" up -d --wait keycloak opa
+
+# Complete fixture copied to a temp file; only the per-run values are substituted.
+KMS_PORT="$(kms_pick_free_port)"
+KMS_CONF="${WORK_DIR}/kms.toml"
+KMS_LOG="${WORK_DIR}/kms.log"
+CA_FILE="${REPO_ROOT}/test_data/certificates/client_server/ca/ca.crt"
+cp "${REPO_ROOT}/test_configs/server/rbac/keycloak_opa.toml" "${KMS_CONF}"
+set_toml_value "${KMS_CONF}" port "${KMS_PORT}"
+set_toml_value "${KMS_CONF}" opa_url '"http://127.0.0.1:8181"'
+set_toml_value "${KMS_CONF}" sqlite_path "\"${WORK_DIR}/sqlite-data\""
+set_toml_value "${KMS_CONF}" root_data_path "\"${WORK_DIR}/workspace\""
+
+# Run from the repository root (relative TLS paths); trust the test CA of the Keycloak certificate.
+(cd "${REPO_ROOT}" && SSL_CERT_FILE="${CA_FILE}" exec "$(get_kms_bin)" --config "${KMS_CONF}") >"${KMS_LOG}" 2>&1 &
+KMS_PID=$!
+kms_wait_ready "https://127.0.0.1:${KMS_PORT}/kmip/2_1" "${KMS_PID}" "${KMS_LOG}" 120 --cacert "${CA_FILE}"
+
+# shellcheck disable=SC1091
+DEMO_USER_PASSWORD="$(set -a && . "${STACK_DIR}/.env.example" && echo "${DEMO_USER_PASSWORD}")"
+if ! DEMO_USER_PASSWORD="${DEMO_USER_PASSWORD}" KMS_URL="https://localhost:${KMS_PORT}" bash "${STACK_DIR}/verify.sh"; then
+  tail -n 100 "${KMS_LOG}" >&2 || true
+  "${COMPOSE[@]}" logs --tail 50 keycloak opa >&2 || true
+  print_error "Keycloak + OPA + KMS role matrix check failed"
+fi
+print_success "Keycloak + OPA + KMS tests completed"

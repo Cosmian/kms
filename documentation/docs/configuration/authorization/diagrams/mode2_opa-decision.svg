@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="820" viewBox="0 0 800 820" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">OPA decision: the first matching rule from is_owner to the User role allows</title>
+  <desc id="d">OPA receives the input and checks is_owner, then the SuperAdmin, DomainAdmin, CryptoOfficer, Auditor and User roles in order. The first matching rule allows the request; role rules other than SuperAdmin also require the same domain and an allowed operation. When no rule matches, OPA denies.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M200 56L200 84" marker-end="url(#ah)"/>
+    <path class="edge" d="M310 120L600 120" marker-end="url(#ah)"/>
+    <path class="edge" d="M200 156L200 196" marker-end="url(#ah)"/>
+    <path class="edge" d="M310 232L600 232" marker-end="url(#ah)"/>
+    <path class="edge" d="M200 268L200 308" marker-end="url(#ah)"/>
+    <path class="edge" d="M310 344L600 344" marker-end="url(#ah)"/>
+    <path class="edge" d="M200 380L200 420" marker-end="url(#ah)"/>
+    <path class="edge" d="M310 456L600 456" marker-end="url(#ah)"/>
+    <path class="edge" d="M200 492L200 532" marker-end="url(#ah)"/>
+    <path class="edge" d="M310 568L600 568" marker-end="url(#ah)"/>
+    <path class="edge" d="M200 604L200 644" marker-end="url(#ah)"/>
+    <path class="edge" d="M310 680L600 680" marker-end="url(#ah)"/>
+    <path class="edge" d="M200 716L200 756" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="110" y="16" width="180" height="40" rx="18" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="200" y="41" text-anchor="middle">OPA receives input</text>
+    <rect x="600" y="84" width="180" height="632" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="690" y="405" text-anchor="middle">Allow</text>
+    <polygon points="200,84 310,120 200,156 90,120" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="200" y="124.5" text-anchor="middle">is_owner?</text>
+    <polygon points="200,196 310,232 200,268 90,232" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="200" y="236.5" text-anchor="middle">SuperAdmin role?</text>
+    <polygon points="200,308 310,344 200,380 90,344" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="200" y="348.5" text-anchor="middle">DomainAdmin role?</text>
+    <polygon points="200,420 310,456 200,492 90,456" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="200" y="460.5" text-anchor="middle">CryptoOfficer role?</text>
+    <polygon points="200,532 310,568 200,604 90,568" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="200" y="572.5" text-anchor="middle">Auditor role?</text>
+    <polygon points="200,644 310,680 200,716 90,680" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="200" y="684.5" text-anchor="middle">User role?</text>
+    <rect x="100" y="756" width="200" height="48" rx="18" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="200" y="785" text-anchor="middle">Deny</text>
+  </g>
+  <g id="labels">
+    <rect x="436" y="109" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="454.5" y="125" text-anchor="middle" fill="#1a7f37">Yes</text>
+    <rect x="185" y="165" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="200" y="181" text-anchor="middle" fill="#cf222e">No</text>
+    <rect x="436" y="221" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="454.5" y="237" text-anchor="middle" fill="#1a7f37">Yes</text>
+    <rect x="185" y="277" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="200" y="293" text-anchor="middle" fill="#cf222e">No</text>
+    <rect x="392" y="333" width="126" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="455" y="349" text-anchor="middle" fill="#1a7f37">Yes, same domain</text>
+    <rect x="185" y="389" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="200" y="405" text-anchor="middle" fill="#cf222e">No</text>
+    <rect x="354" y="445" width="202" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="455" y="461" text-anchor="middle" fill="#1a7f37">Yes, same domain + valid op</text>
+    <rect x="185" y="501" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="200" y="517" text-anchor="middle" fill="#cf222e">No</text>
+    <rect x="354" y="557" width="202" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="455" y="573" text-anchor="middle" fill="#1a7f37">Yes, same domain + audit op</text>
+    <rect x="185" y="613" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="200" y="629" text-anchor="middle" fill="#cf222e">No</text>
+    <rect x="358" y="669" width="195" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="455.5" y="685" text-anchor="middle" fill="#1a7f37">Yes, same domain + user op</text>
+    <rect x="185" y="725" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="200" y="741" text-anchor="middle" fill="#cf222e">No</text>
+  </g>
+</svg>
