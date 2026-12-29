@@ -3,7 +3,8 @@
         "version": "KMS サーバーバージョン: {{version}}",
         "apiDocumentation": "API ドキュメント",
         "hsmSummary_one": "HSM: {{instances}}（{{count}} スロット）",
-        "hsmSummary_other": "HSM: {{instances}}（{{count}} スロット）"
+        "hsmSummary_other": "HSM: {{instances}}（{{count}} スロット）",
+        "hsmPreview": "HSM: 1（2 スロット）— 例"
     },
     "header": {
         "hsmSlot": "スロット",
@@ -16,6 +17,7 @@
         "language": "言語",
         "help": "ヘルプ",
         "documentation": "ドキュメント",
+        "guidedTour": "新機能",
         "userMenu": "ユーザーメニュー",
         "authNone": "認証なし",
         "moreActions": "その他の操作",
@@ -79,5 +81,22 @@
         "noResults": "一致するページまたはツールはありません。",
         "truncated": "最初の {{count}} 件を表示しています。さらに表示するには検索を絞り込んでください。",
         "hint": "↑ ↓ で移動 · Enter で開く · Esc で閉じる"
+    },
+    "tour": {
+        "welcomeTitle": "KMS インターフェースが刷新されました",
+        "welcomeDescription": "ヘッダーを整理し、操作をより速く、小さめの画面でも見やすくしました。変更点を短いツアーで確認できます。スキップしてもヘルプ (?) からいつでも再開できます。",
+        "notNow": "今はスキップ",
+        "previous": "前へ",
+        "next": "次へ",
+        "finish": "完了",
+        "quickJumpTitle": "クイックジャンプ ({{shortcut}})",
+        "quickJumpDescription": "サイドバーをたどらずに、キーボードから任意のページや暗号ツールへすばやく移動できます。",
+        "utilitiesTitle": "CLI ダウンロード・環境設定・ヘルプ",
+        "utilitiesDescription": "ここから CLI をダウンロードでき、環境設定でテーマや言語を切り替え、ヘルプからドキュメントやこのツアーを開けます。",
+        "userMenuTitle": "ユーザーメニューと権限",
+        "userMenuDescription": "このメニューを開くと、完全なユーザー ID、認証方式、暗号責任者の状態、作成権限の確認とログアウトができます。",
+        "hsmTitle": "HSM ステータスがフッターに移動しました",
+        "hsmDescription": "設定済みの HSM インスタンスとスロットは、ヘッダーではなくここのフッターに表示されます。ホバーで詳細を確認でき、クリックで HSM ステータスを開けます。",
+        "hsmDescriptionEmpty": "この環境には HSM が設定されていません。設定されている場合は、ヘッダーではなくここのフッターに表示されます。"
     }
 }

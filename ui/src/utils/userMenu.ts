@@ -62,10 +62,7 @@ export function isCryptoOfficerStatus(value: unknown): value is CryptoOfficerSta
  * Classify the caller's Crypto Officer state for the user menu checklist.
  * Returns `null` when the Crypto Officer feature is not configured on the server (or still loading).
  */
-export function resolveCoRoleState(
-    coStatus: CryptoOfficerStatus | null | undefined,
-    features?: UiFeatures | null,
-): CryptoOfficerRoleState {
+export function resolveCoRoleState(coStatus: CryptoOfficerStatus | null | undefined, features?: UiFeatures | null): CryptoOfficerRoleState {
     if (coStatus) {
         if (!coStatus.enabled) return null;
         if (coStatus.is_crypto_officer) {

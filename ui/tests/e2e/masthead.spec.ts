@@ -40,21 +40,107 @@ test.describe("Masthead utilities, user menu and footer HSM", () => {
         await expect(page.locator("html")).toHaveAttribute("lang", "fr");
     });
 
-    test("Help dropdown lists docs, API docs and opens Quick jump", async ({ page }) => {
+    test("Help dropdown lists docs, API docs and Guided tour (without Quick jump)", async ({ page }) => {
         await gotoAndWait(page, "/ui/locate");
         await page.getByTestId("help-menu-trigger").click();
         await expect(page.getByTestId("help-docs-link")).toBeVisible();
         await expect(page.getByTestId("help-api-docs-link")).toHaveAttribute("href", "/swagger");
+        await expect(page.getByTestId("help-quick-jump")).toHaveCount(0);
+        await expect(page.getByTestId("help-guided-tour")).toBeVisible();
 
-        await page.getByTestId("help-quick-jump").click();
-        await expect(page.getByTestId("quick-jump-input")).toBeFocused({ timeout: 500 });
+        await page.getByTestId("help-guided-tour").click();
+        await expect(page.getByTestId("tour-step-welcome")).toBeVisible();
+        await page.getByTestId("tour-decline-btn").click();
+        await expect(page.getByTestId("tour-step-welcome")).toBeHidden();
     });
 
-    test("User menu shows identity and auth method", async ({ page }) => {
+    test("Guided tour walks all 4 passes and shows a temporary fictitious HSM preview when no HSM is configured", async ({ page }) => {
+        await page.route("**/server-info", async (route) => {
+            const response = await route.fetch();
+            const info = (await response.json()) as Record<string, unknown>;
+            await route.fulfill({ response, json: { ...info, hsm_instances: [] } });
+        });
+
+        await gotoAndWait(page, "/ui/locate");
+        await expect(page.getByTestId("footer-hsm")).toHaveCount(0);
+        await expect(page.getByTestId("footer-hsm-preview")).toHaveCount(0);
+
+        await page.getByTestId("help-menu-trigger").click();
+        await page.getByTestId("help-guided-tour").click();
+        await expect(page.getByTestId("tour-step-welcome")).toBeVisible();
+
+        await page.getByTestId("tour-next-btn").click();
+        await expect(page.getByTestId("tour-step-quick-jump")).toBeVisible();
+
+        await page.getByTestId("tour-next-btn").click();
+        await expect(page.getByTestId("tour-step-utilities")).toBeVisible();
+
+        await page.getByTestId("tour-next-btn").click();
+        await expect(page.getByTestId("tour-step-user-menu")).toBeVisible();
+
+        await page.getByTestId("tour-next-btn").click();
+        await expect(page.getByTestId("tour-step-hsm")).toBeVisible();
+        await expect(page.getByTestId("footer-hsm-preview")).toBeVisible();
+
+        await page.getByTestId("tour-finish-btn").click();
+        await expect(page.getByTestId("tour-step-hsm")).toBeHidden();
+        await expect(page.getByTestId("footer-hsm-preview")).toHaveCount(0);
+    });
+
+    test("Guided tour highlights the real footer HSM when configured and closes on Escape", async ({ page }) => {
+        await page.route("**/server-info", async (route) => {
+            const response = await route.fetch();
+            const info = (await response.json()) as Record<string, unknown>;
+            await route.fulfill({
+                response,
+                json: {
+                    ...info,
+                    hsm_instances: [{ prefix: "hsm::softhsm2_1", model: "SoftHSM2", slots: [{ slot_id: 0, accessible: true }] }],
+                },
+            });
+        });
+
+        await gotoAndWait(page, "/ui/locate");
+        await expect(page.getByTestId("footer-hsm")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+
+        await page.getByTestId("help-menu-trigger").click();
+        await page.getByTestId("help-guided-tour").click();
+        await page.getByTestId("tour-next-btn").click(); // quick-jump
+        await page.getByTestId("tour-next-btn").click(); // utilities
+        await page.getByTestId("tour-next-btn").click(); // user-menu
+        await page.getByTestId("tour-next-btn").click(); // hsm
+
+        await expect(page.getByTestId("tour-step-hsm")).toBeVisible();
+        await expect(page.getByTestId("footer-hsm-preview")).toHaveCount(0);
+
+        await page.keyboard.press("Escape");
+        await expect(page.getByTestId("tour-step-hsm")).toBeHidden();
+    });
+
+    test("User menu shows identity, auth method and permissions checklist", async ({ page }) => {
+        await page.route("**/access/crypto_officer/status", (route) =>
+            route.fulfill({
+                status: 200,
+                contentType: "application/json",
+                body: JSON.stringify({
+                    enabled: true,
+                    users: ["admin"],
+                    active_co_users: ["admin"],
+                    custodians_count: 1,
+                    require_ceremony: true,
+                    ceremony_activated: true,
+                    is_crypto_officer: true,
+                }),
+            }),
+        );
+
         await gotoAndWait(page, "/ui/locate");
         await page.getByTestId("user-menu-trigger").click();
         await expect(page.getByTestId("user-menu-identity")).toBeVisible();
         await expect(page.getByTestId("user-menu-auth-tag")).toBeVisible();
+        await expect(page.getByTestId("user-menu-create-perm")).toBeVisible();
+        await expect(page.getByTestId("user-menu-co-status")).toContainText("Crypto Officer");
+        await expect(page.getByTestId("user-menu-privileged-perm")).toBeVisible();
     });
 
     test("HSM instances render in the footer and link to /ui/hsm-status", async ({ page }) => {

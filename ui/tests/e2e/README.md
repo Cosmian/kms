@@ -71,14 +71,14 @@ graph LR
 
 ### masthead
 
-Covers the PatternFly-style masthead (brand link to `/ui/locate`, Download CLI icon, Preferences popover for theme and language, Help dropdown with Docs/API Docs/Quick jump, User menu, narrow kebab overflow), the footer HSM status link (`/ui/hsm-status`), and header layout checks across six laptop viewports (`1280x720` to `2560x1440`).
+Covers the PatternFly-style masthead (brand link to `/ui/locate`, Download CLI icon, Preferences popover for theme and language, Help dropdown with Docs/API Docs/New features tour, User menu with permissions checklist, narrow kebab overflow), the optional 4-step guided tour (with and without configured HSMs), the footer HSM status link (`/ui/hsm-status`), and header layout checks across six laptop viewports (`1280x720` to `2560x1440`).
 
 ```mermaid
 graph LR
     A[Brand logo] --> B[Navigates to /ui/locate]
     C[Preferences popover] --> D[Toggles theme and language]
-    E[Help menu] --> F[Docs, Swagger and Quick jump]
-    G[User menu] --> H[Full identity and auth method]
+    E[Help menu] --> F[Docs, Swagger and New features tour]
+    G[User menu] --> H[Identity, auth method and permissions]
     I[HSM in server-info] --> J[Footer HSM link opens /ui/hsm-status]
     K[6 laptop viewports] --> L[No overlap or horizontal overflow]
 ```

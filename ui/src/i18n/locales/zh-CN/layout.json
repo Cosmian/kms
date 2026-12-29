@@ -3,7 +3,8 @@
         "version": "KMS 服务器版本：{{version}}",
         "apiDocumentation": "API 文档",
         "hsmSummary_one": "HSM：{{instances}}（{{count}} 个插槽）",
-        "hsmSummary_other": "HSM：{{instances}}（{{count}} 个插槽）"
+        "hsmSummary_other": "HSM：{{instances}}（{{count}} 个插槽）",
+        "hsmPreview": "HSM：1（2 个插槽）— 示例"
     },
     "header": {
         "hsmSlot": "插槽",
@@ -16,6 +17,7 @@
         "language": "语言",
         "help": "帮助",
         "documentation": "文档",
+        "guidedTour": "新功能",
         "userMenu": "用户菜单",
         "authNone": "未启用身份认证",
         "moreActions": "更多操作",
@@ -79,5 +81,22 @@
         "noResults": "没有匹配的页面或工具。",
         "truncated": "仅显示前 {{count}} 个结果，请缩小搜索范围以查看更多。",
         "hint": "↑ ↓ 选择 · Enter 打开 · Esc 关闭"
+    },
+    "tour": {
+        "welcomeTitle": "KMS 界面正在更新",
+        "welcomeDescription": "我们重新整理了顶部栏，以加快导航速度并在较小屏幕上留出更多空间。点击下一步快速了解变动位置，或稍后随时从“帮助 (?)”重新打开。",
+        "notNow": "暂不",
+        "previous": "上一步",
+        "next": "下一步",
+        "finish": "完成",
+        "quickJumpTitle": "快速跳转（{{shortcut}}）",
+        "quickJumpDescription": "无需浏览左侧菜单，通过键盘即可快速打开任意页面或密码学工具。",
+        "utilitiesTitle": "下载 CLI、偏好设置与帮助",
+        "utilitiesDescription": "在这里下载 CLI、在“偏好设置”中切换主题或语言，以及从“帮助”打开文档或再次查看本导览。",
+        "userMenuTitle": "用户菜单与权限",
+        "userMenuDescription": "打开此菜单可查看您的完整身份、身份认证方式、密码官状态、对象创建权限以及退出登录。",
+        "hsmTitle": "HSM 状态已移至页脚",
+        "hsmDescription": "已配置的 HSM 实例和插槽现已从顶部栏移至此处页脚。悬停可查看插槽详情，点击可打开 HSM 状态页面。",
+        "hsmDescriptionEmpty": "此部署未配置 HSM。如果配置了 HSM，它会显示在此处页脚，而不再位于顶部栏。"
     }
 }
