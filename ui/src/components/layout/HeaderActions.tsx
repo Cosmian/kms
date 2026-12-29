@@ -20,7 +20,6 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SUPPORTED_LOCALES, type SupportedLocale } from "../../i18n";
 import { LOCALE_REGISTRY } from "../../i18n/localeRegistry";
-import type { UiFeatures } from "../../utils/uiConfig";
 import { isCryptoOfficerStatus, isPrivilegedUser, resolveCoRoleState, userInitials, type CryptoOfficerStatus } from "../../utils/userMenu";
 import { AuthMethod, DOCS_BASE_URL, getNoTTLVRequest } from "../../utils/utils";
 import LanguageSwitcher from "../common/LanguageSwitcher";
@@ -34,7 +33,6 @@ export interface HeaderActionsProps {
     currentUser: string | null;
     serverUrl?: string;
     hasCreateAccess?: boolean;
-    features?: UiFeatures | null;
     onLogout: () => Promise<void> | void;
     onCertLogout?: () => void;
     onStartTour: () => void;
@@ -54,7 +52,6 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
     currentUser,
     serverUrl,
     hasCreateAccess = true,
-    features,
     onLogout,
     onCertLogout,
     onStartTour,
@@ -121,8 +118,8 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
         };
     }, [userMenuOpen, serverUrl, coKey]);
 
-    const coRoleState = resolveCoRoleState(coStatus, features);
-    const privileged = isPrivilegedUser(coStatus, features);
+    const coRoleState = resolveCoRoleState(coStatus);
+    const privileged = isPrivilegedUser(coStatus);
 
     const authMethodLabel = useMemo(() => {
         switch (authMethod) {
@@ -425,12 +422,8 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                     open={userMenuOpen}
                     onOpenChange={(nextOpen) => {
                         setUserMenuOpen(nextOpen);
-                        if (nextOpen) {
-                            onRefreshAccess?.();
-                        } else {
-                            // Clear cached CO state on close so reopening never flashes a recently revoked role.
-                            setCoState(null);
-                        }
+                        // Each open refetches; the last answer stays on screen meanwhile so Logout does not jump.
+                        if (nextOpen) onRefreshAccess?.();
                     }}
                 >
                     <Button

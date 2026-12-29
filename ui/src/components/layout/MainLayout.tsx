@@ -189,7 +189,6 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                             currentUser={currentUser}
                             serverUrl={serverUrl}
                             hasCreateAccess={hasCreateAccess}
-                            features={features}
                             onLogout={handleLogout}
                             onCertLogout={onCertLogout}
                             onStartTour={startTour}
