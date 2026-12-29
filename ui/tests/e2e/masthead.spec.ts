@@ -30,6 +30,12 @@ async function expectHeaderZonesApart(page: Page, viewportWidth: number) {
     expect(brand.x + brand.width).toBeLessThanOrEqual(search.x);
     expect(search.x + search.width).toBeLessThanOrEqual(actions.x);
     expect(actions.x + actions.width).toBeLessThanOrEqual(viewportWidth);
+    const shortcut = page.getByTestId("quick-jump-shortcut");
+    if (await shortcut.isVisible()) {
+        const hint = await shortcut.boundingBox();
+        if (!hint) throw new Error("quick jump shortcut has no layout box");
+        expect(hint.x + hint.width).toBeLessThanOrEqual(search.x + search.width);
+    }
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
     expect(overflow).toBe(false);
@@ -274,8 +280,14 @@ test.describe("Masthead utilities, user menu and footer HSM", () => {
         });
     }
 
-    for (const width of [1024, 768]) {
-        test(`a white-label long name and wide logo keep the header intact at ${width}px`, async ({ page }) => {
+    for (const { width, fontPx } of [{ width: 1024 }, { width: 768 }, { width: 768, fontPx: 12 }]) {
+        const font = fontPx ? ` with a ${fontPx} px browser font` : "";
+        test(`a white-label long name and wide logo keep the header intact at ${width}px${font}`, async ({ page }) => {
+            if (fontPx) {
+                // Chrome's "Small" font setting: rem breakpoints start earlier, so `lg` applies at 768 px.
+                const cdp = await page.context().newCDPSession(page);
+                await cdp.send("Page.setFontSizes", { fontSizes: { standard: fontPx, fixed: fontPx } });
+            }
             await page.route("**/ui/branding.json*", (route) => route.fulfill({ json: WHITE_LABEL_BRANDING }));
             await page.route("**/me", (route) => route.fulfill({ json: { user: "jean-baptiste.delacroix@eviden.com" } }));
             await page.setViewportSize({ width, height: 800 });

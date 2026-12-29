@@ -229,7 +229,7 @@ const QuickJump: React.FC<QuickJumpProps> = (props) => {
                 aria-haspopup="dialog"
                 aria-keyshortcuts={apple ? "Meta+K" : "Control+K"}
                 title={t("quickJump.triggerLabel")}
-                className="flex h-9 w-9 min-w-9 shrink cursor-pointer items-center justify-center gap-2.5 rounded-lg border border-slate-200 bg-slate-100 px-0 text-sm text-slate-600 transition-colors hover:bg-slate-200 lg:w-[clamp(240px,32vw,480px)] lg:justify-between lg:px-3.5 dark:border-[#3f4659] dark:bg-[#242938] dark:text-slate-300 dark:hover:bg-[#2d3347]"
+                className="@container flex h-9 w-9 min-w-9 shrink cursor-pointer items-center justify-center gap-2.5 rounded-lg border border-slate-200 bg-slate-100 px-0 text-sm text-slate-600 transition-colors hover:bg-slate-200 lg:w-[clamp(240px,32vw,480px)] lg:justify-between lg:px-3.5 dark:border-[#3f4659] dark:bg-[#242938] dark:text-slate-300 dark:hover:bg-[#2d3347]"
                 data-testid="quick-jump-trigger"
             >
                 <span className="flex min-w-0 items-center gap-2.5">
@@ -238,7 +238,12 @@ const QuickJump: React.FC<QuickJumpProps> = (props) => {
                         {t("quickJump.triggerLabel")}
                     </span>
                 </span>
-                <span className="ml-3 hidden shrink-0 items-center gap-1 lg:flex" aria-hidden="true" data-testid="quick-jump-shortcut">
+                {/* Sized on the button itself: a squeezed search field (long white-label brand, small browser font) drops the hint instead of spilling it over the actions. */}
+                <span
+                    className="ml-3 hidden shrink-0 items-center gap-1 @min-[7rem]:flex"
+                    aria-hidden="true"
+                    data-testid="quick-jump-shortcut"
+                >
                     <kbd className={KBD_CLASS}>{apple ? "⌘" : "Ctrl"}</kbd>
                     <kbd className={KBD_CLASS}>K</kbd>
                 </span>
