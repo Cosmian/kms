@@ -84,19 +84,19 @@
     },
     "tour": {
         "welcomeTitle": "L'interface du KMS évolue",
-        "welcomeDescription": "Nous avons réorganisé l'en-tête pour accélérer la navigation et libérer de la place sur les écrans plus petits. Suivez une courte visite pour voir ce qui a bougé, ou passez-la et relancez-la quand vous voulez depuis Aide (?).",
-        "notNow": "Pas maintenant",
+        "welcomeDescription": "Nous avons réorganisé l'en-tête pour accélérer la navigation et libérer de la place sur les petits écrans. Voici un rapide aperçu des principaux changements.",
+        "notNow": "Fermer",
         "previous": "Précédent",
         "next": "Suivant",
         "finish": "Terminer",
         "quickJumpTitle": "Accès rapide ({{shortcut}})",
         "quickJumpDescription": "Accédez à n'importe quelle page ou outil cryptographique au clavier sans parcourir le menu latéral.",
-        "utilitiesTitle": "Téléchargement CLI, préférences et aide",
+        "utilitiesTitle": "CLI, préférences et aide",
         "utilitiesDescription": "Téléchargez le CLI, changez de thème ou de langue dans Préférences, et ouvrez la documentation ou cette visite depuis Aide.",
         "userMenuTitle": "Menu utilisateur et permissions",
-        "userMenuDescription": "Ouvrez ce menu pour voir votre identité complète, votre méthode d'authentification, votre statut Crypto Officer, vos droits de création et vous déconnecter.",
-        "hsmTitle": "Le statut des HSM passe en pied de page",
-        "hsmDescription": "Les instances HSM configurées et leurs slots apparaissent désormais ici en pied de page plutôt que dans l'en-tête. Survolez pour voir le détail ou cliquez pour ouvrir HSM Status.",
+        "userMenuDescription": "Ouvrez ce menu pour consulter votre identité, votre méthode d'authentification, votre statut Crypto Officer et vos droits de création, ou pour vous déconnecter.",
+        "hsmTitle": "L'état du HSM passe en pied de page",
+        "hsmDescription": "Les instances HSM configurées et leurs slots apparaissent désormais ici en pied de page plutôt que dans l'en-tête. Survolez l'indicateur pour voir le détail ou cliquez pour ouvrir État du HSM.",
         "hsmDescriptionEmpty": "Aucun HSM n'est configuré sur ce déploiement. S'il y en avait un, il apparaîtrait ici en pied de page plutôt que dans l'en-tête."
     }
 }
