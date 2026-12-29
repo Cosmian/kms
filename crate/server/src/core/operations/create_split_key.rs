@@ -22,6 +22,7 @@ use zeroize::Zeroizing;
 use crate::{
     core::{
         KMS,
+        opa::request_domain,
         operations::{disable_key::ensure_enabled, export_get::check_extractable_and_sensitive},
         retrieve_object_utils::retrieve_object_for_operation,
         uid_utils::ObjectHandle,
@@ -503,6 +504,7 @@ pub(crate) async fn create_split_key(
                 &split_key_obj,
                 &share_attrs,
                 &tags,
+                &request_domain(),
             )
             .await
         {

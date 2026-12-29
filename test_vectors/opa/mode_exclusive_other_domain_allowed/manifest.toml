@@ -14,7 +14,7 @@ requires_env = ["KMS_OPA_URL", "KMS_AUTH_SERVER_URL", "KMS_TEST_OPA_OTHER_DOMAIN
 backends = ["sqlite"]
 
 # JWT-based identity: other-domain CryptoOfficer (kms-opa-other realm).
-ignore = "not run before auto-discovery: enable once verified"
+custom_test = true
 [identities.other_domain]
 access_token_env = "KMS_TEST_OPA_OTHER_DOMAIN_JWT"
 

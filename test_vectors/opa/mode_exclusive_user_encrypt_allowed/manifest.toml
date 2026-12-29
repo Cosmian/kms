@@ -1,0 +1,39 @@
+name = "OPA Mode 2 (Exclusive): User-role JWT allowed Encrypt with a key it does not own"
+description = """
+OPA exclusive mode. The CryptoOfficer (default JWT client, owner) creates an AES key in
+its domain. A second user of the same domain holding only the `User` role
+(kms-opa-user, non-owner, no native grant) encrypts with it. Cryptographic operations
+are authorized by OPA like the other operations: `encrypt` is in `user_ops` and the
+domains match, so OPA allows it although the caller holds no native grant on the key.
+
+Ref: kms.rego user_ops set (FIPS 140-3 §7.4 "User" role; PKCS#11 v3.0 CKU_USER).
+"""
+requires_env = ["KMS_OPA_URL", "KMS_AUTH_SERVER_URL"]
+backends = ["sqlite"]
+
+# JWT-based identity: the env var is set by setup_auth_server_for_opa()
+# before any vector step runs.
+custom_test = true
+[identities.user_role]
+access_token_env = "KMS_TEST_OPA_USER_ROLE_JWT"
+
+[[steps]]
+operation = "Create"
+request = "step1_create.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+# User-role identity (non-owner, no grant): `encrypt` is in user_ops → OPA allows.
+[[steps]]
+operation = "Encrypt"
+request = "step2_encrypt.json"
+identity = "user_role"
+assert_success = true
+
+# Cleanup: officer (owner) destroys the key.
+[[steps]]
+operation = "Destroy"
+request = "step3_destroy.json"
+allow_failure = true

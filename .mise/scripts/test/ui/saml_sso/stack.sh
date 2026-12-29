@@ -163,12 +163,12 @@ wait_for_auth_verifier() {
   print_error "Auth Verifier not ready after ${AUTH_VERIFIER_TIMEOUT:-1800} s"
 }
 
-# Create the SAML realm on the Auth Verifier from the Keycloak metadata (dev super-admin admin/change_me).
+# Create the SAML realm on the Auth Verifier from the Keycloak metadata (bootstrap admin of saml_sso.toml).
 seed_saml_realm() {
   local jar="${SAML_SSO_DIR}/admin.cookies" code
   curl -ksSf -o "${SAML_SSO_DIR}/idp-metadata.xml" "${IDP_METADATA_URL}"
   code=$(curl -ks -o /dev/null -w '%{http_code}' -c "${jar}" -X POST \
-    -H "Authorization: Basic $(printf 'admin:change_me' | base64)" \
+    -H "Authorization: Basic $(printf 'admin:kms-test-admin-password' | base64)" \
     -H "Content-Type: application/json" -d '{}' "${AV_URL}/login?realm=_")
   [ "${code}" = 200 ] || print_error "Auth Verifier admin login returned ${code}"
 

@@ -21,7 +21,7 @@ TEST_DATA="${REPO_ROOT}/test_data/spire"
 KMS_CA_CERT="${TEST_DATA}/certs/ca.crt"
 # Test-only Auth Verifier admin credentials, the same as test:spire.
 AUTH_ADMIN_USER="admin"
-AUTH_ADMIN_PASSWORD="change_me"
+AUTH_ADMIN_PASSWORD="kms-test-admin-password"
 WORK_DIR="$(mktemp -d /tmp/kms-sops-XXXXXX)"
 AUTH_PID=""
 KMS_PID=""

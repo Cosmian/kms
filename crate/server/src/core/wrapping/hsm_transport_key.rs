@@ -162,6 +162,7 @@ pub(crate) async fn transported_hsm_key(
             hsm_owm.owner(),
             hsm_owm.state(),
             attributes.clone(),
+            hsm_owm.domain().to_owned(),
         )
     };
 

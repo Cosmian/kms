@@ -111,5 +111,5 @@ ckms sym keys destroy --key-id hsm::0::verify
 
 ## References
 
-- [Thales Luna HSM Docs](https://thalesdocs.com/luna/7.9/NetworkHSM/Content/Home.htm)
+- [Thales Luna HSM Docs](https://thalesdocs.com/gphsm/luna/7/docs/network/Content/Home_Luna.htm)
 - [Full Luna Guide](luna.md)

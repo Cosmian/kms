@@ -196,6 +196,9 @@ pub struct KMS {
 
     /// Server-wide key deriving internal, unguessable object UIDs; see [`KMS::internal_uid_key`].
     internal_uid_key: OnceCell<Zeroizing<Vec<u8>>>,
+
+    /// Optional OPA client for RBAC evaluation (Phases 7-8).
+    pub(crate) opa_client: Option<Arc<super::opa::OpaClient>>,
 }
 
 impl KMS {
@@ -429,6 +432,14 @@ impl KMS {
             Arc::new(AtomicU64::new(ts_seed.max(db_max + 1)))
         };
 
+        // Instantiate OPA client if configured.
+        let opa_client = server_params
+            .opa_params
+            .as_ref()
+            .map(|opa| super::opa::OpaClient::new(&opa.url))
+            .transpose()?
+            .map(Arc::new);
+
         // Instantiate the unified KMS RNG.
         let rng = Arc::new(KmsRng::new());
 
@@ -457,6 +468,7 @@ impl KMS {
             constraints: ConstraintStore::default(),
             defaults: DefaultsStore::default(),
             internal_uid_key: OnceCell::new(),
+            opa_client,
         };
         if kms.params.region_role == RegionRole::Leader {
             Box::pin(kms.claim_region_leadership()).await?;

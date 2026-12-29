@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="528" viewBox="0 0 820 528" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">OPA + Authentication Verifier: JWT issuance, KMS validation and OPA decision</title>
+  <desc id="d">An administrator creates a realm (the domain) and users with roles on the Authentication Verifier; the client logs in with POST /login and receives a JWT carrying sub, roles and as_rid. The client sends KMS requests over HTTPS with the JWT as bearer token; the KMS checks it against the Authentication Verifier JWKS and whoami endpoints, reads the object owner and domain from its database and asks the OPA server on 127.0.0.1:8181 whether kms.rego allows the operation.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .ret{stroke-dasharray:5 4}
+      .hot{stroke:#f14611;stroke-width:2}
+      .note{fill:#fff8c5;stroke:#d4a72c}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <marker id="ah-open" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0.5 0.5L8.5 4L0.5 7.5" fill="none" stroke="#57606a" stroke-width="1.5"/>
+    </marker>
+    <clipPath id="c1">
+      <rect x="300" y="248" width="170" height="104" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="630" y="248" width="166" height="104" rx="10"/>
+    </clipPath>
+    <symbol id="i-user" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="8" r="3.6"/>
+        <path d="M5 20c0-3.9 3.1-7 7-7s7 3.1 7 7"/>
+      </g>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3l7.5 3v5.5c0 4.5-3.2 8-7.5 9.5-4.3-1.5-7.5-5-7.5-9.5V6z"/>
+        <path d="M8.8 12l2.4 2.4 4.2-4.6"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="6" rx="1.5"/>
+        <rect x="4" y="14" width="16" height="6" rx="1.5"/>
+        <circle cx="7.5" cy="7" r=".7"/>
+        <circle cx="7.5" cy="17" r=".7"/>
+        <path d="M12 7h5M12 17h5"/>
+      </g>
+    </symbol>
+    <symbol id="i-db" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="12" cy="6" rx="7" ry="3"/>
+        <path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="280" y="216" width="530" height="296" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="292" y="236" fill="#f14611">KMS HOST</text>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M186 72L300 72" marker-end="url(#ah)"/>
+    <path class="edge ret" d="M300 112L186 112" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M630 84L470 84" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M101 136L101 300L300 300" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M385 248L385 136" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M470 272L630 272" marker-end="url(#ah-hot)"/>
+    <path class="edge ret" d="M630 328L470 328" marker-end="url(#ah-open)"/>
+    <path class="edge" d="M385 352L385 408" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="32" width="170" height="104" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-user" x="91" y="38.5" width="20" height="20"/>
+    <text class="t" x="101" y="78" text-anchor="middle">Client</text>
+    <text class="s" x="101" y="94" text-anchor="middle">ckms or curl</text>
+    <text class="s" x="101" y="110" text-anchor="middle">access_token = JWT</text>
+    <rect x="300" y="32" width="170" height="104" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-shield" x="375" y="38.5" width="20" height="20"/>
+    <text class="t" x="385" y="78" text-anchor="middle">Authentication</text>
+    <text class="t" x="385" y="94" text-anchor="middle">Verifier</text>
+    <text class="s" x="385" y="110" text-anchor="middle">port 8443</text>
+    <text class="s" x="385" y="126" text-anchor="middle">JWT: sub, roles, as_rid</text>
+    <rect x="630" y="32" width="166" height="104" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-user" x="703" y="38.5" width="20" height="20"/>
+    <text class="t" x="713" y="78" text-anchor="middle">Administrator</text>
+    <text class="s" x="713" y="94" text-anchor="middle">super-admin</text>
+    <text class="s" x="713" y="110" text-anchor="middle">of realm _</text>
+    <rect x="300" y="248" width="170" height="104" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="300" y="248" width="170" height="4" fill="#f14611" clip-path="url(#c1)"/>
+    <use href="#i-kms" x="375" y="254.5" width="20" height="20"/>
+    <text class="t" x="385" y="294" text-anchor="middle">KMS server</text>
+    <text class="s" x="385" y="310" text-anchor="middle">[auth_verifier]</text>
+    <text class="s" x="385" y="326" text-anchor="middle">opa_mode = enforcing</text>
+    <text class="s" x="385" y="342" text-anchor="middle">or exclusive</text>
+    <rect x="630" y="248" width="166" height="104" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="630" y="248" width="166" height="4" fill="#6e7781" clip-path="url(#c2)"/>
+    <use href="#i-server" x="703" y="254.5" width="20" height="20"/>
+    <text class="t" x="713" y="294" text-anchor="middle">OPA server</text>
+    <text class="s" x="713" y="310" text-anchor="middle">127.0.0.1:8181</text>
+    <text class="s" x="713" y="326" text-anchor="middle">loads kms.rego</text>
+    <rect x="300" y="408" width="170" height="88" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-db" x="375" y="414.5" width="20" height="20"/>
+    <text class="t" x="385" y="454" text-anchor="middle">KMS database</text>
+    <text class="s" x="385" y="470" text-anchor="middle">sqlite_path</text>
+    <rect class="note" x="500" y="408" width="296" height="84" rx="6" stroke-width="1.2"/>
+  </g>
+  <g id="labels">
+    <rect x="197" y="61" width="92" height="22" rx="9" fill="#fff" stroke="#d0d7de"/>
+    <text class="lbl" x="243" y="77" text-anchor="middle">POST /login</text>
+    <rect x="201" y="101" width="84" height="22" rx="9" fill="#fff" stroke="#d0d7de"/>
+    <text class="lbl" x="243" y="117" text-anchor="middle">JWT (_ea_)</text>
+    <rect x="495" y="65" width="110" height="38" rx="9" fill="#fff" stroke="#d0d7de"/>
+    <text class="lbl" x="550" y="81" text-anchor="middle">create realm,</text>
+    <text class="lbl" x="550" y="97" text-anchor="middle">users + roles</text>
+    <rect x="142" y="281" width="96" height="38" rx="9" fill="#fff" stroke="#d0d7de"/>
+    <text class="lbl" x="190" y="297" text-anchor="middle">Bearer JWT</text>
+    <text class="lbl" x="190" y="313" text-anchor="middle">HTTPS :9998</text>
+    <rect x="283" y="163" width="204" height="38" rx="9" fill="#fff" stroke="#d0d7de"/>
+    <text class="lbl" x="385" y="179" text-anchor="middle">GET /.well-known/jwks.json</text>
+    <text class="lbl" x="385" y="195" text-anchor="middle">GET /whoami</text>
+    <rect x="480" y="253" width="140" height="38" rx="9" fill="#fff" stroke="#d0d7de"/>
+    <text class="lbl" x="550" y="269" text-anchor="middle">POST</text>
+    <text class="lbl" x="550" y="285" text-anchor="middle">/v1/data/kms/allow</text>
+    <rect x="473" y="317" width="154" height="22" rx="9" fill="#fff" stroke="#d0d7de"/>
+    <text class="lbl" x="550" y="333" text-anchor="middle">{result: true/false}</text>
+    <rect x="333" y="369" width="104" height="22" rx="9" fill="#fff" stroke="#d0d7de"/>
+    <text class="lbl" x="385" y="385" text-anchor="middle">owner, domain</text>
+    <text class="s" x="648" y="430" text-anchor="middle">enforcing (Mode 3): native permissions</text>
+    <text class="s" x="648" y="446" text-anchor="middle">kept for Crypto Officers and</text>
+    <text class="s" x="648" y="462" text-anchor="middle">HSM-backed objects. Unreachable OPA:</text>
+    <text class="s" x="648" y="478" text-anchor="middle">every request is denied</text>
+  </g>
+</svg>

@@ -64,6 +64,32 @@ fn extract_user_claim<'a>(
     Err(jwt_log_errors)
 }
 
+/// OPA roles (`roles`) and object domain (`as_rid`) taken from a validated claim set.
+///
+/// Only issuers listed in `--jwt-trust-authorization-claims` are trusted with them: any
+/// other `--jwt-auth-provider` (e.g. a public `IdP` whose users edit their own claims)
+/// could otherwise grant itself OPA roles or another tenant's domain. Untrusted issuers
+/// still authenticate, with no roles and no domain.
+fn authorization_claims(
+    user_claim: &UserClaim,
+    trust_authorization_claims: bool,
+) -> (Vec<String>, Option<String>) {
+    if trust_authorization_claims {
+        return (
+            user_claim.roles.clone().unwrap_or_default(),
+            user_claim.domain.clone(),
+        );
+    }
+    if user_claim.roles.is_some() || user_claim.domain.is_some() {
+        debug!(
+            "ignoring authorization claims from an issuer not listed in \
+             --jwt-trust-authorization-claims: roles={:?} domain={:?}",
+            user_claim.roles, user_claim.domain
+        );
+    }
+    (Vec::new(), None)
+}
+
 /// `true` when the claim set names at least one non-empty audience. `jsonwebtoken` only
 /// compares `aud` with the expected audience when the claim is present, so a token without
 /// any audience would otherwise pass audience validation; tokens identified by their `sub`
@@ -93,7 +119,12 @@ fn namespaced_user_id(id: &str, issuer_namespace: Option<&str>) -> UserId {
 ///   is present, so without this check an SVID minted for *another* service (or one without
 ///   any audience) could be replayed against the KMS. The SPIFFE JWT-SVID specification
 ///   requires validators to reject SVIDs whose audience does not include their own.
-fn spiffe_authenticated_user(user_claim: &UserClaim) -> KResult<AuthenticatedUser> {
+///
+/// `roles`/`as_rid` are kept only when `trust_authorization_claims` (see [`authorization_claims`]).
+fn spiffe_authenticated_user(
+    user_claim: &UserClaim,
+    trust_authorization_claims: bool,
+) -> KResult<AuthenticatedUser> {
     let sub = user_claim
         .sub
         .as_deref()
@@ -102,17 +133,20 @@ fn spiffe_authenticated_user(user_claim: &UserClaim) -> KResult<AuthenticatedUse
             KmsError::InvalidRequest("JWT-SVID subject must be a spiffe:// ID".to_owned())
         })?;
     if !has_audience(user_claim) {
-        warn!("JWT-SVID for {sub} rejected: missing or empty 'aud' claim");
+        warn!("JWT-SVID for {sub:?} rejected: missing or empty 'aud' claim");
         return Err(KmsError::InvalidRequest(
             "JWT-SVID must carry a non-empty 'aud' claim".to_owned(),
         ));
     }
-    debug!("JWT-SVID access granted to {sub}!");
+    debug!("JWT-SVID access granted to {sub:?}!");
     let username = UserId::from(sub);
     reject_reserved_service_identity(&username)?;
+    let (roles, domain) = authorization_claims(user_claim, trust_authorization_claims);
     Ok(AuthenticatedUser {
         username,
         auth_method: AuthMethod::JwtSvid,
+        roles,
+        domain,
     })
 }
 
@@ -128,9 +162,12 @@ fn spiffe_authenticated_user(user_claim: &UserClaim) -> KResult<AuthenticatedUse
 ///
 /// Like an email, the subject is suffixed `#<issuer>` for secondary identity providers:
 /// subjects such as `system:serviceaccount:<ns>:<name>` are not unique across issuers.
+///
+/// `roles`/`as_rid` are kept only when `config.trust_authorization_claims` (see
+/// [`authorization_claims`]).
 fn subject_authenticated_user(
     user_claim: &UserClaim,
-    issuer_namespace: Option<&str>,
+    config: &JwtConfig,
 ) -> KResult<AuthenticatedUser> {
     let sub = user_claim
         .sub
@@ -149,50 +186,68 @@ fn subject_authenticated_user(
             "JWT identified by its 'sub' claim must carry a non-empty 'aud' claim".to_owned(),
         ));
     }
-    let username = namespaced_user_id(sub, issuer_namespace);
+    let username = namespaced_user_id(sub, config.issuer_namespace.as_deref());
     reject_reserved_service_identity(&username)?;
     debug!("JWT subject access granted to {sub}");
+    let (roles, domain) = authorization_claims(user_claim, config.trust_authorization_claims);
     Ok(AuthenticatedUser {
         username,
         auth_method: AuthMethod::JwtSubject,
+        roles,
+        domain,
     })
 }
 
 /// Resolve an [`AuthenticatedUser`] from a claim set validated by `config`.
 ///
 /// In order:
-/// 1. a verified `email` takes priority when present and is namespaced for secondary identity
-///    providers; an unverified email is rejected, never replaced by `sub`;
+/// 1. a verified `email` takes priority when present (a blank `email` counts as absent) and
+///    is namespaced for secondary identity providers; an unverified email is rejected, never
+///    replaced by `sub`;
 /// 2. no `email`, `config.accept_spiffe_subject` (`--jwt-svid-auth`) and `sub` is a SPIFFE ID:
 ///    SPIFFE JWT-SVID (see [`spiffe_authenticated_user`]);
 /// 3. no `email` and `config.accept_any_subject` (`--jwt-subject-auth`): the `sub` claim (see
 ///    [`subject_authenticated_user`]);
 /// 4. otherwise the pre-existing "no email in JWT" rejection.
+///
+/// `roles`/`as_rid` are kept only when the validating issuer is listed in
+/// `--jwt-trust-authorization-claims` (`config.trust_authorization_claims`, see
+/// [`authorization_claims`]).
 fn resolve_authenticated_user(
     user_claim: &UserClaim,
     config: &JwtConfig,
 ) -> KResult<AuthenticatedUser> {
     let issuer_namespace = config.issuer_namespace.as_deref();
-    if let Some(email) = user_claim.email.as_deref() {
+    let trust_authorization_claims = config.trust_authorization_claims;
+    if let Some(email) = user_claim
+        .email
+        .as_deref()
+        .filter(|email| !email.trim().is_empty())
+    {
         if user_claim.email_verified != Some(true) {
             return Err(KmsError::Unauthorized(
                 "JWT email is not verified (email_verified must be true)".to_owned(),
             ));
         }
+        // Claims are attacker-influenced text: log them escaped (`{:?}`), never raw.
+        debug!("JWT Access granted to {email:?}!");
         let username = namespaced_user_id(email, issuer_namespace);
         reject_reserved_service_identity(&username)?;
+        let (roles, domain) = authorization_claims(user_claim, trust_authorization_claims);
         return Ok(AuthenticatedUser {
             username,
             auth_method: AuthMethod::OidcJwt,
+            roles,
+            domain,
         });
     }
     if config.accept_spiffe_subject && user_claim.sub.as_deref().is_some_and(is_spiffe_id) {
         // SPIFFE JWT-SVID: no email claim, but a validated spiffe:// subject and the
         // issuer's config explicitly opted in via `--jwt-svid-auth`.
-        return spiffe_authenticated_user(user_claim);
+        return spiffe_authenticated_user(user_claim, trust_authorization_claims);
     }
     if config.accept_any_subject {
-        return subject_authenticated_user(user_claim, issuer_namespace);
+        return subject_authenticated_user(user_claim, config);
     }
     // JWT is valid but missing the required email claim, and no subject-based
     // identity (`--jwt-svid-auth` / `--jwt-subject-auth`) applies
@@ -201,15 +256,16 @@ fn resolve_authenticated_user(
 }
 
 /// Validate `token` against every SPIFFE-enabled configuration, returning the first
-/// successfully validated claim set or the collected validation errors.
+/// successfully validated claim set, with the `trust_authorization_claims` flag of the
+/// configuration that validated it, or the collected validation errors.
 fn extract_svid_claim(
     spiffe_configs: &[&JwtConfig],
     token: &str,
-) -> Result<UserClaim, Vec<KmsError>> {
+) -> Result<(UserClaim, bool), Vec<KmsError>> {
     let mut errors = Vec::new();
     for config in spiffe_configs {
         match config.validate_authentication_token(token, true) {
-            Ok(claim) => return Ok(claim),
+            Ok(claim) => return Ok((claim, config.trust_authorization_claims)),
             Err(error) => errors.push(error),
         }
     }
@@ -248,7 +304,9 @@ pub(crate) async fn validate_jwt_svid(
     }
 
     match claim {
-        Ok(user_claim) => spiffe_authenticated_user(&user_claim),
+        Ok((user_claim, trust_authorization_claims)) => {
+            spiffe_authenticated_user(&user_claim, trust_authorization_claims)
+        }
         Err(errors) => {
             for error in &errors {
                 warn!("{error:?}");
@@ -351,6 +409,8 @@ mod tests {
             exp: None,
             nbf: None,
             jti: None,
+            roles: None,
+            domain: None,
             role: None,
             resource_name: None,
             perimeter_id: None,
@@ -380,6 +440,155 @@ mod tests {
             resolve_authenticated_user(&user_claim, &config(true).await).expect("must be accepted");
         assert_eq!(user.username, UserId::from("a@b.com"));
         assert_eq!(user.auth_method, AuthMethod::OidcJwt);
+    }
+
+    #[tokio::test]
+    async fn blank_email_does_not_override_an_opted_in_spiffe_subject() {
+        let config = config(true).await;
+        for email in ["", "   "] {
+            let mut user_claim = subject_claim(SPIFFE_ID);
+            user_claim.email = Some(email.to_owned());
+            let user = resolve_authenticated_user(&user_claim, &config)
+                .expect("blank email must fall back to the opted-in SPIFFE subject");
+            assert_eq!(user.username, UserId::from(SPIFFE_ID));
+            assert_eq!(user.auth_method, AuthMethod::JwtSvid);
+        }
+    }
+
+    #[tokio::test]
+    async fn blank_email_without_an_opted_in_spiffe_subject_is_rejected() {
+        let config = config(false).await;
+        for email in ["", "   "] {
+            let user_claim = claim(Some("user@example.com"), Some(email));
+            let error = resolve_authenticated_user(&user_claim, &config)
+                .expect_err("blank email must not become an authenticated identity");
+            assert!(error.to_string().contains("No email in JWT"), "{error}");
+        }
+    }
+
+    #[test]
+    fn only_auth_server_domain_claim_names_populate_rbac_domain() {
+        let bare_domain: UserClaim = serde_json::from_value(serde_json::json!({
+            "domain": "untrusted.example",
+        }))
+        .expect("valid claims");
+        assert!(bare_domain.domain.is_none());
+
+        let auth_server_domain: UserClaim = serde_json::from_value(serde_json::json!({
+            "as_rid": "trusted.example",
+        }))
+        .expect("valid claims");
+        assert_eq!(
+            auth_server_domain.domain.as_deref(),
+            Some("trusted.example")
+        );
+    }
+
+    #[tokio::test]
+    async fn reserved_service_identity_is_rejected_as_jwt_subject() {
+        let user_claim = claim(Some(crate::routes::aws_xks::AWS_XKS_SERVICE_USER), None);
+        let error = resolve_authenticated_user(&user_claim, &config(true).await)
+            .expect_err("reserved service identity must not be accepted as a JWT subject");
+        assert!(error.to_string().contains("No email in JWT"));
+    }
+
+    /// A claim set carrying OPA roles and an `as_rid` domain.
+    fn authorization_claim(sub: Option<&str>, email: Option<&str>) -> UserClaim {
+        UserClaim {
+            roles: Some(vec!["Admin".to_owned()]),
+            domain: Some("example".to_owned()),
+            aud: Some(vec!["cosmian-kms".to_owned()]),
+            ..claim(sub, email)
+        }
+    }
+
+    /// One claim set per identity path (email, SPIFFE subject, `--jwt-subject-auth` subject),
+    /// each with the configuration that accepts it and the expected username.
+    async fn authorization_cases() -> [(UserClaim, JwtConfig, &'static str); 3] {
+        [
+            (
+                authorization_claim(None, Some("a@b.com")),
+                config(false).await,
+                "a@b.com",
+            ),
+            (
+                authorization_claim(Some(SPIFFE_ID), None),
+                config(true).await,
+                SPIFFE_ID,
+            ),
+            (
+                authorization_claim(Some(K8S_SUB), None),
+                subject_config(None).await,
+                K8S_SUB,
+            ),
+        ]
+    }
+
+    /// Issuers listed in `--jwt-trust-authorization-claims` keep their roles and domain.
+    #[tokio::test]
+    async fn trusted_issuer_roles_and_domain_are_preserved_for_opa() {
+        for (user_claim, config, _) in authorization_cases().await {
+            let config = JwtConfig {
+                trust_authorization_claims: true,
+                ..config
+            };
+            let user = resolve_authenticated_user(&user_claim, &config).expect("must be accepted");
+            assert_eq!(user.roles, ["Admin"]);
+            assert_eq!(user.domain.as_deref(), Some("example"));
+        }
+    }
+
+    /// S3: by default an issuer is not trusted with `roles`/`as_rid`: the user still
+    /// authenticates, but with no roles and no domain, so it cannot grant itself OPA roles.
+    #[tokio::test]
+    async fn untrusted_issuer_roles_and_domain_are_ignored() {
+        for (user_claim, config, expected) in authorization_cases().await {
+            let user = resolve_authenticated_user(&user_claim, &config)
+                .expect("an untrusted issuer must still authenticate");
+            assert_eq!(user.username, UserId::from(expected));
+            assert_eq!(user.roles, Vec::<String>::new());
+            assert_eq!(user.domain, None);
+        }
+    }
+
+    /// The trust flag is read from the configuration that validated the bearer token.
+    #[tokio::test]
+    async fn handle_jwt_uses_the_validating_issuer_trust_flag() {
+        for trust_authorization_claims in [false, true] {
+            let configs = Arc::new(vec![JwtConfig {
+                trust_authorization_claims,
+                ..config(false).await
+            }]);
+            let request = actix_web::test::TestRequest::default()
+                .insert_header((
+                    AUTHORIZATION,
+                    format!(
+                        "Bearer {}",
+                        sign_test_jwt(&authorization_claim(None, Some("a@x")))
+                    ),
+                ))
+                .to_srv_request();
+            let user = handle_jwt(configs, &request).await.expect("verified email");
+            assert_eq!(!user.roles.is_empty(), trust_authorization_claims);
+            assert_eq!(user.domain.is_some(), trust_authorization_claims);
+        }
+    }
+
+    /// `/ui/login_svid` applies the trust flag of the SPIFFE configuration that validated the SVID.
+    #[tokio::test]
+    async fn validate_jwt_svid_uses_the_validating_issuer_trust_flag() {
+        let token = sign_test_jwt(&authorization_claim(Some(SPIFFE_ID), None));
+        for trust_authorization_claims in [false, true] {
+            let configs = vec![JwtConfig {
+                trust_authorization_claims,
+                ..config(true).await
+            }];
+            let user = validate_jwt_svid(&configs, &token)
+                .await
+                .expect("SPIFFE subject must be accepted");
+            assert_eq!(!user.roles.is_empty(), trust_authorization_claims);
+            assert_eq!(user.domain.is_some(), trust_authorization_claims);
+        }
     }
 
     /// A SPIFFE JWT-SVID (`sub = spiffe://...`, no `email`) is accepted only when
@@ -775,6 +984,7 @@ mod tests {
             issuer_namespace: None,
             jwks: Arc::new(empty_jwks_manager().await),
             accept_spiffe_subject,
+            trust_authorization_claims: false,
             accept_any_subject: false,
         }
     }
@@ -935,6 +1145,7 @@ mod real_validation {
             issuer_namespace: None,
             jwks: Arc::new(jwks),
             accept_spiffe_subject: true,
+            trust_authorization_claims: false,
             accept_any_subject: true,
         }
     }
@@ -1087,7 +1298,34 @@ mod real_validation {
     /// SPIFFE-specific subject and audience requirements.
     fn accept(config: &JwtConfig, token: &str) -> crate::result::KResult<super::AuthenticatedUser> {
         let claim = config.validate_signed_token(token, true)?;
-        spiffe_authenticated_user(&claim)
+        spiffe_authenticated_user(&claim, false)
+    }
+
+    #[tokio::test]
+    async fn token_without_issuer_is_rejected_for_non_spiffe_auth() {
+        let key = generate_key();
+        let mut config = config(&key).await;
+        config.accept_spiffe_subject = false;
+        let mut claims = valid_claims();
+        claims.as_object_mut().expect("object").remove("iss");
+        let token = sign(&key, KID, Algorithm::ES256, &claims);
+
+        config
+            .validate_signed_token(&token, true)
+            .expect_err("non-SPIFFE tokens must carry the configured issuer");
+    }
+
+    #[tokio::test]
+    async fn token_without_configured_audience_is_rejected() {
+        let key = generate_key();
+        let config = config(&key).await;
+        let mut claims = valid_claims();
+        claims.as_object_mut().expect("object").remove("aud");
+        let token = sign(&key, KID, Algorithm::ES256, &claims);
+
+        config
+            .validate_signed_token(&token, true)
+            .expect_err("tokens must carry the configured audience");
     }
 
     #[tokio::test]

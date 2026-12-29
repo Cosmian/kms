@@ -124,6 +124,9 @@ pub(crate) struct RedisDbObject {
     /// Bumped on every write; legacy records (no field) deserialize as 0.
     #[serde(rename = "v", default)]
     pub(crate) version: u64,
+    /// The authorization domain associated with this object.
+    #[serde(rename = "d", default)]
+    pub(crate) domain: String,
 }
 
 impl RedisDbObject {
@@ -143,6 +146,7 @@ impl RedisDbObject {
             tags,
             attributes: Some(attributes),
             version: 0,
+            domain: String::new(),
         }
     }
 

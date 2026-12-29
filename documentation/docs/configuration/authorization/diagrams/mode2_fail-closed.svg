@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="312" viewBox="0 0 800 312" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Fail-closed: only a reachable OPA returning true allows the request</title>
+  <desc id="d">The KMS sends the query to OPA. A reachable OPA returning result true allows the request; result false, a timeout, an error, a non-2xx status or a response parse failure denies it.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M176 160L240 160" marker-end="url(#ah)"/>
+    <path class="edge" d="M330 110L330 64Q330 56 338 56L620 56" marker-end="url(#ah)"/>
+    <path class="edge" d="M420 160L620 160" marker-end="url(#ah)"/>
+    <path class="edge" d="M375 185L375 220Q375 228 383 228L620 228" marker-end="url(#ah)"/>
+    <path class="edge" d="M330 210L330 264Q330 272 338 272L620 272" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="16" y="136" width="160" height="48" rx="18" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="96" y="165" text-anchor="middle">KMS sends query</text>
+    <polygon points="330,110 420,160 330,210 240,160" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="330" y="156.5" text-anchor="middle">OPA</text>
+    <text class="lbl" x="330" y="172.5" text-anchor="middle">reachable?</text>
+    <rect x="620" y="32" width="160" height="48" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="700" y="61" text-anchor="middle">Allow</text>
+    <rect x="620" y="136" width="160" height="160" rx="18" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="700" y="221" text-anchor="middle">Deny</text>
+  </g>
+  <g id="labels">
+    <rect x="412" y="45" width="126" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="475" y="61" text-anchor="middle" fill="#1a7f37">Yes, result=true</text>
+    <rect x="454" y="149" width="133" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="520.5" y="165" text-anchor="middle" fill="#cf222e">Yes, result=false</text>
+    <rect x="406" y="217" width="188" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="500" y="233" text-anchor="middle" fill="#cf222e">Timeout / error / non-2xx</text>
+    <rect x="391" y="261" width="168" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="475" y="277" text-anchor="middle" fill="#cf222e">Response parse failure</text>
+  </g>
+</svg>

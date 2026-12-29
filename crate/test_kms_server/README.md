@@ -418,6 +418,7 @@ replays the steps sequentially.
 | OPA | `opa/mode_exclusive_native_co_cert_denied` | OPA exclusive mode. A client authenticated via mTLS (cert CN = <owner.client@acme.com>) | 1 |
 | OPA | `opa/mode_exclusive_other_domain_allowed` | OPA exclusive mode. A CryptoOfficer from realm `kms-opa-other` (domain=kms-opa-other) | 3 |
 | OPA | `opa/mode_exclusive_super_admin_cross_domain` | OPA exclusive mode — SuperAdmin cross-domain positive test. | 3 |
+| OPA | `opa/mode_exclusive_user_encrypt_allowed` | OPA exclusive mode. The CryptoOfficer (default JWT client, owner) creates an AES key in | 3 |
 | OPA | `opa/mode_exclusive_user_role_denied` | OPA exclusive mode. The CryptoOfficer (default JWT client, owner) creates an AES key. | 3 |
 | OPA | `opa/mode_exclusive_user_wrong_domain` | OPA exclusive mode — multi-tenant isolation. | 3 |
 | OPA | `opa/mode_exclusive_wrong_domain` | OPA exclusive mode. The CryptoOfficer from realm `kms-opa-test` (default JWT client, | 3 |
@@ -814,11 +815,14 @@ description = "Creates an AES-256 symmetric key and retrieves it via Get"
 # kmip_version = [3, 0]
 
 # Optional: named identities for multi-user (access control) tests.
+# Each identity sets exactly one of: client_cert + client_key, access_token, access_token_env.
 # [identities.owner]
 # client_cert = "test_data/certificates/client_server/owner/owner.client.acme.com.crt"
 # client_key = "test_data/certificates/client_server/owner/owner.client.acme.com.key"
-# client_pkcs12 = "test_data/certificates/client_server/owner/owner.client.acme.com.p12"
-# client_pkcs12_password = "password"
+# [identities.workload]
+# access_token = "<bearer JWT>"
+# [identities.auditor]
+# access_token_env = "KMS_TEST_OPA_AUDITOR_JWT"   # env var set by the test setup
 
 # Steps executed sequentially against the KMS server
 [[steps]]
