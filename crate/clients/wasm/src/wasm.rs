@@ -779,6 +779,12 @@ pub struct LocateTtlvRequestOptions {
     /// Date ranges, as `NAME=START..END` with Unix seconds bounds.
     #[serde(default, deserialize_with = "undefined_as_default")]
     pub date_ranges: Vec<String>,
+    /// KMIP `MaximumItems`: largest number of identifiers to return.
+    #[serde(default, deserialize_with = "lenient_option_number")]
+    pub maximum_items: Option<i32>,
+    /// KMIP `OffsetItems`: number of matching objects to skip.
+    #[serde(default, deserialize_with = "lenient_option_number")]
+    pub offset_items: Option<i32>,
 }
 
 #[wasm_bindgen]
@@ -794,6 +800,8 @@ pub fn locate_ttlv_request(options: JsValue) -> Result<JsValue, JsValue> {
         certificate_id,
         vendor_attributes,
         date_ranges,
+        maximum_items,
+        offset_items,
     } = serde_wasm_bindgen::from_value(options)
         .map_err(|e| JsValue::from_str(&format!("Invalid options: {e}")))?;
     let vendor_attributes = vendor_attributes
@@ -843,6 +851,8 @@ pub fn locate_ttlv_request(options: JsValue) -> Result<JsValue, JsValue> {
             object_type,
             vendor_attributes,
             date_ranges,
+            maximum_items,
+            offset_items,
         },
         &ObjectLinkIds {
             certificate_id,

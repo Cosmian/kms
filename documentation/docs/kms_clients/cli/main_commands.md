@@ -4365,6 +4365,13 @@ where the bounds are Unix timestamps in seconds.
 `LastChangeDate` or `RotateDate` (case insensitive).
 To restrict several dates, use the option multiple times.
 
+`--maximum-items <N>` Return at most this many identifiers (KMIP `MaximumItems`).
+The server returns at most 1000 identifiers per request, whatever the value.
+When more objects may match, a hint with the next `--offset-items` is printed on stderr.
+
+`--offset-items <N>` Skip this many matching objects before the first returned one (KMIP `OffsetItems`).
+Use it with `--maximum-items` to page through the results.
+
 
 
 ---
