@@ -10,7 +10,7 @@ name: kms-rbac-rego
 services:
   keycloak:
     # Third-party images are pinned by digest (dependencies.instructions.md, rule 4.19).
-    image: quay.io/keycloak/keycloak:26.8.1@sha256:3f3c5f8e03c614774b4bd9173b88391fefa4153bfc010d8012d59ad825377332
+    image: quay.io/keycloak/keycloak:26.8.4-2@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
     command: [start, --import-realm]
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:?copy .env.example to .env}
@@ -55,7 +55,7 @@ services:
           - keycloak.localhost
 
   opa:
-    image: openpolicyagent/opa:1.22.0-static-debug@sha256:b5dde1457f91dd775a72b7865e6b3d0deb537ddf474726dc356ecb01f970ac4d
+    image: openpolicyagent/opa:1.23.3-static-debug@sha256:cbd918c3cf5c701343c5a6fdb1b7851dd1750b6448b964c02d5b35b32f77e1a0
     command:
       - run
       - --server
