@@ -292,7 +292,16 @@ test.describe("Masthead utilities, user menu and footer HSM", () => {
             await page.route("**/me", (route) => route.fulfill({ json: { user: "jean-baptiste.delacroix@eviden.com" } }));
             await page.setViewportSize({ width, height: 800 });
             await gotoAndWait(page, "/ui/locate");
-            await expect(page.getByTestId("header-title-short")).toHaveText(WHITE_LABEL_BRANDING.logoAlt);
+            const title = page.getByTestId("header-title-short");
+            await expect(title).toBeVisible();
+            await expect(title).toHaveText(WHITE_LABEL_BRANDING.logoAlt);
+            // The fix must shrink the brand, not hide it.
+            const logo = page.getByTestId("header-home-link").locator("img");
+            await expect(logo).toBeVisible();
+            await expect.poll(() => logo.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+            const logoBox = await logo.boundingBox();
+            if (!logoBox) throw new Error("header logo has no layout box");
+            expect(logoBox.width).toBeLessThanOrEqual(192);
             await expectHeaderZonesApart(page, width);
         });
     }
