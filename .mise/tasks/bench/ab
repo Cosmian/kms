@@ -42,7 +42,7 @@ else
   mkdir -p "${AB}"
   git -C "${ROOT}" worktree add --force --detach "${WT}" "${SHA}"
 fi
-git -C "${WT}" submodule update --init --recursive --quiet
+# No submodules: building and running bench:load needs none, and old pins can be unfetchable.
 mise trust --quiet "${WT}/mise.toml"
 rm -rf "${AB}/www" "${OUT}"
 mkdir -p "${WWW}" "${OUT}"
