@@ -8,6 +8,7 @@ mod hashing;
 pub mod ocsp;
 pub(crate) mod ocsp_ffi;
 pub mod oid;
+mod pqc;
 mod private_key;
 mod public_key;
 pub mod scep_cms;
@@ -23,5 +24,6 @@ pub use certificate::{
 pub use hashing::{
     hashing_algorithm_to_openssl, hashing_algorithm_to_openssl_ref, x509_signing_digest,
 };
+pub use pqc::pqc_algorithm;
 pub use private_key::{kmip_private_key_to_openssl, openssl_private_key_to_kmip};
 pub use public_key::{kmip_public_key_to_openssl, openssl_public_key_to_kmip};

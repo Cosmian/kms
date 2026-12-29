@@ -1,0 +1,76 @@
+name = "ML-KEM-512 import from DER, Encapsulate / Decapsulate"
+description = "Imports an ML-KEM-512 key pair from PKCS#8 / SPKI DER without a CryptographicAlgorithm: the algorithm is read from the key and the imported keys encapsulate and decapsulate"
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_keypair.json"
+assert_success = true
+
+[steps.capture]
+private_key_id = "PrivateKeyUniqueIdentifier"
+public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Get"
+request = "step2_get_private_key.json"
+assert_success = true
+
+[steps.capture]
+private_der = "KeyMaterial"
+
+[[steps]]
+operation = "Get"
+request = "step3_get_public_key.json"
+assert_success = true
+
+[steps.capture]
+public_der = "KeyMaterial"
+
+[[steps]]
+operation = "Import"
+request = "step4_import_private_key.json"
+assert_success = true
+
+[steps.capture]
+imported_private_key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step5_get_private_key_attributes.json"
+assert_success = true
+
+[steps.assert_fields]
+CryptographicAlgorithm = "MLKEM_512"
+
+[[steps]]
+operation = "Import"
+request = "step6_import_public_key.json"
+assert_success = true
+
+[steps.capture]
+imported_public_key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step7_get_public_key_attributes.json"
+assert_success = true
+
+[steps.assert_fields]
+CryptographicAlgorithm = "MLKEM_512"
+
+[[steps]]
+operation = "Encrypt"
+request = "step8_encapsulate.json"
+assert_success = true
+
+[steps.capture]
+shared_secret = "Data:kem_shared_secret"
+ciphertext = "Data:kem_encapsulation"
+
+[[steps]]
+operation = "Decrypt"
+request = "step9_decapsulate.json"
+assert_success = true
+
+[steps.assert_fields]
+Data = "{{shared_secret}}"
