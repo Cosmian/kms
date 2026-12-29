@@ -212,76 +212,98 @@ pub(crate) struct SignTransitResponse {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-/// Map an OpenSSL key `Id` to a transit key type (`ed25519`).
-fn transit_key_type_from_pkey_id(id: openssl::pkey::Id) -> Option<&'static str> {
-    (id == openssl::pkey::Id::ED25519).then_some("ed25519")
-}
-
-/// Map a KMIP `RecommendedCurve` to a transit key type (`ed25519`).
-fn transit_key_type_from_curve(curve: Option<RecommendedCurve>) -> Option<&'static str> {
-    matches!(curve, Some(RecommendedCurve::CURVEED25519)).then_some("ed25519")
-}
-
-/// Map a KMIP `CryptographicAlgorithm` to a transit key type (`ml-dsa-65`).
-fn transit_key_type_from_alg(alg: Option<CryptographicAlgorithm>) -> Option<&'static str> {
-    matches!(alg, Some(CryptographicAlgorithm::MLDSA_65)).then_some("ml-dsa-65")
-}
-
 /// Map a Vault key type string to a `RecommendedCurve` (`ed25519`).
 fn curve_from_key_type(key_type: &str) -> Option<RecommendedCurve> {
     (key_type == "ed25519").then_some(RecommendedCurve::CURVEED25519)
 }
 
-/// Derive the Vault transit key type string from an OpenSSL `PKey<Public>`.
-///
-/// Reading the curve from the actual key material is authoritative; the
-/// `find` result's `Attributes` often omits `cryptographic_domain_parameters`
-/// for keys created via `create_ec_key_pair_request`, causing P-384 keys to
-/// be incorrectly reported as `ecdsa-p256` when relying on stored attrs alone.
-fn transit_key_type_from_pkey(pkey: &openssl::pkey::PKey<openssl::pkey::Public>) -> &'static str {
-    use openssl::pkey::Id;
-
-    match pkey.id() {
-        Id::EC => pkey
-            .ec_key()
-            .map_or("ecdsa-p256", |ec| match ec.group().curve_name() {
-                Some(openssl::nid::Nid::SECP384R1) => "ecdsa-p384",
-                _ => "ecdsa-p256",
-            }),
-        Id::RSA => match pkey.rsa().map(|r| r.size() * 8) {
-            Ok(4096) => "rsa-4096",
-            _ => "rsa-2048",
-        },
-        other => transit_key_type_from_pkey_id(other).unwrap_or("ecdsa-p256"),
+/// Vault transit type of an RSA key of `bits`, `None` for a size Vault does not define.
+const fn transit_rsa_key_type(bits: u32) -> Option<&'static str> {
+    match bits {
+        2048 => Some("rsa-2048"),
+        3072 => Some("rsa-3072"),
+        4096 => Some("rsa-4096"),
+        _ => None,
     }
 }
 
-/// Derive a Vault transit key type string from KMIP `Attributes` (G3 fix).
-///
-/// Used by `GET /keys/{name}` to reconstruct the type from stored metadata.
-fn transit_key_type_from_attrs(attrs: &Attributes) -> &'static str {
-    match attrs.cryptographic_algorithm {
-        Some(
-            CryptographicAlgorithm::EC
-            | CryptographicAlgorithm::ECDSA
-            | CryptographicAlgorithm::ECDH,
-        ) => {
-            let curve = attrs
-                .cryptographic_domain_parameters
-                .as_ref()
-                .and_then(|p| p.recommended_curve);
-            match curve {
-                Some(RecommendedCurve::P256) => "ecdsa-p256",
-                Some(RecommendedCurve::P384) => "ecdsa-p384",
-                other => transit_key_type_from_curve(other).unwrap_or("ecdsa-p256"),
-            }
-        }
-        Some(CryptographicAlgorithm::RSA) => match attrs.cryptographic_length {
-            Some(4096) => "rsa-4096",
-            _ => "rsa-2048",
+/// Derive the Vault transit key type from the key material (authoritative: the `find`
+/// result's `Attributes` often omit the curve). `None` for a key with no Vault type.
+fn transit_key_type_from_pkey(
+    pkey: &openssl::pkey::PKey<openssl::pkey::Public>,
+) -> Option<&'static str> {
+    use openssl::{nid::Nid, pkey::Id};
+
+    match pkey.id() {
+        Id::EC => match pkey.ec_key().ok()?.group().curve_name()? {
+            Nid::X9_62_PRIME256V1 => Some("ecdsa-p256"),
+            Nid::SECP384R1 => Some("ecdsa-p384"),
+            Nid::SECP521R1 => Some("ecdsa-p521"),
+            _ => None,
         },
-        other => transit_key_type_from_alg(other).unwrap_or("ecdsa-p256"),
+        Id::RSA => transit_rsa_key_type(pkey.rsa().ok()?.size() * 8),
+        Id::ED25519 => Some("ed25519"),
+        _ => None,
     }
+}
+
+/// Derive the Vault transit key type from stored KMIP `Attributes`. `None` for a key with no
+/// Vault type, or whose curve or length is not recorded.
+fn transit_key_type_from_attrs(attrs: &Attributes) -> Option<&'static str> {
+    match attrs.cryptographic_algorithm? {
+        CryptographicAlgorithm::EC
+        | CryptographicAlgorithm::ECDSA
+        | CryptographicAlgorithm::ECDH => match attrs
+            .cryptographic_domain_parameters
+            .as_ref()?
+            .recommended_curve?
+        {
+            RecommendedCurve::P256 => Some("ecdsa-p256"),
+            RecommendedCurve::P384 => Some("ecdsa-p384"),
+            RecommendedCurve::P521 => Some("ecdsa-p521"),
+            RecommendedCurve::CURVEED25519 => Some("ed25519"),
+            _ => None,
+        },
+        CryptographicAlgorithm::RSA => {
+            transit_rsa_key_type(u32::try_from(attrs.cryptographic_length?).ok()?)
+        }
+        CryptographicAlgorithm::Ed25519 => Some("ed25519"),
+        CryptographicAlgorithm::MLDSA_65 => Some("ml-dsa-65"),
+        _ => None,
+    }
+}
+
+/// The Vault transit type and SPKI PEM of the transit key `name`: from its linked public key
+/// (authoritative), else from its attributes (with no PEM). A key with no Vault type is refused.
+async fn transit_key_type(
+    kms: &KMS,
+    name: &str,
+    attrs: &Attributes,
+) -> SpireResult<(&'static str, String)> {
+    let public_key = match attrs.get_link(LinkType::PublicKeyLink) {
+        Some(LinkedObjectIdentifier::TextString(pub_uid)) => kms
+            .database
+            .retrieve_object_arc(&pub_uid)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|owm| kmip_public_key_to_openssl(owm.object()).ok()),
+        _ => None,
+    };
+    let key_type = public_key
+        .as_ref()
+        .and_then(transit_key_type_from_pkey)
+        .or_else(|| transit_key_type_from_attrs(attrs))
+        .ok_or_else(|| {
+            SpireApiError::BadRequest(format!(
+                "transit key '{name}' has no Vault transit key type"
+            ))
+        })?;
+    let pem = public_key
+        .and_then(|pkey| pkey.public_key_to_pem().ok())
+        .and_then(|pem| String::from_utf8(pem).ok())
+        .unwrap_or_default();
+    Ok((key_type, pem))
 }
 
 /// Map a Vault key type string to a KMS `RecommendedCurve` (for EC keys).
@@ -302,15 +324,21 @@ fn transit_rsa_bits_from_key_type(key_type: &str) -> Option<usize> {
     }
 }
 
-/// Map a Vault `hash_algorithm` URL path segment to a KMIP `HashingAlgorithm`.
+/// Map a Vault `hash_algorithm` URL path segment to a KMIP `HashingAlgorithm`; any other value
+/// is a 400, as `openapi.yaml` documents.
 fn transit_hash_alg_to_kmip(
     hash_alg: &str,
-) -> cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::HashingAlgorithm {
+) -> SpireResult<
+    cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::HashingAlgorithm,
+> {
     use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_0::kmip_types::HashingAlgorithm;
     match hash_alg {
-        "sha2-384" | "sha-384" => HashingAlgorithm::SHA384,
-        "sha2-512" | "sha-512" => HashingAlgorithm::SHA512,
-        _ => HashingAlgorithm::SHA256,
+        "sha2-256" | "sha-256" => Ok(HashingAlgorithm::SHA256),
+        "sha2-384" | "sha-384" => Ok(HashingAlgorithm::SHA384),
+        "sha2-512" | "sha-512" => Ok(HashingAlgorithm::SHA512),
+        other => Err(SpireApiError::BadRequest(format!(
+            "unsupported hash algorithm '{other}': use sha2-256, sha2-384 or sha2-512"
+        ))),
     }
 }
 
@@ -552,10 +580,8 @@ async fn create_transit_key_impl(
     // key under the same name — lookups would then pick one arbitrarily.
     if let Some((_uid, attrs)) = find_owned_transit_key(&kms, &user, &name).await? {
         debug!("vault transit: key '{name}' already exists, not re-creating");
-        return Ok(key_created_response(
-            name,
-            transit_key_type_from_attrs(&attrs).to_owned(),
-        ));
+        let (key_type, _) = transit_key_type(&kms, &name, &attrs).await?;
+        return Ok(key_created_response(name, key_type.to_owned()));
     }
     let versions = find_owned_symmetric_versions(&kms, &user, &name).await?;
     if !versions.is_empty() {
@@ -676,34 +702,7 @@ pub(crate) async fn get_transit_key(
                 .unwrap_or_default()
         });
 
-    // Retrieve linked public key; derive key type from the PKey object (not from
-    // stored Attributes, which may lack cryptographic_domain_parameters after find).
-    let fallback = || {
-        (
-            String::new(),
-            transit_key_type_from_attrs(&attrs).to_owned(),
-        )
-    };
-    let (public_key_pem, key_type) = match attrs.get_link(LinkType::PublicKeyLink) {
-        Some(LinkedObjectIdentifier::TextString(pub_uid)) => {
-            match kms.database.retrieve_object_arc(&pub_uid).await {
-                Ok(Some(owm)) => kmip_public_key_to_openssl(owm.object()).map_or_else(
-                    |_| fallback(),
-                    |pkey| {
-                        let ktype = transit_key_type_from_pkey(&pkey).to_owned();
-                        let pem = pkey
-                            .public_key_to_pem()
-                            .ok()
-                            .and_then(|b| String::from_utf8(b).ok())
-                            .unwrap_or_default();
-                        (pem, ktype)
-                    },
-                ),
-                _ => fallback(),
-            }
-        }
-        _ => fallback(),
-    };
+    let (key_type, public_key_pem) = transit_key_type(&kms, &name, &attrs).await?;
 
     let mut keys = HashMap::new();
     keys.insert(
@@ -717,7 +716,7 @@ pub(crate) async fn get_transit_key(
     Ok(Json(TransitKeyInfoWrapper {
         data: TransitKeyInfo {
             name,
-            key_type,
+            key_type: key_type.to_owned(),
             exportable: false,
             allow_deletion: true,
             latest_version: 1,
@@ -961,7 +960,7 @@ async fn sign_with_transit_key_impl(
         .await?
         .ok_or_else(|| SpireApiError::NotFound(format!("transit key '{name}' not found")))?;
 
-    let hash_alg = transit_hash_alg_to_kmip(&hash_alg_path);
+    let hash_alg = transit_hash_alg_to_kmip(&hash_alg_path)?;
 
     // The Vault `signature_algorithm` field (pss | pkcs1v15) is RSA-only. For RSA
     // keys, translate it into the KMIP `DigitalSignatureAlgorithm` so the requested
@@ -1138,28 +1137,87 @@ pub(crate) mod tests {
 
     #[test]
     fn hash_alg_to_kmip_maps_vault_names() {
-        assert_eq!(
-            transit_hash_alg_to_kmip("sha2-256"),
-            HashingAlgorithm::SHA256
-        );
-        assert_eq!(
-            transit_hash_alg_to_kmip("sha2-384"),
-            HashingAlgorithm::SHA384
-        );
-        assert_eq!(
-            transit_hash_alg_to_kmip("sha-384"),
-            HashingAlgorithm::SHA384
-        );
-        assert_eq!(
-            transit_hash_alg_to_kmip("sha2-512"),
-            HashingAlgorithm::SHA512
-        );
-        assert_eq!(
-            transit_hash_alg_to_kmip("sha-512"),
-            HashingAlgorithm::SHA512
-        );
-        // Unknown values fall back to SHA-256.
-        assert_eq!(transit_hash_alg_to_kmip("md5"), HashingAlgorithm::SHA256);
+        for (name, expected) in [
+            ("sha2-256", HashingAlgorithm::SHA256),
+            ("sha-256", HashingAlgorithm::SHA256),
+            ("sha2-384", HashingAlgorithm::SHA384),
+            ("sha-384", HashingAlgorithm::SHA384),
+            ("sha2-512", HashingAlgorithm::SHA512),
+            ("sha-512", HashingAlgorithm::SHA512),
+        ] {
+            assert_eq!(transit_hash_alg_to_kmip(name).unwrap(), expected, "{name}");
+        }
+    }
+
+    /// A hash the server does not map is a 400, never a silent SHA-256.
+    #[test]
+    fn hash_alg_to_kmip_rejects_unknown_names() {
+        for name in [
+            "md5",
+            "sha1",
+            "sha2-224",
+            "sha3-256",
+            "",
+            "SHA2-256",
+            "sha2-256\0",
+            "sha2-256 ",
+        ] {
+            assert!(
+                matches!(
+                    transit_hash_alg_to_kmip(name),
+                    Err(super::SpireApiError::BadRequest(_))
+                ),
+                "{name:?}"
+            );
+        }
+    }
+
+    /// The key material gives the real Vault type, or none.
+    #[test]
+    fn key_type_from_pkey_maps_vault_types() {
+        use openssl::{
+            ec::{EcGroup, EcKey},
+            nid::Nid,
+            pkey::{PKey, Private},
+            rsa::Rsa,
+        };
+
+        use super::transit_key_type_from_pkey;
+
+        let key_type = |key: PKey<Private>| {
+            let public = PKey::public_key_from_der(&key.public_key_to_der().unwrap()).unwrap();
+            transit_key_type_from_pkey(&public)
+        };
+        let ec = |nid| {
+            PKey::from_ec_key(EcKey::generate(&EcGroup::from_curve_name(nid).unwrap()).unwrap())
+                .unwrap()
+        };
+        let rsa = |bits| PKey::from_rsa(Rsa::generate(bits).unwrap()).unwrap();
+        assert_eq!(key_type(ec(Nid::X9_62_PRIME256V1)), Some("ecdsa-p256"));
+        assert_eq!(key_type(ec(Nid::SECP384R1)), Some("ecdsa-p384"));
+        assert_eq!(key_type(ec(Nid::SECP521R1)), Some("ecdsa-p521"));
+        assert_eq!(key_type(rsa(2048)), Some("rsa-2048"));
+        assert_eq!(key_type(rsa(3072)), Some("rsa-3072"));
+        assert_eq!(key_type(PKey::generate_ed25519().unwrap()), Some("ed25519"));
+        assert_eq!(key_type(PKey::generate_ed448().unwrap()), None);
+    }
+
+    /// A curve Vault does not define has no transit type.
+    #[cfg(feature = "non-fips")]
+    #[test]
+    fn key_type_from_pkey_has_no_type_for_secp256k1() {
+        use openssl::{
+            ec::{EcGroup, EcKey},
+            nid::Nid,
+            pkey::PKey,
+        };
+
+        let key = PKey::from_ec_key(
+            EcKey::generate(&EcGroup::from_curve_name(Nid::SECP256K1).unwrap()).unwrap(),
+        )
+        .unwrap();
+        let public = PKey::public_key_from_der(&key.public_key_to_der().unwrap()).unwrap();
+        assert_eq!(super::transit_key_type_from_pkey(&public), None);
     }
 
     fn ec_attrs(curve: Option<RecommendedCurve>) -> Attributes {
@@ -1175,16 +1233,22 @@ pub(crate) mod tests {
 
     #[test]
     fn key_type_from_attrs_maps_ec_and_rsa() {
+        for (curve, expected) in [
+            (RecommendedCurve::P256, "ecdsa-p256"),
+            (RecommendedCurve::P384, "ecdsa-p384"),
+            (RecommendedCurve::P521, "ecdsa-p521"),
+        ] {
+            assert_eq!(
+                transit_key_type_from_attrs(&ec_attrs(Some(curve))),
+                Some(expected)
+            );
+        }
+        // A missing or unknown curve has no Vault type.
+        assert_eq!(transit_key_type_from_attrs(&ec_attrs(None)), None);
         assert_eq!(
-            transit_key_type_from_attrs(&ec_attrs(Some(RecommendedCurve::P256))),
-            "ecdsa-p256"
+            transit_key_type_from_attrs(&ec_attrs(Some(RecommendedCurve::SECP256K1))),
+            None
         );
-        assert_eq!(
-            transit_key_type_from_attrs(&ec_attrs(Some(RecommendedCurve::P384))),
-            "ecdsa-p384"
-        );
-        // Missing curve defaults to P-256.
-        assert_eq!(transit_key_type_from_attrs(&ec_attrs(None)), "ecdsa-p256");
 
         // Transit keys are created as ECDSA, and keys of earlier versions are ECDH.
         for algorithm in [CryptographicAlgorithm::ECDSA, CryptographicAlgorithm::ECDH] {
@@ -1192,34 +1256,56 @@ pub(crate) mod tests {
                 cryptographic_algorithm: Some(algorithm),
                 ..ec_attrs(Some(RecommendedCurve::P384))
             };
-            assert_eq!(transit_key_type_from_attrs(&attrs), "ecdsa-p384");
+            assert_eq!(transit_key_type_from_attrs(&attrs), Some("ecdsa-p384"));
         }
 
-        let rsa4096 = Attributes {
+        let rsa = |cryptographic_length| Attributes {
             cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
-            cryptographic_length: Some(4096),
+            cryptographic_length,
             ..Default::default()
         };
-        assert_eq!(transit_key_type_from_attrs(&rsa4096), "rsa-4096");
-
-        let rsa_default = Attributes {
-            cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
-            ..Default::default()
-        };
-        assert_eq!(transit_key_type_from_attrs(&rsa_default), "rsa-2048");
+        assert_eq!(
+            transit_key_type_from_attrs(&rsa(Some(2048))),
+            Some("rsa-2048")
+        );
+        assert_eq!(
+            transit_key_type_from_attrs(&rsa(Some(3072))),
+            Some("rsa-3072")
+        );
+        assert_eq!(
+            transit_key_type_from_attrs(&rsa(Some(4096))),
+            Some("rsa-4096")
+        );
+        assert_eq!(transit_key_type_from_attrs(&rsa(Some(1024))), None);
+        assert_eq!(transit_key_type_from_attrs(&rsa(None)), None);
     }
 
     #[test]
     fn key_type_from_attrs_maps_non_fips_algorithms() {
         assert_eq!(
             transit_key_type_from_attrs(&ec_attrs(Some(RecommendedCurve::CURVEED25519))),
-            "ed25519"
+            Some("ed25519")
         );
-        let mldsa = Attributes {
-            cryptographic_algorithm: Some(CryptographicAlgorithm::MLDSA_65),
+        let algorithm = |cryptographic_algorithm| Attributes {
+            cryptographic_algorithm: Some(cryptographic_algorithm),
             ..Default::default()
         };
-        assert_eq!(transit_key_type_from_attrs(&mldsa), "ml-dsa-65");
+        assert_eq!(
+            transit_key_type_from_attrs(&algorithm(CryptographicAlgorithm::Ed25519)),
+            Some("ed25519")
+        );
+        assert_eq!(
+            transit_key_type_from_attrs(&algorithm(CryptographicAlgorithm::MLDSA_65)),
+            Some("ml-dsa-65")
+        );
+        for other in [
+            CryptographicAlgorithm::MLDSA_44,
+            CryptographicAlgorithm::Ed448,
+            CryptographicAlgorithm::AES,
+        ] {
+            assert_eq!(transit_key_type_from_attrs(&algorithm(other)), None);
+        }
+        assert_eq!(transit_key_type_from_attrs(&Attributes::default()), None);
     }
 
     #[test]
@@ -1914,6 +2000,73 @@ pub(crate) mod tests {
         assert_eq!(resolve().await?, Some(highest.to_string()));
         revoke_key(&kms, &user, highest).await?;
         assert_eq!(resolve().await?, Some(middle.to_string()));
+        Ok(())
+    }
+
+    /// #1887: an unknown `hash_alg` is a 400, and the reported key type is the real one, for
+    /// the create-of-an-existing-key path and for a P-521 key tagged through KMIP.
+    #[tokio::test]
+    async fn test_transit_rejects_unknown_hash_and_reports_real_key_type() -> KResult<()> {
+        use actix_web::{App, test as actix_test, web::JsonConfig};
+        use serde_json::{Value, json};
+
+        let kms = isolation_test_kms().await?;
+        let user = UserId::from(kms.params.default_username.as_str());
+        let app = actix_test::init_service(
+            App::new()
+                .app_data(actix_web::web::Data::from(kms.clone()))
+                .app_data(JsonConfig::default().content_type_required(false))
+                .service(super::create_transit_key)
+                .service(super::get_transit_key)
+                .service(super::sign_with_transit_key),
+        )
+        .await;
+        let key_type = |body: Value| body["data"]["type"].as_str().map(ToOwned::to_owned);
+
+        for _ in 0..2 {
+            let resp = actix_test::call_service(
+                &app,
+                actix_test::TestRequest::post()
+                    .uri("/keys/k384")
+                    .set_json(json!({"type": "ecdsa-p384"}))
+                    .to_request(),
+            )
+            .await;
+            assert_eq!(resp.status().as_u16(), 200);
+            let body: Value = actix_test::read_body_json(resp).await;
+            assert_eq!(key_type(body).as_deref(), Some("ecdsa-p384"));
+        }
+
+        let resp = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::post()
+                .uri("/sign/k384/md5")
+                .set_json(json!({"input": "AAAAAAAAAAAAAAAAAAAAAA==", "prehashed": true}))
+                .to_request(),
+        )
+        .await;
+        assert_eq!(resp.status().as_u16(), 400);
+
+        let p521 = create_ec_key_pair_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            vec![transit_tag_name("k521").as_str()],
+            RecommendedCurve::P521,
+            EcKeyUsage::Sign,
+            true,
+            None,
+        )?;
+        kms.create_key_pair(p521, &user).await?;
+        let resp = actix_test::call_service(
+            &app,
+            actix_test::TestRequest::get()
+                .uri("/keys/k521")
+                .to_request(),
+        )
+        .await;
+        assert_eq!(resp.status().as_u16(), 200);
+        let body: Value = actix_test::read_body_json(resp).await;
+        assert_eq!(key_type(body).as_deref(), Some("ecdsa-p521"));
         Ok(())
     }
 }
