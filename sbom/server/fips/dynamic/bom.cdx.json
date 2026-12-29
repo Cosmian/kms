@@ -2,9 +2,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "version": 1,
-  "serialNumber": "urn:uuid:e38a0e11-a9a3-4a31-ae43-c6ace07364c2",
+  "serialNumber": "urn:uuid:b21228e0-7ddb-44ed-b808-b7b77c7bd229",
   "metadata": {
-    "timestamp": "2026-12-28T01:22:44.467958+00:00",
+    "timestamp": "2026-12-29T01:12:55.190706+00:00",
     "properties": [
       {
         "name": "sbom_type",
@@ -24,7 +24,7 @@
     ],
     "component": {
       "type": "library",
-      "bom-ref": "/nix/store/jxwv1gnayn5in7i28a3ysy47rwb3lql9-cosmian-kms-server-dynamic-5.31.0.drv",
+      "bom-ref": "/nix/store/dn31ww238gc6zn6rgqfmz1n6qy9vwp60-cosmian-kms-server-dynamic-5.31.0.drv",
       "name": "cosmian-kms-server-dynamic",
       "version": "5.31.0",
       "purl": "pkg:nix/cosmian-kms-server-dynamic@5.31.0",
@@ -32,11 +32,11 @@
       "properties": [
         {
           "name": "nix:output_path",
-          "value": "/nix/store/6ys2bhplplv27d7qn2yrkgazkpl2472n-cosmian-kms-server-dynamic-5.31.0"
+          "value": "/nix/store/ikhdliv1yc7nxd8r8gqr27cb1lsm9i77-cosmian-kms-server-dynamic-5.31.0"
         },
         {
           "name": "nix:drv_path",
-          "value": "/nix/store/jxwv1gnayn5in7i28a3ysy47rwb3lql9-cosmian-kms-server-dynamic-5.31.0.drv"
+          "value": "/nix/store/dn31ww238gc6zn6rgqfmz1n6qy9vwp60-cosmian-kms-server-dynamic-5.31.0.drv"
         }
       ]
     },
@@ -23615,17 +23615,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/globster@1.0.1",
+      "bom-ref": "pkg:npm/globster@1.0.2",
       "name": "globster",
-      "version": "1.0.1",
-      "purl": "pkg:npm/globster@1.0.1",
+      "version": "1.0.2",
+      "purl": "pkg:npm/globster@1.0.2",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:globster:globster:1.0.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:globster:globster:1.0.2:*:*:*:*:*:*:*",
       "group": "globster",
       "supplier": {
         "name": "globster"
@@ -23741,17 +23741,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/i18next-browser-languagedetector@8.3.1",
+      "bom-ref": "pkg:npm/i18next-browser-languagedetector@8.3.2",
       "name": "i18next-browser-languagedetector",
-      "version": "8.3.1",
-      "purl": "pkg:npm/i18next-browser-languagedetector@8.3.1",
+      "version": "8.3.2",
+      "purl": "pkg:npm/i18next-browser-languagedetector@8.3.2",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:i18next-browser-languagedetector:i18next-browser-languagedetector:8.3.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:i18next-browser-languagedetector:i18next-browser-languagedetector:8.3.2:*:*:*:*:*:*:*",
       "group": "i18next-browser-languagedetector",
       "supplier": {
         "name": "i18next-browser-languagedetector"
@@ -24101,17 +24101,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/knip@6.56.2",
+      "bom-ref": "pkg:npm/knip@6.57.0",
       "name": "knip",
-      "version": "6.56.2",
-      "purl": "pkg:npm/knip@6.56.2",
+      "version": "6.57.0",
+      "purl": "pkg:npm/knip@6.57.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:knip:knip:6.56.2:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:knip:knip:6.57.0:*:*:*:*:*:*:*",
       "group": "knip",
       "supplier": {
         "name": "knip"
@@ -26909,17 +26909,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/tinyexec@1.5.1",
+      "bom-ref": "pkg:npm/tinyexec@1.6.0",
       "name": "tinyexec",
-      "version": "1.5.1",
-      "purl": "pkg:npm/tinyexec@1.5.1",
+      "version": "1.6.0",
+      "purl": "pkg:npm/tinyexec@1.6.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:tinyexec:tinyexec:1.5.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:tinyexec:tinyexec:1.6.0:*:*:*:*:*:*:*",
       "group": "tinyexec",
       "supplier": {
         "name": "tinyexec"
@@ -27576,7 +27576,7 @@
   ],
   "dependencies": [
     {
-      "ref": "/nix/store/jxwv1gnayn5in7i28a3ysy47rwb3lql9-cosmian-kms-server-dynamic-5.31.0.drv",
+      "ref": "/nix/store/dn31ww238gc6zn6rgqfmz1n6qy9vwp60-cosmian-kms-server-dynamic-5.31.0.drv",
       "dependsOn": [
         "/nix/store/szr0655b6z79plwvrmsjw871pcybcd9r-openssl-3.6.5.drv"
       ]

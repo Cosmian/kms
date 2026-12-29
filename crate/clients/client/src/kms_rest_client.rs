@@ -5,19 +5,20 @@ use cosmian_kms_client_utils::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_operations::{DiscoverVersions, DiscoverVersionsResponse},
         kmip_2_1::kmip_operations::{
-            Activate, ActivateResponse, AddAttribute, AddAttributeResponse, Certify,
-            CertifyResponse, Check, CheckResponse, Create, CreateKeyPair, CreateKeyPairResponse,
-            CreateResponse, CreateSplitKey, CreateSplitKeyResponse, Decrypt, DecryptResponse,
-            DeleteAttribute, DeleteAttributeResponse, DeriveKey, DeriveKeyResponse, Destroy,
-            DestroyResponse, Encrypt, EncryptResponse, Export, ExportResponse, Get,
-            GetAttributeList, GetAttributeListResponse, GetAttributes, GetAttributesResponse,
-            GetResponse, Hash, HashResponse, Import, ImportResponse, JoinSplitKey,
-            JoinSplitKeyResponse, Locate, LocateResponse, MAC, MACResponse, MACVerify,
-            MACVerifyResponse, ModifyAttribute, ModifyAttributeResponse, Query, QueryResponse,
-            RNGRetrieve, RNGRetrieveResponse, RNGSeed, RNGSeedResponse, ReKey, ReKeyKeyPair,
-            ReKeyKeyPairResponse, ReKeyResponse, Register, RegisterResponse, Revoke,
-            RevokeResponse, SetAttribute, SetAttributeResponse, Sign, SignResponse,
-            SignatureVerify, SignatureVerifyResponse, StatusResponse, Validate, ValidateResponse,
+            Activate, ActivateResponse, AddAttribute, AddAttributeResponse, Archive,
+            ArchiveResponse, Certify, CertifyResponse, Check, CheckResponse, Create, CreateKeyPair,
+            CreateKeyPairResponse, CreateResponse, CreateSplitKey, CreateSplitKeyResponse, Decrypt,
+            DecryptResponse, DeleteAttribute, DeleteAttributeResponse, DeriveKey,
+            DeriveKeyResponse, Destroy, DestroyResponse, Encrypt, EncryptResponse, Export,
+            ExportResponse, Get, GetAttributeList, GetAttributeListResponse, GetAttributes,
+            GetAttributesResponse, GetResponse, Hash, HashResponse, Import, ImportResponse,
+            JoinSplitKey, JoinSplitKeyResponse, Locate, LocateResponse, MAC, MACResponse,
+            MACVerify, MACVerifyResponse, ModifyAttribute, ModifyAttributeResponse, Query,
+            QueryResponse, RNGRetrieve, RNGRetrieveResponse, RNGSeed, RNGSeedResponse, ReKey,
+            ReKeyKeyPair, ReKeyKeyPairResponse, ReKeyResponse, Recover, RecoverResponse, Register,
+            RegisterResponse, Revoke, RevokeResponse, SetAttribute, SetAttributeResponse, Sign,
+            SignResponse, SignatureVerify, SignatureVerifyResponse, StatusResponse, Validate,
+            ValidateResponse,
         },
     },
     cosmian_kms_access::access::{
@@ -226,6 +227,21 @@ impl KmsClient {
     /// This operation requests the server to activate a Managed Object currently in Pre-Active state.
     pub async fn activate(&self, request: Activate) -> Result<ActivateResponse, KmsClientError> {
         self.post_ttlv_2_1::<Activate, ActivateResponse>(&request)
+            .await
+    }
+
+    /// Archive (KMIP 2.1 §6.1.4): the server sets the Archive Date. Archive is not a State and
+    /// this server keeps the object on-line and usable; only the owner or a Crypto Officer may
+    /// archive, and archiving an archived object fails with `Object_Archived`.
+    pub async fn archive(&self, request: Archive) -> Result<ArchiveResponse, KmsClientError> {
+        self.post_ttlv_2_1::<Archive, ArchiveResponse>(&request)
+            .await
+    }
+
+    /// Recover (KMIP 2.1 §6.1.42): the server deletes the Archive Date. Succeeds unchanged on an
+    /// object that is not archived; same authorization as [`Self::archive`].
+    pub async fn recover(&self, request: Recover) -> Result<RecoverResponse, KmsClientError> {
+        self.post_ttlv_2_1::<Recover, RecoverResponse>(&request)
             .await
     }
 

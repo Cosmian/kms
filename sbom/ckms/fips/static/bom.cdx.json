@@ -2,9 +2,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "version": 1,
-  "serialNumber": "urn:uuid:1ce56f5b-5558-446b-bb79-b831addd9bf5",
+  "serialNumber": "urn:uuid:f0c04791-c40f-466e-ab00-c424244223ba",
   "metadata": {
-    "timestamp": "2026-12-28T01:20:32.522518+00:00",
+    "timestamp": "2026-12-29T01:39:09.709267+00:00",
     "properties": [
       {
         "name": "sbom_type",
@@ -24,7 +24,7 @@
     ],
     "component": {
       "type": "library",
-      "bom-ref": "/nix/store/n34c2597hyzndxrrkh7cwc5l1sk01y9p-cosmian-kms-cli-5.31.0.drv",
+      "bom-ref": "/nix/store/3r67f406y84bdy7nznwchrymrs93w27w-cosmian-kms-cli-5.31.0.drv",
       "name": "cosmian-kms-cli",
       "version": "5.31.0",
       "purl": "pkg:nix/cosmian-kms-cli@5.31.0",
@@ -32,11 +32,11 @@
       "properties": [
         {
           "name": "nix:output_path",
-          "value": "/nix/store/n34a9plrcfh2vmw9nqbijxp7i41kyhgj-cosmian-kms-cli-5.31.0"
+          "value": "/nix/store/kz7rmdriv37rjv1rqmdll5s6ls63hqjz-cosmian-kms-cli-5.31.0"
         },
         {
           "name": "nix:drv_path",
-          "value": "/nix/store/n34c2597hyzndxrrkh7cwc5l1sk01y9p-cosmian-kms-cli-5.31.0.drv"
+          "value": "/nix/store/3r67f406y84bdy7nznwchrymrs93w27w-cosmian-kms-cli-5.31.0.drv"
         }
       ]
     },
@@ -23467,17 +23467,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/globster@1.0.1",
+      "bom-ref": "pkg:npm/globster@1.0.2",
       "name": "globster",
-      "version": "1.0.1",
-      "purl": "pkg:npm/globster@1.0.1",
+      "version": "1.0.2",
+      "purl": "pkg:npm/globster@1.0.2",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:globster:globster:1.0.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:globster:globster:1.0.2:*:*:*:*:*:*:*",
       "group": "globster",
       "supplier": {
         "name": "globster"
@@ -23593,17 +23593,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/i18next-browser-languagedetector@8.3.1",
+      "bom-ref": "pkg:npm/i18next-browser-languagedetector@8.3.2",
       "name": "i18next-browser-languagedetector",
-      "version": "8.3.1",
-      "purl": "pkg:npm/i18next-browser-languagedetector@8.3.1",
+      "version": "8.3.2",
+      "purl": "pkg:npm/i18next-browser-languagedetector@8.3.2",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:i18next-browser-languagedetector:i18next-browser-languagedetector:8.3.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:i18next-browser-languagedetector:i18next-browser-languagedetector:8.3.2:*:*:*:*:*:*:*",
       "group": "i18next-browser-languagedetector",
       "supplier": {
         "name": "i18next-browser-languagedetector"
@@ -23953,17 +23953,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/knip@6.56.2",
+      "bom-ref": "pkg:npm/knip@6.57.0",
       "name": "knip",
-      "version": "6.56.2",
-      "purl": "pkg:npm/knip@6.56.2",
+      "version": "6.57.0",
+      "purl": "pkg:npm/knip@6.57.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:knip:knip:6.56.2:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:knip:knip:6.57.0:*:*:*:*:*:*:*",
       "group": "knip",
       "supplier": {
         "name": "knip"
@@ -26761,17 +26761,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/tinyexec@1.5.1",
+      "bom-ref": "pkg:npm/tinyexec@1.6.0",
       "name": "tinyexec",
-      "version": "1.5.1",
-      "purl": "pkg:npm/tinyexec@1.5.1",
+      "version": "1.6.0",
+      "purl": "pkg:npm/tinyexec@1.6.0",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "no-nvd-entry"
         }
       ],
-      "cpe": "cpe:2.3:a:tinyexec:tinyexec:1.5.1:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:tinyexec:tinyexec:1.6.0:*:*:*:*:*:*:*",
       "group": "tinyexec",
       "supplier": {
         "name": "tinyexec"
@@ -27428,7 +27428,7 @@
   ],
   "dependencies": [
     {
-      "ref": "/nix/store/n34c2597hyzndxrrkh7cwc5l1sk01y9p-cosmian-kms-cli-5.31.0.drv"
+      "ref": "/nix/store/3r67f406y84bdy7nznwchrymrs93w27w-cosmian-kms-cli-5.31.0.drv"
     }
   ],
   "vulnerabilities": []

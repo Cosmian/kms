@@ -1275,6 +1275,40 @@ mod tests {
         })
     }
 
+    /// Pins the states each cryptographic operation accepts, as documented in the state ×
+    /// operation matrix of `documentation/docs/kmip_support/lifecycle.md`: protection needs
+    /// Active, processing previously protected data also accepts Deactivated and Compromised.
+    /// The Re-key rekeyers are pinned in `rekey/{symmetric,keypair}/sql.rs`.
+    #[test]
+    fn accepted_states_matrix() {
+        use crate::core::operations::{
+            DecryptOp, EncryptOp, SignOp,
+            cms::{CmsOpenOp, CmsSignOp},
+            key_ops::KeySelectionSpec,
+            mac::{MacOp, MacVerifyOp},
+            signature_verify::SignatureVerifyOp,
+        };
+        let protect = [State::Active];
+        let process = [State::Active, State::Deactivated, State::Compromised];
+        let rows: [(&str, &[State], &[State]); 8] = [
+            ("Encrypt", EncryptOp::accepted_states(), &protect),
+            ("Sign", SignOp::accepted_states(), &protect),
+            ("MAC", MacOp::accepted_states(), &protect),
+            ("CMS sign", CmsSignOp::accepted_states(), &protect),
+            ("Decrypt", DecryptOp::accepted_states(), &process),
+            (
+                "SignatureVerify",
+                SignatureVerifyOp::accepted_states(),
+                &process,
+            ),
+            ("MACVerify", MacVerifyOp::accepted_states(), &process),
+            ("CMS open", CmsOpenOp::accepted_states(), &process),
+        ];
+        for (name, accepted, expected) in rows {
+            assert_eq!(accepted, expected, "{name}");
+        }
+    }
+
     #[test]
     fn test_effective_state_preactive_with_past_activation_date() -> KResult<()> {
         let attrs = Attributes {

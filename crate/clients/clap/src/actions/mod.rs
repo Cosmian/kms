@@ -1,4 +1,5 @@
 pub mod access;
+pub mod archive;
 pub mod attributes;
 pub mod audit;
 pub mod aws;

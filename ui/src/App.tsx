@@ -58,6 +58,7 @@ import SshCa from "./actions/Secrets/SshCa";
 import SshCertificate from "./actions/Secrets/SshCertificate";
 import ActivateForm from "./actions/Objects/ObjectsActivate";
 import DisableForm from "./actions/Objects/ObjectsDisable";
+import ArchiveForm from "./actions/Objects/ObjectsArchive";
 import DestroyForm from "./actions/Objects/ObjectsDestroy";
 import ObjectsReKeyForm from "./actions/Objects/ObjectsReKey";
 import ObjectsOwnedList from "./actions/Objects/ObjectsOwned";
@@ -334,6 +335,9 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                         }
                     >
                         <Route path="locate" element={<LocateForm />} />
+                        {/* Distinct keys: switching pages must not carry the form state over. */}
+                        <Route path="archive" element={<ArchiveForm key="archive" action="archive" />} />
+                        <Route path="recover" element={<ArchiveForm key="recover" action="recover" />} />
                         <Route path="sym">
                             <Route path="keys/create" element={<SymKeyCreateForm />} />
                             <Route path="keys/split" element={<SplitKeyForm />} />

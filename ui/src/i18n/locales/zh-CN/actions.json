@@ -905,6 +905,28 @@
         "disableResponseTitle": "禁用响应",
         "enableResponseTitle": "启用响应"
     },
+    "objectsArchive": {
+        "archiveTitle": "归档对象",
+        "recoverTitle": "恢复已归档的对象",
+        "archiveIntro": "通过设置归档日期（Archive Date）将对象标记为已归档（KMIP Archive 操作）。归档一个已归档的对象会以 Object_Archived 失败。",
+        "recoverIntro": "删除 Archive 设置的归档日期（KMIP Recover 操作）。恢复一个未归档的对象不会有任何改变。",
+        "notAState": "归档不会改变生命周期状态：对象仍然在线且可用，查找对象时仍会返回它，并在其状态旁显示「已归档」标签。",
+        "ownerOnly": "只有对象的所有者或加密官（Crypto Officer）才能归档或恢复该对象。",
+        "identification": "对象标识（必填）",
+        "objectIdLabel": "对象 ID",
+        "objectIdHelp": "对象的唯一标识符",
+        "enterObjectId": "输入对象 ID",
+        "tagsHelp": "可替代对象 ID：指定可唯一标识一个对象的标签",
+        "archiveSubmit": "归档对象",
+        "recoverSubmit": "恢复对象",
+        "missingIdentifier": "缺少对象标识符或标签。",
+        "archiveSuccess": "{{objectId}} 已归档。",
+        "recoverSuccess": "{{objectId}} 已恢复。",
+        "archiveError": "归档失败：{{error}}",
+        "recoverError": "恢复失败：{{error}}",
+        "archiveResponseTitle": "归档响应",
+        "recoverResponseTitle": "恢复响应"
+    },
     "objectsReKey": {
         "titleSymmetric": "重新生成对称密钥",
         "descSymmetric": "刷新现有对称密钥，生成新的密钥值。",

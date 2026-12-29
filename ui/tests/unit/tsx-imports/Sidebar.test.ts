@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { expect, test } from "vitest";
 import i18n from "i18next";
@@ -149,4 +149,21 @@ test("Sidebar width is in valid responsive range", () => {
     const widthValue = parseFloat(siderWidth);
     expect(widthValue).toBeGreaterThanOrEqual(220);
     expect(widthValue).toBeLessThanOrEqual(360);
+});
+
+test("Sidebar disables the Create and Import entries without the Create right", async () => {
+    const openSymmetricKeys = async (hasCreateAccess: boolean) => {
+        const { unmount } = smokeRender(React.createElement(Sidebar, { hasCreateAccess }));
+        fireEvent.click(screen.getByTestId("menu-sym"));
+        fireEvent.click(await screen.findByTestId("menu-sym/keys"));
+        const create = await screen.findByTestId("menu-sym/keys/create");
+        const rekey = screen.getByTestId("menu-sym/keys/rekey");
+        const disabled = (el: HTMLElement) => el.closest("li")?.classList.contains("ant-menu-item-disabled");
+        const state = { create: disabled(create), import: disabled(screen.getByTestId("menu-sym/keys/import")), rekey: disabled(rekey) };
+        unmount();
+        return state;
+    };
+
+    expect(await openSymmetricKeys(false)).toEqual({ create: true, import: true, rekey: false });
+    expect(await openSymmetricKeys(true)).toEqual({ create: false, import: false, rekey: false });
 });

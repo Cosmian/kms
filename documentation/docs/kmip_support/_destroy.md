@@ -11,7 +11,7 @@ only be destroyed if they are in either Pre-Active or Deactivated state.
 ## Implementation
 
 Permission is checked first: objects the caller may not destroy are skipped, and if none is left the server returns
-`Object_Not_Found`.
+`Object_Not_Found`. The states and transitions are described in the [managed-object lifecycle](lifecycle.md).
 
 - An `Active` object returns `Wrong_Key_Lifecycle_State`: revoke it first.
 - An already `Destroyed` object returns `Object_Destroyed`, even with the `Remove` flag.

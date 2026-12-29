@@ -61,7 +61,8 @@ async function collectHsmKeysAcrossPages(page: Page, earlyExitCount?: number): P
         for (let i = 0; i < rowCount; i++) {
             const row = rows.nth(i);
             const uidText = (await row.locator("td").first().textContent()) ?? "";
-            const stateText = (await row.locator(".ant-tag").textContent()) ?? "";
+            // The state tag comes first; an archived row adds a second "Archived" tag.
+            const stateText = (await row.locator(".ant-tag").first().textContent()) ?? "";
             if (uidText.startsWith("hsm::") && stateText === "Active") hsmActive++;
             if (stateText === "Unknown") unknown++;
         }

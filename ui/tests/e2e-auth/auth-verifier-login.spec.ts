@@ -50,9 +50,11 @@ test.describe("Auth Verifier server — Web UI login", () => {
         await page.waitForURL(/\/ui\/locate/, { timeout: 15_000 });
         await expect(page).toHaveURL(/\/ui\/locate/);
 
-        // Header shows the session user + Logout button.
+        // Header shows the session user and the user menu exposes Logout.
         await expect(page.getByTestId("session-user-tag")).toHaveText(VALID_USERNAME);
+        await page.getByTestId("user-menu-trigger").click();
         await expect(page.getByTestId("logout-btn")).toBeVisible();
+        await page.keyboard.press("Escape");
         const config = await page.request.get("/ui/config");
         expect(config.status()).toBe(200);
         await expect(config.json()).resolves.toEqual({ kv: false, hsm: false, google_cse: false, crypto_officer: false });
@@ -102,6 +104,7 @@ test.describe("Auth Verifier server — Web UI login", () => {
         await page.getByTestId("auth-verifier-login-submit").click();
         await page.waitForURL(/\/ui\/locate/, { timeout: 15_000 });
 
+        await page.getByTestId("user-menu-trigger").click();
         await page.getByTestId("logout-btn").click();
         await page.waitForURL(/\/ui\/login/, { timeout: 15_000 });
 
