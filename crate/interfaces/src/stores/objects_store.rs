@@ -131,7 +131,8 @@ pub struct FindOptions {
 
 impl FindOptions {
     /// Apply these options to rows already fetched, for stores that cannot push
-    /// them into their own query. `requested_state` overrides `destroyed`.
+    /// them into their own query. `requested_state` overrides `destroyed`. With a `limit`,
+    /// the newest rows (by Initial Date, then UID) are kept.
     pub fn apply(
         &self,
         requested_state: Option<State>,
@@ -149,6 +150,13 @@ impl FindOptions {
             }
         }
         if let Some(limit) = self.limit {
+            // Keep the newest rows, as the SQL stores do (KMIP 2.1 §6.1.28 Locate order): the
+            // fetched rows come in no particular order, and Locate pages on top of this limit.
+            rows.sort_by(|a, b| {
+                b.2.initial_date
+                    .cmp(&a.2.initial_date)
+                    .then_with(|| a.0.cmp(&b.0))
+            });
             rows.truncate(limit);
         }
     }
@@ -680,4 +688,36 @@ pub fn extract_serial_hex_from_object(object: &Object) -> Option<String> {
     let serial = x509.serial_number();
     let bn = serial.to_bn().ok()?;
     Some(bn.to_hex_str().ok()?.to_ascii_uppercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use time::macros::datetime;
+
+    use super::*;
+
+    fn row(uid: &str, initial_date: OffsetDateTime) -> (String, State, Attributes) {
+        let attributes = Attributes {
+            initial_date: Some(initial_date),
+            ..Attributes::default()
+        };
+        (uid.to_owned(), State::Active, attributes)
+    }
+
+    #[test]
+    fn apply_limit_keeps_the_newest_rows() {
+        let options = FindOptions {
+            limit: Some(2),
+            ..FindOptions::default()
+        };
+        let mut rows = vec![
+            row("old", datetime!(2026-01-01 0:00 UTC)),
+            row("new-b", datetime!(2026-03-01 0:00 UTC)),
+            row("mid", datetime!(2026-02-01 0:00 UTC)),
+            row("new-a", datetime!(2026-03-01 0:00 UTC)),
+        ];
+        options.apply(None, &mut rows);
+        let uids: Vec<&str> = rows.iter().map(|(uid, ..)| uid.as_str()).collect();
+        assert_eq!(uids, ["new-a", "new-b"]);
+    }
 }
