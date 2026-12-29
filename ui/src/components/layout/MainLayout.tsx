@@ -44,7 +44,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
     const [tourOpen, setTourOpen] = useState(false);
     const [tourStepId, setTourStepId] = useState<TourStepId>("welcome");
     const [accessRefreshKey, setAccessRefreshKey] = useState(0);
-    const hasCreateAccess = useCreateAccess(serverUrl, accessRefreshKey);
+    const hasCreateAccess = useCreateAccess(serverUrl, authMethod, accessRefreshKey);
     const [uiConfig, setUiConfig] = useState<{ serverUrl: string; userId: typeof userId; features?: UiFeatures }>();
     const features = uiConfig && uiConfig.serverUrl === serverUrl && uiConfig.userId === userId ? uiConfig.features : null;
 
