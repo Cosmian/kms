@@ -5,7 +5,7 @@ import { isApplePlatform, isQuickJumpHotkey } from "../../utils/quickJump";
 
 export type TourStepId = "welcome" | "quick-jump" | "utilities" | "user-menu" | "hsm";
 
-export interface UiTourProps {
+interface UiTourProps {
     open: boolean;
     stepId: TourStepId;
     hasHsm: boolean;
