@@ -72,8 +72,8 @@ cargo build --features non-fips      # non-FIPS: PQC, Covercrypt, AES-XTS
 cargo clippy-all                     # zero warnings required
 cargo fmt --all                      # apply formatting
 cargo test -p <crate>                # targeted test (preferred)
-cargo test-fips                      # workspace --lib unit tests (FIPS)
-cargo test-non-fips                  # workspace --lib unit tests (non-FIPS)
+cargo test-fips                      # workspace lib + integration tests (FIPS)
+cargo test-non-fips                  # workspace lib + integration tests (non-FIPS)
 ```
 
 No external OpenSSL needed — `crate/crypto/build.rs` downloads and builds OpenSSL 3.6.5 plus the OpenSSL 3.5.9 FIPS provider.

@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+#MISE description="Run the stdlib-only unit tests of the MISE helper scripts (kmip_json, k8s HSM image loading, test-data migration, CI coverage guard)"
+set -euo pipefail
+source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
+
+REPO_ROOT="$(get_repo_root)"
+PYTHON="$(pick_python312)"
+print_header "MISE helper script unit tests"
+"${PYTHON}" -m unittest discover -s "${REPO_ROOT}/.mise/scripts/lib" -p 'test_*.py' -v
+"${PYTHON}" -m unittest discover -s "${REPO_ROOT}/.mise/scripts/test/k8s" -p 'test_*.py' -v
+"${PYTHON}" -m unittest discover -s "${REPO_ROOT}/.mise/scripts/dev" -p 'test_migrate_test_data.py' -v
+"${PYTHON}" -m unittest discover -s "${REPO_ROOT}/.mise/scripts/dev" -p 'test_ci_coverage.py' -v
+print_success "MISE helper script unit tests passed"

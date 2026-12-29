@@ -93,7 +93,7 @@ All DB tests follow the same pattern: enter Nix shell (FIPS OpenSSL) → run `ca
 
 | Task | Backend | FIPS? | Notes |
 |------|---------|-------|-------|
-| `sqlite` | SQLite (file) | yes | Default. Also tests workspace binaries on CI. |
+| `sqlite` | SQLite (file) | yes | Default. Also tests workspace binaries and integration targets (`tests/*.rs`) on CI. |
 | `psql` | PostgreSQL | yes | Includes pg-failover test (docker compose stop pg1). Starts `postgres-mtls` for the `sslmode` TLS tests. Runs `test_db_postgresql_state_event_merge` (lifecycle event-log merge and startup reconcile). |
 | `mysql` | MySQL | yes | CI: non-FIPS on pull requests, both variants otherwise. Starts `mysql-mtls` for the `ssl-mode` TLS tests (`test_mysql_tls_*`; non-FIPS also runs `test_db_mysql_mtls_connection`). |
 | `mariadb` | MariaDB | yes | — |
@@ -2698,7 +2698,7 @@ sequenceDiagram
 
 **Tasks:** `test:ui:standard`, `test:ui:auth`, `test:ui:oidc`, `test:ui:saml`, `test:ui:wasm`
 
-**Orchestrator:** `test:ui` runs the five suites above, each on its own (they are also separate CI legs). The auth and SAML suites are non-FIPS only (the auth-verifier is not FIPS-aware) and are skipped when the `authentication` submodule is absent; the SAML suite also needs a running Docker daemon; the OIDC suite needs Auth0 secrets and skips cleanly without them.
+**Orchestrator:** `test:ui` runs the five suites above, each on its own (they are also separate CI legs). `test:ui:wasm` also runs the UI Vitest integration suite (`ui/tests/integration/`, `pnpm run test:integration`): it builds the KMS, starts it from the complete fixture `test_configs/server/test/ui_integration.toml` (plain HTTP, unauthenticated, SQLite, free port patched in a temporary copy) and stops it on exit. The auth and SAML suites are non-FIPS only (the auth-verifier is not FIPS-aware) and are skipped when the `authentication` submodule is absent; the SAML suite also needs a running Docker daemon; the OIDC suite needs Auth0 secrets and skips cleanly without them.
 
 **Auth Verifier login:** `test:ui:auth` loads the paired `test_configs/auth_verifier/ui_auth.toml` and `test_configs/server/auth/ui_auth.toml` fixtures. It logs in as the bootstrap admin of the fixture (`[bootstrap_admin]`, Authentication 0.6.0 has no default admin password) and uses the admin API to provision realm `kms` and user `kms-user` (`change_me`, test only), then exercises UI and Rust login flows as that non-admin user. Admin-realm tokens are never used to authenticate to KMS.
 
@@ -2760,6 +2760,7 @@ sequenceDiagram
     participant Rust as wasm-pack test --node
     participant Build as wasm-pack build --target web
     participant UI as UI source tree
+    participant KMS as KMS server (HTTP)
 
     Test->>Nix: ensure_nix_shell WITH_WASM=1 (only if wasm-pack is missing or Node < 22)
     Test->>Rust: run wasm-bindgen unit tests
@@ -2769,6 +2770,11 @@ sequenceDiagram
     Test->>UI: copy pkg to ui/src/wasm/pkg
     Test->>UI: pnpm install + check + test:unit
     UI-->>Test: pass
+    Test->>KMS: start plain-HTTP KMS from test_configs/server/test/ui_integration.toml
+    Test->>UI: pnpm run test:integration (KMS_URL)
+    UI->>KMS: KMIP requests built by the WASM client
+    UI-->>Test: pass
+    Test->>KMS: stop KMS, remove temp dir
 ```
 
 ---

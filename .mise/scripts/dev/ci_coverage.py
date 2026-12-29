@@ -6,6 +6,8 @@
   ci_coverage.py ignored-tests [--strict] [--ci]
                                            #[ignore] Rust tests that no `cargo test --ignored` in any MISE script runs
                                            (--ci: only in the scripts a CI workflow reaches)
+  ci_coverage.py suites [--strict]         test suites no CI job runs: Rust integration targets (`tests/*.rs`), UI Vitest
+                                           configs and Python unittest/pytest files
 
 "Reached by CI" is a static approximation, see the helpers below. It over-approximates (a task named in a
 non-comment, non-print line of a reachable file counts as called) so the inventories only list what is
@@ -14,6 +16,7 @@ certainly not wired. Dynamic task names or test filters built at runtime are not
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import re
 import shlex
@@ -409,8 +412,9 @@ class CargoRun:
         return any(match(rx) for rx in self.filters)
 
 
-def cargo_runs(files: set[Path]) -> list[CargoRun]:
-    runs = []
+def command_parts(files: set[Path]) -> list[str]:
+    """Every shell command of `files`, with backslash continuations joined and `&&`, `||` and `;` split."""
+    parts = []
     for f in sorted(files):
         if not f.is_file():
             continue
@@ -425,16 +429,23 @@ def cargo_runs(files: set[Path]) -> list[CargoRun]:
                 logical.append(buf)
                 buf = ''
         for cmd in logical:
-            if '--ignored' not in cmd:
-                continue
-            for part in re.split(r'\n|&&|\|\||;', cmd):
-                if '--ignored' in part:
-                    try:
-                        toks = shlex.split(part, comments=False, posix=True)
-                    except ValueError:
-                        toks = part.split()
-                    runs.append(CargoRun(toks))
-    return runs
+            parts.extend(re.split(r'\n|&&|\|\||;', cmd))
+    return parts
+
+
+def tokens_of(part: str) -> list[str]:
+    try:
+        return shlex.split(part, comments=False, posix=True)
+    except ValueError:
+        return part.split()
+
+
+def cargo_runs(files: set[Path]) -> list[CargoRun]:
+    return [
+        CargoRun(tokens_of(part))
+        for part in command_parts(files)
+        if '--ignored' in part
+    ]
 
 
 def mise_files() -> set[Path]:
@@ -445,15 +456,12 @@ def mise_files() -> set[Path]:
     return {REPO / n for n in names if n and Path(n).suffix in ('', '.sh', '.py')}
 
 
-def cmd_ignored(strict: bool, ci_only: bool) -> int:
-    files = reachable(load_tasks())[1] if ci_only else mise_files()
-    runs = cargo_runs(files)
-    scope = 'reachable from CI' if ci_only else 'in the MISE scripts'
-    manifests = subprocess.check_output(
-        ['git', 'ls-files', '*Cargo.toml'], cwd=REPO, text=True
-    ).split()
+def crate_packages() -> dict[Path, str]:
+    """Directory of every tracked Cargo manifest with a [package] section -> its package name."""
     crates = {}
-    for mf in manifests:
+    for mf in subprocess.check_output(
+        ['git', 'ls-files', '*Cargo.toml'], cwd=REPO, text=True
+    ).split():
         m = re.search(
             r'^\[package\][^\[]*?^name\s*=\s*"([^"]+)"',
             (REPO / mf).read_text(),
@@ -461,6 +469,14 @@ def cmd_ignored(strict: bool, ci_only: bool) -> int:
         )
         if m:
             crates[(REPO / mf).parent] = m.group(1)
+    return crates
+
+
+def cmd_ignored(strict: bool, ci_only: bool) -> int:
+    files = reachable(load_tasks())[1] if ci_only else mise_files()
+    runs = cargo_runs(files)
+    scope = 'reachable from CI' if ci_only else 'in the MISE scripts'
+    crates = crate_packages()
     uncovered, total = defaultdict(list), 0
     for rs in subprocess.check_output(
         ['git', 'ls-files', '*.rs'], cwd=REPO, text=True
@@ -495,21 +511,173 @@ def cmd_ignored(strict: bool, ci_only: bool) -> int:
     return 1 if strict and missing else 0
 
 
+# ── 3. test suites no CI job runs ───────────────────────────────────────────────────────────────
+
+TEST_ATTR = re.compile(r'#\[(?:[\w:]+::)?test\b')
+
+
+def cargo_aliases() -> dict[str, list[str]]:
+    cfg = tomllib.loads((REPO / '.cargo' / 'config.toml').read_text())
+    return {
+        name: value.split() if isinstance(value, str) else list(value)
+        for name, value in cfg.get('alias', {}).items()
+    }
+
+
+def cargo_test_runs(files: set[Path]) -> list[list[str]]:
+    """Token lists of every `cargo test` (aliases expanded) that executes tests, i.e. without `--no-run`."""
+    aliases = cargo_aliases()
+    runs = []
+    for part in command_parts(files):
+        if 'cargo' not in part:
+            continue
+        toks = tokens_of(part)
+        while 'cargo' in toks:
+            toks = toks[toks.index('cargo') + 1 :]
+            # `cargo +nightly test` and friends
+            toks = [t for t in toks if not t.startswith('+')] if toks else toks
+            if toks and toks[0] in aliases:
+                toks = aliases[toks[0]] + toks[1:]
+            if toks and toks[0] == 'test' and '--no-run' not in toks:
+                runs.append(toks)
+    return runs
+
+
+def runs_integration_target(run: list[str], pkg: str, target: str) -> bool:
+    """True when `cargo test` `run` executes the integration target `tests/<target>.rs` of package `pkg`."""
+    scoped = (
+        '--workspace' in run
+        or '--all' in run
+        or any(a in ('-p', '--package') and b == pkg for a, b in zip(run, run[1:]))
+    )
+    # cargo accepts glob patterns: `--test '*'` selects every integration target
+    patterns = [b for a, b in zip(run, run[1:]) if a == '--test']
+    return scoped and (
+        bool({'--tests', '--all-targets'} & set(run))
+        or any(fnmatch.fnmatchcase(target, p) for p in patterns)
+    )
+
+
+def integration_targets() -> list[tuple[str, str, str, bool]]:
+    """(root file, package, target, has a test attribute) of every auto-discovered integration target.
+
+    A target is `<crate>/tests/<t>.rs` or `<crate>/tests/<t>/main.rs`; its modules live in `<crate>/tests/<t>/`.
+    Other files under `tests/` (shared `tests/common/mod.rs`, fixtures) and `src/**/tests/` are not targets.
+    """
+    crates = crate_packages()
+    roots, has_test = {}, defaultdict(bool)
+    for rs in subprocess.check_output(
+        ['git', 'ls-files', '*.rs'], cwd=REPO, text=True
+    ).split():
+        path = REPO / rs
+        found = crate_of(path, crates)
+        if not found:
+            continue
+        rel = path.relative_to(found[0]).parts
+        if len(rel) < 2 or rel[0] != 'tests':
+            continue
+        key = (found[1], Path(rel[1]).stem)
+        if len(rel) == 2 or rel[2:] == ('main.rs',):
+            roots[key] = rs
+        if TEST_ATTR.search(path.read_text(encoding='utf-8', errors='replace')):
+            has_test[key] = True
+    return [(rs, pkg, t, has_test[(pkg, t)]) for (pkg, t), rs in sorted(roots.items())]
+
+
+def orphan_rust_targets(runs: list[list[str]]) -> list[str]:
+    return [
+        f"{rs}  {pkg}  (cargo test --tests / --test {target})"
+        for rs, pkg, target, has_test in integration_targets()
+        if has_test and not any(runs_integration_target(r, pkg, target) for r in runs)
+    ]
+
+
+def orphan_vitest_configs(files: set[Path]) -> list[str]:
+    scripts = json.loads((REPO / 'ui' / 'package.json').read_text()).get('scripts', {})
+    calls = [ln for f in sorted(files) if f.is_file() for ln in call_lines(f)]
+    out = []
+    for cfg in sorted((REPO / 'ui' / 'tests').glob('vitest.*.config.ts')):
+        names = [n for n, cmd in scripts.items() if cfg.name in cmd]
+        runner = [
+            re.compile(r'\b(?:pnpm|npm)\s+(?:run\s+)?' + re.escape(n) + r'(?![\w:-])')
+            for n in names
+        ]
+        if not any(rx.search(ln) for rx in runner for ln in calls):
+            out.append(
+                f"ui/tests/{cfg.name}  (package.json scripts: {', '.join(names) or 'none'})"
+            )
+    return out
+
+
+def python_test_coverage(files: set[Path]) -> dict[str, bool]:
+    """Every tracked Python test file -> whether a reachable unittest/pytest caller names it or its directory."""
+    texts = {
+        f: f.read_text(encoding='utf-8', errors='replace') for f in files if f.is_file()
+    }
+    runners = {
+        f: '\n'.join(call_lines(f))
+        for f, t in texts.items()
+        if re.search(r'unittest|pytest', t)
+    }
+    coverage = {}
+    for rel in subprocess.check_output(
+        ['git', 'ls-files', '*test_*.py', '*_test.py'], cwd=REPO, text=True
+    ).split():
+        path = Path(rel)
+        if not re.fullmatch(r'(test_.*|.*_test)\.py', path.name):
+            continue
+        parts = path.parent.parts
+        dirs = [
+            '/'.join(parts[i:])
+            for i in range(len(parts))
+            if len(parts[i:]) >= 2 or i == 0
+        ]
+        coverage[rel] = any(
+            path.stem in t or any(d in t for d in dirs) for t in runners.values()
+        )
+    return coverage
+
+
+def orphan_python_tests(coverage: dict[str, bool]) -> list[str]:
+    return [rel for rel, covered in coverage.items() if not covered]
+
+
+def cmd_suites(strict: bool) -> int:
+    files = reachable(load_tasks())[1]
+    sections = {
+        'Rust integration targets (tests/*.rs) that no CI `cargo test` runs': orphan_rust_targets(
+            cargo_test_runs(files)
+        ),
+        'UI Vitest configs whose script no CI job runs': orphan_vitest_configs(files),
+        'Python test files that no CI unittest/pytest run reaches': orphan_python_tests(
+            python_test_coverage(files)
+        ),
+    }
+    missing = 0
+    for title, items in sections.items():
+        print(f"## {title}  ({len(items)})")
+        for it in items:
+            print(f"  {it}")
+        missing += len(items)
+        print()
+    return 1 if strict and missing else 0
+
+
 def main(argv: list[str]) -> int:
     allowed = {'--strict'} | ({'--ci'} if argv[1:2] == ['ignored-tests'] else set())
     if (
         len(argv) < 2
-        or argv[1] not in ('tasks', 'ignored-tests')
+        or argv[1] not in ('tasks', 'ignored-tests', 'suites')
         or set(argv[2:]) - allowed
     ):
         print(__doc__, file=sys.stderr)
         return 2
     strict = '--strict' in argv[2:]
-    return (
-        cmd_tasks(strict)
-        if argv[1] == 'tasks'
-        else cmd_ignored(strict, '--ci' in argv[2:])
-    )
+    if argv[1] == 'tasks':
+        return cmd_tasks(strict)
+    if argv[1] == 'suites':
+        return cmd_suites(strict)
+    return cmd_ignored(strict, '--ci' in argv[2:])
 
 
 if __name__ == '__main__':
