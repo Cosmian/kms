@@ -1,6 +1,7 @@
 export interface CryptoOfficerStatus {
     enabled: boolean;
     users: string[];
+    /** Subset of `users` that currently hold an active ceremony activation. */
     active_co_users: string[];
     custodians_count: number;
     require_ceremony: boolean;
