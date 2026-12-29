@@ -83,20 +83,20 @@
         "hint": "↑ ↓ 选择 · Enter 打开 · Esc 关闭"
     },
     "tour": {
-        "welcomeTitle": "KMS 界面正在更新",
-        "welcomeDescription": "我们重新整理了顶部栏，以加快导航速度并在较小屏幕上留出更多空间。点击下一步快速了解变动位置，或稍后随时从「帮助 (?)」重新打开。",
-        "notNow": "暂不",
+        "welcomeTitle": "KMS 界面布局已更新",
+        "welcomeDescription": "我们优化了顶部栏布局，让导航更快捷，并在小屏幕上留出更多操作空间。点击「下一步」快速了解主要变动。",
+        "notNow": "关闭",
         "previous": "上一步",
         "next": "下一步",
         "finish": "完成",
         "quickJumpTitle": "快速跳转（{{shortcut}}）",
         "quickJumpDescription": "无需浏览左侧菜单，通过键盘即可快速打开任意页面或密码学工具。",
         "utilitiesTitle": "下载 CLI、偏好设置与帮助",
-        "utilitiesDescription": "在这里下载 CLI、在「偏好设置」中切换主题或语言，以及从「帮助」打开文档或再次查看本导览。",
+        "utilitiesDescription": "在此可下载 CLI，在「偏好设置」中切换主题或语言，或通过「帮助」查看文档及重新打开本导览。",
         "userMenuTitle": "用户菜单与权限",
-        "userMenuDescription": "打开此菜单可查看您的完整身份、身份认证方式、密码官状态、对象创建权限以及退出登录。",
+        "userMenuDescription": "打开此菜单可查看您的身份信息、身份认证方式、密码官状态和对象创建权限，或点击「退出登录」。",
         "hsmTitle": "HSM 状态已移至页脚",
-        "hsmDescription": "已配置的 HSM 实例和插槽现已从顶部栏移至此处页脚。悬停可查看插槽详情，点击可打开 HSM 状态页面。",
-        "hsmDescriptionEmpty": "此部署未配置 HSM。如果配置了 HSM，它会显示在此处页脚，而不再位于顶部栏。"
+        "hsmDescription": "已配置的 HSM 实例和插槽已从顶部栏移至底部页脚。悬停可查看插槽详情，点击可前往「HSM 状态」页面。",
+        "hsmDescriptionEmpty": "当前部署未配置 HSM。配置后，其状态将显示在底部页脚，不再位于顶部栏。"
     }
 }
