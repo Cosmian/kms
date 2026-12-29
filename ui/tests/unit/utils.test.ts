@@ -1,6 +1,12 @@
 import { afterEach, expect, test, vi } from "vitest";
 
-import { decodeUploadedSignature, extractSignatureBytes, numericFieldRule, parseNumericInput, sendKmipRequest } from "../../src/utils/utils";
+import {
+    decodeUploadedSignature,
+    extractSignatureBytes,
+    numericFieldRule,
+    parseNumericInput,
+    sendKmipRequest,
+} from "../../src/utils/utils";
 
 afterEach(() => {
     vi.useRealTimers();
