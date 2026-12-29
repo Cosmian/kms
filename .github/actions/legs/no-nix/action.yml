@@ -1,7 +1,7 @@
 ---
 name: Leg no-nix
 description: >
-  Plain cargo test of the workspace libraries, no Nix dev shell.
+  Plain cargo test of the workspace (lib, bin and integration test targets), no Nix dev shell.
 
 inputs:
   variant:

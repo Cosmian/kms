@@ -265,6 +265,7 @@ mise test:obs --suite filebeat      # Filebeat → Elasticsearch
 | Task | Description |
 |------|-------------|
 | `sbom:generate` | Generate SBOM (Software Bill of Materials) |
+| `sbom:test` | Run the regression tests of the SBOM, CBOM and PSIRT generators (`.mise/scripts/test/pkg/test_*.py`) in a venv installed from the hash-locked `requirements-sbom.txt`; run by the `release-security` job of `supply-chain.yml` |
 
 ---
 

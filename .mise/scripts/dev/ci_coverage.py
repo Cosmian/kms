@@ -16,6 +16,7 @@ certainly not wired. Dynamic task names or test filters built at runtime are not
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import re
 import shlex
@@ -513,12 +514,6 @@ def cmd_ignored(strict: bool, ci_only: bool) -> int:
 # ── 3. test suites no CI job runs ───────────────────────────────────────────────────────────────
 
 TEST_ATTR = re.compile(r'#\[(?:[\w:]+::)?test\b')
-# Python test files that need a dependency this repository does not pin yet: known gaps, not silent ones.
-KNOWN_PYTHON_ORPHANS = {
-    '.mise/scripts/test/pkg/test_enrich_psirt.py': 'needs the unpinned jsonschema package',
-    '.mise/scripts/test/pkg/test_enrich_sbom_authors.py': 'needs the unpinned jsonschema package',
-    '.mise/scripts/test/pkg/test_generate_cbom.py': 'needs the unpinned jsonschema package',
-}
 
 
 def cargo_aliases() -> dict[str, list[str]]:
@@ -555,28 +550,46 @@ def runs_integration_target(run: list[str], pkg: str, target: str) -> bool:
         or '--all' in run
         or any(a in ('-p', '--package') and b == pkg for a, b in zip(run, run[1:]))
     )
-    named = {b for a, b in zip(run, run[1:]) if a == '--test'}
-    return scoped and (bool({'--tests', '--all-targets'} & set(run)) or target in named)
+    # cargo accepts glob patterns: `--test '*'` selects every integration target
+    patterns = [b for a, b in zip(run, run[1:]) if a == '--test']
+    return scoped and (
+        bool({'--tests', '--all-targets'} & set(run))
+        or any(fnmatch.fnmatchcase(target, p) for p in patterns)
+    )
 
 
-def orphan_rust_targets(runs: list[list[str]]) -> list[str]:
+def integration_targets() -> list[tuple[str, str, str, bool]]:
+    """(root file, package, target, has a test attribute) of every auto-discovered integration target.
+
+    A target is `<crate>/tests/<t>.rs` or `<crate>/tests/<t>/main.rs`; its modules live in `<crate>/tests/<t>/`.
+    Other files under `tests/` (shared `tests/common/mod.rs`, fixtures) and `src/**/tests/` are not targets.
+    """
     crates = crate_packages()
-    out = []
+    roots, has_test = {}, defaultdict(bool)
     for rs in subprocess.check_output(
-        ['git', 'ls-files', 'crate/*/tests/*.rs', 'crate/*/*/tests/*.rs'],
-        cwd=REPO,
-        text=True,
+        ['git', 'ls-files', '*.rs'], cwd=REPO, text=True
     ).split():
         path = REPO / rs
         found = crate_of(path, crates)
-        if not found or not TEST_ATTR.search(
-            path.read_text(encoding='utf-8', errors='replace')
-        ):
+        if not found:
             continue
-        pkg, target = found[1], path.stem
-        if not any(runs_integration_target(r, pkg, target) for r in runs):
-            out.append(f"{rs}  {pkg}  (cargo test --tests / --test {target})")
-    return out
+        rel = path.relative_to(found[0]).parts
+        if len(rel) < 2 or rel[0] != 'tests':
+            continue
+        key = (found[1], Path(rel[1]).stem)
+        if len(rel) == 2 or rel[2:] == ('main.rs',):
+            roots[key] = rs
+        if TEST_ATTR.search(path.read_text(encoding='utf-8', errors='replace')):
+            has_test[key] = True
+    return [(rs, pkg, t, has_test[(pkg, t)]) for (pkg, t), rs in sorted(roots.items())]
+
+
+def orphan_rust_targets(runs: list[list[str]]) -> list[str]:
+    return [
+        f"{rs}  {pkg}  (cargo test --tests / --test {target})"
+        for rs, pkg, target, has_test in integration_targets()
+        if has_test and not any(runs_integration_target(r, pkg, target) for r in runs)
+    ]
 
 
 def orphan_vitest_configs(files: set[Path]) -> list[str]:
@@ -596,7 +609,8 @@ def orphan_vitest_configs(files: set[Path]) -> list[str]:
     return out
 
 
-def orphan_python_tests(files: set[Path]) -> list[str]:
+def python_test_coverage(files: set[Path]) -> dict[str, bool]:
+    """Every tracked Python test file -> whether a reachable unittest/pytest caller names it or its directory."""
     texts = {
         f: f.read_text(encoding='utf-8', errors='replace') for f in files if f.is_file()
     }
@@ -605,7 +619,7 @@ def orphan_python_tests(files: set[Path]) -> list[str]:
         for f, t in texts.items()
         if re.search(r'unittest|pytest', t)
     }
-    out = []
+    coverage = {}
     for rel in subprocess.check_output(
         ['git', 'ls-files', '*test_*.py', '*_test.py'], cwd=REPO, text=True
     ).split():
@@ -618,12 +632,14 @@ def orphan_python_tests(files: set[Path]) -> list[str]:
             for i in range(len(parts))
             if len(parts[i:]) >= 2 or i == 0
         ]
-        covered = any(
+        coverage[rel] = any(
             path.stem in t or any(d in t for d in dirs) for t in runners.values()
         )
-        if not covered and rel not in KNOWN_PYTHON_ORPHANS:
-            out.append(rel)
-    return out
+    return coverage
+
+
+def orphan_python_tests(coverage: dict[str, bool]) -> list[str]:
+    return [rel for rel, covered in coverage.items() if not covered]
 
 
 def cmd_suites(strict: bool) -> int:
@@ -634,7 +650,7 @@ def cmd_suites(strict: bool) -> int:
         ),
         'UI Vitest configs whose script no CI job runs': orphan_vitest_configs(files),
         'Python test files that no CI unittest/pytest run reaches': orphan_python_tests(
-            files
+            python_test_coverage(files)
         ),
     }
     missing = 0
@@ -644,8 +660,6 @@ def cmd_suites(strict: bool) -> int:
             print(f"  {it}")
         missing += len(items)
         print()
-    for rel, why in KNOWN_PYTHON_ORPHANS.items():
-        print(f"known gap: {rel}: {why}")
     return 1 if strict and missing else 0
 
 

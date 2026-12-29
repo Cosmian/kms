@@ -57,7 +57,7 @@ jobs:
             *) mise run dev:ci-changes --all --event "${EVENT_NAME}" "${flags[@]}" ;;
           esac
 
-      - name: MISE helper script unit tests and orphan test suites guard
+      - name: Run MISE helper unit tests and orphan test suites guard
         run: |
           mise run dev:python-tests
           mise run dev:ci-orphan-suites --strict

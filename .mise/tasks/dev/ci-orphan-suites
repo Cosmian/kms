@@ -11,4 +11,4 @@ ARGS=()
 
 print_header "Test suites not run in CI"
 "${PYTHON}" "${REPO_ROOT}/.mise/scripts/dev/ci_coverage.py" suites ${ARGS[@]+"${ARGS[@]}"}
-print_success "Every test suite is run by CI"
+print_success "Inventory complete"

@@ -108,7 +108,7 @@ A leaf that fails only when grouped (port, Docker or environment leak) or only i
 |DB jobs other than sqlite|`cosmian_kms_server_database` DB tests plus the lib tests of the six crates that start `test_kms_server`|same|
 |sqlite job|whole workspace `--lib --bins --tests` once per variant|same|
 |HSM benches (`bench:pkcs11`, `bench:hsm`)|skipped|run|
-|Windows `cargo test`|quick: `test_kms_server` and `ckms` lib tests excluded (covered on Linux); no Windows legs on fork PRs|full|
+|Windows `cargo test`|quick: `test_kms_server` and `ckms` excluded (covered on Linux); no Windows legs on fork PRs|full|
 |`cargo-publish-dry-run`|`--no-verify` (no compile); none on fork PRs|full `--all-features` compile, not on tags (the real publish runs there)|
 |`xks-remote`|no legs|run (upstream repository only)|
 |Linux "No Nix" legs|run|run|
