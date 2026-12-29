@@ -2,7 +2,7 @@ import { Alert, Button, Card, Form, Input, InputNumber, Select, Space } from "an
 import React from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { useActionState } from "../../hooks/useActionState";
-import { postNoTTLVRequest } from "../../utils/utils";
+import { numericFieldRule, parseNumericInput, postNoTTLVRequest } from "../../utils/utils";
 
 interface ScaleNumberFormData {
     data: string;
@@ -25,7 +25,8 @@ const TokenizeScaleNumberForm: React.FC = () => {
     const onFinish = (values: ScaleNumberFormData) =>
         execute(async () => {
             try {
-                const data: number = values.data_type === "float" ? parseFloat(values.data) : parseInt(values.data, 10);
+                const data = parseNumericInput(values.data, values.data_type);
+                if (data === null) throw new Error(t("common:invalidNumber"));
                 const response = await postNoTTLVRequest(
                     "/tokenize/scale-number",
                     {
@@ -79,8 +80,12 @@ const TokenizeScaleNumberForm: React.FC = () => {
 
                         <Form.Item
                             name="data"
+                            dependencies={["data_type"]}
                             label={t("tokenizeScaleNumber.inputNumber")}
-                            rules={[{ required: true, message: t("tokenizeScaleNumber.pleaseEnterNumber") }]}
+                            rules={[
+                                { required: true, whitespace: true, message: t("tokenizeScaleNumber.pleaseEnterNumber") },
+                                numericFieldRule(t("common:invalidNumber")),
+                            ]}
                             help={t("tokenizeScaleNumber.inputNumberHelp")}
                         >
                             <Input placeholder={t("tokenizeScaleNumber.inputNumberPlaceholder")} />

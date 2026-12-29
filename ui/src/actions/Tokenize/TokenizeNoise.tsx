@@ -2,7 +2,7 @@ import { Alert, Button, Card, Form, Input, InputNumber, Select, Space } from "an
 import React from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { useActionState } from "../../hooks/useActionState";
-import { postNoTTLVRequest } from "../../utils/utils";
+import { numericFieldRule, parseNumericInput, postNoTTLVRequest } from "../../utils/utils";
 
 interface NoiseFormData {
     data: string;
@@ -12,13 +12,6 @@ interface NoiseFormData {
     std_dev?: number;
     min_bound?: number;
     max_bound?: number;
-}
-
-/** Convert a string input to the correct JSON value based on data_type. */
-function toTypedData(raw: string, dataType: string): number | string {
-    if (dataType === "float") return parseFloat(raw);
-    if (dataType === "integer") return parseInt(raw, 10);
-    return raw;
 }
 
 const TokenizeNoiseForm: React.FC = () => {
@@ -42,7 +35,8 @@ const TokenizeNoiseForm: React.FC = () => {
     const onFinish = (values: NoiseFormData) =>
         execute(async () => {
             try {
-                const data = toTypedData(values.data, values.data_type);
+                const data = values.data_type === "date" ? values.data.trim() : parseNumericInput(values.data, values.data_type);
+                if (data === null) throw new Error(t("common:invalidNumber"));
                 const body: Record<string, unknown> = {
                     data,
                     data_type: values.data_type,
@@ -92,8 +86,12 @@ const TokenizeNoiseForm: React.FC = () => {
 
                         <Form.Item
                             name="data"
+                            dependencies={["data_type"]}
                             label={t("tokenizeNoise.inputValue")}
-                            rules={[{ required: true, message: t("tokenizeNoise.pleaseEnterValue") }]}
+                            rules={[
+                                { required: true, whitespace: true, message: t("tokenizeNoise.pleaseEnterValue") },
+                                numericFieldRule(t("common:invalidNumber")),
+                            ]}
                             help={t("tokenizeNoise.inputValueHelp")}
                         >
                             <Input placeholder={t("tokenizeNoise.inputValuePlaceholder")} />
