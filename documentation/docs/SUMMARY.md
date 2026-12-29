@@ -26,6 +26,7 @@
       - [Algorithms supported by each HSM model](hsm_support/algorithm_support.md)
       - [PKCS#11 v2.40 and v3.0 compatibility](hsm_support/hsm_pkcs11_compatibility.md)
       - [Connecting several HSMs](hsm_support/multi_hsm.md)
+      - [Reloading the HSM configuration without a restart](hsm_support/hsm_config_reload.md)
     - [Keys stored in the HSM](hsm_support/hsm_operations.md)
       - [Who can manage and use HSM keys](hsm_support/hsm_authorization.md)
       - [KMIP operations on HSM keys](hsm_support/hsm_kmip_operations.md)

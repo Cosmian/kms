@@ -17,7 +17,10 @@ use futures::future::join_all;
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinHandle;
 
-use crate::{core::KMS, result::KResult};
+use crate::{
+    core::{KMS, kms::hsm_reload::HsmRuntime},
+    result::KResult,
+};
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "UPPERCASE")]
@@ -256,13 +259,13 @@ where
     result
 }
 
-async fn check_hsm(kms: &KMS, index: usize, slots: Vec<usize>) -> Result<(), String> {
-    let hsm = kms
-        .hsm_instances
+async fn check_hsm(runtime: &HsmRuntime, index: usize, slots: Vec<usize>) -> Result<(), String> {
+    let hsm = runtime
+        .hsms
         .get(index)
         .ok_or("HSM instance is not initialized")?;
     join_all(slots.into_iter().map(|slot| {
-        let state = kms.hsm_probes.slot(index, slot);
+        let state = runtime.probes.slot(index, slot);
         let hsm = hsm.clone();
         async move {
             probe_slot(
@@ -302,11 +305,13 @@ async fn health_dependencies(kms: &KMS) -> (DependencyHealth, Vec<DependencyHeal
         dependency(db_name, start, check)
     };
 
-    let hsm_dependencies = join_all(kms.params.hsm_instances.iter().enumerate().map(
+    let runtime = kms.hsm_runtime();
+    let runtime = runtime.as_ref();
+    let hsm_dependencies = join_all(runtime.instances.iter().enumerate().map(
         |(index, instance)| async move {
             let start = Instant::now();
             let slots = instance.slot_passwords.keys().copied().collect();
-            let check = check_hsm(kms, index, slots).await;
+            let check = check_hsm(runtime, index, slots).await;
             dependency(instance.prefix.clone(), start, check)
         },
     ));
