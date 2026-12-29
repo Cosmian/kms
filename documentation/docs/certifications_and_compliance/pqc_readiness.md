@@ -14,6 +14,7 @@ questionnaires and RFP answers. Each row links to the page that documents the ca
 | Hybrid post-quantum TLS key exchange on the HTTPS and KMIP socket listeners: the OpenSSL default groups negotiate `X25519MLKEM768` (verified on the FIPS build), restrictable with `tls_groups` | Available | [TLS](../configuration/tls.md#tls-key-exchange-groups) |
 | `PQC` KMIP policy preset: refuses classical asymmetric keys, AES below 256 bits and hashes below SHA-384, including stored keys on use | Available | [KMIP algorithm policy](cryptographic_algorithms/kmip_policy.md#what-the-pqc-policy-enforces) |
 | Audit log checkpoints signed with ML-DSA (`--audit-signing-key`) | Available | [Audit logs](../configuration/audit-logs.md) |
+| HSS/LMS (NIST SP 800-208) signature verification, verify-only, non-FIPS builds | Available | [HSS/LMS](cryptographic_algorithms/algorithms.md#hsslms--stateful-hash-based-signature-verification) |
 | Cryptographic bill of materials (CBOM) of the build | Available | [CBOM](audit/cbom.md) |
 | Migration procedure (hybrid KEM, ML-DSA and SLH-DSA signing, PQC certificate authority, enforcement) | Documented | [Migrating to post-quantum cryptography](../use_cases/pqc_migration.md) |
 
@@ -23,4 +24,4 @@ questionnaires and RFP answers. Each row links to the page that documents the ca
 |------------|--------|-----------|
 | CBOM inventory of the keys managed by the KMS | Not available | [issue #1369](https://github.com/Cosmian/kms/issues/1369) |
 | ML-DSA JWT verification | Not available | [issue #1671](https://github.com/Cosmian/kms/issues/1671) |
-| LMS and XMSS signature verification | Not available | [issue #1673](https://github.com/Cosmian/kms/issues/1673) |
+| XMSS signature verification | Not available: no OpenSSL or vetted library implements it | [issue #1673](https://github.com/Cosmian/kms/issues/1673) |
