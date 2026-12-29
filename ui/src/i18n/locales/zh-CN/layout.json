@@ -20,7 +20,14 @@
         "authNone": "未启用身份认证",
         "moreActions": "更多操作",
         "switchToLight": "切换到浅色模式",
-        "switchToDark": "切换到深色模式"
+        "switchToDark": "切换到深色模式",
+        "permCreateAllowed": "可创建对象",
+        "permCreateDenied": "无法创建对象",
+        "permPrivileged": "特权用户",
+        "coActive": "密码官 (Crypto Officer)",
+        "coCeremonyActive": "密码官（已激活）",
+        "coCeremonyInactive": "密码官（仪式未激活）",
+        "coNotAssigned": "非密码官"
     },
     "main": {
         "devUnrestricted": "正在运行 DEV 无限制模式",

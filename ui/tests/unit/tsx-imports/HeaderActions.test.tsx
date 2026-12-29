@@ -1,8 +1,9 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import i18n from "i18next";
 import React from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import HeaderActions, { type HeaderActionsProps } from "../../../src/components/layout/HeaderActions";
+import * as utils from "../../../src/utils/utils";
 import { smokeRender } from "../test-utils";
 
 const baseProps = (overrides: Partial<HeaderActionsProps> = {}): HeaderActionsProps => ({
@@ -12,12 +13,16 @@ const baseProps = (overrides: Partial<HeaderActionsProps> = {}): HeaderActionsPr
     authMethod: "None",
     userId: null,
     currentUser: "admin",
+    hasCreateAccess: true,
     onLogout: vi.fn(),
     onOpenQuickJump: vi.fn(),
     ...overrides,
 });
 
 describe("HeaderActions", () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
     it("renders Download CLI icon button with external link attributes and omits it when downloadTarget is absent", () => {
         const { unmount } = smokeRender(<HeaderActions {...baseProps()} />);
         const download = screen.getByTestId("download-cli-btn");
@@ -111,5 +116,75 @@ describe("HeaderActions", () => {
         fireEvent.click(await screen.findByTestId("overflow-locale-fr"));
         await waitFor(() => expect(i18n.language).toBe("fr"));
         await i18n.changeLanguage("en");
+    });
+
+    it("renders user initials in the avatar and shows create permission and Crypto Officer status lazily on open", async () => {
+        const getSpy = vi.spyOn(utils, "getNoTTLVRequest").mockResolvedValue({
+            enabled: true,
+            users: ["jean-baptiste.delacroix@eviden.com"],
+            active_co_users: ["jean-baptiste.delacroix@eviden.com"],
+            custodians_count: 1,
+            require_ceremony: true,
+            ceremony_activated: true,
+            is_crypto_officer: true,
+        });
+
+        smokeRender(
+            <HeaderActions
+                {...baseProps({
+                    authMethod: "JWT",
+                    userId: "jean-baptiste.delacroix@eviden.com",
+                    serverUrl: "http://127.0.0.1:9998",
+                    hasCreateAccess: false,
+                })}
+            />,
+        );
+
+        // Initials rendered in the avatar; no CO request fired until the menu opens.
+        expect(screen.getByTestId("user-menu-trigger")).toHaveTextContent("JD");
+        expect(getSpy).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByTestId("user-menu-trigger"));
+
+        await waitFor(() => expect(screen.getByTestId("user-menu-co-status")).toHaveTextContent("Crypto Officer (active)"));
+        expect(getSpy).toHaveBeenCalledWith("/access/crypto_officer/status", "http://127.0.0.1:9998");
+        expect(screen.getByTestId("user-menu-create-perm")).toHaveTextContent("Cannot create objects");
+        expect(screen.getByTestId("user-menu-privileged-perm")).toHaveTextContent("Privileged user");
+    });
+
+    it("omits Crypto Officer and Privileged rows when CO is disabled on the server, and shows non-CO state when enabled", async () => {
+        const getSpy = vi.spyOn(utils, "getNoTTLVRequest").mockResolvedValueOnce({
+            enabled: false,
+            users: [],
+            active_co_users: [],
+            custodians_count: 0,
+            require_ceremony: false,
+            ceremony_activated: false,
+            is_crypto_officer: false,
+        });
+
+        const { unmount } = smokeRender(
+            <HeaderActions {...baseProps({ serverUrl: "http://127.0.0.1:9998", hasCreateAccess: true })} />,
+        );
+        fireEvent.click(screen.getByTestId("user-menu-trigger"));
+        await waitFor(() => expect(getSpy).toHaveBeenCalledTimes(1));
+        expect(screen.getByTestId("user-menu-create-perm")).toHaveTextContent("Can create objects");
+        expect(screen.queryByTestId("user-menu-co-status")).not.toBeInTheDocument();
+        expect(screen.queryByTestId("user-menu-privileged-perm")).not.toBeInTheDocument();
+        unmount();
+
+        getSpy.mockResolvedValueOnce({
+            enabled: true,
+            users: [],
+            active_co_users: [],
+            custodians_count: 2,
+            require_ceremony: true,
+            ceremony_activated: false,
+            is_crypto_officer: false,
+        });
+        smokeRender(<HeaderActions {...baseProps({ serverUrl: "http://127.0.0.1:9998" })} />);
+        fireEvent.click(screen.getByTestId("user-menu-trigger"));
+        await waitFor(() => expect(screen.getByTestId("user-menu-co-status")).toHaveTextContent("Not a Crypto Officer"));
+        expect(screen.queryByTestId("user-menu-privileged-perm")).not.toBeInTheDocument();
     });
 });
