@@ -8,7 +8,6 @@
 
 use std::{
     ffi::{c_int, c_void},
-    marker::PhantomData,
     ptr,
 };
 
@@ -31,6 +30,7 @@ use super::{
         CMS_BINARY, CMS_NO_SIGNER_CERT_VERIFY, CMS_NOSMIMECAP, CMS_SignerInfo,
         attribute_string_bytes,
     },
+    ffi::MemBio,
     oid::nid_of,
 };
 use crate::{crypto_bail, crypto_error, error::result::CryptoResult};
@@ -464,62 +464,6 @@ fn ensure_allowed(kind: &str, nid: Nid, allowed: &[Nid]) -> CryptoResult<()> {
         );
     }
     Ok(())
-}
-
-/// Owned memory BIO; `'a` is the lifetime of the buffer a read-only BIO reads from.
-pub(super) struct MemBio<'a>(pub(super) *mut openssl_sys::BIO, PhantomData<&'a [u8]>);
-
-impl MemBio<'static> {
-    #[expect(unsafe_code, reason = "OpenSSL CMS FFI for SCEP PKCS#7 handling")] // SAFETY: OpenSSL FFI; justified at each unsafe block
-    fn new() -> CryptoResult<Self> {
-        // SAFETY: `BIO_s_mem` returns a static method table; `BIO_new` takes it by pointer.
-        let p = unsafe { openssl_sys::BIO_new(openssl_sys::BIO_s_mem()) };
-        if p.is_null() {
-            crypto_bail!("BIO_new failed");
-        }
-        Ok(Self(p, PhantomData))
-    }
-}
-
-impl<'a> MemBio<'a> {
-    /// A read-only BIO over `data`.
-    #[expect(unsafe_code, reason = "OpenSSL CMS FFI for SCEP PKCS#7 handling")] // SAFETY: OpenSSL FFI; justified at each unsafe block
-    pub(super) fn over(data: &'a [u8]) -> CryptoResult<Self> {
-        let len = c_int::try_from(data.len())?;
-        // SAFETY: the BIO only reads `len` bytes from `data`, which outlives it (enforced by `'a`).
-        let p = unsafe { openssl_sys::BIO_new_mem_buf(data.as_ptr().cast::<c_void>(), len) };
-        if p.is_null() {
-            crypto_bail!("BIO_new_mem_buf failed");
-        }
-        Ok(Self(p, PhantomData))
-    }
-
-    #[expect(unsafe_code, reason = "OpenSSL CMS FFI for SCEP PKCS#7 handling")] // SAFETY: OpenSSL FFI; justified at each unsafe block
-    fn read_all(&self) -> Vec<u8> {
-        let mut out = Vec::new();
-        let mut buf = [0_u8; 4096];
-        loop {
-            // SAFETY: `self.0` is a valid BIO and `buf` is writable for `buf.len()` bytes.
-            let n =
-                unsafe { openssl_sys::BIO_read(self.0, buf.as_mut_ptr().cast::<c_void>(), 4096) };
-            let Ok(n) = usize::try_from(n) else { break };
-            if n == 0 {
-                break;
-            }
-            if let Some(chunk) = buf.get(..n) {
-                out.extend_from_slice(chunk);
-            }
-        }
-        out
-    }
-}
-
-impl Drop for MemBio<'_> {
-    #[expect(unsafe_code, reason = "OpenSSL CMS FFI for SCEP PKCS#7 handling")] // SAFETY: OpenSSL FFI; justified at each unsafe block
-    fn drop(&mut self) {
-        // SAFETY: pointer came from `BIO_new`/`BIO_new_mem_buf` and is freed exactly once.
-        unsafe { openssl_sys::BIO_free_all(self.0) };
-    }
 }
 
 /// Add a string-typed signed attribute.

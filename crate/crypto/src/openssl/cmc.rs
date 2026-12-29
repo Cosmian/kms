@@ -37,7 +37,8 @@ use super::{
     },
     cms_ffi::{CMS_BINARY, CMS_NOSMIMECAP},
     drain_error_queue,
-    scep_cms::{MemBio, SIGNER_DIGESTS, signer_digest},
+    ffi::MemBio,
+    scep_cms::{SIGNER_DIGESTS, signer_digest},
 };
 use crate::{crypto_bail, crypto_error, error::result::CryptoResult};
 

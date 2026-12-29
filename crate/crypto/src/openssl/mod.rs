@@ -5,6 +5,7 @@ pub(crate) mod cms_ffi;
 pub mod crl;
 pub mod csr_attrs;
 mod error_queue;
+pub(crate) mod ffi;
 mod hashing;
 pub mod ocsp;
 pub(crate) mod ocsp_ffi;
