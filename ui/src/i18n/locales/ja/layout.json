@@ -20,7 +20,14 @@
         "authNone": "認証なし",
         "moreActions": "その他の操作",
         "switchToLight": "ライトモードに切り替え",
-        "switchToDark": "ダークモードに切り替え"
+        "switchToDark": "ダークモードに切り替え",
+        "permCreateAllowed": "オブジェクトの作成可能",
+        "permCreateDenied": "オブジェクトの作成不可",
+        "permPrivileged": "特権ユーザー",
+        "coActive": "暗号責任者 (Crypto Officer)",
+        "coCeremonyActive": "暗号責任者（有効）",
+        "coCeremonyInactive": "暗号責任者（セレモニー未実施）",
+        "coNotAssigned": "暗号責任者ではない"
     },
     "main": {
         "devUnrestricted": "DEV 無制限モードで実行中",

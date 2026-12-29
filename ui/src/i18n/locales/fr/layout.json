@@ -20,7 +20,14 @@
         "authNone": "Sans authentification",
         "moreActions": "Plus d'actions",
         "switchToLight": "Passer en mode clair",
-        "switchToDark": "Passer en mode sombre"
+        "switchToDark": "Passer en mode sombre",
+        "permCreateAllowed": "Peut créer des objets",
+        "permCreateDenied": "Ne peut pas créer d'objets",
+        "permPrivileged": "Utilisateur privilégié",
+        "coActive": "Crypto Officer",
+        "coCeremonyActive": "Crypto Officer (actif)",
+        "coCeremonyInactive": "Crypto Officer (cérémonie inactive)",
+        "coNotAssigned": "Pas Crypto Officer"
     },
     "main": {
         "devUnrestricted": "Mode DEV sans restriction actif",

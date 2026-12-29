@@ -170,6 +170,9 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                             authMethod={authMethod}
                             userId={userId}
                             currentUser={currentUser}
+                            serverUrl={serverUrl}
+                            hasCreateAccess={hasCreateAccess}
+                            features={features}
                             onLogout={handleLogout}
                             onCertLogout={onCertLogout}
                             onOpenQuickJump={() => setQuickJumpOpen(true)}
