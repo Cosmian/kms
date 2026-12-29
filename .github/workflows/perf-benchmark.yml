@@ -123,6 +123,9 @@ jobs:
       WF_VARIANT: ${{ inputs.variant || 'non-fips' }}
       WF_MODE: ${{ inputs.bench_mode || 'all' }}
       WF_LABEL: ${{ inputs.bench_label || 'ci' }}
+      # ckms caps each Criterion group at 30 s and silently drops the rest: on a slow day that removed
+      # rows from the baseline, so the compared set depended on runner speed. No practical cap in CI.
+      BENCH_MAX_GROUP_TIME: 3600
     outputs:
       run_software: ${{ steps.select.outputs.run_software }}
 
@@ -343,6 +346,7 @@ jobs:
       AB_BASE: ${{ inputs.ab_base }}
       WF_VARIANT: ${{ inputs.variant || 'non-fips' }}
       WF_MODE: ${{ inputs.bench_mode || 'all' }}
+      BENCH_MAX_GROUP_TIME: 3600 # same as the benchmark job: no Criterion row dropped
     steps:
       - name: Clean workspace (fix self-hosted runner permission issues)
         run: sudo chown -R "$USER:$USER" "$GITHUB_WORKSPACE" || true
