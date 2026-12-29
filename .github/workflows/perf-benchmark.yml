@@ -58,6 +58,7 @@ on:
           - pkcs11-hsm-delegated
           - jose-cache
           - jose-cek-switch
+          - ab
       server_version:
         description: KMS server version to benchmark (e.g. 5.24.0; software benchmark only); omit to build from the selected branch
         required: false
@@ -100,7 +101,7 @@ jobs:
     # Benchmarks require a stable, dedicated machine to produce comparable results.
     # See https://github.com/Cosmian/kms/issues/776
     # Forks have no self-hosted benchmark runner: do not queue the nightly there.
-    if: github.event_name != 'schedule' || github.repository == 'Cosmian/kms'
+    if: (github.event_name != 'schedule' || github.repository == 'Cosmian/kms') && inputs.benchmark != 'ab'
     runs-on: [self-hosted, benchmark]
     timeout-minutes: 600
     permissions:

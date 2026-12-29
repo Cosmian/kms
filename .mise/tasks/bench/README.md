@@ -37,6 +37,18 @@ Criterion id is a warning. `--dir <report dir>` (default `ckms_bench`), `--fail`
 load point, or an encryption/signature load point dropped from the new version). It warns when the two runs' environments (CPU, variant, load parameters) differ: only
 compare runs from the same benchmark machine.
 
+## Same-machine A/B
+
+`bench:compare` compares runs measured on different days, and the release baseline is the published package while
+the nightly is a cargo build. `mise run bench:ab <base_ref> [--deb <version>] [--rounds 2] [--mode encrypt] [--criterion]`
+separates those effects on one machine, in one session:
+
+- **The arms.** `<base_ref>` is built from source in a worktree (`--dir`, default `~/.cache/kms-bench-ab`, kept to reuse its build). The current checkout is the second arm. With `--deb`, that published version is the third arm, run with the base tree's `bench:load --server-version` outside nix-shell, the way the release baseline is measured.
+- **Order.** Every round runs each arm once with `bench:load`, and the order reverses every round.
+- **Output.** `regression_report.py` compares each pair (code: base → HEAD; pipeline: package → base; CI view: package → HEAD; noise: round 1 → last round of each arm). The reports go to `<dir>/report/` (`summary.md` plus one table per pair), and the raw data to `<dir>/www/`.
+
+In CI: dispatch `perf-benchmark.yml` with `benchmark=ab` and `ab_base=<ref>` on the branch to measure. A released `X.Y.Z` base also gets its package arm. The job uploads the reports as an artifact and publishes nothing.
+
 ## Where a new report goes in the docs nav
 
 The generators write only `documentation/docs/benchmarks/<dir>/`; they never edit the navigation.
