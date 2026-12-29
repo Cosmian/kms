@@ -30,7 +30,7 @@ use super::{
         CMS_BINARY, CMS_NO_SIGNER_CERT_VERIFY, CMS_NOSMIMECAP, CMS_SignerInfo,
         attribute_string_bytes,
     },
-    ffi::MemBio,
+    ffi::{MemBio, ffi_error},
     oid::nid_of,
 };
 use crate::{crypto_bail, crypto_error, error::result::CryptoResult};
@@ -488,7 +488,9 @@ fn add_attr(
         )
     };
     if ok != 1 {
-        crypto_bail!("CMS_signed_add1_attr_by_OBJ failed for {oid}");
+        return Err(ffi_error(format_args!(
+            "CMS_signed_add1_attr_by_OBJ failed for {oid}"
+        )));
     }
     Ok(())
 }
@@ -675,7 +677,7 @@ pub fn parse_signed_pkimessage(der: &[u8]) -> CryptoResult<ParsedPkiMessage> {
     // SAFETY: `cms` is live; the returned stack is owned by it.
     let stack = unsafe { super::cms_ffi::CMS_get0_SignerInfos(cms.as_ptr()) };
     if stack.is_null() {
-        crypto_bail!("SCEP pkiMessage is not a CMS SignedData");
+        return Err(ffi_error("SCEP pkiMessage is not a CMS SignedData"));
     }
     // SAFETY: `stack` is a valid stack owned by `cms`.
     let count = unsafe { openssl_sys::OPENSSL_sk_num(stack) };
@@ -785,6 +787,7 @@ mod tests {
     use openssl_sys::CMS_PARTIAL;
 
     use super::*;
+    use crate::openssl::assert_leaves_error_queue_empty;
 
     #[test]
     fn oaep_without_parameters_means_sha1() {
@@ -863,6 +866,27 @@ mod tests {
         assert_eq!(parsed.content, envelope);
         let decrypted = decrypt_envelope(&parsed.content, &ca_key, &ca_cert).unwrap();
         assert_eq!(decrypted, csr_der);
+    }
+
+    #[test]
+    fn parse_drains_the_error_queue() {
+        let (cert, key) = self_signed("client");
+        let msg = build_signed_pkimessage(&cert, &key, b"payload", &request_attrs()).unwrap();
+        assert_leaves_error_queue_empty(|| parse_signed_pkimessage(&msg)).unwrap();
+
+        // ContentInfo { id-data, OCTET STRING "AB" }
+        let data = [
+            0x30, 0x11, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01, 0xa0,
+            0x04, 0x04, 0x02, 0x41, 0x42,
+        ];
+        let envelope = envelope_for_recipient(&cert, b"csr").unwrap();
+        for not_signed in [data.as_slice(), envelope.as_slice()] {
+            let err = assert_leaves_error_queue_empty(|| parse_signed_pkimessage(not_signed))
+                .unwrap_err();
+            assert!(err.to_string().contains("not a CMS SignedData"), "{err}");
+        }
+        let (_, truncated) = data.split_last().unwrap();
+        assert_leaves_error_queue_empty(|| parse_signed_pkimessage(truncated)).unwrap_err();
     }
 
     #[test]

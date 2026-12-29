@@ -14,6 +14,19 @@ pub fn drain_error_queue<T>(value: T) -> T {
     value
 }
 
+/// Runs `f` on a clean error queue and asserts that it leaves the queue empty.
+#[cfg(test)]
+pub(crate) fn assert_leaves_error_queue_empty<R>(f: impl FnOnce() -> R) -> R {
+    drop(ErrorStack::get());
+    let result = f();
+    let errors = ErrorStack::get();
+    assert!(
+        errors.errors().is_empty(),
+        "OpenSSL error queue not drained: {errors}"
+    );
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use openssl::{

@@ -477,6 +477,7 @@ replays the steps sequentially.
 | Negative / Decrypt | `negative/decrypt/decrypt_empty_tag_gcm` | Tests that AES-GCM decryption fails when AuthenticatedEncryptionTag is missing | 3 |
 | Negative / Decrypt | `negative/decrypt/decrypt_hsm_bound_key` | Tests that a key marked hsm-bound and wrapped under an HSM key is never unwrapped by the KMS: Decrypt is refused (it can only be unwrapped inside an HSM) | 2 |
 | Negative / Decrypt | `negative/decrypt/decrypt_missing_iv_cbc` | When IVCounterNonce is absent from a CBC Decrypt request the KMS must return | 2 |
+| Negative / Decrypt | `negative/decrypt/decrypt_ml_kem_truncated_ciphertext` | Decapsulating a 32-byte ciphertext with an ML-KEM-768 private key fails with Cryptographic_Failure; the same key then encapsulates and decapsulates normally | 4 |
 | Negative / Decrypt | `negative/decrypt/decrypt_tag_on_unauthenticated_mode` | With the AES-256-CTR KAT key (NIST SP 800-38A F.5), a Decrypt that carries a non-empty Authenticated Encryption Tag fails with Invalid_Field instead of ignoring it, since AES-CTR has no tag; an empty tag is accepted and returns the plaintext | 3 |
 | Negative / Decrypt | `negative/decrypt/decrypt_truncated_ciphertext` | Tests that AES-GCM decryption fails when ciphertext is too short (1 byte) | 2 |
 | Negative / Decrypt | `negative/decrypt/decrypt_wrong_key` | Tests that AES-GCM decryption fails when using a different key than the one used for encryption | 4 |

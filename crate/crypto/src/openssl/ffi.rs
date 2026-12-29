@@ -8,12 +8,23 @@
 
 use std::{
     ffi::{c_int, c_void},
+    fmt::Display,
     marker::PhantomData,
 };
 
 use openssl::error::ErrorStack;
 
-use crate::error::result::CryptoResult;
+use crate::error::{CryptoError, result::CryptoResult};
+
+/// The error of a failed raw OpenSSL call: `context`, then the drained OpenSSL error queue.
+pub(crate) fn ffi_error(context: impl Display) -> CryptoError {
+    let errors = ErrorStack::get();
+    CryptoError::Default(if errors.errors().is_empty() {
+        context.to_string()
+    } else {
+        format!("{context}: {errors}")
+    })
+}
 
 /// An OpenSSL object freed on drop.
 pub(crate) struct Owned<T> {

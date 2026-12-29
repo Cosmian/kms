@@ -23,6 +23,8 @@ pub use certificate::{
     openssl_certificate_extensions, openssl_certificate_to_kmip,
     openssl_x509_to_certificate_attributes,
 };
+#[cfg(test)]
+pub(crate) use error_queue::assert_leaves_error_queue_empty;
 pub use error_queue::drain_error_queue;
 pub use hashing::{
     hashing_algorithm_to_openssl, hashing_algorithm_to_openssl_ref, x509_signing_digest,
