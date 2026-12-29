@@ -83,20 +83,20 @@
         "hint": "↑ ↓ to navigate · Enter to open · Esc to close"
     },
     "tour": {
-        "welcomeTitle": "The KMS interface is evolving",
-        "welcomeDescription": "We reorganized the header to make navigation faster and leave more room on smaller screens. Take a short tour to see what moved, or skip it and reopen it anytime from Help (?).",
-        "notNow": "Not now",
+        "welcomeTitle": "What's new in the interface",
+        "welcomeDescription": "We reorganized the header to make navigation faster and free up space on smaller screens. Here is a quick look at what moved and where to find it.",
+        "notNow": "Close",
         "previous": "Previous",
         "next": "Next",
         "finish": "Finish",
         "quickJumpTitle": "Quick jump ({{shortcut}})",
         "quickJumpDescription": "Jump to any page or cryptographic tool from the keyboard without browsing the sidebar.",
-        "utilitiesTitle": "CLI download, preferences and help",
+        "utilitiesTitle": "Download CLI, Preferences, and Help",
         "utilitiesDescription": "Download the CLI, switch theme or language in Preferences, and open documentation or this tour from Help.",
         "userMenuTitle": "User menu and permissions",
-        "userMenuDescription": "Open this menu to see your full identity, authentication method, Crypto Officer status, creation rights and sign out.",
+        "userMenuDescription": "Open this menu to view your identity, authentication method, Crypto Officer status, and creation rights, or to log out.",
         "hsmTitle": "HSM status moved to the footer",
         "hsmDescription": "Configured HSM instances and slots now appear here in the footer instead of the header. Hover to inspect slots, or click to open HSM Status.",
-        "hsmDescriptionEmpty": "No HSM is configured on this deployment. If one were configured, it would appear here in the footer instead of the header."
+        "hsmDescriptionEmpty": "No HSM is configured on this deployment. When configured, HSM instances and slots appear here in the footer instead of the header."
     }
 }
