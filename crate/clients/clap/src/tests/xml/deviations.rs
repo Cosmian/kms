@@ -639,8 +639,10 @@ pub(crate) const KNOWN_FAILING: &[(&str, &str, &str)] = &[
     ),
     (
         "CS-AC-M-3-ECC-13",
-        "ECDSA unsupported hash: SHA1",
-        "server refuses ECDSA with SHA-1: Feature Not Supported \"ECDSA unsupported hash: SHA1\"",
+        "a EC key cannot be used with the RSA algorithm",
+        "the SignatureVerify requests name Cryptographic Algorithm RSA for an ECDSA key: the \
+         server refuses the contradiction (#1887) where the vector expects Success; the later \
+         ECDSA with SHA-1 request is refused too (\"ECDSA unsupported hash: SHA1\")",
     ),
     ("TC-SJ-3-14", SPLIT_KEY_REGISTER, SPLIT_KEY_POLYNOMIAL),
     ("TC-SJ-3-20", SPLIT_KEY_REGISTER, SPLIT_KEY_POLYNOMIAL),
