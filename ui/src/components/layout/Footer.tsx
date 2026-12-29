@@ -59,7 +59,7 @@ const Footer: React.FC<FooterProps> = ({ version, health, hsmInstances, showTour
                 {instances.length > 0 && (
                     <>
                         <span className="mx-2">|</span>
-                        <Tooltip title={hsmTooltip} styles={{ root: { maxWidth: "none" } }}>
+                        <Tooltip title={hsmTooltip} styles={{ root: { maxWidth: "calc(100vw - 24px)" } }}>
                             <Link to="/hsm-status" data-testid="footer-hsm" className="inline-flex items-center gap-1">
                                 <DatabaseOutlined aria-hidden="true" />
                                 <span>{hsmLabel}</span>

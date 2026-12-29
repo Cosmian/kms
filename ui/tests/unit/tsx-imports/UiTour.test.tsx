@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import React, { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import UiTour from "../../../src/components/layout/UiTour";
+import UiTour, { type TourStepId } from "../../../src/components/layout/UiTour";
 import { smokeRender } from "../test-utils";
 
 const TourHarness: React.FC<{ hasHsm: boolean; hasUserMenu?: boolean; onClose?: () => void }> = ({
@@ -10,7 +10,7 @@ const TourHarness: React.FC<{ hasHsm: boolean; hasUserMenu?: boolean; onClose?: 
     onClose,
 }) => {
     const [open, setOpen] = useState(true);
-    const [step, setStep] = useState(0);
+    const [stepId, setStepId] = useState<TourStepId>("welcome");
     return (
         <>
             <button data-testid="quick-jump-trigger" type="button">
@@ -29,10 +29,10 @@ const TourHarness: React.FC<{ hasHsm: boolean; hasUserMenu?: boolean; onClose?: 
             {hasHsm ? <a data-testid="footer-hsm">HSM</a> : <span data-testid="footer-hsm-preview">HSM example</span>}
             <UiTour
                 open={open}
-                current={step}
+                stepId={stepId}
                 hasHsm={hasHsm}
                 hasUserMenu={hasUserMenu}
-                onChange={setStep}
+                onStepChange={setStepId}
                 onClose={() => {
                     setOpen(false);
                     onClose?.();
@@ -94,12 +94,42 @@ describe("UiTour", () => {
         expect(screen.getByText(/Hover to inspect slots/i)).toBeInTheDocument();
     });
 
-    it("closes on Escape and restores focus to the Help trigger", async () => {
+    it("closes on Escape, blocks Ctrl+K while open, and keeps the HSM step stable if hasUserMenu arrives late", async () => {
         const onClose = vi.fn();
-        smokeRender(<TourHarness hasHsm={false} onClose={onClose} />);
+        const ctrlKListener = vi.fn();
+        window.addEventListener("keydown", ctrlKListener);
 
+        const LateIdentityHarness: React.FC = () => {
+            const [hasUserMenu, setHasUserMenu] = useState(false);
+            return (
+                <>
+                    <button data-testid="toggle-user" type="button" onClick={() => setHasUserMenu(true)}>
+                        Enable user
+                    </button>
+                    <TourHarness hasHsm={false} hasUserMenu={hasUserMenu} onClose={onClose} />
+                </>
+            );
+        };
+
+        smokeRender(<LateIdentityHarness />);
         expect(await screen.findByTestId("tour-step-welcome")).toBeInTheDocument();
+
+        // Ctrl+K is intercepted while the tour is open so Quick jump does not open behind it.
+        fireEvent.keyDown(window, { key: "k", code: "KeyK", ctrlKey: true });
+        expect(ctrlKListener).not.toHaveBeenCalled();
+
+        // Reach the HSM step before user identity resolves, then flip hasUserMenu to true.
+        fireEvent.click(screen.getByTestId("tour-next-btn")); // quick-jump
+        fireEvent.click(screen.getByTestId("tour-next-btn")); // utilities
+        fireEvent.click(screen.getByTestId("tour-next-btn")); // hsm
+        expect(await screen.findByTestId("tour-step-hsm")).toBeInTheDocument();
+
+        fireEvent.click(screen.getByTestId("toggle-user"));
+        expect(screen.getByTestId("tour-step-hsm")).toBeInTheDocument();
+        expect(screen.getByTestId("tour-finish-btn")).toBeInTheDocument();
+
         fireEvent.keyDown(window, { key: "Escape" });
+        window.removeEventListener("keydown", ctrlKListener);
 
         expect(onClose).toHaveBeenCalledTimes(1);
         await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("help-menu-trigger")));

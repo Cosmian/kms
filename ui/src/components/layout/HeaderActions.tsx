@@ -38,6 +38,7 @@ export interface HeaderActionsProps {
     onLogout: () => Promise<void> | void;
     onCertLogout?: () => void;
     onStartTour: () => void;
+    onRefreshAccess?: () => void;
 }
 
 const SESSION_AUTH_METHODS: ReadonlySet<AuthMethod> = new Set(["JWT", "AUTH_VERIFIER", "AUTH_VERIFIER_SAML", "SPIFFE"]);
@@ -57,6 +58,7 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
     onLogout,
     onCertLogout,
     onStartTour,
+    onRefreshAccess,
 }) => {
     const { t, i18n } = useTranslation("layout");
     const [prefsOpen, setPrefsOpen] = useState(false);
@@ -421,7 +423,15 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                     trigger={["click"]}
                     placement="bottomRight"
                     open={userMenuOpen}
-                    onOpenChange={setUserMenuOpen}
+                    onOpenChange={(nextOpen) => {
+                        setUserMenuOpen(nextOpen);
+                        if (nextOpen) {
+                            onRefreshAccess?.();
+                        } else {
+                            // Clear cached CO state on close so reopening never flashes a recently revoked role.
+                            setCoState(null);
+                        }
+                    }}
                 >
                     <Button
                         type="text"
