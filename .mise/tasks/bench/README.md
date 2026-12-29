@@ -43,11 +43,11 @@ compare runs from the same benchmark machine.
 the nightly is a cargo build. `mise run bench:ab <base_ref> [--deb <version>] [--rounds 2] [--mode encrypt] [--criterion]`
 separates those effects on one machine, in one session:
 
-- **The arms.** `<base_ref>` is built from source in a worktree (`--dir`, default `~/.cache/kms-bench-ab`, kept to reuse its build). The current checkout is the second arm. With `--deb`, that published version is the third arm, run with the base tree's `bench:load --server-version` outside nix-shell, the way the release baseline is measured.
+- **The arms.** `<base_ref>` is built from source in a worktree (`--dir`, default `~/.cache/kms-bench-ab`, kept to reuse its build). The current checkout is the second arm. With `--deb`, that published version adds two arms, both run with the base tree's `bench:load --server-version`. The first runs outside nix-shell, the way the release baseline is measured (its `ckms` links the system OpenSSL). The second runs inside nix-shell, so its `ckms` is built like the source arms' `ckms`.
 - **Order.** Every round runs each arm once with `bench:load`, and the order reverses every round.
-- **Output.** `regression_report.py` compares each pair (code: base → HEAD; pipeline: package → base; CI view: package → HEAD; noise: round 1 → last round of each arm). The reports go to `<dir>/report/` (`summary.md` plus one table per pair), and the raw data to `<dir>/www/`.
+- **Output.** `regression_report.py` compares each pair (code: base → HEAD; client build: package → package with nix-shell client; server packaging: package with nix-shell client → base; whole pipeline: package → base; CI view: package → HEAD; noise: round 1 → last round of each arm). The reports go to `<dir>/report/` (`summary.md` plus one table per pair), and the raw data to `<dir>/www/`.
 
-In CI: dispatch `perf-benchmark.yml` with `benchmark=ab` and `ab_base=<ref>` on the branch to measure. A released `X.Y.Z` base also gets its package arm. The job uploads the reports as an artifact and publishes nothing.
+In CI: dispatch `perf-benchmark.yml` with `benchmark=ab` and `ab_base=<ref>` on the branch to measure. A released `X.Y.Z` base also gets its two package arms. The job uploads the reports as an artifact and publishes nothing.
 
 ## Where a new report goes in the docs nav
 

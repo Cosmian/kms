@@ -47,12 +47,15 @@ mise trust --quiet "${WT}/mise.toml"
 rm -rf "${AB}/www" "${OUT}"
 mkdir -p "${WWW}" "${OUT}"
 
-# label|tree|kind: the base and the checkout built from source; the package runs from the base tree,
-# outside nix-shell, exactly as perf-benchmark.yml measures a released version.
+# label|tree|kind: the base and the checkout built from source. The package runs from the base tree
+# twice: outside nix-shell, exactly as perf-benchmark.yml measures a released version (its ckms then
+# links the system OpenSSL), and inside nix-shell, so its ckms is built like the source arms' ckms.
 B="src-${BASE//\//_}"
 N="src-HEAD"
+D="deb-${DEB}"
+DN="deb-${DEB}-nixclient"
 ARMS=("${B}|${WT}|src" "${N}|${ROOT}|src")
-if [ -n "${DEB}" ]; then ARMS=("deb-${DEB}|${WT}|deb" "${ARMS[@]}"); fi
+if [ -n "${DEB}" ]; then ARMS=("${D}|${WT}|deb" "${DN}|${WT}|debnix" "${ARMS[@]}"); fi
 
 run_arm() {
   local round="$1" label="$2" tree="$3" kind="$4"
@@ -60,12 +63,13 @@ run_arm() {
   print_header "Round ${round}: ${label}"
   # bench:load replaces this folder on success: never let a stale copy pass for this run.
   rm -rf "${docs}"
+  local args=("${LOAD_ARGS[@]}")
+  [ "${kind}" = "src" ] || args+=(--server-version "${DEB}")
   if [ "${kind}" = "deb" ]; then
-    (cd "${tree}" && env -u MISE_CONFIG_ROOT -u MISE_PROJECT_ROOT \
-      mise run bench:load "${LOAD_ARGS[@]}" --server-version "${DEB}")
+    (cd "${tree}" && env -u MISE_CONFIG_ROOT -u MISE_PROJECT_ROOT mise run bench:load "${args[@]}")
   else
     (cd "${tree}" && env -u MISE_CONFIG_ROOT -u MISE_PROJECT_ROOT \
-      nix-shell shell.nix --argstr variant "${VARIANT}" --run "mise run bench:load ${LOAD_ARGS[*]@Q}")
+      nix-shell shell.nix --argstr variant "${VARIANT}" --run "mise run bench:load ${args[*]@Q}")
   fi
   [ -d "${docs}" ] || print_error "${label}: bench:load wrote no report"
   mkdir -p "${WWW}/${label}-r${round}/benchmarks/ckms_bench"
@@ -111,8 +115,10 @@ compare() {
 for ((r = 1; r <= ROUNDS; r++)); do
   compare "${B}-r${r}" "${N}-r${r}" # code
   if [ -n "${DEB}" ]; then
-    compare "deb-${DEB}-r${r}" "${B}-r${r}" # build pipeline
-    compare "deb-${DEB}-r${r}" "${N}-r${r}" # what the CI compare job measures
+    compare "${D}-r${r}" "${DN}-r${r}" # ckms build only (system OpenSSL -> nix-shell)
+    compare "${DN}-r${r}" "${B}-r${r}" # server packaging only (published package -> cargo build)
+    compare "${D}-r${r}" "${B}-r${r}"  # whole build pipeline
+    compare "${D}-r${r}" "${N}-r${r}"  # what the CI compare job measures
   fi
 done
 if ((ROUNDS > 1)); then
