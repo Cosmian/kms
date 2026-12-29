@@ -55,7 +55,7 @@ SPEC_FILES = {
     '1.4': 'v1.4/kmip-spec-v1.4-os.html',
     '2.0': 'v2.0/kmip-spec-v2.0-os.html',
     '2.1': 'v2.1/kmip-spec-v2.1-os.html',
-    '3.0': 'v3.0/kmip-spec-v3.0-csd01.html',
+    '3.0': 'v3.0/kmip-spec-v3.0-csd02.html',
 }
 
 # The items of the KMIP 2.x "Certificate Attributes" section (2.0 §4.6). They are rows of a
