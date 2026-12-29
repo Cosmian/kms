@@ -58,6 +58,7 @@ on:
           - pkcs11-hsm-delegated
           - jose-cache
           - jose-cek-switch
+          - ab
       server_version:
         description: KMS server version to benchmark (e.g. 5.24.0; software benchmark only); omit to build from the selected branch
         required: false
@@ -87,6 +88,12 @@ on:
         required: false
         default: ci
         type: string
+      ab_base:
+        description: Baseline git ref of benchmark=ab (e.g. 5.31.0), built from source next to the selected branch; a released X.Y.Z also has its published
+          package measured
+        required: false
+        default: ''
+        type: string
 
   # Nightly on the default branch (develop; schedules only run there): benchmark develop (software
   # benchmark only) and compare it against the last released version.
@@ -100,7 +107,7 @@ jobs:
     # Benchmarks require a stable, dedicated machine to produce comparable results.
     # See https://github.com/Cosmian/kms/issues/776
     # Forks have no self-hosted benchmark runner: do not queue the nightly there.
-    if: github.event_name != 'schedule' || github.repository == 'Cosmian/kms'
+    if: (github.event_name != 'schedule' || github.repository == 'Cosmian/kms') && inputs.benchmark != 'ab'
     runs-on: [self-hosted, benchmark]
     timeout-minutes: 600
     permissions:
@@ -116,6 +123,9 @@ jobs:
       WF_VARIANT: ${{ inputs.variant || 'non-fips' }}
       WF_MODE: ${{ inputs.bench_mode || 'all' }}
       WF_LABEL: ${{ inputs.bench_label || 'ci' }}
+      # ckms caps each Criterion group at 30 s and silently drops the rest: on a slow day that removed
+      # rows from the baseline, so the compared set depended on runner speed. No practical cap in CI.
+      BENCH_MAX_GROUP_TIME: 3600
     outputs:
       run_software: ${{ steps.select.outputs.run_software }}
 
@@ -316,6 +326,77 @@ jobs:
           # Artifact names are scoped to the run and cannot contain `/` (branch names do).
           name: benchmark-report-${{ inputs.server_version || 'src' }}-${{ inputs.variant || 'non-fips' }}-${{ inputs.benchmark || 'software' }}
           path: ${{ runner.temp }}/benchmark-reports
+          if-no-files-found: error
+          retention-days: 30
+
+  # ── Job 1b: same-runner A/B (manual only; publishes and compares nothing) ──
+  # Separates the code, the build pipeline (published package vs cargo build) and runner drift:
+  # every arm is measured on this runner in one session, in alternating order.
+  ab:
+    name: A/B ${{ inputs.ab_base }} vs ${{ github.ref_name }} (${{ inputs.variant || 'non-fips' }}, ${{ inputs.bench_mode || 'all' }})
+    if: inputs.benchmark == 'ab'
+    runs-on: [self-hosted, benchmark]
+    timeout-minutes: 600
+    permissions:
+      contents: read
+    concurrency:
+      group: benchmark-ab-${{ github.ref_name }}
+      cancel-in-progress: true
+    env:
+      AB_BASE: ${{ inputs.ab_base }}
+      WF_VARIANT: ${{ inputs.variant || 'non-fips' }}
+      WF_MODE: ${{ inputs.bench_mode || 'all' }}
+      BENCH_MAX_GROUP_TIME: 3600 # same as the benchmark job: no Criterion row dropped
+    steps:
+      - name: Clean workspace (fix self-hosted runner permission issues)
+        run: sudo chown -R "$USER:$USER" "$GITHUB_WORKSPACE" || true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: recursive
+          clean: false
+
+      - uses: ./.github/actions/setup/install-rust
+
+      - uses: ./.github/actions/setup/install-mise
+
+      - name: Detect Nix
+        id: nix
+        run: |
+          NIX_BIN=/nix/var/nix/profiles/default/bin
+          if [[ -x "$NIX_BIN/nix-shell" ]]; then
+            echo "$NIX_BIN" >> "$GITHUB_PATH"
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: ./.github/actions/setup/setup-nix
+        if: steps.nix.outputs.present != 'true'
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq \
+            jq bc curl pkg-config libssl-dev python3 python3-matplotlib gnuplot
+
+      - name: Run A/B benchmark (bench:ab)
+        run: |
+          [[ -n "${AB_BASE}" ]] || { echo "::error::benchmark=ab needs ab_base"; exit 1; }
+          ARGS=("${AB_BASE}" --variant "${WF_VARIANT}" --mode "${WF_MODE}" --criterion --dir "${HOME}/.cache/kms-bench-ab")
+          [[ "${AB_BASE}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && ARGS+=(--deb "${AB_BASE}")
+          mise run bench:ab "${ARGS[@]}"
+
+      - name: Publish the A/B summary to the job summary
+        if: always()
+        run: '[[ -f "${HOME}/.cache/kms-bench-ab/report/summary.md" ]] && cat "${HOME}/.cache/kms-bench-ab/report/summary.md" >> "${GITHUB_STEP_SUMMARY}"
+          || true'
+
+      - name: Upload A/B reports and raw data
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: benchmark-ab-${{ inputs.variant || 'non-fips' }}
+          path: |
+            ~/.cache/kms-bench-ab/report
+            ~/.cache/kms-bench-ab/www
           if-no-files-found: error
           retention-days: 30
 

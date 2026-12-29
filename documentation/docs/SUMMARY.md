@@ -305,6 +305,7 @@
     - [PKCS#11 with HSM-Delegated Crypto (Proteccio HR)](benchmarks/ckms_bench_pkcs11_hsm_delegated_proteccio_hr/report.md)
   - [Trustway Crypt2Pay HSM](benchmarks/crypt2pay_hsms.md)
     - [HSM-Delegated Crypto](benchmarks/ckms_bench_hsm_delegated_crypt2pay/report.md)
+  - [Same-machine A/B](benchmarks/ab_benchmark.md)
   - [CPU Scaling & Flamegraphs](benchmarks/cpu_scaling.md)
   - [Locate Custom Attributes Index](benchmarks/locate_attribute_index.md)
   - [p11perftest Commands](benchmarks/p11perftest.md)
