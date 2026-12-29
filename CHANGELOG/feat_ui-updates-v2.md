@@ -11,6 +11,7 @@
 ### Web UI
 
 - Footer HSM tooltip: kept each HSM instance line unwrapped on desktop while bounding width to `calc(100vw - 24px)`.
+- Header branding: wide white-label logos scale down to `192 px` and long product names truncate, so the header actions stay on screen at `1024 px` and below (the shipped `cosmian`, `blank` and `example` themes overlapped the search field).
 
 ## Testing
 
