@@ -78,6 +78,10 @@ pub(crate) enum JoseAlgorithm {
     HS512,
     // ── Post-quantum / EdDSA algorithms ──
     EdDSA,
+    /// ML-DSA-44 under its registered JOSE name `ML-DSA-44` (RFC 9964 §5); the pre-RFC name
+    /// `MLDSA44`, emitted by KMS ≤ 5.31, is still accepted on input but never emitted.
+    #[serde(rename = "ML-DSA-44", alias = "MLDSA44")]
+    #[strum(to_string = "ML-DSA-44", serialize = "MLDSA44")]
     MLDSA44,
 }
 
@@ -408,7 +412,7 @@ mod characterization_tests {
             (JoseAlgorithm::HS384, "HS384"),
             (JoseAlgorithm::HS512, "HS512"),
             (JoseAlgorithm::EdDSA, "EdDSA"),
-            (JoseAlgorithm::MLDSA44, "MLDSA44"),
+            (JoseAlgorithm::MLDSA44, "ML-DSA-44"),
         ];
         for (variant, name) in table {
             assert_eq!(variant.as_str(), name);
@@ -438,7 +442,7 @@ mod characterization_tests {
             Err(
                 "Unknown JOSE alg identifier 'INVALID'. Supported: dir, RSA-OAEP, RSA-OAEP-256, \
                  ECDH-ES, ECDH-ES+A128KW, ECDH-ES+A256KW, RS256, RS384, RS512, PS256, PS384, \
-                 PS512, ES256, ES384, ES512, HS256, HS384, HS512, EdDSA, MLDSA44."
+                 PS512, ES256, ES384, ES512, HS256, HS384, HS512, EdDSA, ML-DSA-44."
                     .to_owned()
             )
         );
@@ -448,5 +452,42 @@ mod characterization_tests {
                  Supported: A128GCM, A192GCM, A256GCM."
                 .to_owned())
         );
+    }
+
+    /// RFC 9964 §5 registers `ML-DSA-44`; the pre-RFC name `MLDSA44` stays accepted on input
+    /// so JWS objects signed by KMS ≤ 5.31 still verify, but is never emitted.
+    #[test]
+    fn ml_dsa_44_registered_name_and_legacy_alias() {
+        for name in ["ML-DSA-44", "MLDSA44"] {
+            assert_eq!(name.parse::<JoseAlgorithm>(), Ok(JoseAlgorithm::MLDSA44));
+            assert_eq!(
+                serde_json::from_value::<JoseAlgorithm>(name.into()).ok(),
+                Some(JoseAlgorithm::MLDSA44)
+            );
+        }
+        assert_eq!(
+            serde_json::to_string(&JoseAlgorithm::MLDSA44)
+                .ok()
+                .as_deref(),
+            Some("\"ML-DSA-44\"")
+        );
+        for name in [
+            "ml-dsa-44",
+            "ML-DSA44",
+            "MLDSA-44",
+            "ML-DSA-44 ",
+            "ML-DSA-44\0",
+            "ML-DSA-65",
+            "",
+        ] {
+            assert!(
+                name.parse::<JoseAlgorithm>().is_err(),
+                "{name:?} must be rejected"
+            );
+            assert!(
+                serde_json::from_value::<JoseAlgorithm>(name.into()).is_err(),
+                "{name:?} must be rejected by serde"
+            );
+        }
     }
 }

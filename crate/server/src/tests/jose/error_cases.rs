@@ -161,6 +161,44 @@ async fn test_alg_none_returns_422() -> KResult<()> {
     Ok(())
 }
 
+/// Only the exact RFC 9964 name `ML-DSA-44` (and the legacy `MLDSA44`) select ML-DSA-44:
+/// near-miss spellings are rejected on sign (400, serde) and verify (422).
+#[tokio::test]
+async fn test_ml_dsa_44_near_miss_names_rejected() -> KResult<()> {
+    log_init(None);
+    let app = test_utils::test_app(None).await;
+
+    for alg in [
+        "ml-dsa-44",
+        "ML-DSA44",
+        "MLDSA-44",
+        "ML-DSA-44 ",
+        "ML-DSA-65",
+        "",
+    ] {
+        let req = test::TestRequest::post()
+            .uri("/v1/crypto/sign")
+            .set_json(json!({"kid": "any-key", "alg": alg, "data": "dGVzdA"}))
+            .to_request();
+        let resp = test::call_service(&app, req).await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "sign alg {alg:?}");
+
+        let protected_b64 =
+            URL_SAFE_NO_PAD.encode(json!({"alg": alg, "kid": "any-key"}).to_string());
+        let req = test::TestRequest::post()
+            .uri("/v1/crypto/verify")
+            .set_json(json!({"protected": protected_b64, "data": "dGVzdA", "signature": "dGVzdA"}))
+            .to_request();
+        let resp = test::call_service(&app, req).await;
+        assert_eq!(
+            resp.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "verify alg {alg:?}"
+        );
+    }
+    Ok(())
+}
+
 /// GCM IV must be exactly 12 bytes (96 bits).
 #[tokio::test]
 async fn test_decrypt_invalid_iv_length_returns_400() -> KResult<()> {

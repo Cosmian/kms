@@ -336,8 +336,9 @@ components:
     JoseAlgorithm:
       type: string
       description: >
-        JOSE algorithm identifier (RFC 7518). Used for key management (`alg`) and
-        signature/MAC operations.
+        JOSE algorithm identifier (RFC 7518, RFC 9964 for `ML-DSA-44`). Used for key
+        management (`alg`) and signature/MAC operations. The legacy name `MLDSA44`
+        is still accepted as a deprecated input alias of `ML-DSA-44`.
       enum:
         - dir
         - RSA-OAEP
@@ -358,7 +359,7 @@ components:
         - HS384
         - HS512
         - EdDSA
-        - MLDSA44
+        - ML-DSA-44
 
     JoseEncAlgorithm:
       type: string

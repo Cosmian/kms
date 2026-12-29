@@ -433,7 +433,11 @@ Sign data using an asymmetric private key. Returns a **detached JWS** (payload n
 in the response).
 
 **Supported algorithms**: `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`,
-`ES256`, `ES384`, `ES512`; `EdDSA` and `MLDSA44` (non-FIPS builds only).
+`ES256`, `ES384`, `ES512`; `EdDSA` and `ML-DSA-44` (non-FIPS builds only).
+
+`ML-DSA-44` is the registered JOSE name ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964)),
+and the KMS writes it in the protected header. KMS 5.31 and earlier used `MLDSA44`: that name is
+still accepted on input, so signatures they produced still verify.
 
 #### Flow — Sign and verify
 
@@ -796,7 +800,7 @@ The following JOSE features are **not yet implemented** in this API.
 | `PS256/384/512` | ✓    | sign / verify   |
 | `ES256/384/512` | ✓    | sign / verify   |
 | `EdDSA`         | ✗    | sign / verify (non-FIPS) |
-| `MLDSA44`       | ✗    | sign / verify (non-FIPS) |
+| `ML-DSA-44`     | ✗    | sign / verify (non-FIPS) |
 
 ### MAC algorithms
 
