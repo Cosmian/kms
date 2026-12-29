@@ -626,11 +626,13 @@ replays the steps sequentially.
 | Negative / Sign | `negative/sign_verify/verify_wrong_key` | Tests that signature verification returns Invalid when verifying with a different key pair | 4 |
 | Negative / Protocol | `negative/sign_with_encrypt_key` | Tests that signing fails when the private key only has Decrypt usage mask (no Sign permission) | 2 |
 | Negative / SignatureVerify | `negative/signature_verify/certificate_without_verify_usage` | KMIP 2.1 §6.1.56: a Certificate is a Signature Verify object type, so one whose Cryptographic Usage Mask lacks Verify is refused with Incompatible_Cryptographic_Usage_Mask, not Invalid_Object_Type (#1686) | 5 |
+| Negative / SignatureVerify | `negative/signature_verify/ec_digested_wrong_signature` | P-384 ECDSA over a SHA-384 digest (DigestedData): the key's own signature is Valid; a signature made by another key and a well-formed signature whose s equals the group order are Invalid, not an error. The server keeps serving requests afterwards (issue #1888). | 6 |
 | Negative / SignatureVerify | `negative/signature_verify/item_not_found` | Tests that Signature Verify expects Item_Not_Found | 1 |
 | Negative / SignatureVerify | `negative/signature_verify/wrong_key_lifecycle_state` | Tests that Signature Verify expects Wrong_Key_Lifecycle_State | 2 |
 | Negative / TypeMismatch | `negative/type_mismatch/encrypt_with_secret_data` | Tests that encryption fails when attempting to use a Secret Data object instead of a cryptographic key | 2 |
 | Negative / TypeMismatch | `negative/type_mismatch/import_malformed_key` | Tests that importing a key with mismatched key material size and declared CryptographicLength fails | 1 |
 | Negative / TypeMismatch | `negative/type_mismatch/revoke_already_destroyed` | Documents that the server allows revoking a key that has already been destroyed (surprising but accepted behavior) | 4 |
+| Negative / Validate | `negative/validate/corrupted_signature` | Validate of an RSA-2048 CA and its leaf is Valid; with the leaf's last signature byte flipped the chain is Invalid (X509_verify_cert), and so is a P-256 self-signed certificate with its last signature byte flipped (signature cascade). The server keeps serving requests afterwards (issue #1888). | 8 |
 | Negative / Validate | `negative/validate/item_not_found` | Tests that Validate expects Object_Not_Found | 1 |
 | Negative / Protocol | `negative/wrong_key_type_encrypt` | Tests that encrypt fails when using a private key (wrong key type for encryption) | 2 |
 | **non-FIPS CryptographicParameters** | | | |

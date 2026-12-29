@@ -1,0 +1,30 @@
+{
+  "tag": "SignatureVerify",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{public_key_id}}"
+    },
+    {
+      "tag": "CryptographicParameters",
+      "value": [
+        {
+          "tag": "DigitalSignatureAlgorithm",
+          "type": "Enumeration",
+          "value": "ECDSAWithSHA384"
+        }
+      ]
+    },
+    {
+      "tag": "DigestedData",
+      "type": "ByteString",
+      "value": "CA737F1014A48F4C0B6DD43CB177B0AFD9E5169367544C494011E3317DBF9A509CB1E5DC1E85A941BBEE3D7F2AFBC9B1"
+    },
+    {
+      "tag": "SignatureData",
+      "type": "ByteString",
+      "value": "3064023018CAB9C18AB1DA7C986F59F80CEA20BFB09B4B517D5F6274B5EA069E8F1DEAD89180408E1A18237324323335D19E10B802305A4C686F2A8997CC44E3C0BD3FC52F531A191C9B357DB6DAB4F969E7741AD48DAE3D35A54111B248BDAA4BEA531B9319"
+    }
+  ]
+}
