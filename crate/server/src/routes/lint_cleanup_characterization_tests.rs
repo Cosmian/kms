@@ -145,6 +145,7 @@ every_seconds = 300
 crl_default_validity_days = 7
 crl_refresh_check_hours = 1
 crl_refresh_overlap_hours = 24
+crl_revocation_check_minutes = 5
 
 [ocsp]
 ocsp_enabled = false

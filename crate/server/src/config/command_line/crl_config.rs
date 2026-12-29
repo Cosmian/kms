@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 /// crl_default_validity_days = 7
 /// crl_refresh_check_hours   = 1
 /// crl_refresh_overlap_hours = 24
+/// crl_revocation_check_minutes = 5
 /// ```
 #[derive(Args, Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
@@ -72,6 +73,35 @@ pub struct CrlConfig {
     /// Default: 24 (regenerate 24 hours before expiry).
     #[clap(long, default_value = "24", verbatim_doc_comment)]
     pub crl_refresh_overlap_hours: u32,
+
+    /// How often (in minutes) the background CRL scheduler checks, between two
+    /// `crl_refresh_check_hours` runs, that every stored CRL lists exactly the
+    /// certificates revoked in the database, and regenerates one that does not.
+    ///
+    /// This bounds how long a CRL can miss a revocation that reached this node by
+    /// replication: a revocation served by a follower region, or a CRL published by a
+    /// leader that restarted before its database caught up. Each check reads the
+    /// revoked certificates of every issuer that has a stored CRL.
+    ///
+    /// When non-zero, the scheduler also skips its run at startup: its first run
+    /// comes one check period later, so that a node does not regenerate CRLs from a
+    /// database that has not caught up with replication yet. A value above
+    /// `crl_refresh_check_hours` is capped at it.
+    ///
+    /// Set to 0 to disable both: the scheduler then runs at startup and every
+    /// `crl_refresh_check_hours` only.
+    /// Has no effect when the scheduler itself is disabled (see
+    /// `crl_refresh_check_hours`) or on a `follower` region.
+    ///
+    /// Valid range: 0–1440 when set via the CLI flag.
+    /// Default: 5.
+    #[clap(
+        long,
+        default_value = "5",
+        value_parser = clap::value_parser!(u32).range(0..=1440),
+        verbatim_doc_comment
+    )]
+    pub crl_revocation_check_minutes: u32,
 }
 
 impl Default for CrlConfig {
@@ -80,6 +110,7 @@ impl Default for CrlConfig {
             crl_default_validity_days: 7,
             crl_refresh_check_hours: 1,
             crl_refresh_overlap_hours: 24,
+            crl_revocation_check_minutes: 5,
         }
     }
 }

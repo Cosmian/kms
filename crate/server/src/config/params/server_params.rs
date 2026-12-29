@@ -570,6 +570,11 @@ pub struct ServerParams {
     /// expires, preventing relying parties from seeing a stale CRL.
     pub crl_refresh_overlap_hours: u32,
 
+    /// Interval in minutes of the scheduler's check that each stored CRL lists the
+    /// certificates revoked now; also the delay before the scheduler's first run.
+    /// 0 = no such check and a first run at startup.
+    pub crl_revocation_check_minutes: u32,
+
     /// OCSP responder parameters.
     pub ocsp: OcspParams,
 
@@ -1430,6 +1435,7 @@ impl ServerParams {
             crl_default_validity_days: conf.crl.crl_default_validity_days,
             crl_refresh_check_hours: conf.crl.crl_refresh_check_hours,
             crl_refresh_overlap_hours: conf.crl.crl_refresh_overlap_hours,
+            crl_revocation_check_minutes: conf.crl.crl_revocation_check_minutes,
             ocsp: OcspParams {
                 enabled: conf.ocsp.ocsp_enabled,
                 ca_uid: conf.ocsp.ocsp_ca_uid,
@@ -2260,6 +2266,10 @@ impl fmt::Debug for ServerParams {
         if self.crl_refresh_check_hours > 0 {
             debug_struct.field("crl_refresh_check_hours", &self.crl_refresh_check_hours);
             debug_struct.field("crl_refresh_overlap_hours", &self.crl_refresh_overlap_hours);
+            debug_struct.field(
+                "crl_revocation_check_minutes",
+                &self.crl_revocation_check_minutes,
+            );
         }
 
         debug_struct.finish_non_exhaustive()

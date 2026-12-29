@@ -283,22 +283,80 @@ pub fn spawn_audit_checkpoint_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
     shutdown_tx
 }
 
-/// Spawn a background thread that periodically refreshes CRLs near their expiry.
+/// When the background CRL scheduler runs, and which of its runs check CRL expiry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CrlRefreshSchedule {
+    /// Delay between startup and the first run.
+    pub(crate) first_run: std::time::Duration,
+    /// Interval between two runs.
+    pub(crate) period: std::time::Duration,
+    /// Every `full_check_every`-th run, starting with the first, also regenerates the CRLs near
+    /// their `nextUpdate`; the other runs only republish CRLs whose revoked set changed.
+    pub(crate) full_check_every: u64,
+}
+
+impl CrlRefreshSchedule {
+    /// Schedule for `crl_refresh_check_hours` and `crl_revocation_check_minutes`; `None` when the
+    /// scheduler is disabled (`check_hours == 0`).
+    ///
+    /// With `revocation_check_minutes == 0` the scheduler keeps its original behaviour: a full run
+    /// at startup, then every `check_hours`. Otherwise it runs every `revocation_check_minutes`
+    /// (capped at `check_hours`), skips the run at startup so that a node does not regenerate CRLs
+    /// from a database that replication has not caught up yet, and runs the expiry check on the
+    /// largest whole number of periods that does not exceed `check_hours`, so never later than
+    /// configured.
+    pub(crate) fn new(check_hours: u32, revocation_check_minutes: u32) -> Option<Self> {
+        if check_hours == 0 {
+            return None;
+        }
+        let expiry_period_secs = u64::from(check_hours).saturating_mul(3600);
+        if revocation_check_minutes == 0 {
+            return Some(Self {
+                first_run: std::time::Duration::ZERO,
+                period: std::time::Duration::from_secs(expiry_period_secs),
+                full_check_every: 1,
+            });
+        }
+        let period_secs = u64::from(revocation_check_minutes)
+            .saturating_mul(60)
+            .min(expiry_period_secs);
+        let period = std::time::Duration::from_secs(period_secs);
+        Some(Self {
+            first_run: period,
+            period,
+            full_check_every: (expiry_period_secs / period_secs).max(1),
+        })
+    }
+
+    /// Whether run number `run` (0 for the first) also checks expiry.
+    pub(crate) const fn is_full_check(&self, run: u64) -> bool {
+        run.is_multiple_of(self.full_check_every)
+    }
+}
+
+/// Spawn a background thread that keeps the stored CRLs current.
 ///
-/// The scheduler wakes up every `crl_refresh_check_hours` hours (from
-/// [`ServerParams`]) and regenerates any stored CRL whose `nextUpdate`
-/// timestamp is within `crl_refresh_overlap_hours` of the current time.
+/// The scheduler follows [`CrlRefreshSchedule`]: its full runs regenerate any stored CRL whose
+/// `nextUpdate` timestamp is within `crl_refresh_overlap_hours` of the current time or whose
+/// revoked set changed; its runs in between (every `crl_revocation_check_minutes`) only
+/// republish CRLs whose revoked set changed.
 ///
-/// This prevents relying parties from seeing an expired CRL during the
-/// window between expiry and the next revocation-triggered regeneration —
-/// analogous to EJBCA's "CRL Overlap Time" and AWS PCA's 1-day overlap.
+/// The expiry check prevents relying parties from seeing an expired CRL during the window
+/// between expiry and the next revocation-triggered regeneration — analogous to EJBCA's
+/// "CRL Overlap Time" and AWS PCA's 1-day overlap. The revoked-set check bounds how long a CRL
+/// can miss a revocation that reached this node by replication (multi-region deployments).
 ///
 /// Returns a `oneshot::Sender<()>` that cleanly stops the thread when sent.
-/// The scheduler is not spawned when `crl_refresh_check_hours == 0`.
+/// No thread is spawned when `crl_refresh_check_hours == 0`.
 pub fn spawn_crl_refresh_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
-    let check_hours = u64::from(kms.params.crl_refresh_check_hours);
     let overlap_hours = i64::from(kms.params.crl_refresh_overlap_hours);
+    let Some(schedule) = CrlRefreshSchedule::new(
+        kms.params.crl_refresh_check_hours,
+        kms.params.crl_revocation_check_minutes,
+    ) else {
+        return shutdown_tx;
+    };
 
     std::thread::spawn(move || {
         let rt = match tokio::runtime::Builder::new_current_thread()
@@ -313,16 +371,27 @@ pub fn spawn_crl_refresh_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
         };
 
         rt.block_on(async move {
-            let mut interval = tokio::time::interval(std::time::Duration::from_secs(
-                check_hours.saturating_mul(3600),
-            ));
+            let now = tokio::time::Instant::now();
+            // A delay from an out-of-range TOML value must not overflow `Instant`.
+            let start = now.checked_add(schedule.first_run).unwrap_or(now);
+            let mut interval = tokio::time::interval_at(start, schedule.period);
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             let mut shutdown_rx = shutdown_rx;
+            let mut run: u64 = 0;
             loop {
                 tokio::select! {
                     _ = interval.tick() => {
-                        debug!("[crl-refresh-cron] Running scheduled CRL refresh check");
+                        let full_check = schedule.is_full_check(run);
+                        run = run.wrapping_add(1);
+                        debug!(
+                            "[crl-refresh-cron] Running scheduled CRL check (expiry: {full_check})"
+                        );
                         run_with_cluster_lock(&kms, "crl-refresh", || async {
-                            refresh_expiring_crls(&kms, overlap_hours).await;
+                            if full_check {
+                                refresh_expiring_crls(&kms, overlap_hours).await;
+                            } else {
+                                refresh_crls_with_changed_revocations(&kms).await;
+                            }
                         }).await;
                     }
                     _ = &mut shutdown_rx => {
@@ -554,6 +623,18 @@ pub fn spawn_expiry_alert_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
 /// Scan all stored CRLs and regenerate those expiring within `overlap_hours`, or whose set of
 /// revoked certificates is out of date.
 pub(crate) async fn refresh_expiring_crls(kms: &Arc<KMS>, overlap_hours: i64) {
+    refresh_crls(kms, Some(overlap_hours)).await;
+}
+
+/// Scan all stored CRLs and regenerate only those whose set of revoked certificates is out of
+/// date, whatever their `nextUpdate`.
+pub(crate) async fn refresh_crls_with_changed_revocations(kms: &Arc<KMS>) {
+    refresh_crls(kms, None).await;
+}
+
+/// Regenerate the stored CRLs whose revoked set is out of date and, when `expiry_overlap_hours`
+/// is set, those whose `nextUpdate` falls within that many hours.
+async fn refresh_crls(kms: &Arc<KMS>, expiry_overlap_hours: Option<i64>) {
     // CRL content is public information (RFC 5280 §3) — no special role required.
     let _signer = crate::middlewares::UserId::from(kms.params.default_username.as_str());
 
@@ -572,16 +653,18 @@ pub(crate) async fn refresh_expiring_crls(kms: &Arc<KMS>, overlap_hours: i64) {
     };
 
     let now = time::OffsetDateTime::now_utc();
-    let threshold = now + time::Duration::hours(overlap_hours);
 
     for (issuer_id, next_update_str) in issuers {
-        let needs_refresh = time::OffsetDateTime::parse(
-            &next_update_str,
-            &time::format_description::well_known::Rfc3339,
-        )
-        .map_or(true, |next_update| next_update <= threshold); // stale if unparsable
+        let expiring_within = expiry_overlap_hours.filter(|overlap_hours| {
+            let threshold = now + time::Duration::hours(*overlap_hours);
+            time::OffsetDateTime::parse(
+                &next_update_str,
+                &time::format_description::well_known::Rfc3339,
+            )
+            .map_or(true, |next_update| next_update <= threshold) // stale if unparsable
+        });
 
-        let refresh_reason = if needs_refresh {
+        let refresh_reason = if let Some(overlap_hours) = expiring_within {
             Some(format!("expires within {overlap_hours}h"))
         } else {
             // Not near expiry: still republish when a revocation (e.g. served by a follower
@@ -743,7 +826,8 @@ mod tests {
     };
 
     use super::{
-        EXPIRY_AUDIT_OPERATION, find_expiring_objects, log_expiring_objects, run_auto_rotation_job,
+        CrlRefreshSchedule, EXPIRY_AUDIT_OPERATION, find_expiring_objects, log_expiring_objects,
+        run_auto_rotation_job,
     };
     use crate::{
         config::RegionRole,
@@ -991,5 +1075,66 @@ mod tests {
             "5-day key and 10-day certificate are outside a 3-day horizon"
         );
         Ok(())
+    }
+
+    /// `crl_revocation_check_minutes = 0` keeps the original schedule: a full run at startup,
+    /// then every `crl_refresh_check_hours`.
+    #[test]
+    fn crl_schedule_without_revocation_check_runs_at_startup() {
+        let schedule = CrlRefreshSchedule::new(1, 0).expect("scheduler enabled");
+        assert_eq!(schedule.first_run, Duration::ZERO);
+        assert_eq!(schedule.period, Duration::from_secs(3600));
+        assert!((0..5).all(|run| schedule.is_full_check(run)));
+    }
+
+    /// Default settings: a run every 5 minutes, none at startup, and the expiry check on every
+    /// 12th run (hourly), starting with the first.
+    #[test]
+    fn crl_schedule_default_delays_first_run_and_checks_expiry_hourly() {
+        let schedule = CrlRefreshSchedule::new(1, 5).expect("scheduler enabled");
+        assert_eq!(schedule.first_run, Duration::from_secs(300));
+        assert_eq!(schedule.period, Duration::from_secs(300));
+        assert_eq!(schedule.full_check_every, 12);
+        assert!(schedule.is_full_check(0));
+        assert!(!schedule.is_full_check(1));
+        assert!(!schedule.is_full_check(11));
+        assert!(schedule.is_full_check(12));
+    }
+
+    /// A period that does not divide `crl_refresh_check_hours` rounds the expiry check down, so it
+    /// never runs later than configured (8 × 7 min = 56 min ≤ 1 h).
+    #[test]
+    fn crl_schedule_rounds_expiry_check_down() {
+        let schedule = CrlRefreshSchedule::new(1, 7).expect("scheduler enabled");
+        assert_eq!(schedule.full_check_every, 8);
+    }
+
+    /// A revocation check slower than the expiry check is capped at the expiry period, and every
+    /// run is then a full one.
+    #[test]
+    fn crl_schedule_caps_revocation_period_at_expiry_period() {
+        let schedule = CrlRefreshSchedule::new(1, 90).expect("scheduler enabled");
+        assert_eq!(schedule.period, Duration::from_secs(3600));
+        assert_eq!(schedule.first_run, Duration::from_secs(3600));
+        assert_eq!(schedule.full_check_every, 1);
+        let equal = CrlRefreshSchedule::new(1, 60).expect("scheduler enabled");
+        assert_eq!(equal.full_check_every, 1);
+    }
+
+    /// `crl_refresh_check_hours = 0` disables the scheduler whatever the revocation check says;
+    /// extreme values do not overflow.
+    #[test]
+    fn crl_schedule_disabled_and_extreme_values() {
+        assert_eq!(CrlRefreshSchedule::new(0, 0), None);
+        assert_eq!(CrlRefreshSchedule::new(0, 5), None);
+        let schedule = CrlRefreshSchedule::new(u32::MAX, u32::MAX).expect("scheduler enabled");
+        assert_eq!(
+            schedule.period,
+            Duration::from_secs(u64::from(u32::MAX) * 60)
+        );
+        assert_eq!(schedule.full_check_every, 60);
+        let minimal = CrlRefreshSchedule::new(1, 1).expect("scheduler enabled");
+        assert_eq!(minimal.period, Duration::from_secs(60));
+        assert_eq!(minimal.full_check_every, 60);
     }
 }
