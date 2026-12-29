@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="372" viewBox="0 0 820 372" role="img" aria-labelledby="t d">
+  <title id="t">Same-machine A/B benchmark: arms, rounds and pairwise reports</title>
+  <desc id="d">In one session on one runner, bench:ab measures four arms: the published package, the same package with a client built in nix-shell, the base ref built from source and the checkout built from source. Each round runs every arm, in reversed order from the previous round. regression_report.py then compares pairs of arms with the 5 percent threshold, and each pair isolates one cause: the code, the client build, the server packaging, the view of the nightly compare job and the run-to-run noise.</desc>
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .node{stroke-width:1.5}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+    </style>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0 L9 4 L0 8 Z" fill="#57606a"/>
+    </marker>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="130%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5"/>
+      <feOffset dy="1" result="o"/>
+      <feComponentTransfer><feFuncA type="linear" slope=".18"/></feComponentTransfer>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="12" y="12" width="796" height="152" rx="14" fill="#f6f8fa" stroke="#8c959f"/>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M410 164 L410 192" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 248 L410 272 M88 272 L732 272"/>
+    <path class="edge" d="M88 272 L88 296" marker-end="url(#ah)"/>
+    <path class="edge" d="M249 272 L249 296" marker-end="url(#ah)"/>
+    <path class="edge" d="M410 272 L410 296" marker-end="url(#ah)"/>
+    <path class="edge" d="M571 272 L571 296" marker-end="url(#ah)"/>
+    <path class="edge" d="M732 272 L732 296" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect class="node" x="40" y="48" width="176" height="64" rx="10" fill="#fff" stroke="#d0d7de" filter="url(#sh)"/>
+    <rect class="node" x="228" y="48" width="176" height="64" rx="10" fill="#fff" stroke="#d0d7de" filter="url(#sh)"/>
+    <rect class="node" x="416" y="48" width="176" height="64" rx="10" fill="#e8f0fb" stroke="#1565c0" filter="url(#sh)"/>
+    <rect class="node" x="604" y="48" width="176" height="64" rx="10" fill="#e9f7ec" stroke="#1a7f37" filter="url(#sh)"/>
+    <rect class="node" x="250" y="192" width="320" height="56" rx="10" fill="#e6f3f5" stroke="#2b8a94" filter="url(#sh)"/>
+    <rect class="node" x="20" y="296" width="136" height="60" rx="10" fill="#e9f7ec" stroke="#1a7f37" filter="url(#sh)"/>
+    <rect class="node" x="181" y="296" width="136" height="60" rx="10" fill="#fff" stroke="#d0d7de" filter="url(#sh)"/>
+    <rect class="node" x="342" y="296" width="136" height="60" rx="10" fill="#fff" stroke="#d0d7de" filter="url(#sh)"/>
+    <rect class="node" x="503" y="296" width="136" height="60" rx="10" fill="#e8f0fb" stroke="#1565c0" filter="url(#sh)"/>
+    <rect class="node" x="664" y="296" width="136" height="60" rx="10" fill="#f6f8fa" stroke="#8c959f" filter="url(#sh)"/>
+  </g>
+  <g id="labels" class="d">
+    <text class="zl" x="28" y="34" fill="#57606a">ONE SESSION, ONE RUNNER</text>
+    <text class="t" x="128" y="76" text-anchor="middle">Package</text>
+    <text class="s" x="128" y="96" text-anchor="middle">deb, CI client</text>
+    <text class="t" x="316" y="76" text-anchor="middle">Package</text>
+    <text class="s" x="316" y="96" text-anchor="middle">deb, nix-shell client</text>
+    <text class="t" x="504" y="76" text-anchor="middle">Base from source</text>
+    <text class="s" x="504" y="96" text-anchor="middle">src-base</text>
+    <text class="t" x="692" y="76" text-anchor="middle">HEAD from source</text>
+    <text class="s" x="692" y="96" text-anchor="middle">src-HEAD</text>
+    <text class="s" x="410" y="144" text-anchor="middle">round 1: left to right · round 2: right to left</text>
+    <text class="t" x="410" y="216" text-anchor="middle">Pairwise reports</text>
+    <text class="s" x="410" y="236" text-anchor="middle">regression_report.py, 5 % threshold</text>
+    <text class="t" x="88" y="322" text-anchor="middle">Code</text>
+    <text class="s" x="88" y="342" text-anchor="middle">base → HEAD</text>
+    <text class="t" x="249" y="322" text-anchor="middle">Client build</text>
+    <text class="s" x="249" y="342" text-anchor="middle">deb → nix client</text>
+    <text class="t" x="410" y="322" text-anchor="middle">Packaging</text>
+    <text class="s" x="410" y="342" text-anchor="middle">nix client → base</text>
+    <text class="t" x="571" y="322" text-anchor="middle">CI view</text>
+    <text class="s" x="571" y="342" text-anchor="middle">deb → HEAD</text>
+    <text class="t" x="732" y="322" text-anchor="middle">Noise</text>
+    <text class="s" x="732" y="342" text-anchor="middle">round 1 → round 2</text>
+  </g>
+</svg>
