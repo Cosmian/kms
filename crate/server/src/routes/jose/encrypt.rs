@@ -30,7 +30,8 @@ use super::{
     CryptoApiError, CryptoResult, EncryptRequest, EncryptResponse as CryptoEncryptResponse,
     JoseAlgorithm,
     aes_gcm::{aes_gcm_encrypt, generate_cek},
-    b64_decode, b64_encode, cek_cache, jose_oaep_hashes, jose_to_kmip_params,
+    b64_decode, b64_encode, cek_cache, ensure_dir_key_matches_enc, jose_oaep_hashes,
+    jose_to_kmip_params, stored_key,
 };
 use crate::{
     core::{
@@ -105,7 +106,7 @@ async fn encrypt_dir(
     let aad_bytes = build_jwe_aad(&protected_b64, aad.as_deref())?.into_owned();
 
     let encrypt_req = Encrypt {
-        unique_identifier: Some(UniqueIdentifier::TextString(kid)),
+        unique_identifier: Some(UniqueIdentifier::TextString(kid.clone())),
         cryptographic_parameters: Some(kmip_params),
         data: Some(plaintext.into()),
         i_v_counter_nonce: None,
@@ -118,6 +119,9 @@ async fn encrypt_dir(
         &Operation::Encrypt(Box::new(encrypt_req.clone())),
     )
     .map_err(CryptoApiError::from)?;
+    // KMIP picks AES-128/192/256 from the key length: an `enc` naming another size would
+    // mislabel the ciphertext (#1886).
+    ensure_dir_key_matches_enc(enc, &*stored_key(kms, user, &kid).await?)?;
     let resp = kms
         .encrypt(encrypt_req, user)
         .await
