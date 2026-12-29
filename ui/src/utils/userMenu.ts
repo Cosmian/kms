@@ -1,5 +1,3 @@
-import type { UiFeatures } from "./uiConfig";
-
 export interface CryptoOfficerStatus {
     enabled: boolean;
     users: string[];
@@ -61,26 +59,21 @@ export function isCryptoOfficerStatus(value: unknown): value is CryptoOfficerSta
 /**
  * Classify the caller's Crypto Officer state for the user menu checklist.
  * Returns `null` when the Crypto Officer feature is not configured on the server, still loading,
- * or could not be fetched (never infers an active ceremony from `/ui/config` alone).
+ * or could not be fetched.
  */
-export function resolveCoRoleState(coStatus: CryptoOfficerStatus | null | undefined, features?: UiFeatures | null): CryptoOfficerRoleState {
+export function resolveCoRoleState(coStatus: CryptoOfficerStatus | null | undefined): CryptoOfficerRoleState {
     if (!coStatus || !coStatus.enabled) return null;
     if (coStatus.is_crypto_officer) {
         return coStatus.require_ceremony ? "active-ceremony" : "active";
     }
-    if (coStatus.users.length > 0 || features?.crypto_officer === true) {
-        return "ceremony-inactive";
-    }
-    return "not-assigned";
+    return coStatus.users.length > 0 ? "ceremony-inactive" : "not-assigned";
 }
 
 /**
  * Matches `/access/privileged` on the server: true iff Crypto Officer users are configured and the
  * caller is one of them (`coStatus.users` is populated by the server only for CO candidates).
+ * False while loading or after a failed request, like the Create row next to it.
  */
-export function isPrivilegedUser(coStatus: CryptoOfficerStatus | null | undefined, features?: UiFeatures | null): boolean {
-    if (coStatus) {
-        return coStatus.enabled && (coStatus.is_crypto_officer || coStatus.users.length > 0);
-    }
-    return coStatus === null && features?.crypto_officer === true;
+export function isPrivilegedUser(coStatus: CryptoOfficerStatus | null | undefined): boolean {
+    return Boolean(coStatus?.enabled && (coStatus.is_crypto_officer || coStatus.users.length > 0));
 }

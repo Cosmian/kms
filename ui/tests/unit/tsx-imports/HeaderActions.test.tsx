@@ -153,6 +153,33 @@ describe("HeaderActions", () => {
         expect(screen.getByTestId("user-menu-privileged-perm")).toHaveTextContent("Privileged user");
     });
 
+    it("keeps the last Crypto Officer rows on reopen while the status refreshes, so Logout does not jump", async () => {
+        const getSpy = vi
+            .spyOn(utils, "getNoTTLVRequest")
+            .mockResolvedValueOnce({
+                enabled: true,
+                users: ["alice"],
+                active_co_users: [],
+                custodians_count: 1,
+                require_ceremony: false,
+                ceremony_activated: false,
+                is_crypto_officer: true,
+            })
+            .mockReturnValueOnce(new Promise(() => {}));
+
+        smokeRender(<HeaderActions {...baseProps({ authMethod: "JWT", userId: "alice", serverUrl: "http://127.0.0.1:9998" })} />);
+        const trigger = screen.getByTestId("user-menu-trigger");
+        fireEvent.click(trigger);
+        await waitFor(() => expect(screen.getByTestId("user-menu-co-status")).toHaveTextContent("Crypto Officer"));
+
+        fireEvent.click(trigger);
+        await waitFor(() => expect(trigger).toHaveAttribute("aria-expanded", "false"));
+        fireEvent.click(trigger);
+        await waitFor(() => expect(getSpy).toHaveBeenCalledTimes(2));
+        expect(screen.getByTestId("user-menu-co-status")).toHaveTextContent("Crypto Officer");
+        expect(screen.getByTestId("user-menu-privileged-perm")).toBeInTheDocument();
+    });
+
     it("omits Crypto Officer and Privileged rows when CO is disabled on the server, and shows non-CO state when enabled", async () => {
         const getSpy = vi.spyOn(utils, "getNoTTLVRequest").mockResolvedValueOnce({
             enabled: false,
