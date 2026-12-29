@@ -1,4 +1,4 @@
-import { stripHtml } from "./utils";
+import { postNoTTLVRequest } from "./utils";
 
 /** Base64url without padding (RFC 4648 §5), the encoding of every binary field of `/v1/cms/*`. */
 export const toBase64Url = (bytes: Uint8Array): string => {
@@ -19,15 +19,5 @@ export const fromBase64Url = (text: string): Uint8Array => {
 };
 
 /** POSTs `body` to `/v1/cms/<operation>` and returns the JSON answer; the keys stay in the KMS. */
-export const cmsRequest = async <T>(operation: "sign" | "verify" | "envelope" | "open", body: object, serverUrl: string): Promise<T> => {
-    const response = await fetch(`${serverUrl}/v1/cms/${operation}`, {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-    });
-    if (!response.ok) {
-        throw new Error(`${response.status}: ${stripHtml(await response.text())}`);
-    }
-    return (await response.json()) as T;
-};
+export const cmsRequest = <T>(operation: "sign" | "verify" | "envelope" | "open", body: object, serverUrl: string): Promise<T> =>
+    postNoTTLVRequest(`/v1/cms/${operation}`, body, serverUrl) as Promise<T>;

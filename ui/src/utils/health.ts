@@ -88,7 +88,7 @@ export const fetchHealth = async (serverUrl: string, timeoutMs: number): Promise
         if (response.status !== 200 && response.status !== 503) {
             throw new Error(`${response.status}: ${stripHtml(await response.text())}`);
         }
-        const body: unknown = await response.json();
+        const body: unknown = await response.json().catch(() => undefined);
         if (!isHealthResponse(body)) {
             throw new UnexpectedResponseError();
         }
@@ -100,7 +100,10 @@ export const fetchHealth = async (serverUrl: string, timeoutMs: number): Promise
 
 /** GET /cluster/status (authenticated). It can hang when the node cannot reach the database, hence the timeout. */
 export const fetchClusterStatus = async (serverUrl: string, timeoutMs: number): Promise<ClusterStatus> => {
-    const body: unknown = await getNoTTLVRequest("/cluster/status", serverUrl, timeoutMs);
+    const body: unknown = await getNoTTLVRequest("/cluster/status", serverUrl, timeoutMs).catch((e: unknown) => {
+        if (e instanceof Error && e.message.startsWith("Expected JSON")) throw new UnexpectedResponseError();
+        throw e;
+    });
     if (!isClusterStatus(body)) {
         throw new UnexpectedResponseError();
     }

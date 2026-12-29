@@ -19,6 +19,17 @@ export const stripHtml = (text: string): string =>
         .replace(/\s+/g, " ")
         .trim();
 
+/** Parse a 2xx response body as JSON, throwing a readable error when a proxy returns HTML or an empty body. */
+export const parseJsonResponse = async (response: Response): Promise<unknown> => {
+    const text = await response.text();
+    try {
+        return JSON.parse(text);
+    } catch {
+        const snippet = stripHtml(text).slice(0, 120);
+        throw new Error(`Expected JSON (HTTP ${response.status}): ${snippet || "empty response"}`);
+    }
+};
+
 /**
  * Maximum file size (in bytes) for server-side encryption.
  * The KMS server accepts up to 64 MB JSON payloads. The TTLV JSON format encodes
@@ -209,17 +220,27 @@ export const loginAuthVerifier = async (
         body: JSON.stringify({ username, password, totp_code: totpCode, realm }),
     });
 
-    const data: unknown = await response.json().catch(() => null);
-
     if (!response.ok) {
-        const message =
-            data && typeof data === "object" && "error" in data && typeof (data as { error: unknown }).error === "string"
-                ? (data as { error: string }).error
-                : `Login failed (${response.status})`;
-        throw new Error(message);
+        const text = await response.text();
+        let message: string | undefined;
+        try {
+            const parsed: unknown = JSON.parse(text);
+            if (parsed && typeof parsed === "object" && "error" in parsed && typeof parsed.error === "string") {
+                message = parsed.error;
+            }
+        } catch {
+            const snippet = stripHtml(text).slice(0, 120);
+            if (snippet) message = `Login failed (${response.status}): ${snippet}`;
+        }
+        throw new Error(message ?? `Login failed (${response.status})`);
     }
 
-    return (data as { next_step: AuthVerifierLoginNextStep }).next_step;
+    const data = await parseJsonResponse(response);
+    const step = data && typeof data === "object" && "next_step" in data ? data.next_step : undefined;
+    if (step !== "Authenticated" && step !== "TotpRequired") {
+        throw new Error(`Unexpected login response (HTTP ${response.status})`);
+    }
+    return step;
 };
 
 interface KmipRequestOptions {
@@ -248,7 +269,7 @@ export const sendKmipRequest = async (request: object, serverUrl: string, option
             throw new Error(`${response.status}: ${stripHtml(errorText)}`);
         }
 
-        return JSON.stringify(await response.json());
+        return JSON.stringify(await parseJsonResponse(response));
     } finally {
         clearTimeout(timeoutHandle);
     }
@@ -270,7 +291,7 @@ export const postNoTTLVRequest = async (path: string, request: object, serverUrl
         throw new Error(`${response.status}: ${stripHtml(errorText)}`);
     }
 
-    return await response.json();
+    return await parseJsonResponse(response);
 };
 
 export const putNoContentRequest = async (path: string, request: object, serverUrl: string) => {
@@ -320,7 +341,7 @@ export const getNoTTLVRequest = async (path: string, serverUrl: string, timeoutM
         throw new Error(`${response.status}: ${stripHtml(errorText)}`);
     }
 
-    return await response.json();
+    return await parseJsonResponse(response);
 };
 
 /** GET `path` and return the raw response bytes (binary downloads such as archives). */
