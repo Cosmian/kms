@@ -1,16 +1,22 @@
 import { Button, Tour, type TourProps } from "antd";
 import React, { useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { isApplePlatform } from "../../utils/quickJump";
+import { isApplePlatform, isQuickJumpHotkey } from "../../utils/quickJump";
+
+export type TourStepId = "welcome" | "quick-jump" | "utilities" | "user-menu" | "hsm";
 
 export interface UiTourProps {
     open: boolean;
-    current: number;
+    stepId: TourStepId;
     hasHsm: boolean;
     hasUserMenu: boolean;
-    onChange: (step: number) => void;
+    onStepChange: (stepId: TourStepId) => void;
     onClose: () => void;
 }
+
+type TourStepEntry = NonNullable<TourProps["steps"]>[number] & { id: TourStepId };
+
+const TABBABLE_SELECTOR = 'button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function findVisibleTarget(...selectors: string[]): HTMLElement | null {
     let fallback: HTMLElement | null = null;
@@ -27,23 +33,50 @@ function findVisibleTarget(...selectors: string[]): HTMLElement | null {
  * Optional, user-launched guided tour introducing the updated masthead and footer HSM position.
  * Starts on a centered welcome card where the user can decline immediately or step through the UI.
  */
-const UiTour: React.FC<UiTourProps> = ({ open, current, hasHsm, hasUserMenu, onChange, onClose }) => {
+const UiTour: React.FC<UiTourProps> = ({ open, stepId, hasHsm, hasUserMenu, onStepChange, onClose }) => {
     const { t } = useTranslation("layout");
     const apple = useMemo(isApplePlatform, []);
     const shortcut = apple ? "⌘K" : "Ctrl+K";
     const wasOpenRef = useRef(false);
 
-    // rc-tour does not bind Escape: close the tour on Escape and restore focus to the Help trigger.
+    // rc-tour does not bind Escape or trap Tab focus; also block Ctrl+K so Quick jump
+    // cannot open behind the tour overlay.
     useEffect(() => {
         if (!open) return;
         const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key !== "Escape") return;
-            event.preventDefault();
-            onClose();
+            if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                onClose();
+                return;
+            }
+            if (isQuickJumpHotkey(event, apple)) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                return;
+            }
+            if (event.key === "Tab") {
+                const panel = document.querySelector<HTMLElement>(".ant-tour:not(.ant-tour-hidden)");
+                if (!panel) return;
+                const tabbables = Array.from(panel.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR));
+                if (tabbables.length === 0) return;
+                const first = tabbables[0];
+                const last = tabbables[tabbables.length - 1];
+                const active = document.activeElement as HTMLElement | null;
+                if (event.shiftKey) {
+                    if (!active || active === first || !panel.contains(active)) {
+                        event.preventDefault();
+                        last.focus();
+                    }
+                } else if (!active || active === last || !panel.contains(active)) {
+                    event.preventDefault();
+                    first.focus();
+                }
+            }
         };
-        window.addEventListener("keydown", onKeyDown);
-        return () => window.removeEventListener("keydown", onKeyDown);
-    }, [open, onClose]);
+        window.addEventListener("keydown", onKeyDown, true);
+        return () => window.removeEventListener("keydown", onKeyDown, true);
+    }, [open, apple, onClose]);
 
     useEffect(() => {
         if (open) {
@@ -58,23 +91,26 @@ const UiTour: React.FC<UiTourProps> = ({ open, current, hasHsm, hasUserMenu, onC
             wasOpenRef.current = false;
             findVisibleTarget('[data-testid="help-menu-trigger"]', '[data-testid="header-overflow-trigger"]')?.focus();
         }
-    }, [open, current]);
+    }, [open, stepId]);
 
-    const steps = useMemo<NonNullable<TourProps["steps"]>>(() => {
-        const list: NonNullable<TourProps["steps"]> = [
+    const steps = useMemo<TourStepEntry[]>(() => {
+        const list: TourStepEntry[] = [
             {
+                id: "welcome",
                 title: <span data-testid="tour-step-welcome">{t("tour.welcomeTitle")}</span>,
                 description: t("tour.welcomeDescription"),
                 target: null,
                 placement: "center",
             },
             {
+                id: "quick-jump",
                 title: <span data-testid="tour-step-quick-jump">{t("tour.quickJumpTitle", { shortcut })}</span>,
                 description: t("tour.quickJumpDescription"),
                 target: () => document.querySelector<HTMLElement>('[data-testid="quick-jump-trigger"]') as HTMLElement,
                 placement: "bottom",
             },
             {
+                id: "utilities",
                 title: <span data-testid="tour-step-utilities">{t("tour.utilitiesTitle")}</span>,
                 description: t("tour.utilitiesDescription"),
                 target: () =>
@@ -85,6 +121,7 @@ const UiTour: React.FC<UiTourProps> = ({ open, current, hasHsm, hasUserMenu, onC
 
         if (hasUserMenu) {
             list.push({
+                id: "user-menu",
                 title: <span data-testid="tour-step-user-menu">{t("tour.userMenuTitle")}</span>,
                 description: t("tour.userMenuDescription"),
                 target: () => document.querySelector<HTMLElement>('[data-testid="user-menu-trigger"]') as HTMLElement,
@@ -93,6 +130,7 @@ const UiTour: React.FC<UiTourProps> = ({ open, current, hasHsm, hasUserMenu, onC
         }
 
         list.push({
+            id: "hsm",
             title: <span data-testid="tour-step-hsm">{t("tour.hsmTitle")}</span>,
             description: hasHsm ? t("tour.hsmDescription") : t("tour.hsmDescriptionEmpty"),
             target: () =>
@@ -105,13 +143,20 @@ const UiTour: React.FC<UiTourProps> = ({ open, current, hasHsm, hasUserMenu, onC
         return list;
     }, [hasHsm, hasUserMenu, shortcut, t]);
 
-    const safeCurrent = Math.min(Math.max(0, current), steps.length - 1);
+    const currentIndex = Math.max(
+        0,
+        steps.findIndex((step) => step.id === stepId),
+    );
+    const goToIndex = (index: number) => {
+        const next = steps[Math.min(Math.max(0, index), steps.length - 1)];
+        if (next) onStepChange(next.id);
+    };
 
     return (
         <Tour
             open={open}
-            current={safeCurrent}
-            onChange={onChange}
+            current={currentIndex}
+            onChange={goToIndex}
             onClose={onClose}
             onFinish={onClose}
             steps={steps}
@@ -126,14 +171,14 @@ const UiTour: React.FC<UiTourProps> = ({ open, current, hasHsm, hasUserMenu, onC
                                 {t("tour.notNow")}
                             </Button>
                         ) : (
-                            <Button size="small" onClick={() => onChange(stepIndex - 1)} data-testid="tour-prev-btn">
+                            <Button size="small" onClick={() => goToIndex(stepIndex - 1)} data-testid="tour-prev-btn">
                                 {t("tour.previous")}
                             </Button>
                         )}
                         <Button
                             size="small"
                             type="primary"
-                            onClick={() => (isLast ? onClose() : onChange(stepIndex + 1))}
+                            onClick={() => (isLast ? onClose() : goToIndex(stepIndex + 1))}
                             data-testid={isLast ? "tour-finish-btn" : "tour-next-btn"}
                         >
                             {isLast ? t("tour.finish") : t("tour.next")}

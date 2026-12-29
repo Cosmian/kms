@@ -9,7 +9,7 @@ import { fetchAuthMethod, getNoTTLVRequest, type AuthMethod } from "../utils/uti
  * permissions API; if the auth method or `/access/create` request fails, access falls back to
  * `false`.
  */
-export function useCreateAccess(serverUrl: string): boolean {
+export function useCreateAccess(serverUrl: string, refreshKey = 0): boolean {
     const [hasCreateAccess, setHasCreateAccess] = useState(true);
 
     useEffect(() => {
@@ -35,7 +35,7 @@ export function useCreateAccess(serverUrl: string): boolean {
         return () => {
             cancelled = true;
         };
-    }, [serverUrl]);
+    }, [serverUrl, refreshKey]);
 
     return hasCreateAccess;
 }

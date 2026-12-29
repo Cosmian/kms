@@ -72,11 +72,11 @@ describe("resolveCoRoleState & isPrivilegedUser", () => {
         expect(isPrivilegedUser(makeCoStatus({ users: [], is_crypto_officer: false }))).toBe(false);
     });
 
-    test("does not flash fallback while loading (undefined), falls back to features only on fetch failure (null)", () => {
+    test("never infers an active CO ceremony from features alone; only privileged membership falls back on fetch error", () => {
         expect(resolveCoRoleState(undefined, { crypto_officer: true })).toBeNull();
         expect(isPrivilegedUser(undefined, { crypto_officer: true })).toBe(false);
 
-        expect(resolveCoRoleState(null, { crypto_officer: true })).toBe("active");
+        expect(resolveCoRoleState(null, { crypto_officer: true })).toBeNull();
         expect(isPrivilegedUser(null, { crypto_officer: true })).toBe(true);
         expect(resolveCoRoleState(null, { crypto_officer: false })).toBeNull();
     });

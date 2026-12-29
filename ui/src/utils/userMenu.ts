@@ -60,25 +60,18 @@ export function isCryptoOfficerStatus(value: unknown): value is CryptoOfficerSta
 
 /**
  * Classify the caller's Crypto Officer state for the user menu checklist.
- * Returns `null` when the Crypto Officer feature is not configured on the server (or still loading).
+ * Returns `null` when the Crypto Officer feature is not configured on the server, still loading,
+ * or could not be fetched (never infers an active ceremony from `/ui/config` alone).
  */
 export function resolveCoRoleState(coStatus: CryptoOfficerStatus | null | undefined, features?: UiFeatures | null): CryptoOfficerRoleState {
-    if (coStatus) {
-        if (!coStatus.enabled) return null;
-        if (coStatus.is_crypto_officer) {
-            return coStatus.require_ceremony ? "active-ceremony" : "active";
-        }
-        if (coStatus.users.length > 0 || features?.crypto_officer === true) {
-            return "ceremony-inactive";
-        }
-        return "not-assigned";
+    if (!coStatus || !coStatus.enabled) return null;
+    if (coStatus.is_crypto_officer) {
+        return coStatus.require_ceremony ? "active-ceremony" : "active";
     }
-    // Only fall back to `/ui/config` when `/access/crypto_officer/status` failed (`null`),
-    // never while it is still loading (`undefined`).
-    if (coStatus === null && features?.crypto_officer === true) {
-        return "active";
+    if (coStatus.users.length > 0 || features?.crypto_officer === true) {
+        return "ceremony-inactive";
     }
-    return null;
+    return "not-assigned";
 }
 
 /**
