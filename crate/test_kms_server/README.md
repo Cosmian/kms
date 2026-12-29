@@ -135,6 +135,7 @@ replays the steps sequentially.
 | **KMIP Operations** | | | |
 | KMIP Operations | `activate` | Creates a pre-active key, verifies encrypt fails, activates it, encrypts successfully | 6 |
 | KMIP Operations | `adjust_attribute` | Protection Period 100 incremented by Interval 5 gives 105; Decrement without a value subtracts 1; an absent Rotate Offset starts at 0; a read-only attribute and Negate on an interval are refused | 9 |
+| KMIP Operations | `application_specific_information_instances` | Non-regression for #1858 (KMIP 2.1 §4.4, multiple instances permitted): Create accepts two Application Specific Information instances and Get Attributes returns both; Locate matches one stored instance per requested instance; Add Attribute adds an instance, Set Attribute refuses several (§6.1.51), Modify Attribute needs a Current Attribute to pick one (§6.1.34) and Delete Attribute removes the instance it names (§6.1.13). | 14 |
 | KMIP Operations | `archive_locate_storage_mask` | Archive only sets the Archive Date: a default Locate still returns the archived key, a Storage Status Mask with only Archival Storage returns nothing, On-line plus Archival returns it, and Recover leaves it on-line | 8 |
 | KMIP Operations | `archive_recover` | Archive records an Archive Date (record-only, the object stays usable); a second Archive is refused with Object_Archived; Recover deletes the Archive Date and is idempotent | 9 |
 | KMIP Operations | `attribute_management` | Tests GetAttributes, SetAttribute, AddAttribute, DeleteAttribute, ModifyAttribute, GetAttributeList | 9 |
