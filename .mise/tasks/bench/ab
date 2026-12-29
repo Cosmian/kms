@@ -23,6 +23,7 @@ OUT="${AB}/report"
 LOAD_ARGS=(--variant "${VARIANT}" --mode "${usage_mode:-encrypt}")
 [ "${usage_criterion:-}" = "true" ] && LOAD_ARGS+=(--criterion)
 
+[[ "${ROUNDS}" =~ ^[1-9][0-9]*$ ]] || print_error "--rounds must be a positive integer, got '${ROUNDS}'"
 require_cmd git
 require_cmd nix-shell "bench:load builds from source inside nix-shell (see perf-benchmark.yml)."
 require_cmd python3
