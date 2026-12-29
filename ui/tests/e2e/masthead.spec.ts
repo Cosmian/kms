@@ -1,7 +1,7 @@
 /**
  * PatternFly-style masthead and footer HSM status E2E tests.
  */
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { UI_READY_TIMEOUT, gotoAndWait, selectOption } from "./helpers";
 
 const LAPTOP_VIEWPORTS = [
@@ -12,6 +12,28 @@ const LAPTOP_VIEWPORTS = [
     { name: "1920x1080", width: 1920, height: 1080 },
     { name: "2560x1440", width: 2560, height: 1440 },
 ] as const;
+
+/** Shipped `blank` theme: a long product name and a 240x56 wordmark. */
+const WHITE_LABEL_BRANDING = {
+    title: "Your Brand",
+    logoAlt: "Your Brand Key Management",
+    logoLightUrl: "/ui/themes/blank/logo-light.svg",
+    logoDarkUrl: "/ui/themes/blank/logo-dark.svg",
+};
+
+async function expectHeaderZonesApart(page: Page, viewportWidth: number) {
+    await expect(page.getByTestId("user-menu-trigger")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+    const brand = await page.getByTestId("header-home-link").boundingBox();
+    const search = await page.getByTestId("quick-jump-trigger").boundingBox();
+    const actions = await page.getByTestId("header-actions").boundingBox();
+    if (!brand || !search || !actions) throw new Error("header region has no layout box");
+    expect(brand.x + brand.width).toBeLessThanOrEqual(search.x);
+    expect(search.x + search.width).toBeLessThanOrEqual(actions.x);
+    expect(actions.x + actions.width).toBeLessThanOrEqual(viewportWidth);
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    expect(overflow).toBe(false);
+}
 
 test.describe("Masthead utilities, user menu and footer HSM", () => {
     test("brand logo navigates back to /ui/locate", async ({ page }) => {
@@ -248,18 +270,18 @@ test.describe("Masthead utilities, user menu and footer HSM", () => {
         test(`no header overlap or horizontal overflow at ${vp.name}`, async ({ page }) => {
             await page.setViewportSize({ width: vp.width, height: vp.height });
             await gotoAndWait(page, "/ui/locate");
-            await expect(page.getByTestId("user-menu-trigger")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+            await expectHeaderZonesApart(page, vp.width);
+        });
+    }
 
-            const brand = await page.getByTestId("header-home-link").boundingBox();
-            const search = await page.getByTestId("quick-jump-trigger").boundingBox();
-            const actions = await page.getByTestId("header-actions").boundingBox();
-            if (!brand || !search || !actions) throw new Error("header region has no layout box");
-            expect(brand.x + brand.width).toBeLessThanOrEqual(search.x);
-            expect(search.x + search.width).toBeLessThanOrEqual(actions.x);
-            expect(actions.x + actions.width).toBeLessThanOrEqual(vp.width);
-
-            const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
-            expect(overflow).toBe(false);
+    for (const width of [1024, 768]) {
+        test(`a white-label long name and wide logo keep the header intact at ${width}px`, async ({ page }) => {
+            await page.route("**/ui/branding.json*", (route) => route.fulfill({ json: WHITE_LABEL_BRANDING }));
+            await page.route("**/me", (route) => route.fulfill({ json: { user: "jean-baptiste.delacroix@eviden.com" } }));
+            await page.setViewportSize({ width, height: 800 });
+            await gotoAndWait(page, "/ui/locate");
+            await expect(page.getByTestId("header-title-short")).toHaveText(WHITE_LABEL_BRANDING.logoAlt);
+            await expectHeaderZonesApart(page, width);
         });
     }
 });
