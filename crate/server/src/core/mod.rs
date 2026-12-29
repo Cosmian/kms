@@ -5,6 +5,7 @@ pub(crate) mod cover_crypt;
 pub(crate) mod events;
 pub(crate) mod inventory;
 pub(crate) mod kms;
+pub(crate) mod opa;
 pub(crate) mod operations;
 pub(crate) mod otel_metrics;
 pub(crate) mod region_leader;

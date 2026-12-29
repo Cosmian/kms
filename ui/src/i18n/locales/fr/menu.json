@@ -1,5 +1,7 @@
 {
     "locate": "Localiser",
+    "archive": "Archiver",
+    "recover": "Restaurer",
     "sym": "Symétrique",
     "sym/keys": "Clés",
     "sym/keys/create": "Créer",

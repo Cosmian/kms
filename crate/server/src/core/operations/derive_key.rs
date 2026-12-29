@@ -11,7 +11,7 @@ use cosmian_kms_server_database::reexport::{
     },
     cosmian_kms_crypto::{
         CryptoError,
-        crypto::elliptic_curves::operation::x25519_key_agreement,
+        crypto::{elliptic_curves::operation::x25519_key_agreement, ffc::dh_shared_secret},
         openssl::{kmip_private_key_to_openssl, kmip_public_key_to_openssl},
     },
     cosmian_kms_interfaces::AtomicOperation,
@@ -41,6 +41,8 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
 use cosmian_logger::debug;
+#[cfg(feature = "non-fips")]
+use openssl::pkey::{PKey, Private, Public};
 use openssl::{
     hash::MessageDigest,
     md::{Md, MdRef},
@@ -56,6 +58,8 @@ use crate::core::operations::rekey::versioned_update_op;
 use crate::{
     core::{
         KMS,
+        kms::{fips_create_refusal, symmetric_key_bits},
+        opa::request_domain,
         operations::{
             disable_key::ensure_enabled,
             key_ops::crypto_op::ObjectLifecycleExt,
@@ -316,12 +320,19 @@ async fn derive_key_symmetric(
         KmsError::InvalidRequest("DeriveKey: Invalid cryptographic length".to_owned())
     })?;
 
-    if request.object_type == ObjectType::SymmetricKey
-        && request.attributes.cryptographic_algorithm.is_none()
-    {
-        kms_bail!(KmsError::InvalidRequest(
-            "DeriveKey: Cryptographic Algorithm must be specified for symmetric keys".to_owned()
-        ));
+    if request.object_type == ObjectType::SymmetricKey {
+        let Some(algorithm) = request.attributes.cryptographic_algorithm else {
+            kms_bail!(KmsError::InvalidRequest(
+                "DeriveKey: Cryptographic Algorithm must be specified for symmetric keys"
+                    .to_owned()
+            ));
+        };
+        // Same algorithm and length rules as Create (e.g. SM4 is 128-bit only, no
+        // Camellia key in a FIPS build).
+        if let Some(error) = fips_create_refusal(algorithm) {
+            return Err(error);
+        }
+        symmetric_key_bits(algorithm, Some(cryptographic_length_bits))?;
     }
 
     let hashing_algorithm = request
@@ -525,14 +536,6 @@ async fn derive_key_asymmetric(
             "DeriveKey: asymmetric derivation must create a SecretData object".to_owned()
         ));
     }
-    if let Some(cryptographic_length) = request.attributes.cryptographic_length
-        && cryptographic_length != 256
-    {
-        kms_bail!(KmsError::InvalidRequest(
-            "DeriveKey: asymmetric derivation requires a 256-bit output".to_owned()
-        ));
-    }
-
     let [private_identifier, peer_identifier]: [UniqueIdentifier; 2] = request
         .object_unique_identifier
         .clone()
@@ -599,9 +602,6 @@ async fn derive_key_asymmetric(
         ));
     }
 
-    private_owm.enforce_usage_limits(32)?;
-    peer_owm.enforce_usage_limits(32)?;
-
     private_owm.set_object(
         Box::pin(kms.get_unwrapped(private_owm.id(), private_owm.object(), user))
             .await
@@ -623,14 +623,24 @@ async fn derive_key_asymmetric(
             })?,
     );
 
-    let private_key_bytes = validate_x25519_private_object(&private_owm)?;
-    let peer_public_key_bytes = validate_x25519_public_object(&peer_owm)?;
-    let shared_secret = x25519_key_agreement(&private_key_bytes, &peer_public_key_bytes)
-        .map_err(map_x25519_crypto_error)?;
+    let agreement = KeyAgreement::new(&private_owm, &peer_owm)?;
+    let secret_bits = agreement.secret_bits();
+    if let Some(cryptographic_length) = request.attributes.cryptographic_length
+        && cryptographic_length != secret_bits
+    {
+        kms_bail!(KmsError::InvalidRequest(format!(
+            "DeriveKey: asymmetric derivation with these keys requires a {secret_bits}-bit output"
+        )));
+    }
+    // Usage limits count the bytes of the shared secret
+    let secret_len = usize::try_from(secret_bits)?.div_ceil(8);
+    private_owm.enforce_usage_limits(secret_len)?;
+    peer_owm.enforce_usage_limits(secret_len)?;
+    let shared_secret = agreement.shared_secret()?;
 
     let uid = requested_derived_object_id(&request.attributes);
-    let mut attributes = build_x25519_shared_secret_attributes(&uid, &request.attributes);
-    let mut derived_object = build_x25519_shared_secret_object(&shared_secret, &attributes);
+    let mut attributes = build_shared_secret_attributes(&uid, &request.attributes, secret_bits);
+    let mut derived_object = build_shared_secret_object(&shared_secret, &attributes, secret_bits);
     let derived_attributes =
         derived_object.setup_with_lifecycle(ObjectType::SecretData, attributes.activation_date)?;
     attributes = derived_attributes;
@@ -662,15 +672,15 @@ async fn derive_key_asymmetric(
             )
         })?;
 
-    private_link_owm.enforce_usage_limits(32)?;
-    peer_link_owm.enforce_usage_limits(32)?;
-    decrement_usage_limits_in_attributes(private_link_owm.attributes_mut(), 32);
+    private_link_owm.enforce_usage_limits(secret_len)?;
+    peer_link_owm.enforce_usage_limits(secret_len)?;
+    decrement_usage_limits_in_attributes(private_link_owm.attributes_mut(), secret_len);
     if let Ok(obj_attrs) = private_link_owm.object_mut().attributes_mut() {
-        decrement_usage_limits_in_attributes(obj_attrs, 32);
+        decrement_usage_limits_in_attributes(obj_attrs, secret_len);
     }
-    decrement_usage_limits_in_attributes(peer_link_owm.attributes_mut(), 32);
+    decrement_usage_limits_in_attributes(peer_link_owm.attributes_mut(), secret_len);
     if let Ok(obj_attrs) = peer_link_owm.object_mut().attributes_mut() {
-        decrement_usage_limits_in_attributes(obj_attrs, 32);
+        decrement_usage_limits_in_attributes(obj_attrs, secret_len);
     }
 
     add_link_to_attributes(
@@ -719,6 +729,7 @@ async fn derive_key_asymmetric(
             derived_object,
             attributes,
             tags,
+            request_domain(),
         )),
         versioned_update_op(
             &private_link_owm,
@@ -808,6 +819,7 @@ async fn persist_single_base_derived_object(
             &derived_object,
             attributes,
             &tags,
+            &request_domain(),
         )
         .await
         .map_err(|e| {
@@ -902,6 +914,146 @@ fn add_link_to_object_and_attributes(
     }
 }
 
+/// The validated keys of an asymmetric (key agreement) derivation.
+#[cfg(feature = "non-fips")]
+enum KeyAgreement {
+    /// RFC 7748 X25519: raw 32-byte private and peer public keys.
+    X25519 {
+        private_key: Zeroizing<Vec<u8>>,
+        peer_public_key: Zeroizing<Vec<u8>>,
+    },
+    /// Finite-field Diffie-Hellman on the group of a prime of `prime_bits` bits.
+    Dh {
+        private_key: PKey<Private>,
+        peer_public_key: PKey<Public>,
+        prime_bits: i32,
+    },
+}
+
+#[cfg(feature = "non-fips")]
+impl KeyAgreement {
+    /// Validate the private key and the peer public key: a private key whose algorithm is DH
+    /// selects Diffie-Hellman, anything else X25519.
+    fn new(private_owm: &ObjectWithMetadata, peer_owm: &ObjectWithMetadata) -> KResult<Self> {
+        let is_dh = private_owm.object().key_block().is_ok_and(|key_block| {
+            key_block.cryptographic_algorithm == Some(CryptographicAlgorithm::DH)
+        });
+        if is_dh {
+            return validate_dh_keys(private_owm, peer_owm);
+        }
+        Ok(Self::X25519 {
+            private_key: validate_x25519_private_object(private_owm)?,
+            peer_public_key: validate_x25519_public_object(peer_owm)?,
+        })
+    }
+
+    /// The length of the shared secret: 256 bits for X25519, the bit length of the prime for
+    /// Diffie-Hellman.
+    const fn secret_bits(&self) -> i32 {
+        match self {
+            Self::X25519 { .. } => 256,
+            Self::Dh { prime_bits, .. } => *prime_bits,
+        }
+    }
+
+    fn shared_secret(&self) -> KResult<Zeroizing<Vec<u8>>> {
+        match self {
+            Self::X25519 {
+                private_key,
+                peer_public_key,
+            } => {
+                x25519_key_agreement(private_key, peer_public_key).map_err(map_x25519_crypto_error)
+            }
+            Self::Dh {
+                private_key,
+                peer_public_key,
+                ..
+            } => dh_shared_secret(private_key, peer_public_key).map_err(|error| match error {
+                CryptoError::Derivation(message) => {
+                    KmsError::InvalidRequest(format!("DeriveKey: {message}"))
+                }
+                other => KmsError::CryptographicError(format!(
+                    "DeriveKey: Diffie-Hellman key agreement failed: {other}"
+                )),
+            }),
+        }
+    }
+}
+
+/// The private key of a key agreement must allow `DeriveKey` and `KeyAgreement`.
+#[cfg(feature = "non-fips")]
+fn check_private_agreement_usage(private_owm: &ObjectWithMetadata) -> KResult<()> {
+    if !private_owm
+        .attributes()
+        .is_usage_authorized_for(CryptographicUsageMask::DeriveKey)?
+        || !private_owm
+            .attributes()
+            .is_usage_authorized_for(CryptographicUsageMask::KeyAgreement)?
+    {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Incompatible_Cryptographic_Usage_Mask,
+            "DeriveKey: private key must allow DeriveKey and KeyAgreement".to_owned()
+        ));
+    }
+    Ok(())
+}
+
+/// The peer public key of a key agreement must allow `KeyAgreement`.
+#[cfg(feature = "non-fips")]
+fn check_peer_agreement_usage(peer_owm: &ObjectWithMetadata) -> KResult<()> {
+    if !peer_owm
+        .attributes()
+        .is_usage_authorized_for(CryptographicUsageMask::KeyAgreement)?
+    {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Incompatible_Cryptographic_Usage_Mask,
+            "DeriveKey: peer public key must allow KeyAgreement".to_owned()
+        ));
+    }
+    Ok(())
+}
+
+/// Validate a Diffie-Hellman private key and peer public key, with the usage masks X25519
+/// requires: `DeriveKey` and `KeyAgreement` on the private key, `KeyAgreement` on the peer.
+#[cfg(feature = "non-fips")]
+fn validate_dh_keys(
+    private_owm: &ObjectWithMetadata,
+    peer_owm: &ObjectWithMetadata,
+) -> KResult<KeyAgreement> {
+    if !matches!(private_owm.object(), Object::PrivateKey(_)) {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Object_Type,
+            "DeriveKey: first identifier must reference a private key".to_owned()
+        ));
+    }
+    check_private_agreement_usage(private_owm)?;
+    let private_key = kmip_private_key_to_openssl(private_owm.object())?;
+    // The key material decides, not the declared algorithm
+    let Ok(dh) = private_key.dh() else {
+        kms_bail!(KmsError::InvalidRequest(
+            "DeriveKey: private key material is not a Diffie-Hellman key".to_owned()
+        ));
+    };
+    if !matches!(peer_owm.object(), Object::PublicKey(_)) {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Object_Type,
+            "DeriveKey: second identifier must reference a public key".to_owned()
+        ));
+    }
+    check_peer_agreement_usage(peer_owm)?;
+    let peer_public_key = kmip_public_key_to_openssl(peer_owm.object())?;
+    if peer_public_key.dh().is_err() {
+        kms_bail!(KmsError::InvalidRequest(
+            "DeriveKey: peer public key material is not a Diffie-Hellman key".to_owned()
+        ));
+    }
+    Ok(KeyAgreement::Dh {
+        prime_bits: dh.prime_p().num_bits(),
+        private_key,
+        peer_public_key,
+    })
+}
+
 #[cfg(feature = "non-fips")]
 fn validate_x25519_private_object(private_owm: &ObjectWithMetadata) -> KResult<Zeroizing<Vec<u8>>> {
     match private_owm.object() {
@@ -922,18 +1074,7 @@ fn validate_x25519_private_object(private_owm: &ObjectWithMetadata) -> KResult<Z
                 ));
             }
 
-            if !private_owm
-                .attributes()
-                .is_usage_authorized_for(CryptographicUsageMask::DeriveKey)?
-                || !private_owm
-                    .attributes()
-                    .is_usage_authorized_for(CryptographicUsageMask::KeyAgreement)?
-            {
-                kms_bail!(KmsError::Kmip21Error(
-                    ErrorReason::Incompatible_Cryptographic_Usage_Mask,
-                    "DeriveKey: private key must allow DeriveKey and KeyAgreement".to_owned()
-                ));
-            }
+            check_private_agreement_usage(private_owm)?;
             let openssl_private_key = kmip_private_key_to_openssl(private_owm.object())
                 .map_err(map_x25519_crypto_error)?;
             // Authoritative curve check: the top-level `Attributes` curve (checked above)
@@ -987,15 +1128,7 @@ fn validate_x25519_public_object(peer_owm: &ObjectWithMetadata) -> KResult<Zeroi
                 ));
             }
 
-            if !peer_owm
-                .attributes()
-                .is_usage_authorized_for(CryptographicUsageMask::KeyAgreement)?
-            {
-                kms_bail!(KmsError::Kmip21Error(
-                    ErrorReason::Incompatible_Cryptographic_Usage_Mask,
-                    "DeriveKey: peer public key must allow KeyAgreement".to_owned()
-                ));
-            }
+            check_peer_agreement_usage(peer_owm)?;
             let openssl_public_key =
                 kmip_public_key_to_openssl(peer_owm.object()).map_err(map_x25519_crypto_error)?;
             // See the matching comment in `validate_x25519_private_object`: the
@@ -1028,11 +1161,15 @@ fn validate_x25519_public_object(peer_owm: &ObjectWithMetadata) -> KResult<Zeroi
 }
 
 #[cfg(feature = "non-fips")]
-fn build_x25519_shared_secret_attributes(uid: &str, request_attributes: &Attributes) -> Attributes {
+fn build_shared_secret_attributes(
+    uid: &str,
+    request_attributes: &Attributes,
+    secret_bits: i32,
+) -> Attributes {
     let mut attributes = request_attributes.clone();
     attributes.object_type = Some(ObjectType::SecretData);
     attributes.unique_identifier = Some(UniqueIdentifier::TextString(uid.to_owned()));
-    attributes.cryptographic_length = Some(256);
+    attributes.cryptographic_length = Some(secret_bits);
     attributes.cryptographic_algorithm = None;
     attributes.cryptographic_usage_mask = Some(CryptographicUsageMask::DeriveKey);
     attributes.key_format_type = Some(KeyFormatType::Opaque);
@@ -1042,7 +1179,11 @@ fn build_x25519_shared_secret_attributes(uid: &str, request_attributes: &Attribu
 }
 
 #[cfg(feature = "non-fips")]
-fn build_x25519_shared_secret_object(shared_secret: &[u8], attributes: &Attributes) -> Object {
+fn build_shared_secret_object(
+    shared_secret: &[u8],
+    attributes: &Attributes,
+    secret_bits: i32,
+) -> Object {
     Object::SecretData(SecretData {
         secret_data_type: SecretDataType::Seed,
         key_block: KeyBlock {
@@ -1053,7 +1194,7 @@ fn build_x25519_shared_secret_object(shared_secret: &[u8], attributes: &Attribut
                 attributes: Some(Box::new(attributes.clone())),
             }),
             cryptographic_algorithm: None,
-            cryptographic_length: Some(256),
+            cryptographic_length: Some(secret_bits),
             key_wrapping_data: None,
         },
     })

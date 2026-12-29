@@ -8,7 +8,7 @@
  *
  * Prerequisites (see `.mise/scripts/test/ui/test_ui_auth.sh`):
  *   - Auth Verifier server running on https://localhost:8443 with the bundled
- *     dev seed (admin `admin` / `change_me` in realm "_"); the script provisions
+ *     bootstrap admin (`admin` / `kms-test-admin-password` in realm "_"); the script provisions
  *     realm "kms" and user `kms-user` / `change_me` (admin-realm tokens are rejected by the KMS).
  *   - KMS server running on http://localhost:9998, serving the UI itself
  *     (same-origin — required for the session cookie to work), built WITHOUT
@@ -30,7 +30,13 @@ test.describe("Auth Verifier server — Web UI login", () => {
         expect(response.ok()).toBeTruthy();
         // `auth_method` is the primary (backward-compatible); `auth_methods` is the
         // ordered array of all configured methods (primary first).
-        await expect(response.json()).resolves.toEqual({ auth_method: "AUTH_VERIFIER", auth_methods: ["AUTH_VERIFIER"] });
+        // `auth_verifier_realms` lists the realm(s) configured in the KMS server —
+        // use toMatchObject so the test is resilient to the actual realm name(s).
+        await expect(response.json()).resolves.toMatchObject({
+            auth_method: "AUTH_VERIFIER",
+            auth_methods: ["AUTH_VERIFIER"],
+            auth_verifier_realms: expect.any(Array),
+        });
     });
 
     test("TC1 — happy path login", async ({ page }) => {
@@ -50,9 +56,11 @@ test.describe("Auth Verifier server — Web UI login", () => {
         await page.waitForURL(/\/ui\/locate/, { timeout: 15_000 });
         await expect(page).toHaveURL(/\/ui\/locate/);
 
-        // Header shows the session user + Logout button.
+        // Header shows the session user and the user menu exposes Logout.
         await expect(page.getByTestId("session-user-tag")).toHaveText(VALID_USERNAME);
+        await page.getByTestId("user-menu-trigger").click();
         await expect(page.getByTestId("logout-btn")).toBeVisible();
+        await page.keyboard.press("Escape");
         const config = await page.request.get("/ui/config");
         expect(config.status()).toBe(200);
         await expect(config.json()).resolves.toEqual({ kv: false, hsm: false, google_cse: false, crypto_officer: false });
@@ -102,6 +110,7 @@ test.describe("Auth Verifier server — Web UI login", () => {
         await page.getByTestId("auth-verifier-login-submit").click();
         await page.waitForURL(/\/ui\/locate/, { timeout: 15_000 });
 
+        await page.getByTestId("user-menu-trigger").click();
         await page.getByTestId("logout-btn").click();
         await page.waitForURL(/\/ui\/login/, { timeout: 15_000 });
 

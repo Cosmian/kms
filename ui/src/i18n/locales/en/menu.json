@@ -1,5 +1,7 @@
 {
     "locate": "Locate",
+    "archive": "Archive",
+    "recover": "Recover",
     "sym": "Symmetric",
     "sym/keys": "Keys",
     "sym/keys/create": "Create",

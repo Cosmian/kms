@@ -162,6 +162,7 @@ pub(crate) async fn transported_hsm_key(
             hsm_owm.owner(),
             hsm_owm.state(),
             attributes.clone(),
+            hsm_owm.domain().to_owned(),
         )
     };
 
@@ -258,8 +259,8 @@ async fn wrap_in_hsm(
         .wrap_key(uid, transport_key.hsm_copy(), transport_key.algorithm())
         .await;
     if let Some(metrics) = &kms.metrics {
-        let model =
-            crate::core::uid_utils::hsm_model_from_prefix(&kms.params.hsm_instances, prefix);
+        let runtime = kms.hsm_runtime();
+        let model = crate::core::uid_utils::hsm_model_from_prefix(&runtime.instances, prefix);
         metrics.record_hsm_operation("Wrap", model, outcome_label(&wrapped));
     }
     match wrapped {
@@ -370,9 +371,9 @@ fn hsm_copy_uid(key_owm: &ObjectWithMetadata) -> KResult<String> {
 /// key of a slot would fail, long after the server started.
 pub(crate) async fn ensure_hsm_transport_key(kms: &KMS) -> KResult<()> {
     // sorted, so that the error always names the same missing slot
-    let mut slots = kms
-        .params
-        .hsm_instances
+    let runtime = kms.hsm_runtime();
+    let mut slots = runtime
+        .instances
         .iter()
         .flat_map(|instance| {
             instance

@@ -43,8 +43,9 @@ use zeroize::Zeroizing;
 
 use super::{
     encrypt::{
-        chacha20_key_parameters, chacha20_nonce_length, ensure_multi_part_cipher, openssl_padding,
-        padding_method, reject_iv_construction_parameters, tag_length,
+        chacha20_key_parameters, chacha20_nonce_length, ensure_cipher_matches_key,
+        ensure_multi_part_cipher, openssl_padding, padding_method,
+        reject_iv_construction_parameters, tag_length,
     },
     pgp_ops,
 };
@@ -963,6 +964,10 @@ fn get_aead_and_key<'a>(
                 .as_ref()
                 .and_then(|cp| cp.block_cipher_mode)
         });
+    ensure_cipher_matches_key(
+        key_block.cryptographic_algorithm().copied(),
+        cryptographic_algorithm,
+    )?;
     let key_bytes = key_block.key_bytes_ref()?;
     let aead = SymCipher::from_algorithm_and_key_size(
         cryptographic_algorithm,
@@ -975,8 +980,7 @@ fn get_aead_and_key<'a>(
 fn decrypt_with_private_key(
     owm: &ObjectWithMetadata,
     request: &Decrypt,
-    #[cfg(feature = "non-fips")] server_params: &ServerParams,
-    #[cfg(not(feature = "non-fips"))] _server_params: &ServerParams,
+    server_params: &ServerParams,
 ) -> KResult<DecryptResponse> {
     let ciphertext = request.data.as_ref().ok_or_else(|| {
         KmsError::InvalidRequest("Decrypt: data to decrypt must be provided".to_owned())
@@ -1001,28 +1005,46 @@ fn decrypt_with_private_key(
 
     let plaintext = match private_key.id() {
         Id::RSA => decrypt_with_rsa(&private_key, effective_cp.as_ref(), ciphertext)?,
-        #[cfg(feature = "non-fips")]
         Id::EC | Id::X25519 | Id::ED25519 => {
-            enforce_ecies_fixed_suite_for_attributes(
-                server_params,
-                "Decrypt",
-                owm.id(),
-                owm.attributes(),
-            )?;
-            ecies_decrypt(&private_key, ciphertext)?
+            decrypt_with_ecies(server_params, owm, &private_key, ciphertext)?
         }
-        other => {
-            return Err(KmsError::Kmip21Error(
-                ErrorReason::Unsupported_Cryptographic_Parameters,
-                format!("Decrypt with PKey: private key type not supported: {other:?}"),
-            ));
-        }
+        other => return Err(unsupported_private_key_type(other)),
     };
     Ok(DecryptResponse {
         unique_identifier: UniqueIdentifier::TextString(owm.id().to_owned()),
         data: Some(plaintext.into()),
         correlation_value: request.correlation_value.clone(),
     })
+}
+
+fn unsupported_private_key_type(id: Id) -> KmsError {
+    KmsError::Kmip21Error(
+        ErrorReason::Unsupported_Cryptographic_Parameters,
+        format!("Decrypt with PKey: private key type not supported: {id:?}"),
+    )
+}
+
+/// ECIES decryption, once the key passes the fixed-suite policy.
+#[cfg(feature = "non-fips")]
+fn decrypt_with_ecies(
+    server_params: &ServerParams,
+    owm: &ObjectWithMetadata,
+    private_key: &PKey<Private>,
+    ciphertext: &[u8],
+) -> KResult<Zeroizing<Vec<u8>>> {
+    enforce_ecies_fixed_suite_for_attributes(server_params, "Decrypt", owm.id(), owm.attributes())?;
+    Ok(ecies_decrypt(private_key, ciphertext)?)
+}
+
+/// ECIES does not exist in a FIPS build.
+#[cfg(not(feature = "non-fips"))]
+fn decrypt_with_ecies(
+    _server_params: &ServerParams,
+    _owm: &ObjectWithMetadata,
+    private_key: &PKey<Private>,
+    _ciphertext: &[u8],
+) -> KResult<Zeroizing<Vec<u8>>> {
+    Err(unsupported_private_key_type(private_key.id()))
 }
 
 /// Merge stored (from key attributes) and request cryptographic parameters.

@@ -1,0 +1,18 @@
+name = "Negative: DSA Sign Without Sign Usage"
+description = "A DSA private key whose usage mask is Verify only cannot sign"
+non_fips = true
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_dsa_keypair_verify_only.json"
+assert_success = true
+
+[steps.capture]
+private_key_id = "PrivateKeyUniqueIdentifier"
+public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Sign"
+request = "step2_sign.json"
+assert_success = false
+assert_error_reason = "Incompatible_Cryptographic_Usage_Mask"

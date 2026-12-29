@@ -20,10 +20,23 @@ pub const GCM_MAX_INVOCATIONS: u64 = 1 << 32;
 
 /// An atomic operation on the objects database
 pub enum AtomicOperation {
-    /// Create (uid, owner, object, attributes, tags) - the state will be active
-    Create((String, UserId, Object, Attributes, HashSet<String>)),
-    /// Upsert (uid, object, attributes, tags, state) - the state be updated
-    Upsert((String, Object, Attributes, Option<HashSet<String>>, State)),
+    /// Create (uid, owner, object, attributes, tags, domain) - the state will be active.
+    /// `domain` is the OPA domain stamped on the new row (`""` = none), so domain-scoped
+    /// authorization rules also match objects created in a batch.
+    Create((String, UserId, Object, Attributes, HashSet<String>, String)),
+    /// Upsert (uid, object, attributes, tags, state, domain) - the state be updated.
+    /// `domain` is stamped only when the upsert inserts a new row; an existing object keeps
+    /// its stored domain, so an upsert can never move an object to another domain.
+    Upsert(
+        (
+            String,
+            Object,
+            Attributes,
+            Option<HashSet<String>>,
+            State,
+            String,
+        ),
+    ),
     /// Update the object (uid, object, attributes, tags) - the state will be not be updated
     UpdateObject((String, Object, Attributes, Option<HashSet<String>>)),
     /// Replace an object's content only if the caller owns it, it is not destroyed and its
@@ -56,8 +69,8 @@ impl AtomicOperation {
     #[must_use]
     pub fn get_object_uid(&self) -> &str {
         match self {
-            Self::Create((uid, _, _, _, _))
-            | Self::Upsert((uid, _, _, _, _))
+            Self::Create((uid, _, _, _, _, _))
+            | Self::Upsert((uid, _, _, _, _, _))
             | Self::UpdateObject((uid, _, _, _))
             | Self::UpdateObjectIfVersion((uid, _, _, _, _))
             | Self::UpdateState((uid, _))
@@ -70,7 +83,7 @@ impl AtomicOperation {
     /// Return the owner of a `Create` operation, or `None` for other variants.
     #[must_use]
     pub const fn get_owner(&self) -> Option<&UserId> {
-        if let Self::Create((_, owner, _, _, _)) = self {
+        if let Self::Create((_, owner, _, _, _, _)) = self {
             Some(owner)
         } else {
             None
@@ -173,6 +186,7 @@ pub trait ObjectsStore {
         object: &Object,
         attributes: &Attributes,
         tags: &HashSet<String>,
+        domain: &str,
     ) -> InterfaceResult<String>;
 
     /// Retrieve an object from the database.

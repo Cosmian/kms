@@ -57,6 +57,13 @@ test("missing config keeps the existing menu and explains the dev fallback", asy
     await gotoAndWait(page, "/ui/kv-secrets");
     await expect(page.getByTestId("kv-mount")).toBeVisible();
     await expect(page.getByTestId("menu-kv-secrets")).toBeVisible();
-    await page.getByTestId("dev-mode-banner").hover();
-    await expect(page.getByRole("tooltip")).toContainText(/default menu is shown/i);
+    await expect(page.getByTestId("dev-mode-banner")).toContainText(/default menu is shown/i);
+});
+
+test("a served config leaves the dev banner without the fallback explanation", async ({ page }) => {
+    await mockUiConfig(page, { ...flags, kv: true });
+    await gotoAndWait(page, "/ui/kv-secrets");
+    await expect(page.getByTestId("kv-mount")).toBeVisible();
+    await expect(page.getByTestId("dev-mode-banner")).toBeVisible();
+    await expect(page.getByTestId("dev-mode-banner")).not.toContainText(/default menu is shown/i);
 });

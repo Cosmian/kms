@@ -340,7 +340,6 @@ Crate path: `crate/server`
 | `trace` | `Set Attribute: Retrieved target object` | `src/core/operations/attributes/set.rs` | — | — |
 | `trace` | `Set Attribute: Vendor Attribute: {}` | `src/core/operations/attributes/set.rs` | — | — |
 | `trace` | `sk_uid: {sk_uid}, pk_uid: {pk_uid}` | `src/core/operations/create_key_pair.rs` | `sk_uid` — …<br>`pk_uid` — … | — |
-| `trace` | `state_allows: {state_allows}: state: {state}, operation_type: {operation_type}` | `src/core/retrieve_object_utils.rs` | `state_allows` — …<br>`state` — …<br>`operation_type` — … | — |
 | `trace` | `Subject name: {:?}` | `src/core/operations/certify/certify_op.rs` | — | — |
 | `trace` | `The wrapping key {wrapping_key_uid} is authorized to wrap keys` | `src/core/wrapping/wrap.rs` | `wrapping_key_uid` — … | — |
 | `trace` | `TLS Authentication...` | `src/middlewares/tls_auth.rs` | — | — |
@@ -366,7 +365,7 @@ Crate path: `crate/server`
 | `trace` | `verify_chain_signature: entering: number of certificates: {}` | `src/core/operations/validate.rs` | — | — |
 | `trace` | `verify_crls: exiting in success` | `src/core/operations/validate.rs` | — | — |
 | `trace` | `Waiting for test socket server to start...` | `src/socket_server.rs` | — | — |
-| `trace` | `wrapped_key length: {} chars` | `src/routes/google_cse/operations.rs` | — | — |
+| `trace` | `wrapped_key length: {} chars` | `src/routes/google_cse/operations.rs` | — | ×2 in this file |
 | `trace` | `Wrapping key retrieved successfully: {wrapping_key}` | `src/core/wrapping/wrap.rs` | `wrapping_key` — … | — |
 | `trace` | `Wrapping key with id: {wrapping_key_id}` | `src/core/wrapping/wrap.rs` | `wrapping_key_id` — … | — |
 | `trace` | `{debug_msg}. Certificate: subject: {:?}, AKI: {:?}, SKI: {:?}` | `src/core/operations/validate.rs` | `debug_msg` — … | — |
@@ -505,7 +504,7 @@ Crate path: `crate/server`
 | `trace` | `POST vault transit keys/{}/config (no-op)` | `src/routes/spire/transit.rs` | - | - |
 | `trace` | `POST/PUT vault pki root/sign-intermediate` | `src/routes/spire/pki.rs` | - | - |
 | `trace` | `Session Authentication...` | `src/middlewares/session_auth.rs` | - | - |
-| `trace` | `Session: no user_id in session, passing through` | `src/middlewares/session_auth.rs` | - | - |
+| `trace` | `Session: no user_id in session, passing through` | `src/middlewares/session_auth.rs` | - | ×2 in this file |
 | `trace` | `{log_prefix}: missing X-Vault-Token header` | `src/middlewares/spire_token.rs` | `log_prefix` | - |
 | `trace` | `{log_prefix}: no X-Vault-Token; deferring to native auth` | `src/middlewares/spire_token.rs` | `log_prefix` | - |
 | `trace` | `{} vault transit keys/{name} type={}` | `src/routes/spire/transit.rs` | `name` | - |
@@ -560,6 +559,11 @@ Crate path: `crate/server`
 | `debug` | `[crl-refresh-cron] Running scheduled CRL refresh check` | `src/cron.rs` | - | - |
 | `debug` | `[crl-refresh-cron] Shutdown signal received; stopping` | `src/cron.rs` | - | - |
 | `debug` | `[kms-init] Failed to read max CRL number from DB: {e};                          using unix timestamp as CRL counter seed` | `src/core/kms/mod.rs` | `e` | - |
+| `warn` | `OPA request failed (fail-closed deny): {e}` | `src/core/opa/client.rs` | `e` | - |
+| `warn` | `OPA response parse failed (fail-closed deny): {e}` | `src/core/opa/client.rs` | `e` | - |
+| `warn` | `OPA returned non-2xx (fail-closed deny): {status}` | `src/core/opa/client.rs` | `status`: HTTP status returned by OPA | The request is denied (fail-closed). A redirect is a non-2xx answer too, because redirects are not followed. The response body is only logged at `debug` level. |
+| `debug` | `OPA non-2xx response body: {body_text:?}` | `src/core/opa/client.rs` | `body_text`: body of the non-2xx OPA response | May echo policy or input details; enable `debug` only while troubleshooting. |
+| `trace` | `OPA {mode} decision for user={:?} op={} obj={:?}: allowed` | `src/core/retrieve_object_utils.rs` | `mode`: `exclusive` or `enforcing` | Only allowed decisions are traced; a denial is logged as `OPA_DENIED` (`warn`, `audit` target). |
 | `info` | `GET /ocsp/ ({} bytes)` | `src/routes/ocsp/handler.rs` | - | - |
 | `info` | `POST /ocsp/ ({} bytes)` | `src/routes/ocsp/handler.rs` | - | - |
 | `debug` | `OCSP cache HIT` | `src/routes/ocsp/handler.rs` | - | - |
@@ -786,6 +790,10 @@ Crate path: `crate/server`
 | `trace` | `{} vault transit decrypt/{name}` | `src/routes/spire/transit_encryption.rs` | `name` | - |
 | `trace` | `{} vault transit encrypt/{name}` | `src/routes/spire/transit_encryption.rs` | `name` | - |
 | `trace` | `{} vault transit keys/{name}/rotate` | `src/routes/spire/transit_encryption.rs` | `name` | - |
+| `warn` | `OPA is enabled with the Redis-Findex backend, which does not store the per-object domain: the DomainAdmin, CryptoOfficer, Auditor and User roles can never act on other users' objects (only SuperAdmins can). Use SQLite, PostgreSQL or MySQL for domain-based RBAC.` | `src/config/params/server_params.rs` | - | Logged once at startup when an OPA mode is combined with the Redis-Findex backend, which does not persist the per-object domain. Use a SQL backend for domain-based RBAC. |
+| `warn` | `OPA_DENIED: request denied by the OPA policy, or OPA was unavailable (fail-closed)` | `src/core/retrieve_object_utils.rs` | Structured fields: `user`, `roles`, `user_domain`, `operation`, `object_id`, `object_domain`, `mode` | Audit event on the `audit` log target, emitted only when `RUST_LOG` enables it (for example `audit=warn`). Also raised when OPA is unreachable (fail-closed). Identity and domain fields use `Debug` formatting, so control characters are escaped. |
+| `warn` | `` SECURITY: `--opa-url` uses cleartext http:// to a non-loopback host. Authorization decisions travel unauthenticated and unencrypted: keep OPA on the KMS host's loopback or a trusted private network, or put it behind a TLS-terminating proxy and use https://. `` | `src/config/params/server_params.rs` | - | Logged once at startup. Cleartext HTTP is acceptable only on a trusted private network such as the Compose network of `deploy/rbac_rego`: the KMS has no OPA-specific authentication and cannot authenticate its answers. |
+| `debug` | `JWT Access granted to {email:?}!` | `src/middlewares/jwt/jwt_token_auth.rs` | `email`: email claim used as the authenticated username | Escaped with `Debug` formatting; emitted on successful OIDC JWT authentication. |
 | `warn` | `[metrics] Failed to sync kms.keys.active.count: {e}` | `src/core/otel_metrics.rs` | `e` | - |
 | `warn` | `[metrics] Failed to sync kms.keys.expiring_soon.count: {e}` | `src/core/otel_metrics.rs` | `e` | - |
 | `debug` | `[metrics] kms.keys.active.count synced: {} bucket(s)` | `src/core/otel_metrics.rs` | - | - |
@@ -805,7 +813,7 @@ Crate path: `crate/server`
 | `warn` | `SECURITY: audit logging is disabled: KMIP (HTTP and socket) and provider requests are not recorded. Enable it with --audit-enable (KMS_AUDIT_ENABLE) for production deployments.` | `src/start_kms_server.rs` | - | Enable audit logging for production deployments, see [Audit logging](./audit-logs.md). |
 | `debug` | `KACLS migration token validation skipped: {e}` | `src/routes/google_cse/jwt.rs` | `e` | - |
 | `trace` | `authentication token validated for {email}` | `src/routes/google_cse/jwt.rs` | `email` | - |
-| `warn` | `HSM instance '{}': hsm_admin "*" grants HSM administration to every authenticated user` | `src/core/kms/mod.rs` | - | - |
+| `warn` | `HSM instance '{}': hsm_admin "*" grants HSM administration to every authenticated user` | `src/core/kms/hsm_reload.rs` | - | - |
 | `warn` | `secret passed on the command line via {flag}: it is visible in the process list; use the KMS_* environment variable or the config file` | `src/startup.rs` | `flag` | - |
 | `warn` | `log_to_syslog is ignored on Windows: logs go to stdout and the rolling log files` | `src/startup.rs` | - | - |
 | `error` | `[audit-checkpoint] cannot write the checkpoint at id={}: {e}` | `src/core/audit/checkpoint.rs` | `e` | - |
@@ -919,9 +927,22 @@ Crate path: `crate/server`
 | `warn` | `` AWS XKS: found {} object(s) with mutable legacy tag `{AWS_XKS_LEGACY_TAG}` and no direct `{AWS_XKS_SERVICE_USER}` grant ({}); no ACLs were changed automatically. Verify provenance and grant `{AWS_XKS_SERVICE_USER}` explicitly if any UID is a genuine legacy XKS key. `` | `src/start_kms_server.rs` | `AWS_XKS_LEGACY_TAG`, `AWS_XKS_SERVICE_USER` | - |
 | `warn` | `` AWS XKS: skipping reconcile for key `{uid}` (grant check failed: {error}) `` | `src/start_kms_server.rs` | `uid`, `error` | - |
 | `warn` | `` AWS XKS: skipping reconcile for key `{uid}` (object lookup failed: {error}) `` | `src/start_kms_server.rs` | `uid`, `error` | - |
+| `warn` | `cannot listen to SIGHUP, the HSM configuration can only be reloaded with POST /hsm/reload: {e}` | `src/core/kms/hsm_reload.rs` | `e`: signal registration error | Startup; `SIGHUP` then keeps its default action (terminate) |
+| `warn` | `HSM configuration reload refused ({}), the previous configuration is kept: {e}` | `src/core/kms/hsm_reload.rs` | `{}`: trigger (`sighup` or `api`); `e`: refusal reason | Never contains a PIN; nothing changed |
+| `warn` | `HSM configuration reload refused: its audit intent cannot be recorded` | `src/core/kms/hsm_reload.rs` | - | Fail-closed audit: the `SIGHUP` reload is not applied |
+| `warn` | `HSM configuration reload: cannot load the configuration: {e}` | `src/core/kms/hsm_reload.rs` | `e`: load or parse error, with its line, values redacted | The API answer only says the configuration cannot be loaded |
+| `warn` | `HSM configuration reload: failed to write its audit event` | `src/core/kms/hsm_reload.rs` | - | The reload result stands; check the audit backend |
+| `warn` | `HSM configuration reload: restoring HSM slots failed: {undo_error}` | `src/core/kms/hsm_reload.rs` | `undo_error`: HSM error while restoring the previous slots | Security: an HSM instance may run with a partial configuration; restart the KMS |
+| `warn` | `HSM configuration reload: restoring the previous configuration failed: {restore_error}` | `src/core/kms/hsm_reload.rs` | `restore_error`: error of the rollback after failed wrapping checks | Security: restart the KMS |
+| `warn` | `HSM instance '{}': the PIN of slot(s) {:?} could not be checked: another session keeps the token logged in` | `src/core/kms/hsm_reload.rs` | `{}`: HSM instance prefix; `{:?}`: slot ids | The reload is applied; check the PIN with an operation on the slot |
 | `info` | `` AWS XKS: backfilled `{AWS_XKS_SYSTEM_TAG}` on {stamped} existing key(s) already granted to `{AWS_XKS_SERVICE_USER}` `` | `src/start_kms_server.rs` | `AWS_XKS_SYSTEM_TAG`, `stamped`, `AWS_XKS_SERVICE_USER` | - |
+| `info` | `HSM configuration reloaded ({}): added {:?}, removed {:?}, changed {:?}; every other setting keeps its startup value` | `src/core/kms/hsm_reload.rs` | `{}`: trigger; then the added, removed and changed HSM instance prefixes | Never contains a PIN |
 | `info` | `KMIP Set Defaults from user {user:?}: {} object default(s)` | `src/core/operations/defaults.rs` | `user` | - |
+| `info` | `POST /hsm/reload {user}` | `src/routes/mod.rs` | `user`: authenticated caller | - |
+| `info` | `SIGHUP received: reloading the HSM configuration` | `src/core/kms/hsm_reload.rs` | - | - |
 | `debug` | `Certify: no issuer link on the certificate request, signing with the default CA '{uid}'` | `src/core/operations/certify/resolve_issuer.rs` | `uid`: the `[kmip] certify_default_ca_uid` certificate UID | A Certify of a PKCS#10 request without issuer link uses the configured default CA; the requester's `certify` rights are still checked |
+| `info` | `unwrapped a KMS <= 4.18 RFC 5649 wrapped key for resource_name {:?}` | `src/routes/google_cse/operations.rs` | - | - |
+| `trace` | `state {state} does not allow operation {operation_type}` | `src/core/retrieve_object_utils.rs` | `state`, `operation_type` | - |
 
 ### `cosmian_kms_server_database`
 
@@ -1091,6 +1112,7 @@ Crate path: `crate/crypto`
 | `error` | `Error verifying ({:?}) signature: {} bytes, data: {} bytes, error: {err:?}` | `src/crypto/rsa/verify.rs` | `err` | - |
 | `error` | `Error verifying digest ({:?}) signature: {} bytes, data: {} bytes, error: {err:?}` | `src/crypto/rsa/verify.rs` | `err` | ×2 in this file |
 | `error` | `Error verifying raw ({:?}) signature: {} bytes, data: {} bytes, error: {err:?}` | `src/crypto/rsa/verify.rs` | `err` | - |
+| `trace` | `AES-CCM decrypt failed: {e}` | `src/crypto/symmetric/aes_ccm.rs` | `e` | - |
 
 ### `cosmian_kmip`
 

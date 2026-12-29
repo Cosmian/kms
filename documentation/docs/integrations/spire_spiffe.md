@@ -705,6 +705,18 @@ openssl x509 -in auth-ca.pem -noout -subject
 AppRoles are managed **directly** on the auth-verifier. Authenticate as admin (HTTP Basic
 Auth) to get a session cookie, then use that cookie for all management operations.
 
+The super admin `admin` (realm `_`) is created on the first start of the auth-verifier with the
+password of its `[bootstrap_admin]` section (`password`, or `password_env` to read it from an
+environment variable; at least 12 characters, `change_me` is refused). Without that section, the
+auth-verifier generates a random password, writes it once to its log and asks for a new one at the
+first login. The snippets below read it from `AUTH_ADMIN_PASSWORD`.
+
+```toml
+# auth_verifier.toml
+[bootstrap_admin]
+password_env = "AUTH_BOOTSTRAP_ADMIN_PASSWORD"
+```
+
 #### Option A — using `ckms` (recommended)
 
 Install `ckms` from the [Cosmian releases page](https://github.com/Cosmian/kms/releases), then:
@@ -713,7 +725,7 @@ Install `ckms` from the [Cosmian releases page](https://github.com/Cosmian/kms/r
 export CKMS_VAULT_AUTH_URL="https://kms.example.com:8443"
 export CKMS_VAULT_AUTH_CA_CERT="auth-ca.pem"
 export CKMS_VAULT_ADMIN_USER="admin"
-export CKMS_VAULT_ADMIN_PASSWORD="change_me"
+export CKMS_VAULT_ADMIN_PASSWORD="${AUTH_ADMIN_PASSWORD}"
 
 # Create the role (1-hour token TTL)
 ckms vault approle create-role spire-prod --token-ttl 3600
@@ -735,7 +747,7 @@ echo "secret_id: $VAULT_APPROLE_SECRET_ID"
 AUTH_URL="https://kms.example.com:8443"
 AUTH_CA="auth-ca.pem"
 ADMIN_USER="admin"
-ADMIN_PASSWORD="change_me"
+ADMIN_PASSWORD="${AUTH_ADMIN_PASSWORD}"
 ROLE_NAME="spire-prod"
 COOKIE_JAR="/tmp/auth-admin-cookies.txt"
 

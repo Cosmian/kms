@@ -1,3 +1,5 @@
+#[cfg(feature = "non-fips")]
+use cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::ffc::dsa_sign;
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
         kmip_0::kmip_types::{CryptographicUsageMask, ErrorReason},
@@ -276,6 +278,9 @@ fn sign_with_private_key(
         | KeyFormatType::TransparentRSAPrivateKey
         | KeyFormatType::PKCS1
         | KeyFormatType::PKCS8 => {}
+        // The DSA private keys of the legacy `Create` path
+        #[cfg(feature = "non-fips")]
+        KeyFormatType::TransparentDSAPrivateKey => {}
         other => {
             return Err(KmsError::NotSupported(format!(
                 "signing with private keys of format: {other}"
@@ -387,6 +392,8 @@ fn sign_with_pkey(request: &Sign, private_key: &PKey<Private>) -> KResult<Vec<u8
         Id::RSA => sign_rsa_with_pkey(request, private_key)?,
         Id::EC => ecdsa_sign(request, private_key)?,
         Id::ED25519 | Id::ED448 => eddsa_sign(request, private_key)?,
+        #[cfg(feature = "non-fips")]
+        Id::DSA => dsa_sign(request, private_key)?,
         other => {
             return Err(KmsError::Kmip21Error(
                 ErrorReason::Unsupported_Cryptographic_Parameters,
@@ -427,6 +434,7 @@ mod tests {
             "owner",
             State::Active,
             Attributes::default(),
+            String::new(),
         )
     }
 

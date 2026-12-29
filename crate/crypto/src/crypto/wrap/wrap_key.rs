@@ -1,7 +1,7 @@
 use cosmian_kmip::{
     kmip_0::kmip_types::{BlockCipherMode, CryptographicUsageMask, PaddingMethod},
     kmip_2_1::{
-        kmip_data_structures::{KeyValue, KeyWrappingData, KeyWrappingSpecification},
+        kmip_data_structures::{KeyBlock, KeyValue, KeyWrappingData, KeyWrappingSpecification},
         kmip_objects::{
             Certificate, Object, PGPKey, PrivateKey, PublicKey, SecretData, SplitKey, SymmetricKey,
         },
@@ -249,6 +249,21 @@ pub fn key_data_to_wrap(
     })
 }
 
+/// Refuse a symmetric key-encryption key whose algorithm is not AES-compatible:
+/// symmetric key wrapping is AES only (RFC 3394/5649, AES-GCM).
+pub(super) fn ensure_symmetric_kek_supported(key_block: &KeyBlock) -> Result<(), CryptoError> {
+    match key_block.cryptographic_algorithm() {
+        Some(
+            alg @ (CryptographicAlgorithm::Camellia
+            | CryptographicAlgorithm::ARIA
+            | CryptographicAlgorithm::SM4),
+        ) => Err(CryptoError::NotSupported(format!(
+            "key wrapping with a {alg} key is not supported"
+        ))),
+        _ => Ok(()),
+    }
+}
+
 /// Encrypt bytes using the wrapping key
 pub(super) fn wrap(
     wrapping_key: &Object,
@@ -304,6 +319,7 @@ pub(super) fn wrap(
                 //  according to sec. 4.26 Key Format Type of the KMIP 2.1 specs:
                 //  see https://docs.oasis-open.org/kmip/kmip-spec/v2.1/os/kmip-spec-v2.1-os.html#_Toc57115585
                 KeyFormatType::TransparentSymmetricKey | KeyFormatType::Raw => {
+                    ensure_symmetric_kek_supported(key_block)?;
                     let has_encryption_key_info =
                         key_wrapping_data.encryption_key_information.is_some();
                     let cryptographic_parameters = key_wrapping_data

@@ -420,6 +420,7 @@ impl ObjectsStore for HsmStore {
         object: &Object,
         attributes: &Attributes,
         tags: &HashSet<String>,
+        _domain: &str,
     ) -> InterfaceResult<String> {
         if !self.is_admin(owner) {
             return Err(InterfaceError::Unauthorized(
@@ -571,6 +572,7 @@ impl ObjectsStore for HsmStore {
                         self.owner_name().to_owned(),
                         state,
                         attrs,
+                        String::new(),
                     )))
                 } else {
                     Err(e)
@@ -739,7 +741,7 @@ impl ObjectsStore for HsmStore {
 
         // A private key creation `hsm_keypair_algorithm` did not recognize: say which algorithm.
         if let Some((uid, attributes)) = operations.iter().find_map(|op| match op {
-            AtomicOperation::Create((uid, _owner, object, attributes, _tags))
+            AtomicOperation::Create((uid, _owner, object, attributes, _tags, _domain))
                 if object.object_type() == ObjectType::PrivateKey =>
             {
                 Some((uid, attributes))
@@ -2310,7 +2312,7 @@ fn is_asymmetric_keypair_creation(
     HsmKeypairAlgorithm,
 )> {
     operations.iter().find_map(|op| match op {
-        AtomicOperation::Create((uid, _owner, object, attributes, tags)) => {
+        AtomicOperation::Create((uid, _owner, object, attributes, tags, _domain)) => {
             if object.object_type() != ObjectType::PrivateKey {
                 return None;
             }
@@ -2401,6 +2403,7 @@ fn to_object_with_metadata(
                 user.to_owned(),
                 State::Active,
                 attributes,
+                String::new(),
             ))
         }
         KeyMaterial::RsaPrivateKey(km) => {
@@ -2468,6 +2471,7 @@ fn to_object_with_metadata(
                 user.to_owned(),
                 State::Active,
                 attributes,
+                String::new(),
             ))
         }
         KeyMaterial::RsaPublicKey(km) => {
@@ -2521,6 +2525,7 @@ fn to_object_with_metadata(
                 user.to_owned(),
                 State::Active,
                 attributes,
+                String::new(),
             ))
         }
         KeyMaterial::EcPrivateKey(km) => {
@@ -2572,6 +2577,7 @@ fn to_object_with_metadata(
                 user.to_owned(),
                 State::Active,
                 attributes,
+                String::new(),
             ))
         }
         KeyMaterial::EcPublicKey(km) => {
@@ -2623,6 +2629,7 @@ fn to_object_with_metadata(
                 user.to_owned(),
                 State::Active,
                 attributes,
+                String::new(),
             ))
         }
     }
@@ -2946,6 +2953,7 @@ mod tests {
                     &object,
                     &attributes,
                     &HashSet::new(),
+                    "",
                 )
                 .await;
             assert!(created.is_ok(), "{requested:?}: {created:?}");
@@ -3323,6 +3331,7 @@ mod tests {
             object,
             attributes,
             HashSet::new(),
+            String::new(),
         ));
         let Err(InterfaceError::InvalidRequest(message)) =
             store.atomic(&UserId::from("admin"), &[operation]).await

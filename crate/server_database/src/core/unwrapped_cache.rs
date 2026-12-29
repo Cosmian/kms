@@ -135,6 +135,11 @@ impl UnwrappedCache {
         self.inner.invalidate(uid).await;
     }
 
+    /// Drop every cached unwrapped key (each one is zeroized when dropped).
+    pub fn clear_all(&self) {
+        self.inner.invalidate_all();
+    }
+
     /// Returns the unwrapped object cached under the given UID if it exists and
     /// its fingerprint matches the one of the given wrapped object.
     ///
@@ -288,6 +293,7 @@ mod tests {
                 &symmetric_key,
                 symmetric_key.attributes()?,
                 &HashSet::new(),
+                "",
             )
             .await?;
         assert_eq!(&uid, &uid_);

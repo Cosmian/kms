@@ -15,7 +15,7 @@ pub use error::{InterfaceError, InterfaceResult};
 pub use hsm::{
     EcCurve, EcPrivateKeyMaterial, EcPublicKeyMaterial, HSM, HSM_ACTIVATION_CLOCK_SKEW,
     HsmKeyAlgorithm, HsmKeyPairIds, HsmKeypairAlgorithm, HsmObject, HsmObjectFilter, HsmStore,
-    KeyMaterial, RsaPrivateKeyMaterial, RsaPublicKeyMaterial,
+    KeyMaterial, RsaPrivateKeyMaterial, RsaPublicKeyMaterial, SlotReconfiguration,
 };
 pub use object_handle::{HsmUidParts, ObjectHandle};
 pub use stores::{

@@ -176,6 +176,7 @@ pub(super) fn unwrap(
         //  according to sec. 4.26 Key Format Type of the KMIP 2.1 specs:
         //  see https://docs.oasis-open.org/kmip/kmip-spec/v2.1/os/kmip-spec-v2.1-os.html#_Toc57115585
         KeyFormatType::TransparentSymmetricKey | KeyFormatType::Raw => {
+            super::wrap_key::ensure_symmetric_kek_supported(unwrapping_key_block)?;
             unwrap_with_symmetric_key(key_wrapping_data, wrapped_key, unwrapping_key_block)
         }
         KeyFormatType::TransparentECPrivateKey | KeyFormatType::TransparentRSAPrivateKey => {

@@ -17,7 +17,8 @@ the current date and time.
 
 ## Implementation
 
-Permission is checked before the object state. If nothing is revoked, the server returns `Object_Not_Found`.
+Permission is checked before the object state. If nothing is revoked, the server returns `Object_Not_Found`. The
+states and transitions are described in the [managed-object lifecycle](lifecycle.md).
 
 - A compromise reason moves `Pre-Active`, `Active` or `Deactivated` objects to `Compromised`, and `Destroyed` objects
   to `Destroyed Compromised`. It sets the Compromise Date and the Compromise Occurrence Date (request value, default

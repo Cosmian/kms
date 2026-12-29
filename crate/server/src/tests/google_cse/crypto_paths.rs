@@ -12,7 +12,9 @@ use actix_web::{
     http::StatusCode,
 };
 use base64::{Engine, engine::general_purpose};
-use cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::is_fips_build;
+use cosmian_kms_server_database::reexport::{
+    cosmian_kmip::kmip_0::kmip_types::ErrorReason, cosmian_kms_crypto::crypto::is_fips_build,
+};
 use openssl::{
     hash::{MessageDigest, hash},
     md::{Md, MdRef},
@@ -23,7 +25,10 @@ use openssl::{
 };
 use serde_json::Value;
 
-use super::{DUMMY_TOKEN, import_google_cse_symmetric_key_with_access, privileged_test_app};
+use super::{
+    DUMMY_TOKEN, GOOGLE_CSE_KEY_FILE, GOOGLE_DEK, ORIGINAL_KMS_CSE_KEY_FILE,
+    import_google_cse_symmetric_key_with_access, legacy_wrapped_key, privileged_test_app,
+};
 use crate::{
     error::KmsError,
     routes::google_cse::operations::{
@@ -34,6 +39,9 @@ use crate::{
 };
 
 const DEK: [u8; 32] = [7; 32];
+
+/// Added to the AES-GCM failure only when the KMS <= 4.18 RFC 5649 unwrap was tried too.
+const NOT_LEGACY: &str = "it is not a KMS <= 4.18 RFC 5649 wrapped key either";
 
 async fn app()
 -> impl Service<Request, Response = ServiceResponse<impl MessageBody>, Error = actix_web::Error> {
@@ -648,18 +656,112 @@ fn unwrap_request(wrapped_key: String) -> UnwrapRequest {
     }
 }
 
+fn privileged_unwrap_request(wrapped_key: String, resource_name: &str) -> PrivilegedUnwrapRequest {
+    PrivilegedUnwrapRequest {
+        authentication: DUMMY_TOKEN.to_owned(),
+        reason: String::new(),
+        resource_name: resource_name.to_owned(),
+        wrapped_key,
+    }
+}
+
+fn cryptographic_failure() -> StatusCode {
+    KmsError::Kmip21Error(ErrorReason::Cryptographic_Failure, String::new()).status_code()
+}
+
+/// Assert a `Cryptographic_Failure` reply, and whether the legacy unwrap was tried.
+fn assert_crypto_failure(reply: (StatusCode, Value), legacy_tried: bool) {
+    let (status, body) = reply;
+    assert_eq!(status, cryptographic_failure(), "{body}");
+    let details = field(&body, "details");
+    assert!(
+        details.contains("Invalid wrapped key - authentication failed"),
+        "{details}"
+    );
+    assert_eq!(details.contains(NOT_LEGACY), legacy_tried, "{details}");
+}
+
 #[tokio::test]
 async fn wrapped_key_too_short() {
     let app = app().await;
 
-    // nonce (12) + tag (16) = 28 bytes minimum
+    // nonce (12) + tag (16) = 28 bytes minimum, even for a multiple of 8 (legacy RFC 5649)
+    for length in [0, 23, 24, 27] {
+        let (status, body) = post_json_raw(
+            &app,
+            unwrap_request(b64(&vec![0_u8; length])),
+            "/google_cse/unwrap",
+        )
+        .await;
+        assert_eq!(status, invalid_request(), "{length}: {body}");
+        assert_failed(
+            &(status, body),
+            "Invalid wrapped key - insufficient length.",
+        );
+    }
+}
+
+/// A DEK wrapped by KMS <= 4.18 (RFC 5649, no resource name) unwraps on `unwrap` and
+/// `privilegedunwrap`.
+#[tokio::test]
+async fn legacy_rfc5649_wrapped_key_unwraps() {
+    let app = app().await;
+    let dek = general_purpose::STANDARD.decode(GOOGLE_DEK).unwrap();
+    let legacy = legacy_wrapped_key(&dek, GOOGLE_CSE_KEY_FILE).unwrap();
+    // 34-byte DEK padded to 40, plus the 8-byte integrity block: the length seen in production
+    assert_eq!(general_purpose::STANDARD.decode(&legacy).unwrap().len(), 48);
+
     let (status, body) =
-        post_json_raw(&app, unwrap_request(b64(&[0_u8; 27])), "/google_cse/unwrap").await;
-    assert_eq!(status, invalid_request(), "{body}");
-    assert_failed(
-        &(status, body),
-        "Invalid wrapped key - insufficient length.",
-    );
+        post_json_raw(&app, unwrap_request(legacy.clone()), "/google_cse/unwrap").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(field(&body, "key"), GOOGLE_DEK);
+
+    let (status, body) = post_json_raw(
+        &app,
+        privileged_unwrap_request(legacy, "res-a"),
+        "/google_cse/privilegedunwrap",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(field(&body, "key"), GOOGLE_DEK);
+}
+
+/// A legacy wrapped key made with another key, or corrupted, fails both formats.
+#[tokio::test]
+async fn legacy_rfc5649_wrapped_key_rejected() {
+    let app = app().await;
+    let dek = general_purpose::STANDARD.decode(GOOGLE_DEK).unwrap();
+    let other_kek = legacy_wrapped_key(&dek, ORIGINAL_KMS_CSE_KEY_FILE).unwrap();
+    let mut corrupted = general_purpose::STANDARD
+        .decode(legacy_wrapped_key(&dek, GOOGLE_CSE_KEY_FILE).unwrap())
+        .unwrap();
+    *corrupted.last_mut().unwrap() ^= 0x01;
+
+    for legacy in [other_kek, b64(&corrupted)] {
+        let reply = post_json_raw(&app, unwrap_request(legacy.clone()), "/google_cse/unwrap").await;
+        assert_crypto_failure(reply, true);
+        let reply = post_json_raw(
+            &app,
+            privileged_unwrap_request(legacy, "res-a"),
+            "/google_cse/privilegedunwrap",
+        )
+        .await;
+        assert_crypto_failure(reply, true);
+    }
+}
+
+/// The legacy unwrap is only tried on a length multiple of 8.
+#[tokio::test]
+async fn legacy_unwrap_needs_length_multiple_of_8() {
+    let app = app().await;
+    let dek = general_purpose::STANDARD.decode(GOOGLE_DEK).unwrap();
+    let mut legacy = general_purpose::STANDARD
+        .decode(legacy_wrapped_key(&dek, GOOGLE_CSE_KEY_FILE).unwrap())
+        .unwrap();
+    legacy.pop();
+
+    let reply = post_json_raw(&app, unwrap_request(b64(&legacy)), "/google_cse/unwrap").await;
+    assert_crypto_failure(reply, false);
 }
 
 #[tokio::test]
@@ -706,37 +808,66 @@ async fn wrap_bad_base64_key() {
     assert_failed(&reply, "");
 }
 
+/// An AES-GCM wrapped key unwrapped for another resource is rejected: the legacy unwrap, tried
+/// only on a length multiple of 8, does not accept it either.
 #[tokio::test]
 async fn privileged_unwrap_wrong_resource_name() {
     let app = app().await;
 
-    let (status, body) = post_json_raw(
+    // wrapped lengths 12 + DEK + 16: 60, 62 and 64 (a multiple of 8)
+    for dek_length in [32, 34, 36] {
+        let dek = vec![7_u8; dek_length];
+        let (status, body) = post_json_raw(
+            &app,
+            PrivilegedWrapRequest {
+                authentication: DUMMY_TOKEN.to_owned(),
+                key: b64(&dek),
+                perimeter_id: String::new(),
+                resource_name: "res-a".to_owned(),
+                reason: String::new(),
+            },
+            "/google_cse/privilegedwrap",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let wrapped_key = field(&body, "wrapped_key");
+
+        let (status, body) = post_json_raw(
+            &app,
+            privileged_unwrap_request(wrapped_key.clone(), "res-a"),
+            "/google_cse/privilegedunwrap",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(field(&body, "key"), b64(&dek));
+
+        let reply = post_json_raw(
+            &app,
+            privileged_unwrap_request(wrapped_key, "res-b"),
+            "/google_cse/privilegedunwrap",
+        )
+        .await;
+        assert_crypto_failure(reply, dek_length == 36);
+    }
+}
+
+/// Private keys wrapped by KMS <= 4.18 held TTLV, not DER: the private-key endpoints accept
+/// AES-GCM wrapped keys only.
+#[tokio::test]
+async fn private_key_sign_refuses_legacy_wrapped_key() {
+    let app = app().await;
+    let rsa = Rsa::generate(2048).unwrap();
+    let pkcs8 = PKey::from_rsa(rsa).unwrap().private_key_to_pkcs8().unwrap();
+    let legacy = legacy_wrapped_key(&pkcs8, GOOGLE_CSE_KEY_FILE).unwrap();
+    let digest = hash(MessageDigest::sha256(), b"message").unwrap();
+
+    let reply = post_json_raw(
         &app,
-        PrivilegedWrapRequest {
-            authentication: DUMMY_TOKEN.to_owned(),
-            key: b64(&DEK),
-            perimeter_id: String::new(),
-            resource_name: "res-a".to_owned(),
-            reason: String::new(),
-        },
-        "/google_cse/privilegedwrap",
+        sign_request("SHA256withRSA", &digest, legacy),
+        "/google_cse/privatekeysign",
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let wrapped_key = field(&body, "wrapped_key");
-
-    let unwrap = |resource_name: &str| PrivilegedUnwrapRequest {
-        authentication: DUMMY_TOKEN.to_owned(),
-        reason: String::new(),
-        resource_name: resource_name.to_owned(),
-        wrapped_key: wrapped_key.clone(),
-    };
-    let (status, body) = post_json_raw(&app, unwrap("res-a"), "/google_cse/privilegedunwrap").await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(field(&body, "key"), b64(&DEK));
-
-    let reply = post_json_raw(&app, unwrap("res-b"), "/google_cse/privilegedunwrap").await;
-    assert_failed(&reply, "");
+    assert_crypto_failure(reply, false);
 }
 
 /// A FIPS build must refuse SHA-1 RSA signatures on `privatekeysign`.

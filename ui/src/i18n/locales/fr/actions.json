@@ -619,6 +619,7 @@
         "formatAes": "AES",
         "formatChacha20": "ChaCha20",
         "formatPgp": "OpenPGP (.asc ou binaire)",
+        "formatHssLmsPub": "Clé publique HSS/LMS (RFC 8554, vérification uniquement)",
         "usageSign": "Signer",
         "usageVerify": "Vérifier",
         "usageEncrypt": "Chiffrer",
@@ -904,6 +905,28 @@
         "disableResponseTitle": "Réponse de désactivation",
         "enableResponseTitle": "Réponse de réactivation"
     },
+    "objectsArchive": {
+        "archiveTitle": "Archiver un objet",
+        "recoverTitle": "Restaurer un objet archivé",
+        "archiveIntro": "Marque l'objet comme archivé en renseignant sa date d'archivage (opération KMIP Archive). Archiver un objet déjà archivé échoue avec Object_Archived.",
+        "recoverIntro": "Supprime la date d'archivage posée par Archive (opération KMIP Recover). Restaurer un objet non archivé ne change rien.",
+        "notAState": "L'archivage ne modifie pas l'état du cycle de vie : l'objet reste en ligne et utilisable, et Localiser le renvoie toujours avec une étiquette Archivé à côté de son état.",
+        "ownerOnly": "Seul le propriétaire de l'objet ou un Crypto Officer peut l'archiver ou le restaurer.",
+        "identification": "Identification de l'objet (obligatoire)",
+        "objectIdLabel": "ID de l'objet",
+        "objectIdHelp": "L'identifiant unique de l'objet",
+        "enterObjectId": "Saisir l'ID de l'objet",
+        "tagsHelp": "Alternative à l'ID de l'objet : indiquez des tags qui identifient un seul objet",
+        "archiveSubmit": "Archiver l'objet",
+        "recoverSubmit": "Restaurer l'objet",
+        "missingIdentifier": "Identifiant d'objet ou tags manquants.",
+        "archiveSuccess": "{{objectId}} a été archivé.",
+        "recoverSuccess": "{{objectId}} a été restauré.",
+        "archiveError": "Échec de l'archivage : {{error}}",
+        "recoverError": "Échec de la restauration : {{error}}",
+        "archiveResponseTitle": "Réponse d'archivage",
+        "recoverResponseTitle": "Réponse de restauration"
+    },
     "objectsReKey": {
         "titleSymmetric": "Régénérer une clé symétrique",
         "descSymmetric": "Rafraîchir une clé symétrique existante en générant une nouvelle valeur de clé.",
@@ -1057,7 +1080,13 @@
         "accessibleNo": "Non (pas de mot de passe)",
         "noSlots": "Aucun slot configuré",
         "errorFetching": "Erreur lors de la récupération de l'état du HSM : {{error}}",
-        "errorCard": "Erreur"
+        "errorCard": "Erreur",
+        "reload": "Recharger la configuration",
+        "reloadIntro": "Recharger la configuration applique les paramètres HSM du fichier de configuration du serveur (codes PIN, slots, instances HSM, administrateurs HSM) sans redémarrage. Les autres paramètres nécessitent un redémarrage.",
+        "reloadUnchanged": "La configuration HSM est inchangée.",
+        "reloadDone": "Configuration HSM rechargée. Ajoutées : {{added}}. Supprimées : {{removed}}. Modifiées : {{changed}}.",
+        "reloadPinNotVerified": "Le nouveau code PIN de ces slots n'a pas pu être vérifié, une autre session garde le jeton connecté : {{slots}}.",
+        "reloadError": "La configuration HSM n'a pas été rechargée ; la précédente reste en vigueur : {{error}}"
     },
     "serverHealth": {
         "title": "Santé du serveur",
@@ -1860,7 +1889,7 @@
     },
     "pqcVerify": {
         "title": "Vérification de signature PQC",
-        "intro": "Vérifier une signature PQC (ML-DSA ou SLH-DSA) pour un fichier de données donné.",
+        "intro": "Vérifier une signature PQC (ML-DSA, SLH-DSA ou HSS/LMS) pour un fichier de données donné.",
         "introKey": "La clé peut être identifiée soit par son ID, soit par ses tags associés.",
         "dataFile": "Fichier de données",
         "pleaseSelectDataFile": "Veuillez sélectionner le fichier de données",

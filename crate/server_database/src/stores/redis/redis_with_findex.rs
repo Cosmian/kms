@@ -1138,7 +1138,9 @@ impl RedisWithFindex {
         attempt: &mut Attempt,
     ) -> DbResult<()> {
         match operation {
-            AtomicOperation::Create(create) => Self::apply_create(user, create, attempt)?,
+            AtomicOperation::Create(create) => {
+                Self::apply_create(user, create, attempt)?;
+            }
             AtomicOperation::Upsert(upsert) => self.apply_upsert(user, upsert, attempt).await?,
             AtomicOperation::UpdateObject((uid, object, attributes, tags)) => {
                 self.apply_update(attempt, uid, object, attributes, tags.as_ref(), None)
@@ -1259,12 +1261,13 @@ impl RedisWithFindex {
 
     fn apply_create(
         user: Option<&UserId>,
-        (uid, _owner, object, attributes, tags): &(
+        (uid, _owner, object, attributes, tags, domain): &(
             String,
             UserId,
             Object,
             Attributes,
             HashSet<String>,
+            String,
         ),
         attempt: &mut Attempt,
     ) -> DbResult<()> {
@@ -1275,6 +1278,7 @@ impl RedisWithFindex {
             Some(tags.clone()),
             attributes.clone(),
         );
+        domain.clone_into(&mut db_object.domain);
         // New objects are always live.
         attempt.add_live(1, is_key_type(db_object.object_type));
         match attempt.uids.get_mut(uid) {
@@ -1310,12 +1314,13 @@ impl RedisWithFindex {
     async fn apply_upsert(
         &self,
         user: Option<&UserId>,
-        (uid, object, attributes, tags, state): &(
+        (uid, object, attributes, tags, state, domain): &(
             String,
             Object,
             Attributes,
             Option<HashSet<String>>,
             State,
+            String,
         ),
         attempt: &mut Attempt,
     ) -> DbResult<()> {
@@ -1350,6 +1355,10 @@ impl RedisWithFindex {
             attributes.clone(),
         );
         db_object.version = old_obj.as_ref().map_or(0, |o| o.version + 1);
+        // An existing object keeps its domain; only a new row takes the operation's.
+        db_object.domain = old_obj
+            .as_ref()
+            .map_or_else(|| domain.clone(), |o| o.domain.clone());
         let new_live = i64::from(is_live(*state));
         let is_key = is_key_type(db_object.object_type);
         entry.current = Some(db_object);
@@ -1589,6 +1598,7 @@ impl ObjectsStore for RedisWithFindex {
         object: &Object,
         attributes: &Attributes,
         tags: &HashSet<String>,
+        domain: &str,
     ) -> InterfaceResult<String> {
         let uid = uid.unwrap_or_else(|| Uuid::new_v4().to_string());
         let operation = AtomicOperation::Create((
@@ -1597,6 +1607,7 @@ impl ObjectsStore for RedisWithFindex {
             object.clone(),
             attributes.clone(),
             tags.clone(),
+            domain.to_owned(),
         ));
         self.run_atomic(Some(owner), &[operation]).await?;
         Ok(uid)
@@ -1615,6 +1626,7 @@ impl ObjectsStore for RedisWithFindex {
                     o.owner,
                     o.state,
                     o.attributes.unwrap_or_default(),
+                    o.domain,
                 )
                 .with_version(o.version)
             })
@@ -2617,6 +2629,7 @@ pub(crate) mod tests {
                 &object,
                 object.attributes()?,
                 &HashSet::new(),
+                "",
             )
             .await?;
         let stale_algorithm = CryptographicAlgorithm::ChaCha20;
@@ -2673,6 +2686,7 @@ pub(crate) mod tests {
                 &object,
                 object.attributes()?,
                 &HashSet::from([real_tag.clone()]),
+                "",
             )
             .await?;
         store
@@ -2853,6 +2867,7 @@ pub(crate) mod tests {
                 &object,
                 object.attributes()?,
                 &HashSet::from([old_tag.clone()]),
+                "",
             )
             .await?;
         // A's late post-commit step: index diff old -> other, then reconcile.

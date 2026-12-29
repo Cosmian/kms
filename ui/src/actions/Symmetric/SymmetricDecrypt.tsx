@@ -15,7 +15,20 @@ interface SymmetricDecryptFormData {
     fileName: string;
     keyId?: string;
     tags?: string[];
-    dataEncryptionAlgorithm: "AesGcm" | "AesXts" | "AesGcmSiv" | "Chacha20Poly1305" | "AesCbc" | "AesCtr" | "AesCfb" | "AesOfb" | "AesCcm";
+    dataEncryptionAlgorithm:
+        | "AesGcm"
+        | "AesGcmSiv"
+        | "Chacha20Poly1305"
+        | "AesXts"
+        | "AesCbc"
+        | "AesCtr"
+        | "AesCfb"
+        | "AesOfb"
+        | "AesCcm"
+        | "CamelliaCbc"
+        | "AriaCbc"
+        | "AriaGcm"
+        | "Sm4Cbc";
     outputFile?: string;
     authenticationData?: Uint8Array;
 }
@@ -40,9 +53,15 @@ const SymmetricDecryptForm: React.FC = () => {
                   { label: "AES-CFB", value: "AesCfb" },
                   { label: "AES-OFB", value: "AesOfb" },
                   { label: "AES-CCM", value: "AesCcm" },
+                  { label: "Camellia-CBC", value: "CamelliaCbc" },
+                  { label: "ARIA-CBC", value: "AriaCbc" },
+                  { label: "ARIA-GCM", value: "AriaGcm" },
+                  { label: "SM4-CBC", value: "Sm4Cbc" },
               ]),
     ];
-    const unauthenticatedMode = ["AesXts", "AesCbc", "AesCtr", "AesCfb", "AesOfb"].includes(selectedEncryptionAlgorithm);
+    const unauthenticatedMode = ["AesXts", "AesCbc", "AesCtr", "AesCfb", "AesOfb", "CamelliaCbc", "AriaCbc", "Sm4Cbc"].includes(
+        selectedEncryptionAlgorithm,
+    );
 
     const onFinish = async (values: SymmetricDecryptFormData) => {
         const id = values.keyId ? values.keyId : values.tags ? JSON.stringify(values.tags) : undefined;

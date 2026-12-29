@@ -21,7 +21,16 @@ jobs:
       - name: Install Ansible test tools
         run: python -m pip install -r requirements-test.txt
       - name: Install collection dependencies
-        run: ansible-galaxy collection install -r requirements.yml
+        run: |
+          ansible-galaxy collection install --upgrade -r requirements.yml && exit 0
+          # Galaxy outage (#1874): the ansible community package on PyPI bundles community.docker
+          # and its dependency; Ansible finds collections installed in site-packages.
+          echo "::warning::Ansible Galaxy (https://galaxy.ansible.com) is unreachable; testing with the collections bundled in ansible 14.7.0 from PyPI"
+          # Hash: curl -s https://pypi.org/pypi/ansible/14.7.0/json | jq -r '.urls[] | select(.packagetype == "bdist_wheel") | .digests.sha256'
+          python -m pip install --no-deps --require-hashes -r /dev/stdin <<'EOF'
+          ansible==14.7.0 --hash=sha256:aacc4c4d9a92465ee683e8f14a8225b0c92990b4abd0bb6eae289a9f1a236eeb
+          EOF
+          ansible-galaxy collection list community.docker
       - name: Build collection for local Molecule testing
         run: ansible-galaxy collection build --force
       - name: Install collection for local Molecule testing
@@ -37,7 +46,7 @@ jobs:
           cd "$collection_dir"
           ansible-test sanity --python 3.12
       - name: Lint collection
-        run: ansible-lint
+        run: ansible-lint --offline
       - name: Test roles with Molecule
         run: molecule test --all
         working-directory: ansible/extensions

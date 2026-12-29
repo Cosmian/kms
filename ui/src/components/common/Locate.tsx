@@ -37,6 +37,7 @@ const ENRICH_ATTRIBUTE_KEYS_FALLBACK: string[] = [
     "certificate_id",
     "initial_date",
     "activation_date",
+    "archive_date",
     "original_creation_date",
     "rotate_date",
     "rotate_name",
@@ -127,8 +128,6 @@ const LocateForm: React.FC = () => {
                     return "Destroyed";
                 case 6:
                     return "Destroyed Compromised";
-                case 7:
-                    return "Archived";
                 default:
                     return s;
             }
@@ -145,7 +144,6 @@ const LocateForm: React.FC = () => {
         Compromised: "state.compromised",
         Destroyed: "state.destroyed",
         "Destroyed Compromised": "state.destroyedCompromised",
-        Archived: "state.archived",
         Unknown: "state.unknown",
     };
     const stateDisplay = (state?: string): string => {
@@ -907,9 +905,13 @@ const LocateForm: React.FC = () => {
                                                 if (value === "Unknown") return !record.state;
                                                 return normalizeState(record.state) === normalizeState(String(value));
                                             },
-                                            render: (state?: string) => (
+                                            render: (state: string | undefined, row: LocateObjectRow) => (
                                                 <Space size={4}>
                                                     <Tag color={state === "Active" ? "green" : "orange"}>{stateDisplay(state)}</Tag>
+                                                    {/* Archived is a storage status (Archive Date set), not a KMIP State. */}
+                                                    {row.meta?.archive_date != null && (
+                                                        <Tag data-testid="locate-archived-tag">{t("storage.archived")}</Tag>
+                                                    )}
                                                 </Space>
                                             ),
                                         },

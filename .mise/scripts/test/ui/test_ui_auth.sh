@@ -168,7 +168,7 @@ done
 AUTH_URL="https://127.0.0.1:${AUTH_PORT}"
 ADMIN_COOKIES="${WORK_DIR}/admin.cookies"
 curl -ksSf --max-time 10 -o /dev/null -c "${ADMIN_COOKIES}" \
-  -u admin:change_me -H 'Content-Type: application/json' \
+  -u admin:kms-test-admin-password -H 'Content-Type: application/json' \
   -d '{}' "${AUTH_URL}/login?realm=_"
 curl -ksSf --max-time 10 -o /dev/null -b "${ADMIN_COOKIES}" \
   -H 'Content-Type: application/json' \

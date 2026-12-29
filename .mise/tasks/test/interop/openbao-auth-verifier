@@ -58,7 +58,7 @@ av_curl() { # <method> <path> <json-body>
     -X "$1" "${AV_URL}$2" ${3:+-d "$3"}
 }
 
-curl -fsS -c "${COOKIE_JAR}" -u admin:change_me -H "Content-Type: application/json" \
+curl -fsS -c "${COOKIE_JAR}" -u admin:kms-test-admin-password -H "Content-Type: application/json" \
   -X POST "${AV_URL}/login?realm=_" -d '{"public_key_pem":null,"totp_code":null}' >/dev/null
 av_curl POST /admins/realms '{"id":"kv-users","auth_params":{"username_password_params":{"allow_expired_passwords":false}},"session_max_age_seconds":3600,"session_max_stale_age_seconds":7200}' >/dev/null
 for u in alice bob; do

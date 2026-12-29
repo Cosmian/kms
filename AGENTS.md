@@ -76,8 +76,8 @@ cargo build                          # FIPS mode (default)
 cargo build --features non-fips      # non-FIPS: extra algorithms, PQC, Covercrypt
 
 # ── Test (cargo aliases defined in .cargo/config.toml) ───────────────────
-cargo test-fips                      # test --lib --workspace
-cargo test-non-fips                  # test --lib --workspace --features non-fips
+cargo test-fips                      # test --lib --tests --workspace
+cargo test-non-fips                  # test --lib --tests --workspace --features non-fips
 cargo test -p cosmian_kms_server     # single crate
 cargo test -p ckms --features non-fips   # ckms binary tests; without non-fips the non-FIPS-gated modules are skipped
 
@@ -99,8 +99,8 @@ curl -s -X POST -H "Content-Type: application/json" -d '{}' http://localhost:999
 | --------------- | ---------------------------------------------------------------- |
 | `format`        | `fmt --all -- --check`                                           |
 | `build-all`     | `build --workspace --all-targets --all-features --bins`          |
-| `test-fips`     | `test --lib --workspace`                                         |
-| `test-non-fips` | `test --lib --workspace --features non-fips`                     |
+| `test-fips`     | `test --lib --tests --workspace`                                 |
+| `test-non-fips` | `test --lib --tests --workspace --features non-fips`             |
 | `clippy-all`    | `clippy --workspace --all-targets --all-features -- -D warnings` |
 
 ### Database test environment
@@ -385,8 +385,9 @@ Key rules:
 - `documentation/docs/` — canonical docs; `documentation/docs/SUMMARY.md` (mdBook) and `documentation/nav.yml` (combined site, PDF) — navigation; keep both in the same order, `nav.yml` wins on order (see `docs.instructions.md`).
 - `README.md` — landing page: feature table and short sections linking to the mdBook pages; never copy mdBook content (see `docs.instructions.md`; the `check-readme` hook checks links and integration coverage).
 - `REPOSITORY.md` — binaries, crates, top-level directories and build/test from source; update it in the same change as the items it lists (see `docs.instructions.md`).
+- `documentation/docs/index.md` mirrors `README.md` sections, images and feature table (see `docs.instructions.md`).
 - Every vendor attribute name (a `VENDOR_ATTR_*` constant or an `x-cosmian-*` name) has a row in `documentation/docs/kmip_support/vendor_attributes.md` (8 columns, in the section of its feature); the `check-vendor-attributes` hook and sync rule 4.14 enforce it.
-- Integrations: doc file in `documentation/docs/integrations/`, nav in `SUMMARY.md` and `nav.yml`, row in `documentation/docs/integrations/index.md`, item in the README feature table — all must match.
+- Integrations: doc file in `documentation/docs/integrations/`, nav in `SUMMARY.md` and `nav.yml`, row in `documentation/docs/integrations/index.md`, item in the README and `documentation/docs/index.md` feature tables — all must match.
 - Technical examples: copy from test `assert_eq!` first; live KMS output second; never invent examples.
 - Algorithm/OID/spec references: verify against rfc-editor.org (IETF), OASIS (KMIP), csrc.nist.gov (FIPS), oidref.com (ASN.1). Do not rely on training-data recall for spec section numbers or OID values.
 
@@ -500,9 +501,9 @@ Read the [test task README](.mise/tasks/test/README.md) for flags and prerequisi
 
 **No external OpenSSL needed.** `crate/crypto/build.rs` downloads, SHA-256-verifies, and builds OpenSSL 3.6.5 (main library) plus the OpenSSL FIPS provider 3.5.9 (`fips.so` in FIPS builds; version pinned in `crate/crypto/openssl_versions.json`, CMVP status in `documentation/docs/certifications_and_compliance/fips.md`) from source into `target/` on first build, and emits `OPENSSL_CONF` and `OPENSSL_MODULES` at compile time via `cargo:rustc-env`.
 
-At runtime, `init_openssl_providers()` in `crate/server/src/openssl_providers.rs` initialises the correct provider once via `OnceLock`:
+At runtime, `init_openssl_providers()` in `crate/server/src/openssl_providers.rs` initialises the correct provider once:
 
-- **FIPS**: loads the `fips` provider once via `OnceLock`.
+- **FIPS**: loads the `fips` provider once, under a `Mutex` (concurrent first calls must not race).
 - **non-FIPS**: loads the `legacy` provider on top of the active `default` provider.
 
 Production KMS server initialization must use `init_openssl_providers()` rather than call `Provider::load` or `Provider::try_load` directly. This rule does not apply to test setup.

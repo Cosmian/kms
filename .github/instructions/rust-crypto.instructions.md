@@ -24,7 +24,7 @@ Only these algorithms are allowed without the `non-fips` feature flag:
 
 ## OpenSSL provider initialization
 
-- Production KMS server initialization must use `init_openssl_providers()` in `crate/server/src/openssl_providers.rs` (`OnceLock`) rather than call `Provider::load` or `Provider::try_load` directly. This rule does not apply to test setup.
+- Production KMS server initialization must use `init_openssl_providers()` in `crate/server/src/openssl_providers.rs` (loads once per process) rather than call `Provider::load` or `Provider::try_load` directly. This rule does not apply to test setup.
 - FIPS mode loads the `fips` provider; non-FIPS mode loads the `legacy` provider on top of the active `default` provider.
 - No external OpenSSL dependency — `crate/crypto/build.rs` downloads and builds OpenSSL 3.6.5 (main library) plus the OpenSSL FIPS provider 3.5.9 (`fips.so` in FIPS builds; version pinned in `crate/crypto/openssl_versions.json`, CMVP status in `documentation/docs/certifications_and_compliance/fips.md`), and emits `OPENSSL_CONF` and `OPENSSL_MODULES` at compile time via `cargo:rustc-env`.
 

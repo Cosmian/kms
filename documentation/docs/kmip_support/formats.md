@@ -23,8 +23,10 @@ When requesting the export of an Object without specifying the Key Format Type, 
 | RSA Public Key      | PKCS#1                      | PKCS#1, PKCS#8/X.509 (SPKI), Transparent RSA Public Key   |
 | EC Private Key      | Transparent EC Private Key  | Transparent EC Private Key, PKCS#8, EC Private Key (SEC1) |
 | EC Public Key       | Transparent EC Public Key   | Transparent EC Public Key, PKCS#8/X.509 (SPKI)            |
-| DSA Private Key     | Transparent DSA Private Key | Transparent DSA Private Key                               |
+| DSA Private Key     | Transparent DSA Private Key | Transparent DSA Private Key, PKCS#8 (key pairs made by Create Key Pair, non-FIPS) |
 | DSA Public Key      | Transparent DSA Public Key  | Transparent DSA Public Key, PKCS#8/X.509 (SPKI)           |
+| DH Private Key      | Transparent DH Private Key  | Transparent DH Private Key, PKCS#8 (non-FIPS only)        |
+| DH Public Key       | Transparent DH Public Key   | Transparent DH Public Key, PKCS#8/X.509 (SPKI) (non-FIPS only) |
 
 ![Export of an object: default Key Format Type and stored format](diagrams/formats_export-flow.svg)
 
@@ -38,6 +40,12 @@ When requesting the export of an Object without specifying the Key Format Type, 
 - The `Q String` field of the `Transparent EC Public Key` is:
     - the uncompressed point octet form as defined in RFC5480 and used in certificates and TLS records for NIST curves.
     - the raw bytes of the public key for Curve 25519 and Curve 448
+- In a Transparent DH key, `Q` is optional on input. `Get` returns `Q` only for ANSI X9.42 (DHX) keys, such as keys
+  on the RFC 5114 groups; keys on a safe-prime group (RFC 3526, the groups of Create Key Pair) are PKCS #3 keys
+  without `Q`. `J` (the cofactor, (P-1)/Q) is accepted on input, ignored, and never returned.
+- Register of a Transparent DH or DSA key checks only that P, Q, G, X and Y are positive, that P is at most 10000
+  bits long, and that X < P (DH) or Q < P and X < Q (DSA). It does not check that P or Q is prime or that the
+  domain parameters are sound: DeriveKey validates the peer public key before use.
 - A Key Compression Type other than `EC Public Key Type Uncompressed` gives `Key_Compression_Type_Not_Supported`.
 - Export of a Destroyed object succeeds without key material, while Get fails with `Object_Destroyed`.
 
@@ -53,8 +61,8 @@ The `ckms` command-line tool supports the following format flags for OpenPGP:
 The IETF now recommends using PKCS#8 and Subject Public Key Info (SPKI) as default formats for inter-operability.
 This server enforces the KMIP 2.1 default export formats above but the storage formats used in the database are:
 
-- `PKCS#8 DER` for RSA and EC private Keys (RFC 5208 and 5958).
-- `SPKI DER` (RFC 5480) for RSA and EC public keys, using the Key Format Type PKCS#8, since SPKI is not listed.
+- `PKCS#8 DER` for RSA and EC private Keys (RFC 5208 and 5958), and for DH and Create Key Pair DSA private keys.
+- `SPKI DER` (RFC 5480) for RSA, EC, DSA and DH public keys, using the Key Format Type PKCS#8, since SPKI is not listed.
 - `X509 DER` for certificates (RFC 5280).
 - `PKCS#10 DER` for certificate requests (RFC 2986).
 - `TransparentSymmetricKey` for symmetric keys

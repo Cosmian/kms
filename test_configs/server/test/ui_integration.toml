@@ -1,0 +1,18 @@
+# Web UI Vitest integration server — plain HTTP, no authentication, SQLite.
+# Bound to port 12170 (replaced at runtime by a free port, with sqlite_path).
+# Loaded by .mise/tasks/test/ui/wasm, which runs `pnpm run test:integration` (ui/tests/integration/)
+# against it through KMS_URL.
+
+[http]
+insecure_allow_unauthenticated = true
+port = 12170
+hostname = "127.0.0.1"
+
+[db]
+database_type = "sqlite"
+sqlite_path = "/tmp/kms_test_ui_integration"
+clear_database = true
+
+[logging]
+rust_log = "info,cosmian_kms=info"
+ansi_colors = false

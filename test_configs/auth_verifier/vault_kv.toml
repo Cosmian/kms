@@ -14,3 +14,8 @@ jwt_ec_public_key  = "test_data/spire/certs/jwt.pub.pem"
 auto_init_schema = true
 backend          = "sqlite"
 connection_url   = "sqlite:///tmp/kms-openbao-av-test.db"
+
+# Super admin `admin` of realm "_" used by the openbao-auth-verifier task. Authentication 0.6.0
+# has no default password and refuses `change_me`. Public test value.
+[bootstrap_admin]
+password = "kms-test-admin-password"

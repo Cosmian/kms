@@ -638,14 +638,12 @@ impl KMS {
     /// is 'Group Member Default', the server locates the default object as
     /// defined by server policy.
     ///
-    /// The Storage Status Mask field is used to indicate whether on-line
-    /// objects (not archived or destroyed), archived objects, destroyed objects
-    /// or any combination of the above are to be searched. The server SHALL NOT
-    /// return unique identifiers for objects that are destroyed unless the
-    /// Storage Status Mask field includes the Destroyed Storage indicator. The
-    /// server SHALL NOT return unique identifiers for objects that are archived
-    /// unless the Storage Status Mask field includes the Archived Storage
-    /// indicator.
+    /// The Storage Status Mask selects on-line and/or destroyed objects: destroyed objects are
+    /// returned only when the mask includes Destroyed Storage. This server keeps archived
+    /// objects on-line (Archive only sets the Archive Date, KMIP 2.1 §6.1.4 lets the server
+    /// decide), so they match On-line Storage and a mask with only Archival Storage matches
+    /// nothing; see "Archived objects stay on-line" in
+    /// `documentation/docs/kmip_support/support.md`.
     pub(crate) async fn locate(&self, request: Locate, user: &UserId) -> KResult<LocateResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "locate");
 
@@ -677,7 +675,8 @@ impl KMS {
         let span = tracing::span!(tracing::Level::ERROR, "query");
 
         // PKCS11 is only served with an HSM and a configured Crypto Officer (see dispatch.rs).
-        let pkcs11_available = self.hsm.is_some() && self.params.crypto_officer.is_configured();
+        let pkcs11_available =
+            !self.hsm_runtime().hsms.is_empty() && self.params.crypto_officer.is_configured();
         let wants_defaults = request
             .query_function
             .as_ref()

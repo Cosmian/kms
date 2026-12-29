@@ -1,0 +1,74 @@
+name = "DSA-2048 Sign and Verify"
+description = "Creates a DSA-2048 key pair, signs with DSAWithSHA256, SHA-384 and a SHA-256 Digested Data, verifies each signature (Valid) and a signature over other data (Invalid), and checks that SHA-1 is refused"
+non_fips = true
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_dsa_keypair.json"
+assert_success = true
+
+[steps.capture]
+private_key_id = "PrivateKeyUniqueIdentifier"
+public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Sign"
+request = "step2_sign_dsa_sha256.json"
+assert_success = true
+
+[steps.capture]
+signature_sha256 = "SignatureData"
+
+[[steps]]
+operation = "SignatureVerify"
+request = "step3_verify_dsa_sha256.json"
+assert_success = true
+
+[steps.assert_fields]
+ValidityIndicator = "Valid"
+
+[[steps]]
+operation = "Sign"
+request = "step4_sign_sha384.json"
+assert_success = true
+
+[steps.capture]
+signature_sha384 = "SignatureData"
+
+[[steps]]
+operation = "SignatureVerify"
+request = "step5_verify_sha384.json"
+assert_success = true
+
+[steps.assert_fields]
+ValidityIndicator = "Valid"
+
+[[steps]]
+operation = "Sign"
+request = "step6_sign_digested_sha256.json"
+assert_success = true
+
+[steps.capture]
+signature_digested = "SignatureData"
+
+[[steps]]
+operation = "SignatureVerify"
+request = "step7_verify_digested_signature_on_data.json"
+assert_success = true
+
+[steps.assert_fields]
+ValidityIndicator = "Valid"
+
+[[steps]]
+operation = "SignatureVerify"
+request = "step8_verify_other_data.json"
+assert_success = true
+
+[steps.assert_fields]
+ValidityIndicator = "Invalid"
+
+[[steps]]
+operation = "Sign"
+request = "step9_sign_sha1.json"
+assert_success = false
+assert_error_reason = "Unsupported_Cryptographic_Parameters"

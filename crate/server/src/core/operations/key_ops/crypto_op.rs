@@ -48,6 +48,7 @@ use time::OffsetDateTime;
 use crate::{
     core::{
         KMS,
+        opa::OpaMode,
         operations::{
             algorithm_policy::enforce_kmip_algorithm_policy_for_retrieved_key,
             digest::digest,
@@ -55,7 +56,7 @@ use crate::{
             rekey::versioned_update_op,
         },
         otel_metrics::outcome_label,
-        retrieve_object_utils::ensure_not_reserved_for_tsa,
+        retrieve_object_utils::{ensure_not_reserved_for_tsa, user_has_permission},
         uid_utils::{
             KeysetVersion, ObjectHandle, as_keyset_ref, parse_keyset_identifier,
             resolve_keyset_to_single_uid, resolve_uids, walk_keyset_chain,
@@ -637,6 +638,7 @@ impl KMS {
                 owm.owner(),
                 owm.state(),
                 owm.attributes().clone(),
+                owm.domain().to_owned(),
             ))
         } else {
             None
@@ -689,8 +691,8 @@ impl KMS {
             Op::execute_oracle_with_object(self, request, owm, prefix).await
         };
         if let Some(metrics) = &self.metrics {
-            let model =
-                crate::core::uid_utils::hsm_model_from_prefix(&self.params.hsm_instances, prefix);
+            let runtime = self.hsm_runtime();
+            let model = crate::core::uid_utils::hsm_model_from_prefix(&runtime.instances, prefix);
             metrics.record_hsm_operation(Op::OP_NAME, model, outcome_label(&result));
         }
         result
@@ -828,12 +830,22 @@ impl KMS {
     /// [`Self::is_owm_authorized_with_get_wildcard`]: it reads the owner from the
     /// in-memory object and avoids the extra `is_object_owned_by` database
     /// round-trip performed here.
+    ///
+    /// When OPA is active, the object is loaded and the decision delegated to
+    /// [`user_has_permission`], so that ownership or a grant cannot bypass the OPA
+    /// policy; an object absent from the database is denied.
     pub(crate) async fn is_user_authorized_with_get_wildcard(
         &self,
         uid: &str,
         user: &UserId,
         operation: KmipOperation,
     ) -> KResult<bool> {
+        if self.opa_mode() != OpaMode::Disabled {
+            return match self.database.retrieve_object_arc(uid).await? {
+                Some(owm) => user_has_permission(user, Some(&*owm), &operation, self).await,
+                None => Ok(false),
+            };
+        }
         if self.database.is_object_owned_by(uid, user).await? {
             return Ok(true);
         }
@@ -846,12 +858,18 @@ impl KMS {
     /// from the object cache), so the ownership check costs no database query.
     /// Non-owners fall back to the granted-operation lookup. This removes one
     /// database round-trip per cryptographic operation on the owner hot-path.
+    ///
+    /// When OPA is active, the decision is delegated to [`user_has_permission`], so
+    /// that ownership or a grant cannot bypass the OPA policy.
     pub(crate) async fn is_owm_authorized_with_get_wildcard(
         &self,
         owm: &ObjectWithMetadata,
         user: &UserId,
         operation: KmipOperation,
     ) -> KResult<bool> {
+        if self.opa_mode() != OpaMode::Disabled {
+            return user_has_permission(user, Some(owm), &operation, self).await;
+        }
         if owm.owner() == user {
             return Ok(true);
         }
@@ -1275,6 +1293,40 @@ mod tests {
         })
     }
 
+    /// Pins the states each cryptographic operation accepts, as documented in the state ×
+    /// operation matrix of `documentation/docs/kmip_support/lifecycle.md`: protection needs
+    /// Active, processing previously protected data also accepts Deactivated and Compromised.
+    /// The Re-key rekeyers are pinned in `rekey/{symmetric,keypair}/sql.rs`.
+    #[test]
+    fn accepted_states_matrix() {
+        use crate::core::operations::{
+            DecryptOp, EncryptOp, SignOp,
+            cms::{CmsOpenOp, CmsSignOp},
+            key_ops::KeySelectionSpec,
+            mac::{MacOp, MacVerifyOp},
+            signature_verify::SignatureVerifyOp,
+        };
+        let protect = [State::Active];
+        let process = [State::Active, State::Deactivated, State::Compromised];
+        let rows: [(&str, &[State], &[State]); 8] = [
+            ("Encrypt", EncryptOp::accepted_states(), &protect),
+            ("Sign", SignOp::accepted_states(), &protect),
+            ("MAC", MacOp::accepted_states(), &protect),
+            ("CMS sign", CmsSignOp::accepted_states(), &protect),
+            ("Decrypt", DecryptOp::accepted_states(), &process),
+            (
+                "SignatureVerify",
+                SignatureVerifyOp::accepted_states(),
+                &process,
+            ),
+            ("MACVerify", MacVerifyOp::accepted_states(), &process),
+            ("CMS open", CmsOpenOp::accepted_states(), &process),
+        ];
+        for (name, accepted, expected) in rows {
+            assert_eq!(accepted, expected, "{name}");
+        }
+    }
+
     #[test]
     fn test_effective_state_preactive_with_past_activation_date() -> KResult<()> {
         let attrs = Attributes {
@@ -1289,6 +1341,7 @@ mod tests {
             "owner".to_owned(),
             State::PreActive,
             attrs,
+            String::new(),
         );
 
         assert_eq!(owm.effective_state(), State::Active);
@@ -1309,6 +1362,7 @@ mod tests {
             "owner".to_owned(),
             State::PreActive,
             attrs,
+            String::new(),
         );
 
         assert_eq!(owm.effective_state(), State::PreActive);
@@ -1328,6 +1382,7 @@ mod tests {
             "owner".to_owned(),
             State::PreActive,
             attrs,
+            String::new(),
         );
 
         assert_eq!(owm.effective_state(), State::PreActive);
@@ -1378,6 +1433,7 @@ mod tests {
             "owner".to_owned(),
             State::Active,
             attrs,
+            String::new(),
         );
 
         assert_eq!(owm.effective_state(), State::Active);
@@ -1397,6 +1453,7 @@ mod tests {
             "owner".to_owned(),
             State::Active,
             attrs,
+            String::new(),
         );
 
         assert_eq!(owm.effective_state(), State::Deactivated);
@@ -1417,6 +1474,7 @@ mod tests {
             "owner".to_owned(),
             State::Active,
             attrs,
+            String::new(),
         );
 
         assert_eq!(owm.effective_state(), State::Active);

@@ -1,5 +1,7 @@
 {
     "locate": "検索",
+    "archive": "アーカイブ",
+    "recover": "リカバー",
     "sym": "共通鍵",
     "sym/keys": "鍵",
     "sym/keys/create": "作成",

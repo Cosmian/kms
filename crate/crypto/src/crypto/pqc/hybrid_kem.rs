@@ -4,13 +4,12 @@ use cosmian_kmip::{
 };
 
 use super::{
-    PqcKeyMaterial, PqcKeyPolicy, create_pqc_key_pair, hybrid_kem_algorithm_name,
-    load_raw_private_key, load_raw_public_key,
+    hybrid_kem_algorithm_name, load_raw_private_key, load_raw_public_key,
     ml_kem::{kem_decapsulate, kem_encapsulate},
     pqc_keygen_raw,
 };
 use crate::{
-    crypto::{KeyPair, KeyPairIdentity},
+    crypto::{DerKeyMaterial, DerKeyPolicy, KeyPair, KeyPairIdentity, create_der_key_pair},
     error::CryptoError,
 };
 
@@ -34,15 +33,15 @@ pub fn create_hybrid_kem_key_pair(
 ) -> Result<KeyPair, CryptoError> {
     let algorithm_name = hybrid_kem_algorithm_name(algorithm)?;
     let (private_key_raw, public_key_raw, num_bits) = pqc_keygen_raw(algorithm_name, rng, None)?;
-    create_pqc_key_pair(
+    create_der_key_pair(
         identity,
-        PqcKeyMaterial {
+        DerKeyMaterial {
             private_key_der: &private_key_raw,
             public_key_der: &public_key_raw,
             cryptographic_length: i32::try_from(num_bits)?,
             key_format_type: KeyFormatType::Raw,
         },
-        PqcKeyPolicy {
+        DerKeyPolicy {
             cryptographic_algorithm: algorithm,
             private_key_usage_mask: CryptographicUsageMask::Decrypt
                 | CryptographicUsageMask::UnwrapKey,

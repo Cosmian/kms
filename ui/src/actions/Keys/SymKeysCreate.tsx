@@ -34,6 +34,14 @@ const SymKeyCreateForm: React.FC = () => {
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const [algoOptions, setAlgoOptions] = useState<{ value: string; label: string }[]>([]);
     const { t } = useTranslation("actions");
+    const algorithm = Form.useWatch("algorithm", form);
+    // Valid key lengths: SM4 is 128-bit only; Camellia and ARIA take 128/192/256 bits.
+    const bits =
+        algorithm === "Sm4"
+            ? { min: 128, max: 128, step: 128 }
+            : algorithm === "Camellia" || algorithm === "Aria"
+              ? { min: 128, max: 256, step: 64 }
+              : { min: 128, max: 512, step: 128 };
 
     useEffect(() => {
         try {
@@ -85,6 +93,9 @@ const SymKeyCreateForm: React.FC = () => {
                 form={form}
                 onFinish={onFinish}
                 layout="vertical"
+                onValuesChange={(changed: Partial<SymKeyCreateFormData>) => {
+                    if (changed.algorithm) form.setFieldValue("numberOfBits", changed.algorithm === "Sm4" ? 128 : 256);
+                }}
                 initialValues={{
                     algorithm: "Aes",
                     numberOfBits: 256,
@@ -100,11 +111,11 @@ const SymKeyCreateForm: React.FC = () => {
                             label={t("common:algorithm")}
                             rules={[{ required: true, message: t("symKeysCreate.pleaseSelectAlgorithm") }]}
                         >
-                            <Select options={algoOptions} />
+                            <Select options={algoOptions} data-testid="sym-algorithm-select" />
                         </Form.Item>
 
                         <Form.Item name="numberOfBits" label={t("symKeysCreate.numberOfBits")} help={t("symKeysCreate.numberOfBitsHelp")}>
-                            <InputNumber className="w-[200px]" min={128} step={128} max={512} />
+                            <InputNumber className="w-[200px]" {...bits} disabled={bits.min === bits.max} />
                         </Form.Item>
 
                         <Form.Item name="bytesB64" label={t("symKeysCreate.keyBytes")} help={t("symKeysCreate.keyBytesHelp")}>

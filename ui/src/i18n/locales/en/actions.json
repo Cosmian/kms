@@ -619,6 +619,7 @@
         "formatAes": "AES",
         "formatChacha20": "ChaCha20",
         "formatPgp": "OpenPGP (.asc or binary)",
+        "formatHssLmsPub": "HSS/LMS public key (RFC 8554, verification only)",
         "usageSign": "Sign",
         "usageVerify": "Verify",
         "usageEncrypt": "Encrypt",
@@ -904,6 +905,28 @@
         "disableResponseTitle": "Disable response",
         "enableResponseTitle": "Enable response"
     },
+    "objectsArchive": {
+        "archiveTitle": "Archive an object",
+        "recoverTitle": "Recover an archived object",
+        "archiveIntro": "Marks the object as archived by setting its Archive Date (KMIP Archive operation). Archiving an object that is already archived fails with Object_Archived.",
+        "recoverIntro": "Deletes the Archive Date set by Archive (KMIP Recover operation). Recovering an object that is not archived changes nothing.",
+        "notAState": "Archive does not change the lifecycle State: the object stays on-line and usable, and Locate still returns it with an Archived tag next to its State.",
+        "ownerOnly": "Only the owner of the object or a Crypto Officer can archive or recover it.",
+        "identification": "Object identification (required)",
+        "objectIdLabel": "Object ID",
+        "objectIdHelp": "The unique identifier of the object",
+        "enterObjectId": "Enter object ID",
+        "tagsHelp": "Alternative to Object ID: specify tags that identify a single object",
+        "archiveSubmit": "Archive object",
+        "recoverSubmit": "Recover object",
+        "missingIdentifier": "Missing object identifier or tags.",
+        "archiveSuccess": "{{objectId}} has been archived.",
+        "recoverSuccess": "{{objectId}} has been recovered.",
+        "archiveError": "Archive failed: {{error}}",
+        "recoverError": "Recover failed: {{error}}",
+        "archiveResponseTitle": "Archive response",
+        "recoverResponseTitle": "Recover response"
+    },
     "objectsReKey": {
         "titleSymmetric": "Re-Key a symmetric key",
         "descSymmetric": "Refresh an existing symmetric key, generating a new key value.",
@@ -1057,7 +1080,13 @@
         "accessibleNo": "No (no password)",
         "noSlots": "No slots configured",
         "errorFetching": "Error fetching HSM status: {{error}}",
-        "errorCard": "Error"
+        "errorCard": "Error",
+        "reload": "Reload configuration",
+        "reloadIntro": "Reload configuration applies the HSM settings of the server configuration file (PINs, slots, HSM instances, HSM admins) without a restart. Other settings need a restart.",
+        "reloadUnchanged": "The HSM configuration is unchanged.",
+        "reloadDone": "HSM configuration reloaded. Added: {{added}}. Removed: {{removed}}. Changed: {{changed}}.",
+        "reloadPinNotVerified": "The new PIN of these slots could not be checked, another session keeps the token logged in: {{slots}}.",
+        "reloadError": "The HSM configuration was not reloaded; the previous one stays in force: {{error}}"
     },
     "serverHealth": {
         "title": "Server Health",
@@ -1860,7 +1889,7 @@
     },
     "pqcVerify": {
         "title": "PQC Signature Verify",
-        "intro": "Verify a PQC signature (ML-DSA or SLH-DSA) for a given data file.",
+        "intro": "Verify a PQC signature (ML-DSA, SLH-DSA or HSS/LMS) for a given data file.",
         "introKey": "The key can be identified using either its ID or associated tags.",
         "dataFile": "Data File",
         "pleaseSelectDataFile": "Please select the data file",
