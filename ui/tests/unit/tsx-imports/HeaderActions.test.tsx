@@ -151,6 +151,8 @@ describe("HeaderActions", () => {
         expect(getSpy).toHaveBeenCalledWith("/access/crypto_officer/status", "http://127.0.0.1:9998");
         expect(screen.getByTestId("user-menu-create-perm")).toHaveTextContent("Cannot create objects");
         expect(screen.getByTestId("user-menu-privileged-perm")).toHaveTextContent("Privileged user");
+        // Lists are not allowed inside role="menu" (axe aria-required-children).
+        expect(screen.getByRole("menu").querySelector("ul:not([role]), li:not([role])")).toBeNull();
     });
 
     it("keeps the last Crypto Officer rows on reopen while the status refreshes, so Logout does not jump", async () => {

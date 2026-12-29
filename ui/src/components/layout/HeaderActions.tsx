@@ -243,11 +243,12 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                     <Tag className="mt-1.5! mr-0!" data-testid="user-menu-auth-tag">
                         {authMethodLabel}
                     </Tag>
-                    <ul
-                        className="mt-2.5! mb-0! list-none! space-y-1 border-t border-slate-200 pt-2! pl-0! text-xs text-slate-700! dark:border-slate-700 dark:text-slate-200!"
+                    {/* Plain divs: a list is not an allowed child of the menu role. */}
+                    <div
+                        className="mt-2.5! space-y-1 border-t border-slate-200 pt-2! text-xs text-slate-700! dark:border-slate-700 dark:text-slate-200!"
                         data-testid="user-menu-attributes"
                     >
-                        <li
+                        <div
                             className={`flex items-center gap-1.5 ${hasCreateAccess ? "" : "text-slate-500! dark:text-slate-400!"}`}
                             data-testid="user-menu-create-perm"
                         >
@@ -257,23 +258,23 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                                 <MinusCircleOutlined className="shrink-0 text-slate-400! dark:text-slate-500!" aria-hidden="true" />
                             )}
                             <span>{hasCreateAccess ? t("header.permCreateAllowed") : t("header.permCreateDenied")}</span>
-                        </li>
+                        </div>
                         {coStatusRow && (
-                            <li
+                            <div
                                 className={`flex items-center gap-1.5 ${coStatusRow.muted ? "text-slate-500! dark:text-slate-400!" : ""}`}
                                 data-testid="user-menu-co-status"
                             >
                                 {coStatusRow.icon}
                                 <span>{coStatusRow.text}</span>
-                            </li>
+                            </div>
                         )}
                         {privileged && (
-                            <li className="flex items-center gap-1.5" data-testid="user-menu-privileged-perm">
+                            <div className="flex items-center gap-1.5" data-testid="user-menu-privileged-perm">
                                 <CheckCircleOutlined className="shrink-0 text-emerald-600! dark:text-emerald-400!" aria-hidden="true" />
                                 <span>{t("header.permPrivileged")}</span>
-                            </li>
+                            </div>
                         )}
-                    </ul>
+                    </div>
                 </div>
             ),
             children: [],
