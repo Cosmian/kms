@@ -43,11 +43,11 @@ const TourHarness: React.FC<{ hasHsm: boolean; hasUserMenu?: boolean; onClose?: 
 };
 
 describe("UiTour", () => {
-    it("opens on the centered welcome card and lets the user decline immediately with Not now", async () => {
+    it("opens on the centered welcome card and lets the user close it immediately", async () => {
         const onClose = vi.fn();
         smokeRender(<TourHarness hasHsm={false} onClose={onClose} />);
 
-        expect(await screen.findByTestId("tour-step-welcome")).toHaveTextContent("The KMS interface is evolving");
+        expect(await screen.findByTestId("tour-step-welcome")).toHaveTextContent("What's new in the interface");
         expect(screen.queryByTestId("tour-prev-btn")).not.toBeInTheDocument();
 
         fireEvent.click(screen.getByTestId("tour-decline-btn"));
