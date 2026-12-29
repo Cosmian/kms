@@ -618,6 +618,7 @@ replays the steps sequentially.
 | Negative / Sign | `negative/sign/invalid_message` | Tests that Sign expects Invalid_Message | 1 |
 | Negative / Sign | `negative/sign/item_not_found` | Tests that Sign expects Item_Not_Found | 1 |
 | Negative / Sign | `negative/sign/wrong_key_lifecycle_state` | Tests that Sign expects Wrong_Key_Lifecycle_State | 2 |
+| Negative / Protocol | `negative/sign_algorithm_contradicts_key` | Sign and SignatureVerify refuse with Bad_Cryptographic_Parameters a request Cryptographic Algorithm of another family than the key (RSA on an EC P-256 key, MLDSA_87 on an ML-DSA-44 key) and any Digital Signature Algorithm on an Ed25519 key, instead of ignoring them; Ed25519 on the Ed25519 key still signs (#1887) | 8 |
 | Negative / Protocol | `negative/sign_contradictory_parameters` | Sign refuses with Bad_Cryptographic_Parameters a Padding Method that contradicts the Digital Signature Algorithm, and a Hashing Algorithm whose output length differs from the Digested Data length | 3 |
 | Negative / Sign | `negative/sign_verify/sign_with_public_key` | Tests that signing fails when attempting to use a public key instead of private key | 2 |
 | Negative / Sign | `negative/sign_verify/verify_corrupted_signature` | Tests that signature verification returns Invalid when the signature is fabricated | 3 |

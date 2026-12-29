@@ -25,7 +25,12 @@ use openssl::{
     x509::X509,
 };
 
-use super::{pgp_ops, sign::reject_contradictory_oracle_scheme};
+use super::{
+    pgp_ops,
+    sign::{
+        SigningKeyKind, reject_contradictory_oracle_scheme, reject_parameters_contradicting_key,
+    },
+};
 use crate::{
     core::{
         KMS,
@@ -118,6 +123,10 @@ impl CryptoOpSpec for SignatureVerifyOp {
             return pgp_ops::pgp_signature_verify(owm, request);
         }
         let verification_key = extract_verification_key(owm.object())?;
+        reject_parameters_contradicting_key(
+            SigningKeyKind::of_key(owm, verification_key.id()),
+            request.cryptographic_parameters.as_ref(),
+        )?;
 
         // Resolve cryptographic parameters: prefer request values, but fall back to
         // the stored key Attributes when the request omits them.
@@ -235,6 +244,10 @@ impl CryptoOpSpec for SignatureVerifyOp {
         owm: &ObjectWithMetadata,
         prefix: &str,
     ) -> KResult<Self::Response> {
+        reject_parameters_contradicting_key(
+            SigningKeyKind::of_metadata(owm),
+            request.cryptographic_parameters.as_ref(),
+        )?;
         let params = CryptographicParameters::merged_with_object(
             request.cryptographic_parameters.clone(),
             owm.object(),
