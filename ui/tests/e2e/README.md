@@ -374,7 +374,12 @@ identifier) and the Locate State filter offering only the six KMIP states (no `A
 graph LR
     A[Navigate Locate] --> B[Search]
     B --> C[View results table]
+    C --> D[Load more: next batch of 1000]
 ```
+
+"Load more" mocks the Locate responses (a full batch of 1000 identifiers without `LocatedItems`, then a short
+batch) and checks the appended count, the skip of an identifier already listed, and that a short batch or a real
+search with few matches offers no "Load more".
 
 ### locate-filters
 

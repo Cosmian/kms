@@ -141,6 +141,9 @@ ckms locate --tag my-tag --maximum-items 2 --offset-items 2
 A page that holds exactly the last matching objects also prints the hint; the next run then prints
 `No object found.`.
 
+The Web UI Locate page requests 1000 identifiers at a time. When more objects may match, it shows a **Load more**
+button that appends the next 1000 to the results table, so the column sorters and filters apply to every loaded row.
+
 ## Example - Symmetric Keys using the `_kk` tag
 
 All symmetric keys are tagged with the system tag `_kk`.

@@ -8,6 +8,10 @@
 
 - `locate_ttlv_request` accepts `maximum_items` and `offset_items` (numbers or numeric strings) ([#1734](https://github.com/Cosmian/kms/issues/1734)).
 
+### Web UI
+
+- Locate page: when a search may match more than the 1000 objects a request returns, a **Load more** button appends the next 1000 to the results table, so its column sorters and filters reach every loaded object ([#1734](https://github.com/Cosmian/kms/issues/1734)).
+
 ---
 
 Closes #1734
