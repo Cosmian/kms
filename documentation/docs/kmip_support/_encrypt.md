@@ -30,6 +30,19 @@ Encryption is supported for symmetric keys, public keys, certificates, and OpenP
 
 3DES encryption is refused (NIST SP 800-131A): an Encrypt with a 3DES key returns `Unsupported_Cryptographic_Parameters`.
 
+Non-FIPS builds also encrypt with Camellia, ARIA and SM4 keys (see [Create](./_create.md)), single-part only:
+
+| Key      | Block Cipher Mode            | IV/Counter/Nonce | Tag      |
+|----------|------------------------------|------------------|----------|
+| Camellia | `CBC` (default)              | 16 bytes         | none     |
+| ARIA     | `GCM` (default), `CBC`       | 12 bytes (GCM), 16 bytes (CBC) | 16 bytes (GCM) |
+| SM4      | `CBC` (default)              | 16 bytes         | none     |
+
+CBC uses PKCS#5 padding unless the `Padding Method` is `None`, as for AES-CBC. ARIA-GCM takes `Authenticated
+Encryption Additional Data`. SM4 has no GCM mode. Any other mode returns `Unsupported Cryptographic Parameters`, and a
+multi-part request returns `Feature Not Supported`. The algorithms and their standards are listed in
+[Camellia, ARIA and SM4](../certifications_and_compliance/cryptographic_algorithms/algorithms.md#camellia-aria-and-sm4).
+
 Symmetric encryption can be split into parts (`Init Indicator`, `Correlation Value`, `Final Indicator`); see
 [multi-part decryption](./_decrypt.md#multi-part-decryption) for the rules and limits. Each part returns its own
 ciphertext; a server-generated IV comes with the first part and the authentication tag with the final part. Only
@@ -80,11 +93,18 @@ IV and tag rules:
     - With no nonce in the request, the server generates 12 bytes with a non-zero prefix when the request or key
     `IV Length` is `96`, else 8 bytes. Bulk encryption prefixes each item with a nonce of that length (a nonce
     supplied for a single bulk item must have it), and bulk decryption reads a prefix of that length.
+- AES-CTR, AES-CFB (CFB-128) and AES-OFB (non-FIPS builds only, NIST SP 800-38A) take a 16-byte IV, which is the
+  whole initial counter block for CTR; AES-CCM (non-FIPS builds only, NIST SP 800-38C) takes a 12-byte nonce and
+  produces a 16-byte tag. A supplied IV or nonce of another length fails with `Invalid Field`. These four modes are
+  single-part only, ignore `Padding Method`, and CTR, CFB and OFB ignore additional authenticated data. See
+  [AES CTR, CFB and OFB](../certifications_and_compliance/cryptographic_algorithms/algorithms.md#aes-ctr-cfb-and-ofb)
+  and [AES CCM](../certifications_and_compliance/cryptographic_algorithms/algorithms.md#aes-ccm).
 - `Random IV` set to false with no IV in the request fails with `Missing Initialization Vector`.
 - `Fixed Field Length`, `Invocation Field Length`, `Counter Length` and `Initial Counter Value` fail with
+  `Unsupported Cryptographic Parameters`, for single, bulk and multi-part encryption.
+- For GCM and ChaCha20-Poly1305, `Tag Length` must be 12 to 16 bytes, and for CCM exactly 16
+  (`Bad Cryptographic Parameters` otherwise); a `Tag Length` on a non-AEAD mode fails with
   `Unsupported Cryptographic Parameters`.
-- For GCM and ChaCha20-Poly1305, `Tag Length` must be 12 to 16 bytes (`Bad Cryptographic Parameters` otherwise);
-  a `Tag Length` on a non-AEAD mode fails with `Unsupported Cryptographic Parameters`.
 - Unsupported block cipher modes and padding methods fail with `Unsupported Cryptographic Parameters`.
 
 A key in the wrong state fails with `Wrong Key Lifecycle State`, a usable object of the wrong type with

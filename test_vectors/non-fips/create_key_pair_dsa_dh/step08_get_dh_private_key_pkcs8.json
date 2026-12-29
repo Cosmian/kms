@@ -1,0 +1,15 @@
+{
+  "tag": "Get",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{dh_private_key_id}}"
+    },
+    {
+      "tag": "KeyFormatType",
+      "type": "Enumeration",
+      "value": "PKCS8"
+    }
+  ]
+}

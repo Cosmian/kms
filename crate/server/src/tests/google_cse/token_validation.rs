@@ -28,8 +28,9 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use super::{
-    dek_algorithm, import_google_cse_key_file_with_access,
-    import_google_cse_symmetric_key_with_access, rsa_encrypt,
+    GOOGLE_CSE_KEY_FILE, GOOGLE_DEK, ORIGINAL_KMS_CSE_KEY_FILE, dek_algorithm,
+    import_google_cse_key_file_with_access, import_google_cse_symmetric_key_with_access,
+    legacy_wrapped_key, rsa_encrypt,
     utils::{
         DRIVE_RESOURCE, LOCAL_AUTHN_ISSUER, LOCAL_KACLS_URL, LOCAL_KID, LOCAL_KMS_PUBLIC_URL,
         authn_token, authn_token_with_aud, authz_token, build_jwks_manager_with_key,
@@ -502,6 +503,40 @@ async fn digest_matches_resource_key_hash() {
     assert_eq!(digest_of_wrapped_dek(&app, &rsa).await, expected_hash(""));
 }
 
+/// Resource key hash of [`GOOGLE_DEK`] for the Drive test resource and an empty perimeter.
+fn google_dek_hash() -> String {
+    let dek = Zeroizing::new(general_purpose::STANDARD.decode(GOOGLE_DEK).unwrap());
+    compute_resource_key_hash(DRIVE_RESOURCE, "", &dek).unwrap()
+}
+
+/// [`GOOGLE_DEK`] wrapped by KMS <= 4.18 (RFC 5649) under the key of `key_file`.
+fn legacy_google_dek(key_file: &str) -> String {
+    legacy_wrapped_key(
+        &general_purpose::STANDARD.decode(GOOGLE_DEK).unwrap(),
+        key_file,
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn digest_of_legacy_wrapped_dek() {
+    let rsa = Rsa::generate(2048).unwrap();
+    let app = validating_app(&rsa).await;
+
+    let (status, body) = post_json_raw(
+        &app,
+        DigestRequest {
+            authorization: migration_authz_token(&rsa, Some(USER), "verifier", DRIVE_RESOURCE),
+            wrapped_key: legacy_google_dek(GOOGLE_CSE_KEY_FILE),
+            reason: String::new(),
+        },
+        "/google_cse/digest",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(field(&body, "resource_key_hash"), google_dek_hash());
+}
+
 #[tokio::test]
 async fn digest_rejects_authz_without_email() {
     let rsa = Rsa::generate(2048).unwrap();
@@ -937,12 +972,9 @@ async fn two_kacls(
     }]);
     let kms_b = Box::pin(test_utils::test_kms_with_google_cse(clap_b)).await;
     let app_b = test_utils::test_app_with_kms(kms_b.clone(), Some(config_b.clone())).await;
-    import_google_cse_key_file_with_access(
-        &app_b,
-        "../../documentation/docs/google_cse/original_kms_cse_key.demo.key.json",
-    )
-    .await
-    .unwrap();
+    import_google_cse_key_file_with_access(&app_b, ORIGINAL_KMS_CSE_KEY_FILE)
+        .await
+        .unwrap();
     let wrapped_on_b = wrap_dek(&app_b, rsa, "").await;
     let original_kacls_url =
         test_utils::spawn_google_cse_http_server(kms_b, Some(config_b), listener_b);
@@ -1059,6 +1091,70 @@ async fn rewrap_from_self_unwraps_locally() {
         .await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(field(&body, "key"), DEK);
+    }
+}
+
+/// A rewrap returns a legacy (KMS <= 4.18, RFC 5649) DEK re-wrapped as AES-GCM bound to the
+/// resource, whether this KACLS or the original one unwraps it.
+#[actix_web::test]
+async fn rewrap_upgrades_legacy_dek() {
+    let rsa = Rsa::generate(2048).unwrap();
+    let two_kacls = Box::pin(two_kacls(&rsa)).await;
+    let cse_config_a = Arc::new(Some(two_kacls.config_a));
+
+    for (original_kacls_url, wrapped_key) in [
+        (
+            LOCAL_KACLS_URL.to_owned(),
+            legacy_google_dek(GOOGLE_CSE_KEY_FILE),
+        ),
+        (
+            two_kacls.original_kacls_url.clone(),
+            legacy_google_dek(ORIGINAL_KMS_CSE_KEY_FILE),
+        ),
+    ] {
+        let rewrapped = rewrap_with_client(
+            &actix_web::test::TestRequest::default().to_http_request(),
+            RewrapRequest {
+                authorization: migration_authz_token(&rsa, Some(USER), "migrator", DRIVE_RESOURCE),
+                original_kacls_url: original_kacls_url.clone(),
+                reason: String::new(),
+                wrapped_key,
+            },
+            LOCAL_KACLS_URL,
+            &cse_config_a,
+            &two_kacls.kms_a,
+            async |url: &str| {
+                if url == LOCAL_KACLS_URL {
+                    Err(KmsError::ServerError(format!("unexpected call to {url}")))
+                } else {
+                    Ok(reqwest::Client::new())
+                }
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{original_kacls_url}: {e}"));
+
+        assert_eq!(rewrapped.resource_key_hash, google_dek_hash());
+        // AES-GCM: nonce (12) + DEK (34) + tag (16)
+        assert_eq!(
+            general_purpose::STANDARD
+                .decode(&rewrapped.wrapped_key)
+                .unwrap()
+                .len(),
+            62
+        );
+        let (status, body) = post_json_raw(
+            &two_kacls.app_a,
+            unwrap_request(
+                authn_token(&rsa, Some(USER), None),
+                authz(&rsa, Some(USER), "reader"),
+                rewrapped.wrapped_key,
+            ),
+            "/google_cse/unwrap",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(field(&body, "key"), GOOGLE_DEK);
     }
 }
 

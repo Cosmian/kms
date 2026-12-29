@@ -17,10 +17,10 @@ use super::{
     },
     kmip_objects::{Certificate, Object, ObjectType},
     kmip_types::{
-        AttributeReference, CertificateRequestType, CryptographicParameters, DerivationMethod,
-        KeyCompressionType, KeyFormatType, ObjectGroupMember, OperationEnumeration,
-        ProtectionStorageMasks, QueryFunction, SplitKeyMethod, StorageStatusMask, UniqueIdentifier,
-        UsageLimits, ValidityIndicator,
+        AdjustmentType, AdjustmentValue, AttributeReference, CertificateRequestType,
+        CryptographicParameters, DerivationMethod, KeyCompressionType, KeyFormatType,
+        ObjectGroupMember, OperationEnumeration, ProtectionStorageMasks, QueryFunction,
+        SplitKeyMethod, StorageStatusMask, UniqueIdentifier, UsageLimits, ValidityIndicator,
     },
 };
 use crate::{
@@ -91,6 +91,10 @@ pub enum Operation {
     ActivateResponse(ActivateResponse),
     AddAttribute(AddAttribute),
     AddAttributeResponse(AddAttributeResponse),
+    AdjustAttribute(AdjustAttribute),
+    AdjustAttributeResponse(AdjustAttributeResponse),
+    Archive(Archive),
+    ArchiveResponse(ArchiveResponse),
     Certify(Box<Certify>),
     CertifyResponse(CertifyResponse),
     Check(Check),
@@ -123,6 +127,8 @@ pub enum Operation {
     GetConstraints(GetConstraints),
     GetConstraintsResponse(GetConstraintsResponse),
     GetResponse(Box<GetResponse>),
+    GetUsageAllocation(GetUsageAllocation),
+    GetUsageAllocationResponse(GetUsageAllocationResponse),
     Hash(Hash),
     HashResponse(HashResponse),
     Import(Box<Import>),
@@ -155,6 +161,8 @@ pub enum Operation {
     QueryResponse(Box<QueryResponse>),
     ReCertify(Box<ReCertify>),
     ReCertifyResponse(ReCertifyResponse),
+    Recover(Recover),
+    RecoverResponse(RecoverResponse),
     ReKey(Box<ReKey>),
     ReKeyKeyPair(Box<ReKeyKeyPair>),
     ReKeyKeyPairResponse(ReKeyKeyPairResponse),
@@ -171,6 +179,8 @@ pub enum Operation {
     SetConstraintsResponse(SetConstraintsResponse),
     SetAttribute(SetAttribute),
     SetAttributeResponse(SetAttributeResponse),
+    SetDefaults(SetDefaults),
+    SetDefaultsResponse(SetDefaultsResponse),
     Sign(Sign),
     SignResponse(SignResponse),
     SignatureVerify(SignatureVerify),
@@ -187,6 +197,10 @@ impl Display for Operation {
             Self::ActivateResponse(op) => write!(f, "{op}")?,
             Self::AddAttribute(op) => write!(f, "{op}")?,
             Self::AddAttributeResponse(op) => write!(f, "{op}")?,
+            Self::AdjustAttribute(op) => write!(f, "{op}")?,
+            Self::AdjustAttributeResponse(op) => write!(f, "{op}")?,
+            Self::Archive(op) => write!(f, "{op}")?,
+            Self::ArchiveResponse(op) => write!(f, "{op}")?,
             Self::Certify(op) => write!(f, "{op}")?,
             Self::CertifyResponse(op) => write!(f, "{op}")?,
             Self::Check(op) => write!(f, "{op}")?,
@@ -223,6 +237,8 @@ impl Display for Operation {
             Self::GetResponse(op) => write!(f, "{op}")?,
             Self::GetConstraints(op) => write!(f, "{op}")?,
             Self::GetConstraintsResponse(op) => write!(f, "{op}")?,
+            Self::GetUsageAllocation(op) => write!(f, "{op}")?,
+            Self::GetUsageAllocationResponse(op) => write!(f, "{op}")?,
             Self::Hash(op) => write!(f, "{op}")?,
             Self::HashResponse(op) => write!(f, "{op}")?,
             Self::Import(op) => write!(f, "{op}")?,
@@ -255,6 +271,8 @@ impl Display for Operation {
             Self::QueryResponse(op) => write!(f, "{op}")?,
             Self::ReCertify(op) => write!(f, "{op}")?,
             Self::ReCertifyResponse(op) => write!(f, "{op}")?,
+            Self::Recover(op) => write!(f, "{op}")?,
+            Self::RecoverResponse(op) => write!(f, "{op}")?,
             Self::ReKey(op) => write!(f, "{op}")?,
             Self::ReKeyKeyPair(op) => write!(f, "{op}")?,
             Self::ReKeyKeyPairResponse(op) => write!(f, "{op}")?,
@@ -271,6 +289,8 @@ impl Display for Operation {
             Self::SetConstraintsResponse(op) => write!(f, "{op}")?,
             Self::SetAttribute(op) => write!(f, "{op}")?,
             Self::SetAttributeResponse(op) => write!(f, "{op}")?,
+            Self::SetDefaults(op) => write!(f, "{op}")?,
+            Self::SetDefaultsResponse(op) => write!(f, "{op}")?,
             Self::Sign(op) => write!(f, "{op}")?,
             Self::SignResponse(op) => write!(f, "{op}")?,
             Self::SignatureVerify(op) => write!(f, "{op}")?,
@@ -290,6 +310,8 @@ impl Operation {
             // All Response variants
             Self::ActivateResponse(_)
             | Self::AddAttributeResponse(_)
+            | Self::AdjustAttributeResponse(_)
+            | Self::ArchiveResponse(_)
             | Self::CertifyResponse(_)
             | Self::CheckResponse(_)
             | Self::CreateKeyPairResponse(_)
@@ -306,6 +328,7 @@ impl Operation {
             | Self::GetConstraintsResponse(_)
             | Self::GetAttributesResponse(_)
             | Self::GetResponse(_)
+            | Self::GetUsageAllocationResponse(_)
             | Self::HashResponse(_)
             | Self::ImportResponse(_)
             | Self::JoinSplitKeyResponse(_)
@@ -320,6 +343,7 @@ impl Operation {
             | Self::PingResponse(_)
             | Self::QueryResponse(_)
             | Self::ReCertifyResponse(_)
+            | Self::RecoverResponse(_)
             | Self::ReKeyKeyPairResponse(_)
             | Self::ReKeyResponse(_)
             | Self::RegisterResponse(_)
@@ -328,6 +352,7 @@ impl Operation {
             | Self::RNGSeedResponse(_)
             | Self::SetConstraintsResponse(_)
             | Self::SetAttributeResponse(_)
+            | Self::SetDefaultsResponse(_)
             | Self::SignResponse(_)
             | Self::SignatureVerifyResponse(_)
             | Self::ValidateResponse(_) => Direction::Response,
@@ -346,6 +371,10 @@ impl Operation {
             Self::AddAttribute(_) | Self::AddAttributeResponse(_) => {
                 OperationEnumeration::AddAttribute
             }
+            Self::AdjustAttribute(_) | Self::AdjustAttributeResponse(_) => {
+                OperationEnumeration::AdjustAttribute
+            }
+            Self::Archive(_) | Self::ArchiveResponse(_) => OperationEnumeration::Archive,
             Self::Certify(_) | Self::CertifyResponse(_) => OperationEnumeration::Certify,
             Self::Check(_) | Self::CheckResponse(_) => OperationEnumeration::Check,
             Self::Create(_) | Self::CreateResponse(_) => OperationEnumeration::Create,
@@ -376,6 +405,9 @@ impl Operation {
             Self::GetAttributes(_) | Self::GetAttributesResponse(_) => {
                 OperationEnumeration::GetAttributes
             }
+            Self::GetUsageAllocation(_) | Self::GetUsageAllocationResponse(_) => {
+                OperationEnumeration::GetUsageAllocation
+            }
             Self::Hash(_) | Self::HashResponse(_) => OperationEnumeration::Hash,
             Self::Import(_) | Self::ImportResponse(_) => OperationEnumeration::Import,
             Self::JoinSplitKey(_) | Self::JoinSplitKeyResponse(_) => {
@@ -394,6 +426,7 @@ impl Operation {
             Self::Ping(_) | Self::PingResponse(_) => OperationEnumeration::Ping,
             Self::Query(_) | Self::QueryResponse(_) => OperationEnumeration::Query,
             Self::ReCertify(_) | Self::ReCertifyResponse(_) => OperationEnumeration::ReCertify,
+            Self::Recover(_) | Self::RecoverResponse(_) => OperationEnumeration::Recover,
             Self::Register(_) | Self::RegisterResponse(_) => OperationEnumeration::Register,
             Self::ReKey(_) | Self::ReKeyResponse(_) => OperationEnumeration::ReKey,
             Self::ReKeyKeyPair(_) | Self::ReKeyKeyPairResponse(_) => {
@@ -409,6 +442,9 @@ impl Operation {
             }
             Self::SetAttribute(_) | Self::SetAttributeResponse(_) => {
                 OperationEnumeration::SetAttribute
+            }
+            Self::SetDefaults(_) | Self::SetDefaultsResponse(_) => {
+                OperationEnumeration::SetDefaults
             }
             Self::Sign(_) | Self::SignResponse(_) => OperationEnumeration::Sign,
             Self::SignatureVerify(_) | Self::SignatureVerifyResponse(_) => {
@@ -824,6 +860,125 @@ impl Display for SetConstraintsResponse {
         write!(f, "SetConstraintsResponse {{}}")
     }
 }
+
+/// Set Defaults (KMIP 2.1 §6.1.53): sets the defaults the server applies to objects it
+/// creates. Absent Defaults Information clears them.
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug, Default)]
+#[serde(rename_all = "PascalCase")]
+pub struct SetDefaults {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub defaults_information: Option<DefaultsInformation>,
+}
+
+impl_display!(SetDefaults, "SetDefaults", { opt defaults_information });
+
+/// Response to a [`SetDefaults`] request (empty payload).
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug, Default)]
+pub struct SetDefaultsResponse;
+
+impl Display for SetDefaultsResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "SetDefaultsResponse {{}}")
+    }
+}
+
+/// Archive (KMIP 2.1 §6.1.4): tells the server the object may be moved off-line. Only an
+/// indication: the server policy decides what archiving does. Absent Unique Identifier means
+/// the ID Placeholder.
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct Archive {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unique_identifier: Option<UniqueIdentifier>,
+}
+
+impl_display!(Archive, "Archive", { opt unique_identifier });
+
+/// Response to an [`Archive`] request.
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct ArchiveResponse {
+    pub unique_identifier: UniqueIdentifier,
+}
+
+impl_display!(ArchiveResponse, "ArchiveResponse", { req unique_identifier });
+
+/// Recover (KMIP 2.1 §6.1.42): asks the server to bring an archived object back on-line.
+/// Absent Unique Identifier means the ID Placeholder.
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct Recover {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unique_identifier: Option<UniqueIdentifier>,
+}
+
+impl_display!(Recover, "Recover", { opt unique_identifier });
+
+/// Response to a [`Recover`] request.
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct RecoverResponse {
+    pub unique_identifier: UniqueIdentifier,
+}
+
+impl_display!(RecoverResponse, "RecoverResponse", { req unique_identifier });
+
+/// Adjust Attribute (KMIP 2.1 §6.1.3, Table 170): increments, decrements or negates the value
+/// of a single-instance attribute. An absent Adjustment Value means the default amount
+/// (1, or 1 second for a Date-Time); an absent Unique Identifier means the ID Placeholder.
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct AdjustAttribute {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unique_identifier: Option<UniqueIdentifier>,
+    pub attribute_reference: AttributeReference,
+    pub adjustment_type: AdjustmentType,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adjustment_value: Option<AdjustmentValue>,
+}
+
+impl_display!(AdjustAttribute, "AdjustAttribute", {
+    opt unique_identifier,
+    req attribute_reference,
+    req adjustment_type,
+    opt adjustment_value,
+});
+
+/// Response to an [`AdjustAttribute`] request.
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct AdjustAttributeResponse {
+    pub unique_identifier: UniqueIdentifier,
+}
+
+impl_display!(AdjustAttributeResponse, "AdjustAttributeResponse", { req unique_identifier });
+
+/// Get Usage Allocation (KMIP 2.1 §6.1.23, Table 232): reserves `usage_limits_count` units of
+/// the object's Usage Limits for client-side protection. Absent Unique Identifier means the
+/// ID Placeholder.
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct GetUsageAllocation {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unique_identifier: Option<UniqueIdentifier>,
+    pub usage_limits_count: i64,
+}
+
+impl_display!(GetUsageAllocation, "GetUsageAllocation", {
+    opt unique_identifier,
+    req usage_limits_count,
+});
+
+/// Response to a [`GetUsageAllocation`] request.
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
+#[serde(rename_all = "PascalCase")]
+pub struct GetUsageAllocationResponse {
+    pub unique_identifier: UniqueIdentifier,
+}
+
+impl_display!(GetUsageAllocationResponse, "GetUsageAllocationResponse", {
+    req unique_identifier
+});
 
 /// Get Constraints (KMIP 2.1 §6.1.22): returns the constraints applied to operations that
 /// create Managed Objects (empty payload).

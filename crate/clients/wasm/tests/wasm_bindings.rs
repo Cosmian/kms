@@ -466,6 +466,45 @@ fn test_parse_activate_ttlv_response() {
 }
 
 #[wasm_bindgen_test]
+fn test_archive_and_recover_ttlv_requests() {
+    let ttlv = |r: Result<JsValue, JsValue>| {
+        js_sys::JSON::stringify(&r.expect("request"))
+            .unwrap()
+            .as_string()
+            .unwrap()
+    };
+    let archive = ttlv(w::archive_ttlv_request("kid-1".to_owned()));
+    assert!(archive.contains(r#""tag":"Archive""#), "{archive}");
+    assert!(archive.contains(r#""value":"kid-1""#), "{archive}");
+    let recover = ttlv(w::recover_ttlv_request("kid-2".to_owned()));
+    assert!(recover.contains(r#""tag":"Recover""#), "{recover}");
+    assert!(recover.contains(r#""value":"kid-2""#), "{recover}");
+    // Tags are sent as a JSON array in the Unique Identifier text string.
+    let by_tags = ttlv(w::archive_ttlv_request(r#"["t1"]"#.to_owned()));
+    assert!(by_tags.contains(r#"[\"t1\"]"#), "{by_tags}");
+}
+
+#[wasm_bindgen_test]
+fn test_parse_archive_and_recover_ttlv_responses() {
+    assert!(
+        w::parse_archive_ttlv_response(
+            r#"{"tag":"ArchiveResponse","value":[{"tag":"UniqueIdentifier","type":"TextString","value":"kid"}]}"#,
+        )
+        .is_ok()
+    );
+    assert!(
+        w::parse_recover_ttlv_response(
+            r#"{"tag":"RecoverResponse","value":[{"tag":"UniqueIdentifier","type":"TextString","value":"kid"}]}"#,
+        )
+        .is_ok()
+    );
+    // The Unique Identifier is mandatory in both responses.
+    assert!(w::parse_archive_ttlv_response(r#"{"tag":"ArchiveResponse","value":[]}"#).is_err());
+    assert!(w::parse_recover_ttlv_response("{}").is_err());
+    assert!(w::parse_archive_ttlv_response("not json").is_err());
+}
+
+#[wasm_bindgen_test]
 fn test_cc_requests() {
     assert!(
         w::create_cc_master_keypair_ttlv_request("{}", vec![], false, JsValue::UNDEFINED).is_ok()

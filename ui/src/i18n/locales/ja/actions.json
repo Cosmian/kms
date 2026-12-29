@@ -904,6 +904,28 @@
         "disableResponseTitle": "無効化のレスポンス",
         "enableResponseTitle": "有効化のレスポンス"
     },
+    "objectsArchive": {
+        "archiveTitle": "オブジェクトのアーカイブ",
+        "recoverTitle": "アーカイブされたオブジェクトのリカバー",
+        "archiveIntro": "アーカイブ日 (Archive Date) を設定してオブジェクトをアーカイブ済みにします (KMIP Archive 操作)。すでにアーカイブ済みのオブジェクトをアーカイブすると Object_Archived で失敗します。",
+        "recoverIntro": "Archive で設定されたアーカイブ日を削除します (KMIP Recover 操作)。アーカイブされていないオブジェクトをリカバーしても何も変わりません。",
+        "notAState": "アーカイブはライフサイクル状態を変更しません。オブジェクトはオンラインのまま使用でき、検索では状態の横に「アーカイブ済み」タグ付きで引き続き表示されます。",
+        "ownerOnly": "オブジェクトをアーカイブまたはリカバーできるのは、その所有者または暗号責任者(Crypto Officer)のみです。",
+        "identification": "オブジェクトの識別(必須)",
+        "objectIdLabel": "オブジェクト ID",
+        "objectIdHelp": "オブジェクトの一意識別子",
+        "enterObjectId": "オブジェクト ID を入力",
+        "tagsHelp": "オブジェクト ID の代わりに: 単一のオブジェクトを識別するタグを指定します",
+        "archiveSubmit": "オブジェクトをアーカイブ",
+        "recoverSubmit": "オブジェクトをリカバー",
+        "missingIdentifier": "オブジェクトの識別子またはタグがありません。",
+        "archiveSuccess": "{{objectId}} をアーカイブしました。",
+        "recoverSuccess": "{{objectId}} をリカバーしました。",
+        "archiveError": "アーカイブに失敗しました: {{error}}",
+        "recoverError": "リカバーに失敗しました: {{error}}",
+        "archiveResponseTitle": "アーカイブのレスポンス",
+        "recoverResponseTitle": "リカバーのレスポンス"
+    },
     "objectsReKey": {
         "titleSymmetric": "共通鍵の鍵の更新",
         "descSymmetric": "既存の共通鍵を更新し、新しい鍵値を生成します。",

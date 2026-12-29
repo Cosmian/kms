@@ -38,7 +38,8 @@ The following table shows operation support across all KMIP versions.
 | --------- | :-----: | :-----: | :-----: | :-----: | :-----: | :-----: | :-----: |
 | Activate               |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Add Attribute          |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
-| Archive                |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
+| Adjust Attribute       |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |
+| Archive                |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Cancel                 |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
 | Certify                |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Check                  |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
@@ -58,7 +59,7 @@ The following table shows operation support across all KMIP versions.
 | Get Attribute List     |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Get Attributes         |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Get Constraints        |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |    ✅    |
-| Get Usage Allocation   |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
+| Get Usage Allocation   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Hash                   |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Import                 |   N/A   |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |
 | Join Split Key         |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
@@ -79,11 +80,12 @@ The following table shows operation support across all KMIP versions.
 | Re-certify             |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Re-key                 |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Re-key Key Pair        |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
-| Recover                |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
+| Recover                |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Register               |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Revoke                 |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Set Attribute (Modify) |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |
 | Set Constraints        |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |    ✅    |
+| Set Defaults           |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |   N/A   |    ✅    |
 | Sign                   |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Signature Verify       |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | Validate               |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
@@ -121,11 +123,49 @@ The following table shows operation support across all KMIP versions.
 - Tickets and constraints are held in memory only: they are lost on restart and not shared
   between server instances.
 
+### Archive, Adjust Attribute, usage allocations and defaults
+
+- **[Archive and Recover](_archive.md)**: Archive records the request only: it sets the
+  Archive Date and the Last Change Date, and the object stays on-line and usable (see the
+  [managed-object lifecycle](lifecycle.md)). Only the owner or an active Crypto Officer may archive
+  (else `Permission Denied`); archiving an archived object returns `Object Archived`.
+  **Recover** deletes the Archive Date; on an object that is not archived it succeeds without
+  change. Objects stored on an HSM return `Feature Not Supported`, destroyed objects
+  `Item Not Found`. An Archive Date sent in a Create, Create Key Pair or Register request is
+  ignored, and a Re-key or Re-certify replacement starts without one.
+- **Adjust Attribute** follows the Set Attribute rules (Set Attribute grant, owner or Crypto
+  Officer; attribute and lifecycle checks) and is atomic:
+    - intervals (Protection Period, Rotate Interval, Rotate Offset): Increment or Decrement by
+    the Adjustment Value (default 1, absent attribute starts at 0); a result outside 0 to
+    2^32-1 returns `Numeric Range`;
+    - dates (Activation, Deactivation, Process Start and Protect Stop Date): Increment or Decrement
+    by a number of seconds; an absent date returns `Item Not Found`;
+    - booleans (Sensitive, Extractable, Quantum Safe, Rotate Automatic): Negate only (absent is
+    false);
+    - any other combination returns `Invalid Data Type`, a read-only attribute (including Lease
+    Time, not modifiable by clients) `Read Only Attribute`, a vendor attribute or HSM object
+    `Feature Not Supported`.
+- **Get Usage Allocation** takes a positive Usage Limits Count (else `Invalid Field`) from the
+  Usage Limits of an Active symmetric, private or public key that has an Encrypt, Sign, MAC
+  Generate or Wrap Key usage, before its Protect Stop Date (else `Wrong Key Lifecycle State`).
+  The Count is shared with server-side Encrypt, Sign and MAC. It needs the owner, the Crypto
+  Officer or an Encrypt/MAC (symmetric), Sign (private) or Encrypt (public) grant; a Get grant
+  implies them. A key without Usage Limits returns `Attribute Not Found`; a count above the
+  remaining one `Usage Limit Exceeded`.
+- **Set Defaults** requires the Crypto Officer role (`Permission Denied` otherwise or when none is
+  configured); missing or empty Defaults Information clears them. Allowed attributes:
+  Cryptographic Algorithm, Length, Domain Parameters and Parameters, Cryptographic Usage Mask,
+  Sensitive, Extractable, Object Group, Usage Limits, Protection Level, Protection Period and
+  Quantum Safe (else `Invalid Field`). Defaults fill omitted attributes of Create and Create Key
+  Pair requests only (Object Group defaults apply to the listed groups only; an empty Object
+  Groups structure returns `Invalid Field`) and are re-checked against the algorithm policy.
+  Query with Query Defaults Information returns them. They are held in memory only: lost on
+  restart and not shared between server instances.
+
 PKCS#11 needs an HSM and a configured Crypto Officer; Query lists it only when both are configured.
 
 - **Query Profiles** returns one Profile Information: Baseline Server (KMIP 2.0, 2.1); KMIP
-  1.3/1.4 clients receive the vendor extension `KMIP21` (`0x80000001`) instead. KMIP 1.0–1.2
-  clients receive neither Profile nor Validation Information, which those versions do not define.
+  1.3/1.4 clients receive the vendor extension `KMIP21` (`0x80000001`) instead.
 - **Query Validations** returns, in FIPS builds, the NIST CMVP certificate #5586 of the OpenSSL
   FIPS Provider 3.5.9 (FIPS 140-3, level 1, software), fixed at build time even when
   `OPENSSL_MODULES` points to another FIPS provider; non-FIPS builds return no Validation
@@ -222,8 +262,8 @@ The following table shows transparent key structure support across all KMIP vers
 | DSA Public Key           |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | RSA Private Key          |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | RSA Public Key           |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
-| DH Private Key           |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
-| DH Public Key            |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
+| DH Private Key           |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
+| DH Public Key            |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | EC Private Key           |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |
 | EC Public Key            |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | ECDSA Private Key        |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |   N/A   |   N/A   |
@@ -233,7 +273,7 @@ The following table shows transparent key structure support across all KMIP vers
 | ECMQV Private Key        |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |   N/A   |   N/A   |
 | ECMQV Public Key         |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |   N/A   |   N/A   |
 
-Note: EC/ECDSA/ECDH and transparent DSA structures are supported; DH and ECMQV are not implemented.
+Note: EC/ECDSA/ECDH and transparent DSA structures are supported; transparent DH structures are supported in non-FIPS builds only; ECMQV is not implemented.
 
 ### Attributes
 
@@ -395,3 +435,15 @@ Notes:
   Encrypt with a 3DES key returns `Unsupported Cryptographic Parameters`.
 - **Set Constraints requires the Crypto Officer role.** KMIP 2.1 §6.1.52 sets no authorization
   rule for it; requiring a configured Crypto Officer is an implementation choice.
+- **Set Defaults requires the Crypto Officer role.** KMIP 2.1 §6.1.53 sets no authorization
+  rule for it; requiring a configured Crypto Officer is an implementation choice.
+- **Archived objects stay on-line.** KMIP 2.1 §6.1.4: Archive "is used to specify that a Managed
+  Object MAY be archived." The server only records the Archive Date; a Locate with only
+  Archival Storage in its Storage Status Mask returns no object. See
+  [Archive and Recover](_archive.md) and the [managed-object lifecycle](lifecycle.md).
+- **Adjust Attribute does not adjust vendor attributes.** They return `Feature Not Supported`.
+- **JSON mask strings are not supported yet.** KMIP Profiles 2.1 §5.5.1.6.4: "Integer mask
+  values can also be encoded as a String containing mask components. JSON uses | as the
+  separator." The server accepts only a JSON number or a `0x` hex string for Cryptographic Usage
+  Mask and Storage Status Mask; a string such as `"Encrypt|Decrypt"` fails with
+  `Invalid value for integer hex String`.

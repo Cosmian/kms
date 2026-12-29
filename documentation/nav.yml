@@ -51,6 +51,7 @@ nav:
           - Introduction: kmip_support/introduction/index.md
           - KMIP support summary: kmip_support/support.md
           - Supported Objects: kmip_support/objects.md
+          - Managed-object lifecycle: kmip_support/lifecycle.md
           - Supported Formats: kmip_support/formats.md
           - Objects Tagging: kmip_support/tagging.md
           - Attributes Extensions: kmip_support/attributes.md
@@ -59,11 +60,13 @@ nav:
           - Bulk mode with Messages: kmip_support/messages.md
           - Operations:
               - Operations: kmip_support/operations.md
+              - Activate: kmip_support/_activate.md
               - Attributes:
                   - Get: kmip_support/attributes/_get_attributes.md
                   - Set: kmip_support/attributes/_set_attributes.md
                   - Modify: kmip_support/attributes/_modify_attribute.md
                   - Delete: kmip_support/attributes/_delete_attributes.md
+              - Archive and Recover: kmip_support/_archive.md
               - Certify: kmip_support/_certify.md
               - Create: kmip_support/_create.md
               - Create Key Pair: kmip_support/_create_key_pair.md

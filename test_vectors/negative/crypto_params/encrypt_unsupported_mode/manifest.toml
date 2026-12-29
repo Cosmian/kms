@@ -1,4 +1,4 @@
-name = "Negative: Encrypt With Unsupported Block Cipher Mode (CTR)"
+name = "Negative: Encrypt With Unsupported Block Cipher Mode (PCBC)"
 description = "Tests that AES encryption fails with an unsupported BlockCipherMode"
 
 [[steps]]
@@ -11,7 +11,7 @@ key_id = "UniqueIdentifier"
 
 [[steps]]
 operation = "Encrypt"
-request = "step2_encrypt_ctr.json"
+request = "step2_encrypt_pcbc.json"
 assert_success = false
 assert_error_reason = "Unsupported_Cryptographic_Parameters"
 assert_error_contains = "not supported"

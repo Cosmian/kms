@@ -1,5 +1,5 @@
 name = "Negative: Encrypt - Invalid Field"
-description = "Tests that Encrypt rejects an unsupported field value (OFB mode) with Unsupported_Cryptographic_Parameters, listed in the KMIP 2.1 Encrypt error table"
+description = "Tests that Encrypt rejects an unsupported field value (PCBC mode) with Unsupported_Cryptographic_Parameters, listed in the KMIP 2.1 Encrypt error table"
 
 [[steps]]
 operation = "Create"

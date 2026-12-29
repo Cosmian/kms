@@ -1221,6 +1221,47 @@ async fn objects_row(pg: &PgPool, uid: &str) -> DbResult<Option<String>> {
         .map(|row| row.get(0)))
 }
 
+/// How many rows of `uid` every table that keys rows by an object identifier holds.
+async fn uid_rows(pg: &PgPool, uid: &str) -> DbResult<i64> {
+    pg.raw_pool()
+        .get()
+        .await
+        .map_err(DbError::from)?
+        .query_one(
+            "SELECT (SELECT count(*) FROM objects WHERE id = $1) \
+                  + (SELECT count(*) FROM tags WHERE id = $1) \
+                  + (SELECT count(*) FROM read_access WHERE id = $1) \
+                  + (SELECT count(*) FROM object_attributes WHERE id = $1) \
+                  + (SELECT count(*) FROM object_state_events WHERE object_id = $1);",
+            &[&uid],
+        )
+        .await
+        .map_err(DbError::from)
+        .map(|row| row.get(0))
+}
+
+/// The documented operator repair of a deleted UID that was created in both regions (see
+/// `multi_region.md`, "Client-chosen unique identifiers"): the same statements as `delete`.
+async fn repair_deleted_uid(pg: &PgPool, uid: &str) -> DbResult<()> {
+    let mut client = pg.raw_pool().get().await.map_err(DbError::from)?;
+    let tx = client.transaction().await.map_err(DbError::from)?;
+    for statement in [
+        "DELETE FROM object_state_event_tombstones WHERE event_id IN \
+         (SELECT event_id FROM object_state_events WHERE object_id = $1)",
+        "DELETE FROM object_state_events WHERE object_id = $1",
+        "DELETE FROM objects WHERE id = $1",
+        "DELETE FROM tags WHERE id = $1",
+        "DELETE FROM object_attributes WHERE id = $1",
+        "DELETE FROM read_access WHERE id = $1",
+    ] {
+        tx.execute(statement, &[&uid])
+            .await
+            .map_err(DbError::from)?;
+    }
+    tx.commit().await.map_err(DbError::from)?;
+    Ok(())
+}
+
 #[ignore = "Orchestrated by `mise run test:db:pgedge` (requires the pgedge Docker Compose profile)."]
 #[tokio::test]
 pub(crate) async fn test_db_pgedge_active_active() -> DbResult<()> {
@@ -1832,6 +1873,49 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
             "S14: {}",
             s14_failures.join("; ")
         )));
+    }
+
+    // S16: a UID created in both regions while partitioned, then deleted in one of them, ends
+    // with the object in one region only (Spock replicates a delete by primary key and has no
+    // tombstone, so the other region's insert resurrects the row on the deleting node). Running
+    // the documented repair (`repair_deleted_uid`) on every node that still holds the UID must
+    // leave no row of it on either node.
+    for ((first, second), deleter_is_first) in [
+        ((&pg1, &pg2), true),
+        ((&pg1, &pg2), false),
+        ((&pg2, &pg1), true),
+        ((&pg2, &pg1), false),
+    ] {
+        let uid = Uuid::new_v4().to_string();
+        let tags = HashSet::from(["s16".to_owned()]);
+        set_replication(&pg1, &pg2, false).await?;
+        first
+            .create(Some(uid.clone()), &owner, &key_obj, &attrs, &tags, "")
+            .await?;
+        second
+            .create(Some(uid.clone()), &owner, &other_key, &attrs, &tags, "")
+            .await?;
+        let deleter = if deleter_is_first { first } else { second };
+        deleter.delete(&uid).await?;
+        set_replication(&pg1, &pg2, true).await?;
+        sync_both(&pg1, &pg2).await?;
+        for pg in [&pg1, &pg2] {
+            if objects_row(pg, &uid).await?.is_some() {
+                repair_deleted_uid(pg, &uid).await?;
+            }
+        }
+        sync_both(&pg1, &pg2).await?;
+        for (name, pg) in [("pg1", &pg1), ("pg2", &pg2)] {
+            let left = uid_rows(pg, &uid).await?;
+            if left != 0 {
+                return Err(DbError::ServerError(format!(
+                    "S16 {name}: {left} rows of {uid} remain after the repair (deleter first: \
+                     {deleter_is_first})"
+                )));
+            }
+            // The repair is idempotent: a node that no longer holds the UID deletes it as a no-op.
+            pg.delete(&uid).await?;
+        }
     }
 
     // S15: a node whose clock stepped back still replicates its updates: the `written_at` check

@@ -22,10 +22,25 @@ response header.
 
 Decryption is supported for symmetric keys, private keys, and OpenPGP secret keys (`PGPKey`, non-FIPS mode). To see the list of supported cryptographic algorithms, please refer to [Supported Algorithms](../certifications_and_compliance/cryptographic_algorithms/algorithms.md).
 
-AEAD tags (GCM, ChaCha20-Poly1305) must be 12 to 16 bytes long, and match the `Tag Length` when the request gives one;
-a shorter or mismatching tag fails with `Invalid Field`, and an invalid declared `Tag Length` with
-`Bad Cryptographic Parameters`. A mode that needs an IV fails with `Missing Initialization Vector` when none is sent;
+AEAD tags (GCM, ChaCha20-Poly1305) must be 12 to 16 bytes long, AES-CCM tags (non-FIPS) exactly 16 bytes, and match
+the `Tag Length` when the request gives one;
+a shorter or mismatching tag fails with `Invalid Field`, a missing or empty tag with `Cryptographic Failure`, and an
+invalid declared `Tag Length` with `Bad Cryptographic Parameters`. A non-empty tag sent with a mode that has none
+(CBC, ECB, XTS, CTR, CFB, OFB, pure ChaCha20, key wrap) fails with `Invalid Field`. A mode that needs an IV fails with
+`Missing Initialization Vector` when none is sent;
 an empty IV means an all-zero IV, and an IV of the wrong length fails with `Invalid Field`.
+As on [`Encrypt`](./_encrypt.md), `Fixed Field Length`, `Invocation Field Length`, `Counter Length` and
+`Initial Counter Value` in the request fail with `Unsupported Cryptographic Parameters`, also for bulk and multi-part
+decryption. Decrypt ignores them in the key's stored attributes, so data encrypted under such a key stays decryptable.
+
+KMIP 1.0 to 1.3 have no `Authenticated Encryption Tag` field: Encrypt appends the GCM or CCM tag to `Data`, and
+Decrypt splits the last 16 bytes of `Data` off as the tag when the request's `Cryptographic Parameters` name AES
+with GCM, GCM-SIV or CCM mode, or AES with no mode. Before KMIP 1.3, a Decrypt without `Cryptographic Parameters`
+is treated as AES-GCM; a KMIP 1.3 Decrypt without them keeps the whole `Data`, so send the block cipher mode.
+On a key whose stored mode has no tag (CTR, CBC, ECB, …), such a split tag fails with `Invalid Field`.
+
+Camellia-CBC, ARIA-GCM, ARIA-CBC and SM4-CBC (non-FIPS) take the IV, tag and padding described in
+[`Encrypt`](./_encrypt.md).
 
 Pure ChaCha20 (non-FIPS) follows the nonce rules of [`Encrypt`](./_encrypt.md): it needs a ChaCha20 key
 (`Bad Cryptographic Parameters` otherwise), the key's stored `IV Length` pins the nonce to 8 or 12 bytes, and a
@@ -43,7 +58,8 @@ request sets `Init Indicator`, the following ones send back the returned `Correl
 part that changes them fails with `Invalid Field`. `Init Indicator` and `Final Indicator` together without a
 `Correlation Value` make a single-part request. The `Correlation Value` is bound to the user, the operation and the
 key. The AEAD tag may be sent on the first or the final part; a final part with no tag fails with `Invalid Field`.
-Non-symmetric keys, HSM keys, XTS, key wrapping, GCM-SIV and pure ChaCha20 fail with `Feature Not Supported`.
+Non-symmetric keys, HSM keys, XTS, key wrapping, GCM-SIV, CTR, CFB, OFB, CCM, pure ChaCha20, Camellia, ARIA and SM4
+fail with `Feature Not Supported`.
 
 ![Multi-part decryption: init, correlation value and final part](diagrams/decrypt_multi-part.svg)
 

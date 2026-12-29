@@ -24,6 +24,11 @@ A 3DES (`THREE_DES`) key needs a `Cryptographic Length` of 112 or 168, the effec
 Any other value, including 192, returns `Invalid_Attribute_Value`. KMIP Profiles 2.1 §5.7.4 lists only 168; 112 is
 an extension (see the [deviations](./support.md#deviations-from-the-kmip-specification)).
 
+In non-FIPS builds, a `Camellia` or `ARIA` key takes a `Cryptographic Length` of 128, 192 or 256 (default 256) and an
+`SM4` key takes 128 (the default); any other length returns `Invalid_Attribute_Value`. These keys are used by
+[`Encrypt`](./_encrypt.md) and [`Decrypt`](./_decrypt.md). A FIPS build refuses them with `Feature_Not_Supported`
+("Camellia is not available in FIPS mode", and likewise for ARIA and SM4).
+
 A request that breaches the server constraints (see Set Constraints) returns `Constraint_Violation`.
 In FIPS mode, a ChaCha20 symmetric key returns `Unsupported_Cryptographic_Parameters` ("ChaCha20 is not available in
 FIPS mode"), and a ChaCha20-Poly1305 key returns it too ("ChaCha20-Poly1305 is not available in FIPS mode").

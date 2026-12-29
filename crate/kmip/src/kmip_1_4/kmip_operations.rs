@@ -63,6 +63,9 @@ debug_from_display!(
     SignatureVerifyResponse,
     MACVerifyResponse,
     RNGSeedResponse,
+    ArchiveResponse,
+    RecoverResponse,
+    GetUsageAllocationResponse,
 );
 
 /// Implements `TryFrom<kmip_2_1::kmip_operations::$t> for $t` for responses that only carry the
@@ -97,6 +100,9 @@ impl_try_from_uid_response!(
     RevokeResponse,
     DestroyResponse => trace,
     ImportResponse => trace,
+    ArchiveResponse,
+    RecoverResponse,
+    GetUsageAllocationResponse,
 );
 
 /// Implements `Display` as `"<Type> { unique_identifier: <id> }"`.
@@ -121,6 +127,9 @@ display_unique_identifier!(
     GetAttributesResponse,
     ActivateResponse,
     DestroyResponse,
+    ArchiveResponse,
+    RecoverResponse,
+    GetUsageAllocationResponse,
 );
 
 /// 4.1 Create
@@ -1319,20 +1328,33 @@ pub struct ObtainLeaseResponse {
     pub last_change_date: OffsetDateTime,
 }
 
-/// 4.18 Get Usage Allocation
+/// 4.18 Get Usage Allocation (KMIP 1.4 Table 208)
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct GetUsageAllocation {
-    pub unique_identifier: String,
+    /// The ID Placeholder when omitted
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unique_identifier: Option<String>,
+    /// Number of units the client needs to protect.
+    pub usage_limits_count: i64,
 }
 
-/// Response to a Get Usage Allocation request
+impl From<GetUsageAllocation> for kmip_2_1::kmip_operations::GetUsageAllocation {
+    fn from(request: GetUsageAllocation) -> Self {
+        Self {
+            unique_identifier: request
+                .unique_identifier
+                .map(kmip_2_1::kmip_types::UniqueIdentifier::TextString),
+            usage_limits_count: request.usage_limits_count,
+        }
+    }
+}
+
+/// Response to a Get Usage Allocation request (KMIP 1.4 Table 209)
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct GetUsageAllocationResponse {
     pub unique_identifier: String,
-    pub allocation_percent: i32,
-    pub amount_used: i32,
 }
 
 /// 4.19 Activate
@@ -1426,7 +1448,19 @@ pub struct DestroyResponse {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct Archive {
-    pub unique_identifier: String,
+    /// The ID Placeholder when omitted
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unique_identifier: Option<String>,
+}
+
+impl From<Archive> for kmip_2_1::kmip_operations::Archive {
+    fn from(archive: Archive) -> Self {
+        Self {
+            unique_identifier: archive
+                .unique_identifier
+                .map(kmip_2_1::kmip_types::UniqueIdentifier::TextString),
+        }
+    }
 }
 
 /// Response to an Archive request
@@ -1440,7 +1474,19 @@ pub struct ArchiveResponse {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct Recover {
-    pub unique_identifier: String,
+    /// The ID Placeholder when omitted
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unique_identifier: Option<String>,
+}
+
+impl From<Recover> for kmip_2_1::kmip_operations::Recover {
+    fn from(recover: Recover) -> Self {
+        Self {
+            unique_identifier: recover
+                .unique_identifier
+                .map(kmip_2_1::kmip_types::UniqueIdentifier::TextString),
+        }
+    }
 }
 
 /// Response to a Recover request
@@ -2830,6 +2876,7 @@ impl TryFrom<Operation> for kmip_2_1::kmip_operations::Operation {
         Ok(match value {
             Operation::Activate(activate) => Self::Activate(activate.into()),
             Operation::AddAttribute(add_attribute) => Self::AddAttribute(add_attribute.into()),
+            Operation::Archive(archive) => Self::Archive(archive.into()),
 
             Operation::Certify(certify) => Self::Certify(Box::new(certify.into())),
             // Operation::Check(check) => Self::Check(check.into()),
@@ -2859,9 +2906,9 @@ impl TryFrom<Operation> for kmip_2_1::kmip_operations::Operation {
             Operation::GetAttributeList(get_attribute_list) => {
                 Self::GetAttributeList(get_attribute_list.into())
             }
-            // Operation::GetUsageAllocation(get_usage_allocation) => {
-            //     Self::GetUsageAllocation(get_usage_allocation.into())
-            // }
+            Operation::GetUsageAllocation(get_usage_allocation) => {
+                Self::GetUsageAllocation(get_usage_allocation.into())
+            }
             Operation::Import(import) => Self::Import(Box::new((*import).into())),
             Operation::JoinSplitKey(join_split_key) => {
                 Self::JoinSplitKey(Box::new(join_split_key.into()))
@@ -2878,9 +2925,7 @@ impl TryFrom<Operation> for kmip_2_1::kmip_operations::Operation {
             // Operation::Poll(poll) => Self::Poll(poll.into()),
             Operation::Query(query) => Self::Query(query.into()),
             Operation::ReCertify(recertify) => Self::ReCertify(Box::new(recertify.into())),
-            // Operation::Recover(recover) => {
-            //     Self::Recover(recover.into())
-            // }
+            Operation::Recover(recover) => Self::Recover(recover.into()),
             Operation::Register(register) => Self::Register(Box::new(register.into())),
             Operation::ReKey(rekey) => Self::ReKey(Box::new(rekey.into())),
             Operation::ReKeyKeyPair(rekey_key_pair) => {
@@ -2915,6 +2960,9 @@ impl TryFrom<kmip_2_1::kmip_operations::Operation> for Operation {
             }
             kmip_2_1::kmip_operations::Operation::AddAttributeResponse(add_attribute_response) => {
                 Self::AddAttributeResponse(add_attribute_response.into())
+            }
+            kmip_2_1::kmip_operations::Operation::ArchiveResponse(archive_response) => {
+                Self::ArchiveResponse(archive_response.try_into().context("ArchiveResponse")?)
             }
 
             kmip_2_1::kmip_operations::Operation::CertifyResponse(certify_response) => {
@@ -2989,11 +3037,13 @@ impl TryFrom<kmip_2_1::kmip_operations::Operation> for Operation {
             kmip_2_1::kmip_operations::Operation::GetResponse(get_response) => {
                 Self::GetResponse((*get_response).try_into()?)
             }
-            // Operation::GetUsageAllocationResponse(get_usage_allocation_response) => {
-            //     Self::GetUsageAllocationResponse(
-            //         get_usage_allocation_response.into(),
-            //     )
-            // }
+            kmip_2_1::kmip_operations::Operation::GetUsageAllocationResponse(
+                get_usage_allocation_response,
+            ) => Self::GetUsageAllocationResponse(
+                get_usage_allocation_response
+                    .try_into()
+                    .context("GetUsageAllocationResponse")?,
+            ),
             kmip_2_1::kmip_operations::Operation::ImportResponse(import_response) => {
                 Self::ImportResponse(import_response.try_into().context("ImportResponse")?)
             }
@@ -3039,9 +3089,9 @@ impl TryFrom<kmip_2_1::kmip_operations::Operation> for Operation {
             kmip_2_1::kmip_operations::Operation::ReCertifyResponse(recertify_response) => {
                 Self::ReCertifyResponse(recertify_response.try_into().context("ReCertifyResponse")?)
             }
-            // Operation::RecoverResponse(recover_response) => {
-            //     Self::RecoverResponse(recover_response.into())
-            // }
+            kmip_2_1::kmip_operations::Operation::RecoverResponse(recover_response) => {
+                Self::RecoverResponse(recover_response.try_into().context("RecoverResponse")?)
+            }
             kmip_2_1::kmip_operations::Operation::RegisterResponse(register_response) => {
                 Self::RegisterResponse(register_response.try_into()?)
             }

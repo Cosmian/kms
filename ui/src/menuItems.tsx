@@ -3,6 +3,7 @@ import {
     ApartmentOutlined,
     AuditOutlined,
     CloudOutlined,
+    ContainerOutlined,
     CustomerServiceOutlined,
     DatabaseOutlined,
     ExperimentOutlined,
@@ -14,6 +15,7 @@ import {
     KeyOutlined,
     LockOutlined,
     MedicineBoxOutlined,
+    RollbackOutlined,
     SafetyCertificateOutlined,
     SearchOutlined,
     SolutionOutlined,
@@ -45,6 +47,16 @@ const baseMenu: MenuItem[] = [
         key: "locate",
         label: "Locate",
         icon: <SearchOutlined />,
+    },
+    {
+        key: "archive",
+        label: "Archive",
+        icon: <ContainerOutlined />,
+    },
+    {
+        key: "recover",
+        label: "Recover",
+        icon: <RollbackOutlined />,
     },
     {
         key: "sym",
@@ -456,6 +468,14 @@ const covercryptSection: MenuItem = {
         { key: "cc/access-structure", label: "Access Structure" },
     ],
 };
+
+/**
+ * True for the Create / Import entries, which the Sidebar and the quick jump disable
+ * when the caller lacks the KMIP Create right.
+ */
+export function isCreateOrImportItem(item: Pick<MenuItem, "key" | "label">): boolean {
+    return item.key.includes("/create") || item.key.includes("/import") || item.label === "Create" || item.label === "Import";
+}
 
 function filterFeatures(menu: MenuItem[], features: UiFeatures | null | undefined): MenuItem[] {
     return menu.flatMap((item) => {

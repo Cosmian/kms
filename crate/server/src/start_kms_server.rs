@@ -1935,6 +1935,8 @@ pub async fn prepare_kms_server(
             let spa_routes = [
                 "/login",
                 "/locate",
+                "/archive",
+                "/recover",
                 "/sym{_:.*}",
                 "/rsa{_:.*}",
                 "/ec{_:.*}",

@@ -39,6 +39,7 @@ use idemia_sphere_pkcs11_loader::{IDEMIA_SPHERE_PKCS11_LIB, IdemiaSphere};
 use kryoptic_pkcs11_loader::{KRYOPTIC_PKCS11_LIB, Kryoptic};
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use luna_pkcs11_loader::{LUNA_PKCS11_LIB, Luna};
+pub(crate) use other_kms_methods::{fips_create_refusal, symmetric_key_bits};
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use proteccio_pkcs11_loader::{PROTECCIO_PKCS11_LIB, Proteccio};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -79,7 +80,8 @@ use crate::{
         OtelMetrics,
         audit::AuditStore,
         operations::{
-            constraints::ConstraintStore, key_ops::multi_part::MultiPartStore, login::TicketStore,
+            constraints::ConstraintStore, defaults::DefaultsStore,
+            key_ops::multi_part::MultiPartStore, login::TicketStore,
         },
     },
     error::KmsError,
@@ -188,6 +190,9 @@ pub struct KMS {
 
     /// Constraints set by the KMIP Set Constraints operation (in memory only).
     pub(crate) constraints: ConstraintStore,
+
+    /// Object Defaults set by the KMIP Set Defaults operation (in memory only).
+    pub(crate) defaults: DefaultsStore,
 
     /// Server-wide key deriving internal, unguessable object UIDs; see [`KMS::internal_uid_key`].
     internal_uid_key: OnceCell<Zeroizing<Vec<u8>>>,
@@ -461,6 +466,7 @@ impl KMS {
             multi_part: MultiPartStore::default(),
             tickets: TicketStore::default(),
             constraints: ConstraintStore::default(),
+            defaults: DefaultsStore::default(),
             internal_uid_key: OnceCell::new(),
             opa_client,
         };

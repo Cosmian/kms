@@ -527,7 +527,7 @@ async fn test_client_side_encryption_with_buffer() -> CosmianResult<()> {
         let plaintext: Vec<u8> = vec![0; size];
         for dea in DataEncryptionAlgorithm::iter() {
             // XTS has no client-side flow (and is not in the FIPS build)
-            if dea.to_string() == "aes-xts" {
+            if dea.to_string() == "aes-xts" || dea.is_server_side_only() {
                 continue;
             }
             let ciphertext = EncryptAction::default().client_side_encrypt_with_buffer(
@@ -553,5 +553,270 @@ async fn test_client_side_encryption_with_buffer() -> CosmianResult<()> {
         }
     }
 
+    Ok(())
+}
+
+/// Server-side AES-CTR, CFB, OFB and CCM: the file is IV/nonce || ciphertext || tag.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_aes_ctr_cfb_ofb_ccm_server_side() -> CosmianResult<()> {
+    let ctx = start_default_test_kms_server().await;
+    let owner_client_conf_path = owner_config(ctx);
+    for bits in ["128", "256"] {
+        let dek = create_symmetric_key(
+            &owner_client_conf_path,
+            &["--algorithm", "aes", "--number-of-bits", bits],
+        )?;
+        for (algorithm, overhead) in [
+            (DataEncryptionAlgorithm::AesCtr, 16),
+            (DataEncryptionAlgorithm::AesCfb, 16),
+            (DataEncryptionAlgorithm::AesOfb, 16),
+            (
+                DataEncryptionAlgorithm::AesCcm,
+                12 /* nonce */ + 16, // tag
+            ),
+        ] {
+            run_encrypt_decrypt_test(&owner_client_conf_path, &dek, algorithm, None, overhead)?;
+        }
+    }
+    Ok(())
+}
+
+/// Client-side AES-CTR, CFB and OFB with an RFC 5649-wrapped DEK.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_rfc5649_aes_ctr_cfb_ofb_client_side() -> CosmianResult<()> {
+    let ctx = start_default_test_kms_server().await;
+    let owner_client_conf_path = owner_config(ctx);
+    let kek = create_symmetric_key(
+        &owner_client_conf_path,
+        &["--algorithm", "aes", "--number-of-bits", "256"],
+    )?;
+    for algorithm in [
+        DataEncryptionAlgorithm::AesCtr,
+        DataEncryptionAlgorithm::AesCfb,
+        DataEncryptionAlgorithm::AesOfb,
+    ] {
+        run_encrypt_decrypt_test(
+            &owner_client_conf_path,
+            &kek,
+            algorithm,
+            Some(KeyEncryptionAlgorithm::RFC5649),
+            8 + 32 /* wrapped DEK */ + 1 /* encapsulation len leb128 */ + 16, // IV
+        )?;
+    }
+    Ok(())
+}
+
+/// Wrong inputs fail with a clean error, never a panic, and leave no output file.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_aes_ctr_ccm_refusals() -> CosmianResult<()> {
+    use crate::tests::utils::{run_ckms, run_ckms_expect_error};
+
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+    let key = create_symmetric_key(&conf, &["--algorithm", "aes", "--number-of-bits", "256"])?;
+    let tmp_dir = TempDir::new()?;
+    let out = tmp_dir.path().join("out.enc");
+    let out_str = out.to_str().unwrap();
+    let plain = "../../../test_data/plain.txt";
+    let nonce_12 = "000102030405060708090a0b";
+    let expect_error = |args: &[&str], needle: &str| -> CosmianResult<()> {
+        let stderr = run_ckms_expect_error(&conf, args)?;
+        assert!(stderr.contains(needle), "{args:?}: {stderr}");
+        assert!(!stderr.contains("panicked"), "{args:?}: {stderr}");
+        assert!(!out.exists(), "{args:?} left {out_str}");
+        Ok(())
+    };
+    // Server side: a 12-byte IV is not an AES-CTR counter block.
+    expect_error(
+        &[
+            SUB_COMMAND,
+            "encrypt",
+            plain,
+            "-k",
+            &key,
+            "-d",
+            "aes-ctr",
+            "-n",
+            nonce_12,
+            "-o",
+            out_str,
+        ],
+        "invalid IV/nonce length",
+    )?;
+    // Client side: the same nonce is refused by the stream cipher.
+    expect_error(
+        &[
+            SUB_COMMAND,
+            "encrypt",
+            plain,
+            "-k",
+            &key,
+            "-d",
+            "aes-ctr",
+            "-e",
+            "rfc5649",
+            "-n",
+            nonce_12,
+            "-o",
+            out_str,
+        ],
+        "16-byte IV",
+    )?;
+    // Client side: CCM cannot stream a file.
+    expect_error(
+        &[
+            SUB_COMMAND,
+            "encrypt",
+            plain,
+            "-k",
+            &key,
+            "-d",
+            "aes-ccm",
+            "-e",
+            "rfc5649",
+            "-o",
+            out_str,
+        ],
+        "not supported as a stream cipher",
+    )?;
+
+    // CCM authenticates the AAD and the ciphertext.
+    let aad = hex::encode(b"myid");
+    run_ckms(
+        &conf,
+        &[
+            SUB_COMMAND,
+            "encrypt",
+            plain,
+            "-k",
+            &key,
+            "-d",
+            "aes-ccm",
+            "-a",
+            &aad,
+            "-o",
+            out_str,
+        ],
+    )?;
+    let dec = tmp_dir.path().join("out.dec");
+    let dec_str = dec.to_str().unwrap();
+    let stderr = run_ckms_expect_error(
+        &conf,
+        &[
+            SUB_COMMAND,
+            "decrypt",
+            out_str,
+            "-k",
+            &key,
+            "-d",
+            "aes-ccm",
+            "-o",
+            dec_str,
+        ],
+    )?;
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    assert!(!dec.exists(), "CCM decrypt without the AAD left {dec_str}");
+    let mut tampered = fs::read(&out)?;
+    let last = tampered.len() - 1;
+    tampered[last] ^= 1;
+    fs::write(&out, &tampered)?;
+    let stderr = run_ckms_expect_error(
+        &conf,
+        &[
+            SUB_COMMAND,
+            "decrypt",
+            out_str,
+            "-k",
+            &key,
+            "-d",
+            "aes-ccm",
+            "-a",
+            &aad,
+            "-o",
+            dec_str,
+        ],
+    )?;
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    assert!(!dec.exists());
+    Ok(())
+}
+
+/// The FIPS build of ckms does not offer the non-FIPS modes.
+#[cfg(not(feature = "non-fips"))]
+#[tokio::test]
+async fn test_fips_ckms_refuses_ctr_cfb_ofb_ccm() -> CosmianResult<()> {
+    use crate::tests::utils::run_ckms_expect_error;
+
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+    for mode in ["aes-ctr", "aes-cfb", "aes-ofb", "aes-ccm"] {
+        let stderr = run_ckms_expect_error(
+            &conf,
+            &[
+                SUB_COMMAND,
+                "encrypt",
+                "../../../test_data/plain.txt",
+                "-k",
+                "any",
+                "-d",
+                mode,
+            ],
+        )?;
+        assert!(stderr.contains("invalid value"), "{mode}: {stderr}");
+    }
+    Ok(())
+}
+
+/// Server side with a caller IV: the server does not echo it, ckms still writes it to the file.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_aes_ctr_server_side_caller_nonce() -> CosmianResult<()> {
+    use crate::tests::utils::run_ckms;
+
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+    let key = create_symmetric_key(&conf, &["--algorithm", "aes", "--number-of-bits", "256"])?;
+    let tmp_dir = TempDir::new()?;
+    let enc = tmp_dir.path().join("plain.enc");
+    let dec = tmp_dir.path().join("plain.dec");
+    let plain = "../../../test_data/plain.txt";
+    let nonce = "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff";
+    run_ckms(
+        &conf,
+        &[
+            SUB_COMMAND,
+            "encrypt",
+            plain,
+            "-k",
+            &key,
+            "-d",
+            "aes-ctr",
+            "-n",
+            nonce,
+            "-o",
+            enc.to_str().unwrap(),
+        ],
+    )?;
+    let encrypted = fs::read(&enc)?;
+    assert_eq!(hex::encode(&encrypted[..16]), nonce);
+    assert_eq!(encrypted.len(), fs::read(plain)?.len() + 16);
+    run_ckms(
+        &conf,
+        &[
+            SUB_COMMAND,
+            "decrypt",
+            enc.to_str().unwrap(),
+            "-k",
+            &key,
+            "-d",
+            "aes-ctr",
+            "-o",
+            dec.to_str().unwrap(),
+        ],
+    )?;
+    assert_eq!(fs::read(&dec)?, fs::read(plain)?);
     Ok(())
 }

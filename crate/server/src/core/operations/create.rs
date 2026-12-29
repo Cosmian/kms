@@ -56,11 +56,13 @@ pub(crate) async fn create(kms: &KMS, request: Create, owner: &UserId) -> KResul
 /// validated user tags in the same database creation transaction.
 pub(crate) async fn create_with_system_tags(
     kms: &KMS,
-    request: Create,
+    mut request: Create,
     owner: &UserId,
     system_tags: &[&str],
 ) -> KResult<CreateResponse> {
     trace!("Create request");
+    // Only an Archive sets the Archive Date (KMIP 2.1 §4.5): a new object is not archived.
+    request.attributes.archive_date = None;
     KMS::reject_protection_storage_masks(request.protection_storage_masks.is_some())?;
     kms.enforce_create_permission(owner).await?;
     // System tags (`_` prefix) are the server's: a user-supplied one could forge the KV store's

@@ -21,7 +21,7 @@ use openssl::{
 use zeroize::Zeroizing;
 
 #[cfg(feature = "non-fips")]
-use super::aes_gcm_siv;
+use super::{aes_ccm, aes_gcm_siv};
 use crate::{
     crypto::{
         KmsRng,
@@ -113,6 +113,17 @@ pub const AES_256_GCM_SIV_IV_LENGTH: usize = 12;
 #[cfg(feature = "non-fips")]
 pub const AES_256_GCM_SIV_MAC_LENGTH: usize = 16;
 
+/// AES-CTR, AES-CFB and AES-OFB IV length in bytes (NIST SP 800-38A): the initial counter block
+/// for CTR, the IV for CFB-128 and OFB.
+#[cfg(feature = "non-fips")]
+pub const AES_CTR_CFB_OFB_IV_LENGTH: usize = 16;
+/// AES-CCM nonce length in bytes: only the 96-bit nonce is supported (NIST SP 800-38C).
+#[cfg(feature = "non-fips")]
+pub const AES_CCM_NONCE_LENGTH: usize = 12;
+/// AES-CCM tag length in bytes: only the 128-bit tag is supported (NIST SP 800-38C).
+#[cfg(feature = "non-fips")]
+pub const AES_CCM_TAG_LENGTH: usize = 16;
+
 // RFC 3394 IV is actually a fixed overhead
 pub const RFC3394_IV_LENGTH: usize = 0;
 /// RFC3394 has no authentication.
@@ -156,6 +167,41 @@ pub const CHACHA20_RFC8439_IV_LENGTH: usize = 12;
 #[cfg(feature = "non-fips")]
 /// `ChaCha20` (pure stream cipher) has no authentication tag.
 pub const CHACHA20_MAC_LENGTH: usize = 0;
+
+/// IV length in bytes of the non-FIPS 128-bit block ciphers (Camellia, ARIA, SM4) in CBC mode.
+#[cfg(feature = "non-fips")]
+pub const BLOCK_128_CBC_IV_LENGTH: usize = 16;
+/// ARIA GCM nonce length in bytes.
+#[cfg(feature = "non-fips")]
+pub const ARIA_GCM_IV_LENGTH: usize = 12;
+/// ARIA GCM tag length in bytes.
+#[cfg(feature = "non-fips")]
+pub const ARIA_GCM_MAC_LENGTH: usize = 16;
+
+// OpenSSL NIDs (`obj_mac.h`) of the ARIA ciphers: the `openssl` crate has neither ARIA
+// constructors nor `Nid` constants for them.
+#[cfg(feature = "non-fips")]
+const NID_ARIA_128_CBC: i32 = 1066;
+#[cfg(feature = "non-fips")]
+const NID_ARIA_192_CBC: i32 = 1071;
+#[cfg(feature = "non-fips")]
+const NID_ARIA_256_CBC: i32 = 1076;
+#[cfg(feature = "non-fips")]
+const NID_ARIA_128_GCM: i32 = 1123;
+#[cfg(feature = "non-fips")]
+const NID_ARIA_192_GCM: i32 = 1124;
+#[cfg(feature = "non-fips")]
+const NID_ARIA_256_GCM: i32 = 1125;
+
+/// Look up an ARIA cipher by its OpenSSL NID.
+#[cfg(feature = "non-fips")]
+fn aria_cipher(nid: i32) -> Result<Cipher, CryptoError> {
+    Cipher::from_nid(openssl::nid::Nid::from_raw(nid)).ok_or_else(|| {
+        CryptoError::NotSupported(format!(
+            "ARIA cipher (NID {nid}) is not available in OpenSSL"
+        ))
+    })
+}
 
 /// The mode of operation for the symmetric stream cipher.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,6 +250,52 @@ pub enum SymCipher {
     Chacha20Poly1305,
     #[cfg(feature = "non-fips")]
     Chacha20, // pure stream cipher (no authentication)
+    #[cfg(feature = "non-fips")]
+    Camellia128Cbc,
+    #[cfg(feature = "non-fips")]
+    Camellia192Cbc,
+    #[cfg(feature = "non-fips")]
+    Camellia256Cbc,
+    #[cfg(feature = "non-fips")]
+    Aria128Cbc,
+    #[cfg(feature = "non-fips")]
+    Aria192Cbc,
+    #[cfg(feature = "non-fips")]
+    Aria256Cbc,
+    #[cfg(feature = "non-fips")]
+    Aria128Gcm,
+    #[cfg(feature = "non-fips")]
+    Aria192Gcm,
+    #[cfg(feature = "non-fips")]
+    Aria256Gcm,
+    #[cfg(feature = "non-fips")]
+    Sm4Cbc,
+    // NIST SP 800-38A confidentiality-only modes (no authentication, malleable); CFB is CFB-128.
+    #[cfg(feature = "non-fips")]
+    Aes128Ctr,
+    #[cfg(feature = "non-fips")]
+    Aes192Ctr,
+    #[cfg(feature = "non-fips")]
+    Aes256Ctr,
+    #[cfg(feature = "non-fips")]
+    Aes128Cfb,
+    #[cfg(feature = "non-fips")]
+    Aes192Cfb,
+    #[cfg(feature = "non-fips")]
+    Aes256Cfb,
+    #[cfg(feature = "non-fips")]
+    Aes128Ofb,
+    #[cfg(feature = "non-fips")]
+    Aes192Ofb,
+    #[cfg(feature = "non-fips")]
+    Aes256Ofb,
+    // NIST SP 800-38C, 96-bit nonce and 128-bit tag only.
+    #[cfg(feature = "non-fips")]
+    Aes128Ccm,
+    #[cfg(feature = "non-fips")]
+    Aes192Ccm,
+    #[cfg(feature = "non-fips")]
+    Aes256Ccm,
 }
 
 impl SymCipher {
@@ -238,10 +330,56 @@ impl SymCipher {
             #[cfg(feature = "non-fips")]
             Self::Chacha20 => Ok(Cipher::chacha20()),
             #[cfg(feature = "non-fips")]
+            Self::Camellia128Cbc => Ok(Cipher::camellia_128_cbc()),
+            #[cfg(feature = "non-fips")]
+            Self::Camellia192Cbc => Ok(Cipher::camellia_192_cbc()),
+            #[cfg(feature = "non-fips")]
+            Self::Camellia256Cbc => Ok(Cipher::camellia_256_cbc()),
+            #[cfg(feature = "non-fips")]
+            Self::Aria128Cbc => aria_cipher(NID_ARIA_128_CBC),
+            #[cfg(feature = "non-fips")]
+            Self::Aria192Cbc => aria_cipher(NID_ARIA_192_CBC),
+            #[cfg(feature = "non-fips")]
+            Self::Aria256Cbc => aria_cipher(NID_ARIA_256_CBC),
+            #[cfg(feature = "non-fips")]
+            Self::Aria128Gcm => aria_cipher(NID_ARIA_128_GCM),
+            #[cfg(feature = "non-fips")]
+            Self::Aria192Gcm => aria_cipher(NID_ARIA_192_GCM),
+            #[cfg(feature = "non-fips")]
+            Self::Aria256Gcm => aria_cipher(NID_ARIA_256_GCM),
+            #[cfg(feature = "non-fips")]
+            Self::Sm4Cbc => Ok(Cipher::sm4_cbc()),
+            #[cfg(feature = "non-fips")]
             Self::Aes128GcmSiv | Self::Aes256GcmSiv => {
                 // GCM-SIV uses an EVP cipher fetched by name in aes_gcm_siv.rs; there is no legacy symm::Cipher for it
                 crypto_bail!(CryptoError::NotSupported(
                     "AES GCM SIV is not supported in this version of openssl".to_owned()
+                ))
+            }
+            #[cfg(feature = "non-fips")]
+            Self::Aes128Ctr => Ok(Cipher::aes_128_ctr()),
+            #[cfg(feature = "non-fips")]
+            Self::Aes192Ctr => Ok(Cipher::aes_192_ctr()),
+            #[cfg(feature = "non-fips")]
+            Self::Aes256Ctr => Ok(Cipher::aes_256_ctr()),
+            #[cfg(feature = "non-fips")]
+            Self::Aes128Cfb => Ok(Cipher::aes_128_cfb128()),
+            #[cfg(feature = "non-fips")]
+            Self::Aes192Cfb => Ok(Cipher::aes_192_cfb128()),
+            #[cfg(feature = "non-fips")]
+            Self::Aes256Cfb => Ok(Cipher::aes_256_cfb128()),
+            #[cfg(feature = "non-fips")]
+            Self::Aes128Ofb => Ok(Cipher::aes_128_ofb()),
+            #[cfg(feature = "non-fips")]
+            Self::Aes192Ofb => Ok(Cipher::aes_192_ofb()),
+            #[cfg(feature = "non-fips")]
+            Self::Aes256Ofb => Ok(Cipher::aes_256_ofb()),
+            #[cfg(feature = "non-fips")]
+            Self::Aes128Ccm | Self::Aes192Ccm | Self::Aes256Ccm => {
+                // CCM needs the message length and its parameters before the key (aes_ccm.rs), so
+                // it has no one-shot `symm::Cipher` path and cannot stream
+                crypto_bail!(CryptoError::NotSupported(
+                    "AES-CCM is not supported as a stream cipher".to_owned()
                 ))
             }
         }
@@ -274,6 +412,28 @@ impl SymCipher {
             Self::Aes128GcmSiv => AES_128_GCM_SIV_MAC_LENGTH,
             #[cfg(feature = "non-fips")]
             Self::Aes256GcmSiv => AES_256_GCM_SIV_MAC_LENGTH,
+            #[cfg(feature = "non-fips")]
+            Self::Camellia128Cbc
+            | Self::Camellia192Cbc
+            | Self::Camellia256Cbc
+            | Self::Aria128Cbc
+            | Self::Aria192Cbc
+            | Self::Aria256Cbc
+            | Self::Sm4Cbc => 0,
+            #[cfg(feature = "non-fips")]
+            Self::Aria128Gcm | Self::Aria192Gcm | Self::Aria256Gcm => ARIA_GCM_MAC_LENGTH,
+            #[cfg(feature = "non-fips")]
+            Self::Aes128Ctr
+            | Self::Aes192Ctr
+            | Self::Aes256Ctr
+            | Self::Aes128Cfb
+            | Self::Aes192Cfb
+            | Self::Aes256Cfb
+            | Self::Aes128Ofb
+            | Self::Aes192Ofb
+            | Self::Aes256Ofb => 0,
+            #[cfg(feature = "non-fips")]
+            Self::Aes128Ccm | Self::Aes192Ccm | Self::Aes256Ccm => AES_CCM_TAG_LENGTH,
         }
     }
 
@@ -349,6 +509,28 @@ impl SymCipher {
             Self::Aes128GcmSiv => AES_128_GCM_SIV_IV_LENGTH,
             #[cfg(feature = "non-fips")]
             Self::Aes256GcmSiv => AES_256_GCM_SIV_IV_LENGTH,
+            #[cfg(feature = "non-fips")]
+            Self::Camellia128Cbc
+            | Self::Camellia192Cbc
+            | Self::Camellia256Cbc
+            | Self::Aria128Cbc
+            | Self::Aria192Cbc
+            | Self::Aria256Cbc
+            | Self::Sm4Cbc => BLOCK_128_CBC_IV_LENGTH,
+            #[cfg(feature = "non-fips")]
+            Self::Aria128Gcm | Self::Aria192Gcm | Self::Aria256Gcm => ARIA_GCM_IV_LENGTH,
+            #[cfg(feature = "non-fips")]
+            Self::Aes128Ctr
+            | Self::Aes192Ctr
+            | Self::Aes256Ctr
+            | Self::Aes128Cfb
+            | Self::Aes192Cfb
+            | Self::Aes256Cfb
+            | Self::Aes128Ofb
+            | Self::Aes192Ofb
+            | Self::Aes256Ofb => AES_CTR_CFB_OFB_IV_LENGTH,
+            #[cfg(feature = "non-fips")]
+            Self::Aes128Ccm | Self::Aes192Ccm | Self::Aes256Ccm => AES_CCM_NONCE_LENGTH,
         }
     }
 
@@ -356,6 +538,23 @@ impl SymCipher {
     #[must_use]
     pub const fn is_aes_gcm(&self) -> bool {
         matches!(self, Self::Aes128Gcm | Self::Aes192Gcm | Self::Aes256Gcm)
+    }
+
+    /// Whether this cipher is a CBC cipher (AES, and in a non-FIPS build Camellia, ARIA, SM4).
+    #[must_use]
+    pub const fn is_cbc(&self) -> bool {
+        match self {
+            Self::Aes128Cbc | Self::Aes192Cbc | Self::Aes256Cbc => true,
+            #[cfg(feature = "non-fips")]
+            Self::Camellia128Cbc
+            | Self::Camellia192Cbc
+            | Self::Camellia256Cbc
+            | Self::Aria128Cbc
+            | Self::Aria192Cbc
+            | Self::Aria256Cbc
+            | Self::Sm4Cbc => true,
+            _ => false,
+        }
     }
 
     /// Whether this cipher is pure `ChaCha20` (no Poly1305); never in a FIPS build.
@@ -462,7 +661,41 @@ impl SymCipher {
             Self::Aes128GcmSiv => AES_128_GCM_SIV_KEY_LENGTH,
             #[cfg(feature = "non-fips")]
             Self::Aes256GcmSiv => AES_256_GCM_SIV_KEY_LENGTH,
+            #[cfg(feature = "non-fips")]
+            Self::Camellia128Cbc | Self::Aria128Cbc | Self::Aria128Gcm | Self::Sm4Cbc => 16,
+            #[cfg(feature = "non-fips")]
+            Self::Camellia192Cbc | Self::Aria192Cbc | Self::Aria192Gcm => 24,
+            #[cfg(feature = "non-fips")]
+            Self::Camellia256Cbc | Self::Aria256Cbc | Self::Aria256Gcm => 32,
+            #[cfg(feature = "non-fips")]
+            Self::Aes128Ctr | Self::Aes128Cfb | Self::Aes128Ofb | Self::Aes128Ccm => 16,
+            #[cfg(feature = "non-fips")]
+            Self::Aes192Ctr | Self::Aes192Cfb | Self::Aes192Ofb | Self::Aes192Ccm => 24,
+            #[cfg(feature = "non-fips")]
+            Self::Aes256Ctr | Self::Aes256Cfb | Self::Aes256Ofb | Self::Aes256Ccm => 32,
         }
+    }
+
+    /// AES-CTR, AES-CFB(-128), AES-OFB or AES-CCM for a 16, 24 or 32-byte key.
+    #[cfg(feature = "non-fips")]
+    fn aes_sp800_38_mode(mode: BlockCipherMode, key_size: usize) -> Result<Self, CryptoError> {
+        Ok(match (mode, key_size) {
+            (BlockCipherMode::CTR, 16) => Self::Aes128Ctr,
+            (BlockCipherMode::CTR, 24) => Self::Aes192Ctr,
+            (BlockCipherMode::CTR, 32) => Self::Aes256Ctr,
+            (BlockCipherMode::CFB, 16) => Self::Aes128Cfb,
+            (BlockCipherMode::CFB, 24) => Self::Aes192Cfb,
+            (BlockCipherMode::CFB, 32) => Self::Aes256Cfb,
+            (BlockCipherMode::OFB, 16) => Self::Aes128Ofb,
+            (BlockCipherMode::OFB, 24) => Self::Aes192Ofb,
+            (BlockCipherMode::OFB, 32) => Self::Aes256Ofb,
+            (BlockCipherMode::CCM, 16) => Self::Aes128Ccm,
+            (BlockCipherMode::CCM, 24) => Self::Aes192Ccm,
+            (BlockCipherMode::CCM, 32) => Self::Aes256Ccm,
+            (mode, _) => crypto_bail!(CryptoError::NotSupported(format!(
+                "AES key must be 16, 24 or 32 bytes long for AES {mode:?}. Found {key_size} bytes"
+            ))),
+        })
     }
 
     pub fn from_algorithm_and_key_size(
@@ -514,6 +747,11 @@ impl SymCipher {
                         ))),
                     },
                     #[cfg(feature = "non-fips")]
+                    mode @ (BlockCipherMode::CTR
+                    | BlockCipherMode::CFB
+                    | BlockCipherMode::OFB
+                    | BlockCipherMode::CCM) => Self::aes_sp800_38_mode(mode, key_size),
+                    #[cfg(feature = "non-fips")]
                     BlockCipherMode::GCMSIV => match key_size {
                         AES_128_GCM_SIV_KEY_LENGTH => Ok(Self::Aes128GcmSiv),
                         AES_256_GCM_SIV_KEY_LENGTH => Ok(Self::Aes256GcmSiv),
@@ -560,6 +798,52 @@ impl SymCipher {
                     "ChaCha20 key must be 32 bytes long. Found {key_size} bytes"
                 ))),
             },
+            #[cfg(feature = "non-fips")]
+            CryptographicAlgorithm::Camellia => {
+                match (block_cipher_mode.unwrap_or(BlockCipherMode::CBC), key_size) {
+                    (BlockCipherMode::CBC, 16) => Ok(Self::Camellia128Cbc),
+                    (BlockCipherMode::CBC, 24) => Ok(Self::Camellia192Cbc),
+                    (BlockCipherMode::CBC, 32) => Ok(Self::Camellia256Cbc),
+                    (BlockCipherMode::CBC, _) => crypto_bail!(CryptoError::NotSupported(format!(
+                        "Camellia key must be 16, 24 or 32 bytes long. Found {key_size} bytes"
+                    ))),
+                    (mode, _) => crypto_bail!(CryptoError::NotSupported(format!(
+                        "Camellia is not supported with mode: {mode:?}"
+                    ))),
+                }
+            }
+            #[cfg(feature = "non-fips")]
+            CryptographicAlgorithm::ARIA => {
+                match (block_cipher_mode.unwrap_or(BlockCipherMode::GCM), key_size) {
+                    (BlockCipherMode::CBC, 16) => Ok(Self::Aria128Cbc),
+                    (BlockCipherMode::CBC, 24) => Ok(Self::Aria192Cbc),
+                    (BlockCipherMode::CBC, 32) => Ok(Self::Aria256Cbc),
+                    (BlockCipherMode::GCM | BlockCipherMode::AEAD, 16) => Ok(Self::Aria128Gcm),
+                    (BlockCipherMode::GCM | BlockCipherMode::AEAD, 24) => Ok(Self::Aria192Gcm),
+                    (BlockCipherMode::GCM | BlockCipherMode::AEAD, 32) => Ok(Self::Aria256Gcm),
+                    (BlockCipherMode::CBC | BlockCipherMode::GCM | BlockCipherMode::AEAD, _) => {
+                        crypto_bail!(CryptoError::NotSupported(format!(
+                            "ARIA key must be 16, 24 or 32 bytes long. Found {key_size} bytes"
+                        )))
+                    }
+                    (mode, _) => crypto_bail!(CryptoError::NotSupported(format!(
+                        "ARIA is not supported with mode: {mode:?}"
+                    ))),
+                }
+            }
+            // shortcut: SM4 is CBC only; the vendored `openssl` crate has no SM4-GCM `Cipher`.
+            #[cfg(feature = "non-fips")]
+            CryptographicAlgorithm::SM4 => {
+                match (block_cipher_mode.unwrap_or(BlockCipherMode::CBC), key_size) {
+                    (BlockCipherMode::CBC, 16) => Ok(Self::Sm4Cbc),
+                    (BlockCipherMode::CBC, _) => crypto_bail!(CryptoError::NotSupported(format!(
+                        "SM4 key must be 16 bytes long. Found {key_size} bytes"
+                    ))),
+                    (mode, _) => crypto_bail!(CryptoError::NotSupported(format!(
+                        "SM4 is not supported with mode: {mode:?}"
+                    ))),
+                }
+            }
             other => crypto_bail!(CryptoError::NotSupported(format!(
                 "unsupported cryptographic algorithm: {other} for a symmetric key"
             ))),
@@ -724,11 +1008,12 @@ pub fn encrypt(
                 openssl_encrypt(sym_cipher.to_openssl_cipher()?, key, Some(nonce), plaintext)?;
             Ok((ciphertext, vec![]))
         }
-        SymCipher::Aes128Cbc | SymCipher::Aes192Cbc | SymCipher::Aes256Cbc => {
+        cbc if cbc.is_cbc() => {
             // OpenSSL's `Crypter` asserts on an IV shorter than the cipher's: refuse it instead.
-            if nonce.len() < sym_cipher.to_openssl_cipher()?.iv_len().unwrap_or_default() {
+            let iv_len = sym_cipher.to_openssl_cipher()?.iv_len().unwrap_or_default();
+            if nonce.len() < iv_len {
                 return Err(CryptoError::InvalidSize(format!(
-                    "AES-CBC needs a 16-byte IV, got {} bytes",
+                    "CBC needs a {iv_len}-byte IV, got {} bytes",
                     nonce.len()
                 )));
             }
@@ -771,6 +1056,27 @@ pub fn encrypt(
         SymCipher::Aes128GcmSiv | SymCipher::Aes256GcmSiv => {
             aes_gcm_siv::encrypt(key, nonce, aad, plaintext)
         }
+        // No padding, no authentication: the padding method and the AAD are ignored.
+        #[cfg(feature = "non-fips")]
+        SymCipher::Aes128Ctr
+        | SymCipher::Aes192Ctr
+        | SymCipher::Aes256Ctr
+        | SymCipher::Aes128Cfb
+        | SymCipher::Aes192Cfb
+        | SymCipher::Aes256Cfb
+        | SymCipher::Aes128Ofb
+        | SymCipher::Aes192Ofb
+        | SymCipher::Aes256Ofb => {
+            check_sp800_38a_iv(nonce)?;
+            Ok((
+                openssl_encrypt(sym_cipher.to_openssl_cipher()?, key, Some(nonce), plaintext)?,
+                vec![],
+            ))
+        }
+        #[cfg(feature = "non-fips")]
+        SymCipher::Aes128Ccm | SymCipher::Aes192Ccm | SymCipher::Aes256Ccm => {
+            aes_ccm::encrypt(key, nonce, aad, plaintext)
+        }
         SymCipher::Rfc5649_16 | SymCipher::Rfc5649_24 | SymCipher::Rfc5649_32 => {
             Ok((rfc5649_wrap(plaintext, key)?, vec![]))
         }
@@ -805,6 +1111,18 @@ pub fn encrypt(
             Ok((ciphertext, tag))
         }
     }
+}
+
+/// OpenSSL panics on an IV shorter than the cipher's, so check it first.
+#[cfg(feature = "non-fips")]
+fn check_sp800_38a_iv(iv: &[u8]) -> Result<(), CryptoError> {
+    if iv.len() == AES_CTR_CFB_OFB_IV_LENGTH {
+        return Ok(());
+    }
+    Err(CryptoError::InvalidSize(format!(
+        "AES-CTR, AES-CFB and AES-OFB take a {AES_CTR_CFB_OFB_IV_LENGTH}-byte IV. Got {}",
+        iv.len()
+    )))
 }
 
 /// Decrypt the ciphertext using the given symmetric cipher.
@@ -865,7 +1183,7 @@ pub fn decrypt(
                 ciphertext,
             )?)
         }
-        SymCipher::Aes128Cbc | SymCipher::Aes192Cbc | SymCipher::Aes256Cbc => {
+        cbc if cbc.is_cbc() => {
             let padding = padding_method.unwrap_or(PaddingMethod::PKCS5);
             // CBC mode does not require a tag.
             match padding {
@@ -907,6 +1225,28 @@ pub fn decrypt(
         #[cfg(feature = "non-fips")]
         SymCipher::Aes128GcmSiv | SymCipher::Aes256GcmSiv => {
             aes_gcm_siv::decrypt(key, nonce, aad, ciphertext, tag)?
+        }
+        #[cfg(feature = "non-fips")]
+        SymCipher::Aes128Ctr
+        | SymCipher::Aes192Ctr
+        | SymCipher::Aes256Ctr
+        | SymCipher::Aes128Cfb
+        | SymCipher::Aes192Cfb
+        | SymCipher::Aes256Cfb
+        | SymCipher::Aes128Ofb
+        | SymCipher::Aes192Ofb
+        | SymCipher::Aes256Ofb => {
+            check_sp800_38a_iv(nonce)?;
+            Zeroizing::from(openssl_decrypt(
+                sym_cipher.to_openssl_cipher()?,
+                key,
+                Some(nonce),
+                ciphertext,
+            )?)
+        }
+        #[cfg(feature = "non-fips")]
+        SymCipher::Aes128Ccm | SymCipher::Aes192Ccm | SymCipher::Aes256Ccm => {
+            aes_ccm::decrypt(key, nonce, aad, ciphertext, tag)?
         }
         SymCipher::Rfc3394_16 | SymCipher::Rfc3394_24 | SymCipher::Rfc3394_32 => {
             info!(
@@ -1148,24 +1488,45 @@ impl StreamCipher {
                     "AES GCM SIV is not supported as a stream cipher for now".to_owned(),
                 ))
             }
-            _ => {
-                let cipher = sym_cipher.to_openssl_cipher()?;
-                let block_size = sym_cipher.stream_block_size(cipher);
-                let mut crypter = Crypter::new(cipher, mode.into(), key, Some(nonce))?;
-                if !aad.is_empty() {
-                    crypter.aad_update(aad)?;
-                }
-                Ok(Self {
-                    underlying_cipher: UnderlyingCipher::Openssl(crypter),
-                    mode,
-                    block_size,
-                    tag_size: sym_cipher.tag_size(),
-                    sym_cipher,
-                    park_last_block: sym_cipher.is_xts(),
-                    buffer: vec![],
-                })
+            #[cfg(feature = "non-fips")]
+            SymCipher::Aes128Ctr
+            | SymCipher::Aes192Ctr
+            | SymCipher::Aes256Ctr
+            | SymCipher::Aes128Cfb
+            | SymCipher::Aes192Cfb
+            | SymCipher::Aes256Cfb
+            | SymCipher::Aes128Ofb
+            | SymCipher::Aes192Ofb
+            | SymCipher::Aes256Ofb => {
+                check_sp800_38a_iv(nonce)?;
+                Self::new_openssl(sym_cipher, mode, key, nonce, aad)
             }
+            _ => Self::new_openssl(sym_cipher, mode, key, nonce, aad),
         }
+    }
+
+    fn new_openssl(
+        sym_cipher: SymCipher,
+        mode: Mode,
+        key: &[u8],
+        nonce: &[u8],
+        aad: &[u8],
+    ) -> Result<Self, CryptoError> {
+        let cipher = sym_cipher.to_openssl_cipher()?;
+        let block_size = sym_cipher.stream_block_size(cipher);
+        let mut crypter = Crypter::new(cipher, mode.into(), key, Some(nonce))?;
+        if !aad.is_empty() {
+            crypter.aad_update(aad)?;
+        }
+        Ok(Self {
+            underlying_cipher: UnderlyingCipher::Openssl(crypter),
+            mode,
+            block_size,
+            tag_size: sym_cipher.tag_size(),
+            sym_cipher,
+            park_last_block: sym_cipher.is_xts(),
+            buffer: vec![],
+        })
     }
 
     /// The IV generated inside the OpenSSL provider for an AES-GCM encryption.

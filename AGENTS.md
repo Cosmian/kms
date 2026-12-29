@@ -501,9 +501,9 @@ Read the [test task README](.mise/tasks/test/README.md) for flags and prerequisi
 
 **No external OpenSSL needed.** `crate/crypto/build.rs` downloads, SHA-256-verifies, and builds OpenSSL 3.6.5 (main library) plus the OpenSSL FIPS provider 3.5.9 (`fips.so` in FIPS builds; version pinned in `crate/crypto/openssl_versions.json`, CMVP status in `documentation/docs/certifications_and_compliance/fips.md`) from source into `target/` on first build, and emits `OPENSSL_CONF` and `OPENSSL_MODULES` at compile time via `cargo:rustc-env`.
 
-At runtime, `init_openssl_providers()` in `crate/server/src/openssl_providers.rs` initialises the correct provider once via `OnceLock`:
+At runtime, `init_openssl_providers()` in `crate/server/src/openssl_providers.rs` initialises the correct provider once:
 
-- **FIPS**: loads the `fips` provider once via `OnceLock`.
+- **FIPS**: loads the `fips` provider once, under a `Mutex` (concurrent first calls must not race).
 - **non-FIPS**: loads the `legacy` provider on top of the active `default` provider.
 
 Production KMS server initialization must use `init_openssl_providers()` rather than call `Provider::load` or `Provider::try_load` directly. This rule does not apply to test setup.

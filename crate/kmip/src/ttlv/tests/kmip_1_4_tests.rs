@@ -695,3 +695,137 @@ fn test_create_split_key_response_conversion_2_1_to_1_4() {
     assert_eq!(resp_1_4.unique_identifier[0], "share-a");
     assert_eq!(resp_1_4.unique_identifier[2], "share-c");
 }
+
+/// KMIP 1.4 §4.22 / §4.23: Archive and Recover with and without a Unique Identifier (ID
+/// Placeholder) survive binary TTLV and convert to their KMIP 2.1 operation.
+#[test]
+fn test_archive_recover_1_4_round_trip_and_conversion() {
+    use crate::{
+        kmip_1_4::kmip_operations::{Archive, Operation, Recover},
+        kmip_2_1::{kmip_operations as op21, kmip_types::UniqueIdentifier},
+        ttlv::{KmipFlavor, TTLV},
+    };
+
+    fn binary_round_trip<T: serde::Serialize + serde::de::DeserializeOwned>(value: &T) -> T {
+        let mut ttlv = to_ttlv(value).unwrap();
+        // A request payload is encoded under the `RequestPayload` tag in a message.
+        ttlv.tag = "RequestPayload".into();
+        let bytes = ttlv.to_bytes(KmipFlavor::Kmip1).unwrap();
+        from_ttlv(&TTLV::from_bytes(&bytes, KmipFlavor::Kmip1).unwrap()).unwrap()
+    }
+
+    for uid in [Some("uid-1".to_owned()), None] {
+        let expected = uid.clone().map(UniqueIdentifier::TextString);
+
+        let archive = binary_round_trip(&Archive {
+            unique_identifier: uid.clone(),
+        });
+        assert_eq!(archive.unique_identifier, uid);
+        assert_eq!(
+            op21::Operation::try_from(Operation::Archive(archive)).unwrap(),
+            op21::Operation::Archive(op21::Archive {
+                unique_identifier: expected.clone(),
+            })
+        );
+
+        let recover = binary_round_trip(&Recover {
+            unique_identifier: uid.clone(),
+        });
+        assert_eq!(recover.unique_identifier, uid);
+        assert_eq!(
+            op21::Operation::try_from(Operation::Recover(recover)).unwrap(),
+            op21::Operation::Recover(op21::Recover {
+                unique_identifier: expected,
+            })
+        );
+    }
+}
+
+/// KMIP 1.4 §4.18: the Get Usage Allocation request carries a Usage Limits Count (Long
+/// Integer) and converts to KMIP 2.1.
+#[test]
+fn test_get_usage_allocation_1_4_payload_and_conversion() {
+    use crate::{
+        kmip_1_4::kmip_operations::{GetUsageAllocation, Operation},
+        kmip_2_1::{kmip_operations as op21, kmip_types::UniqueIdentifier},
+        ttlv::{KmipFlavor, TTLV, TTLValue},
+    };
+
+    let payload = TTLV {
+        tag: "RequestPayload".into(),
+        value: TTLValue::Structure(vec![
+            TTLV {
+                tag: "UniqueIdentifier".into(),
+                value: TTLValue::TextString("uid-1".to_owned()),
+            },
+            TTLV {
+                tag: "UsageLimitsCount".into(),
+                value: TTLValue::LongInteger(10),
+            },
+        ]),
+    };
+    let bytes = payload.to_bytes(KmipFlavor::Kmip1).unwrap();
+    let request: GetUsageAllocation =
+        from_ttlv(&TTLV::from_bytes(&bytes, KmipFlavor::Kmip1).unwrap()).unwrap();
+    assert_eq!(request.unique_identifier.as_deref(), Some("uid-1"));
+    assert_eq!(request.usage_limits_count, 10);
+    assert_eq!(
+        op21::Operation::try_from(Operation::GetUsageAllocation(request)).unwrap(),
+        op21::Operation::GetUsageAllocation(op21::GetUsageAllocation {
+            unique_identifier: Some(UniqueIdentifier::TextString("uid-1".to_owned())),
+            usage_limits_count: 10,
+        })
+    );
+
+    // The Unique Identifier may be omitted (ID Placeholder).
+    let without_uid: GetUsageAllocation = from_ttlv(&TTLV {
+        tag: "RequestPayload".into(),
+        value: TTLValue::Structure(vec![TTLV {
+            tag: "UsageLimitsCount".into(),
+            value: TTLValue::LongInteger(1),
+        }]),
+    })
+    .unwrap();
+    assert_eq!(without_uid.unique_identifier, None);
+}
+
+/// The KMIP 2.1 Archive, Recover and Get Usage Allocation responses convert to KMIP 1.4.
+#[test]
+fn test_archive_recover_usage_allocation_responses_2_1_to_1_4() {
+    use crate::{
+        kmip_1_4::kmip_operations::Operation,
+        kmip_2_1::{kmip_operations as op21, kmip_types::UniqueIdentifier},
+    };
+
+    let uid = || UniqueIdentifier::TextString("uid-1".to_owned());
+    let check = |op: op21::Operation| match Operation::try_from(op).unwrap() {
+        Operation::ArchiveResponse(r) => r.unique_identifier,
+        Operation::RecoverResponse(r) => r.unique_identifier,
+        Operation::GetUsageAllocationResponse(r) => r.unique_identifier,
+        other => panic!("unexpected KMIP 1.4 operation {other}"),
+    };
+    for (op, name) in [
+        (
+            op21::Operation::ArchiveResponse(op21::ArchiveResponse {
+                unique_identifier: uid(),
+            }),
+            "ArchiveResponse",
+        ),
+        (
+            op21::Operation::RecoverResponse(op21::RecoverResponse {
+                unique_identifier: uid(),
+            }),
+            "RecoverResponse",
+        ),
+        (
+            op21::Operation::GetUsageAllocationResponse(op21::GetUsageAllocationResponse {
+                unique_identifier: uid(),
+            }),
+            "GetUsageAllocationResponse",
+        ),
+    ] {
+        let converted = Operation::try_from(op.clone()).unwrap();
+        assert_eq!(<&'static str>::from(&converted), name);
+        assert_eq!(check(op), "uid-1");
+    }
+}

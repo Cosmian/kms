@@ -1767,6 +1767,9 @@ k21::ItemType 0x00000008 ByteString
 k21::ItemType 0x00000009 DateTime
 k21::ItemType 0x0000000a Interval
 k21::ItemType 0x0000000b DateTimeExtended
+k21::AdjustmentType 0x00000001 Increment
+k21::AdjustmentType 0x00000002 Decrement
+k21::AdjustmentType 0x00000003 Negate
 k21_obj::ObjectType 0x00000001 Certificate
 k21_obj::ObjectType 0x00000002 SymmetricKey
 k21_obj::ObjectType 0x00000003 PublicKey

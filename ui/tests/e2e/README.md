@@ -8,30 +8,35 @@ Run `mise run test:ui --variant fips` to execute the suite
 against a FIPS-mode KMS server. Four spec files are automatically skipped in
 FIPS mode because they exercise algorithms that are not NIST-approved:
 
-| Skipped spec      | Reason                                    |
-| ----------------- | ----------------------------------------- |
-| `covercrypt-flow` | Covercrypt is a non-FIPS algorithm        |
-| `fpe`             | FPE-FF1 is a non-FIPS algorithm           |
-| `tokenize`        | Anonymization endpoints are non-FIPS only |
-| `pgp-key-flow`    | OpenPGP is not available in FIPS mode     |
+| Skipped spec          | Reason                                              |
+| --------------------- | --------------------------------------------------- |
+| `covercrypt-flow`     | Covercrypt is a non-FIPS algorithm                  |
+| `fpe`                 | FPE-FF1 is a non-FIPS algorithm                     |
+| `tokenize`            | Anonymization endpoints are non-FIPS only           |
+| `pgp-key-flow`        | OpenPGP is not available in FIPS mode               |
+| `non-fips-algorithms` | Camellia, ARIA, SM4 and Brainpool are non-FIPS only |
 
 In addition, specific individual tests inside otherwise-FIPS-compatible spec files
 are skipped because the underlying algorithm is not FIPS 140-3 approved:
 
-| Spec                 | Test                                             | Reason                                       |
-| -------------------- | ------------------------------------------------ | -------------------------------------------- |
-| `ec-encrypt-sign`    | ECIES encrypt then decrypt preserves plaintext   | ECIES KDF is not FIPS-approved               |
-| `ec-encrypt-sign`    | encrypt with wrong public key then decrypt fails | ECIES KDF is not FIPS-approved               |
-| `rsa-export-options` | wrap sym key with RSA PKCS v1.5                  | RSA PKCS1v15 encryption is not FIPS-approved |
-| `pqc-encaps-sign`    | Configurable Hybrid KEM key creation             | ConfigurableKEM is a non-FIPS software KEM   |
-| `derive-key-flow`    | NIST SP 800-108 double pipeline mode             | NIST800-108-DPI is not a FIPS service        |
-| `derive-key-flow`    | ENCRYPT in ECB mode / not whole AES blocks       | ENCRYPT derivation is non-FIPS only          |
-| `derive-key-flow`    | AWS Signature V4 signing key                     | AWS Signature V4 derivation is non-FIPS only |
+| Spec                        | Test                                                                                                                                                   | Reason                                                 |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------ |
+| `ec-encrypt-sign`           | ECIES encrypt then decrypt preserves plaintext                                                                                                         | ECIES KDF is not FIPS-approved                         |
+| `ec-encrypt-sign`           | encrypt with wrong public key then decrypt fails                                                                                                       | ECIES KDF is not FIPS-approved                         |
+| `rsa-export-options`        | wrap sym key with RSA PKCS v1.5                                                                                                                        | RSA PKCS1v15 encryption is not FIPS-approved           |
+| `pqc-encaps-sign`           | Configurable Hybrid KEM key creation                                                                                                                   | ConfigurableKEM is a non-FIPS software KEM             |
+| `symmetric-encrypt-decrypt` | AES-CTR, AES-CFB, AES-OFB, AES-CCM round trips; AES-CCM caller nonce; non-hex or odd-length nonce refused; CTR/CCM form fields; AES-CCM mismatched key | NIST SP 800-38A/38C modes are non-FIPS only in the KMS |
+| `derive-key-flow`           | NIST SP 800-108 double pipeline mode                                                                                                                   | NIST800-108-DPI is not a FIPS service                  |
+| `derive-key-flow`           | ENCRYPT in ECB mode / not whole AES blocks                                                                                                             | ENCRYPT derivation is non-FIPS only                    |
+| `derive-key-flow`           | AWS Signature V4 signing key                                                                                                                           | AWS Signature V4 derivation is non-FIPS only           |
+
+`symmetric-encrypt-decrypt` also has one test that runs only in FIPS mode: it checks that neither form offers
+AES-CTR, AES-CFB, AES-OFB or AES-CCM.
 
 These skips are controlled by the `PLAYWRIGHT_FIPS_MODE=true` environment variable,
 which `test_ui.sh` injects automatically when run with `--variant fips`.
 
-All remaining specs (symmetric, RSA, EC/P-256 sign/verify, certificates, MAC, locate,
+All remaining specs and tests (RSA, EC/P-256 sign/verify, certificates, MAC, locate,
 attributes, access-rights, cloud integrations, …) run unchanged in FIPS mode.
 
 ### fips-menu
@@ -44,6 +49,37 @@ graph LR
     A --> E[PQC menu and pages stay reachable]
     A --> C[Non-FIPS URLs redirect to /ui/locate]
     A --> D[MAC menu and pages stay reachable]
+```
+
+### quick-jump
+
+Covers the Ctrl+K quick jump dialog and the responsive header. The FIPS tests override the `fips_mode`
+field of `/server-info`, so they run against any server variant.
+
+```mermaid
+graph LR
+    A[Ctrl+K or header button] --> B[Dialog opens, search field focused within 250 ms]
+    B --> C[Type a tool, algorithm alias or CSR]
+    C --> K[Typed text highlighted in the results]
+    C --> D[Enter or click opens the page]
+    B --> E[Escape or Ctrl+K closes without navigating]
+    C --> F[No match shows the empty state]
+    G[fips_mode=true] --> H[Non-FIPS pages are not offered]
+    I[Viewport width] --> J[Compact KMS title, full name on very wide screens, icon-only search on small windows]
+```
+
+### masthead
+
+Covers the PatternFly-style masthead (brand link to `/ui/locate`, Download CLI icon, Preferences popover for theme and language, Help dropdown with Docs/API Docs/Quick jump, User menu, narrow kebab overflow), the footer HSM status link (`/ui/hsm-status`), and header layout checks across six laptop viewports (`1280x720` to `2560x1440`).
+
+```mermaid
+graph LR
+    A[Brand logo] --> B[Navigates to /ui/locate]
+    C[Preferences popover] --> D[Toggles theme and language]
+    E[Help menu] --> F[Docs, Swagger and Quick jump]
+    G[User menu] --> H[Full identity and auth method]
+    I[HSM in server-info] --> J[Footer HSM link opens /ui/hsm-status]
+    K[6 laptop viewports] --> L[No overlap or horizontal overflow]
 ```
 
 ## SSH and password utilities
@@ -82,7 +118,23 @@ graph LR
     D -->|Match| E[Pass]
 ```
 
-Covers AES-GCM 128/256, nonce sizes, and authenticated data.
+Covers AES-GCM 128/256, nonce sizes, and authenticated data. In non-FIPS mode, also round-trips AES-CTR,
+AES-CFB, AES-OFB and AES-CCM (NIST SP 800-38A/38C), checks that CTR hides the nonce and AAD fields while
+CCM shows them, that an AES-CCM file encrypted with a caller nonce starts with that nonce and decrypts, that the
+form refuses a non-hex or odd-length nonce without sending anything, and that
+an AES-CCM file does not decrypt with another key. In FIPS mode, checks that
+neither form offers these four modes.
+
+### non-fips-algorithms
+
+_Skipped in FIPS mode (`PLAYWRIGHT_FIPS_MODE=true`)._
+
+```mermaid
+graph LR
+    A[Create Camellia key] --> B[SM4 bits fixed to 128]
+    B --> C[Create ARIA key] --> D[ARIA-GCM encrypt] --> E[Decrypt and compare]
+    E --> F[Create Brainpool P-256r1 key pair]
+```
 
 ## RSA Keys
 
@@ -300,6 +352,21 @@ graph LR
 ```
 
 ## Locate & Filters
+
+### archive-recover-flow
+
+```mermaid
+graph LR
+    A[Create tagged sym key] --> B[Archive at /ui/archive]
+    B --> C[Locate: State Active + Archived tag]
+    C --> D[Archive again: Object_Archived]
+    D --> E[Recover at /ui/recover]
+    E --> F[Locate: no Archived tag]
+```
+
+Archive only sets the Archive Date, so the key keeps its State and stays on-line. Also covers Archive by tags,
+Recover of a key that is not archived (no-op), an unknown object id (server error shown), an empty form (missing
+identifier) and the Locate State filter offering only the six KMIP states (no `Archived`).
 
 ### locate-flow
 
@@ -878,7 +945,7 @@ Tests the Japanese (`ja`) locale. Expected menu labels are read from the locale 
 ```mermaid
 graph LR
     A["en-US browser"] --> B["Locate menu in English,<br/>html lang=en"]
-    B --> C["Pick 日本語 in the<br/>language switcher"]
+    B --> C["Open Preferences,<br/>pick 日本語 in the<br/>language switcher"]
     C --> D["Menu in Japanese,<br/>html lang=ja"]
     D --> E["Empty search: antd<br/>empty state in Japanese"]
     E --> F["Reload keeps Japanese"]

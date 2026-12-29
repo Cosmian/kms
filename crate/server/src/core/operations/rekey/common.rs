@@ -814,10 +814,7 @@ pub(in crate::core::operations::rekey) fn rekey_state_error(e: KmsError) -> KmsE
 ///
 /// HSM-managed keys have no KMIP attribute storage and are often non-extractable
 /// (`CKA_EXTRACTABLE = false`) — they must be managed via the HSM's own tools.
-pub(in crate::core::operations::rekey) fn reject_hsm_uid(
-    uid: ObjectHandle<'_>,
-    op_name: &str,
-) -> KResult<()> {
+pub(crate) fn reject_hsm_uid(uid: ObjectHandle<'_>, op_name: &str) -> KResult<()> {
     if uid.is_hsm() {
         return Err(KmsError::NotSupported(format!(
             "{op_name} is not supported for HSM-managed keys. \

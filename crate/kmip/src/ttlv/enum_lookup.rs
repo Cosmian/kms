@@ -221,6 +221,7 @@ static FORWARD_TABLE: LazyLock<HashMap<&'static str, (u32, &'static str)>> = Laz
         k21::RNGMode,
         k21::ClientRegistrationMethod,
         k21::ProfileName,
+        k21::AdjustmentType,
     );
 
     #[cfg(feature = "interop")]
@@ -471,6 +472,7 @@ static NORMALIZED_TABLE: LazyLock<HashMap<&'static str, HashMap<u32, &'static st
         let mut map: HashMap<&'static str, HashMap<u32, &'static str>> = HashMap::with_capacity(64);
         insert_normalized!(
             map,
+            "AdjustmentType" => k21::AdjustmentType,
             "AlternativeNameType" => k0::AlternativeNameType,
             "AsynchronousIndicator" => k0::AsynchronousIndicator,
             "AttestationType" => k0::AttestationType,

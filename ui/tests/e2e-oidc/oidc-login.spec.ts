@@ -49,8 +49,8 @@ async function loginViaOidc(page: Page): Promise<void> {
     await page.goto("/ui/");
     await page.getByTestId("oidc-login-btn").click();
     await completeAuth0Login(page, OIDC_USERNAME as string, OIDC_PASSWORD as string);
-    // Back on the app, authenticated: the header Logout button is present.
-    await expect(page.getByTestId("logout-btn")).toBeVisible({ timeout: 45_000 });
+    // Back on the app, authenticated: the header user menu is present.
+    await expect(page.getByTestId("session-user-tag")).toBeVisible({ timeout: 45_000 });
 }
 
 test.describe("OIDC (Auth0) — Web UI login", () => {
@@ -100,9 +100,10 @@ test.describe("OIDC (Auth0) — Web UI login", () => {
 
         // Reload: still authenticated, not bounced to the login form.
         await page.reload();
-        await expect(page.getByTestId("logout-btn")).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByTestId("session-user-tag")).toBeVisible({ timeout: 30_000 });
 
         // Logout: clears the session (Auth0 logout may bounce via the IdP).
+        await page.getByTestId("user-menu-trigger").click();
         await page.getByTestId("logout-btn").click();
         await page.waitForURL(/\/ui\/login/, { timeout: 45_000 });
 

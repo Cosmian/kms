@@ -68,7 +68,9 @@
         "compromised": "Compromised",
         "destroyed": "Destroyed",
         "destroyedCompromised": "Destroyed Compromised",
-        "archived": "Archived",
         "unknown": "Unknown"
+    },
+    "storage": {
+        "archived": "Archived"
     }
 }

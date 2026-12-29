@@ -42,6 +42,26 @@ A whitelisted KACLS token is a migration token only: it is never accepted by the
 
 ![Google Drive migration: rewrap through privilegedunwrap](diagrams/migrating_drive_rewrap.svg)
 
+## Keys wrapped by KMS 4.18 and earlier
+
+Up to version 4.18, the KMS wrapped Data Encryption Keys (DEKs) with RFC 5649 AES key wrap with padding under the
+`google_cse` key, without the `resource_name`. Since 4.19, DEKs are wrapped with AES-256-GCM and the `resource_name` as
+additional authenticated data. A 34-byte Google DEK gives a 48-byte wrapped key in the old format and a 62-byte one in
+the current format.
+
+`unwrap`, `privilegedunwrap`, `digest` and `rewrap` try AES-256-GCM first. When it fails and the wrapped key length is a
+multiple of 8, they unwrap it as RFC 5649 with the same `google_cse` key. When both fail, the error says
+`it is not a KMS <= 4.18 RFC 5649 wrapped key either`. `wrap`, `privilegedwrap` and `rewrap` always write the
+AES-256-GCM format, so a migration (`rewrap`) upgrades these keys. `privatekeysign`, `privatekeydecrypt` and
+`privilegedprivatekeydecrypt` accept AES-256-GCM wrapped private keys only.
+
+A key in the old format is not bound to its `resource_name`: a user allowed to unwrap the DEK of one document can unwrap
+an old-format DEK copied from another document. Migrate the Drive content to re-wrap these keys.
+
+Each old-format unwrap logs `unwrapped a KMS <= 4.18 RFC 5649 wrapped key for resource_name "<name>"` at the `info`
+level. Use it to list the documents that still use old-format keys. A `rewrap` that still fails was not wrapped by the
+current `google_cse` key (for example, after a key rotation): handle such files from the Google Admin console.
+
 ## Privileged endpoints and `google_cse_privileged_users`
 
 `privilegedwrap`, `privilegedunwrap` and `privilegedprivatekeydecrypt` skip the document access control. Besides the

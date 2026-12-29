@@ -17,8 +17,11 @@ use cosmian_kms_server_database::reexport::{cosmian_kms_crypto::crypto::{
 }};
 #[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::{ cosmian_kms_crypto::crypto::{
-    cover_crypt::master_keys::create_master_keypair
+    cover_crypt::master_keys::create_master_keypair,
+    ffc::{create_dh_key_pair, create_dsa_key_pair},
 }};
+#[cfg(feature = "non-fips")]
+use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CryptographicDomainParameters;
 use cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::KmsRng;
 use cosmian_kms_server_database::reexport::cosmian_kms_interfaces::{AtomicOperation};
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
@@ -62,11 +65,22 @@ pub(crate) async fn create_key_pair(
 /// both generated keys in the same database transaction while still validating client tags.
 pub(crate) async fn create_key_pair_with_system_tags(
     kms: &KMS,
-    request: CreateKeyPair,
+    mut request: CreateKeyPair,
     owner: &UserId,
     system_tags: &[&str],
 ) -> KResult<CreateKeyPairResponse> {
     debug!("CreateKeyPair request");
+    // Only an Archive sets the Archive Date (KMIP 2.1 §4.5): a new object is not archived.
+    for attrs in [
+        &mut request.common_attributes,
+        &mut request.private_key_attributes,
+        &mut request.public_key_attributes,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        attrs.archive_date = None;
+    }
 
     KMS::reject_protection_storage_masks(
         request.common_protection_storage_masks.is_some()
@@ -461,10 +475,14 @@ fn generate_key_pair(
                         cryptographic_algorithm,
                     },
                 ),
+                // SEC 2 Koblitz curves and the Brainpool r1 curves of BSI TR-02102-1 (RFC 5639).
                 #[cfg(feature = "non-fips")]
                 RecommendedCurve::SECP224K1
                 | RecommendedCurve::SECP256K1
-                | RecommendedCurve::SECP192K1 => create_secp_key_pair(
+                | RecommendedCurve::SECP192K1
+                | RecommendedCurve::BRAINPOOLP256R1
+                | RecommendedCurve::BRAINPOOLP384R1
+                | RecommendedCurve::BRAINPOOLP512R1 => create_secp_key_pair(
                     KeyPairIdentity {
                         vendor_id,
                         private_key_uid,
@@ -618,6 +636,38 @@ fn generate_key_pair(
             Some(rng),
         ),
         #[cfg(feature = "non-fips")]
+        CryptographicAlgorithm::DSA => {
+            common_attributes.cryptographic_length = Some(resolve_ffc_length(
+                cryptographic_algorithm,
+                common_attributes.cryptographic_length,
+                common_attributes.cryptographic_domain_parameters.as_ref(),
+            )?);
+            create_dsa_key_pair(KeyPairIdentity {
+                vendor_id,
+                private_key_uid,
+                public_key_uid,
+                common_attributes,
+                private_key_attributes: request.private_key_attributes,
+                public_key_attributes: request.public_key_attributes,
+            })
+        }
+        #[cfg(feature = "non-fips")]
+        CryptographicAlgorithm::DH => {
+            common_attributes.cryptographic_length = Some(resolve_ffc_length(
+                cryptographic_algorithm,
+                common_attributes.cryptographic_length,
+                common_attributes.cryptographic_domain_parameters.as_ref(),
+            )?);
+            create_dh_key_pair(KeyPairIdentity {
+                vendor_id,
+                private_key_uid,
+                public_key_uid,
+                common_attributes,
+                private_key_attributes: request.private_key_attributes,
+                public_key_attributes: request.public_key_attributes,
+            })
+        }
+        #[cfg(feature = "non-fips")]
         CryptographicAlgorithm::ConfigurableKEM => kem_keygen(
             vendor_id,
             private_key_uid.to_owned(),
@@ -657,29 +707,95 @@ fn generate_key_pair(
     Ok(key_pair)
 }
 
-/// Work units of generating the key pair of `request`: only RSA prime search is expensive.
+/// Default Cryptographic Length of DSA and DH key pairs, the same as DSA `Create`.
+#[cfg(feature = "non-fips")]
+const DEFAULT_FFC_KEY_PAIR_BITS: i32 = 3072;
+
+/// Allowed Cryptographic Lengths of a DSA or DH key pair. DH key pairs are generated on the
+/// RFC 3526 MODP groups (14, 15 and 16).
+#[cfg(feature = "non-fips")]
+fn allowed_ffc_key_pair_bits(algorithm: CryptographicAlgorithm) -> Vec<u32> {
+    match algorithm {
+        CryptographicAlgorithm::DSA => KMS::allowed_dsa_key_sizes_bits(),
+        _ => vec![2048, 3072, 4096],
+    }
+}
+
+/// Cryptographic Length of a DSA or DH key pair: the requested length when allowed, else the
+/// 3072-bit default. A Qlength cannot be honoured (OpenSSL chooses Q) and is refused.
+#[cfg(feature = "non-fips")]
+fn resolve_ffc_length(
+    algorithm: CryptographicAlgorithm,
+    length: Option<i32>,
+    domain: Option<&CryptographicDomainParameters>,
+) -> KResult<i32> {
+    if domain.and_then(|d| d.qlength).is_some() {
+        return Err(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Attribute_Value,
+            format!("CreateKeyPair: a Qlength cannot be requested for a {algorithm} key pair"),
+        ));
+    }
+    let Some(length) = length else {
+        return Ok(DEFAULT_FFC_KEY_PAIR_BITS);
+    };
+    let allowed = allowed_ffc_key_pair_bits(algorithm);
+    if u32::try_from(length).is_ok_and(|bits| allowed.contains(&bits)) {
+        Ok(length)
+    } else {
+        Err(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Attribute_Value,
+            format!(
+                "CreateKeyPair: unsupported {algorithm} Cryptographic Length {length}; allowed: \
+                 {allowed:?}"
+            ),
+        ))
+    }
+}
+
+/// Work units of a DSA key pair: its domain-parameter prime search is of the same order as an
+/// RSA key generation of the same size. A refused length costs nothing.
+#[cfg(feature = "non-fips")]
+fn dsa_keygen_cost(length: Option<i32>) -> u64 {
+    u32::try_from(length.unwrap_or(DEFAULT_FFC_KEY_PAIR_BITS))
+        .ok()
+        .filter(|bits| KMS::allowed_dsa_key_sizes_bits().contains(bits))
+        .map_or(0, |bits| rsa_keygen_cost(u64::from(bits)))
+}
+
+/// DSA key pairs are refused at once in FIPS builds.
+#[cfg(not(feature = "non-fips"))]
+const fn dsa_keygen_cost(_length: Option<i32>) -> u64 {
+    0
+}
+
+/// Work units of generating the key pair of `request`: only the RSA and DSA prime searches are
+/// expensive (DH key pairs use fixed groups).
 fn key_pair_cost(request: &CreateKeyPair) -> u64 {
     let attributes = [
         request.common_attributes.as_ref(),
         request.private_key_attributes.as_ref(),
         request.public_key_attributes.as_ref(),
     ];
-    if !attributes
-        .iter()
-        .flatten()
-        .any(|a| a.cryptographic_algorithm == Some(CryptographicAlgorithm::RSA))
-    {
-        return 0;
-    }
+    let requests = |algorithm: CryptographicAlgorithm| {
+        attributes
+            .iter()
+            .flatten()
+            .any(|a| a.cryptographic_algorithm == Some(algorithm))
+    };
     let bits = attributes
         .iter()
         .flatten()
         .filter_map(|a| a.cryptographic_length)
-        .max()
-        .unwrap_or(0);
+        .max();
+    if requests(CryptographicAlgorithm::DSA) {
+        return dsa_keygen_cost(bits);
+    }
+    if !requests(CryptographicAlgorithm::RSA) {
+        return 0;
+    }
     // An unsupported size is refused at once by `create_rsa_key_pair`: it must not use up the
     // budget of the request (or wait for a CPU permit).
-    u64::try_from(bits)
+    u64::try_from(bits.unwrap_or(0))
         .ok()
         .filter(|bits| *bits <= u64::from(MAX_RSA_MODULUS_LENGTH))
         .map_or(0, rsa_keygen_cost)
@@ -1021,6 +1137,325 @@ mod tests {
             other => Err(KmsError::Default(format!(
                 "P-224 must be denied by the DEFAULT policy, got {other:?}"
             ))),
+        }
+    }
+
+    /// A `CreateKeyPair` request for `algorithm`, with an optional length and curve.
+    fn key_pair_request(
+        algorithm: CryptographicAlgorithm,
+        length: Option<i32>,
+        curve: Option<RecommendedCurve>,
+    ) -> CreateKeyPair {
+        CreateKeyPair {
+            common_attributes: Some(Attributes {
+                cryptographic_algorithm: Some(algorithm),
+                cryptographic_length: length,
+                cryptographic_domain_parameters: curve.map(|curve| CryptographicDomainParameters {
+                    qlength: None,
+                    recommended_curve: Some(curve),
+                }),
+                ..Attributes::default()
+            }),
+            ..CreateKeyPair::default()
+        }
+    }
+
+    /// FIPS builds keep refusing DSA, DH and Brainpool key pairs with today's messages.
+    #[cfg(not(feature = "non-fips"))]
+    #[tokio::test]
+    async fn fips_refuses_dsa_dh_and_brainpool_key_pairs() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("fips_ffc_owner");
+        for (request, expected) in [
+            (
+                key_pair_request(CryptographicAlgorithm::DSA, Some(2048), None),
+                "keypair for algorithm: DSA is not supported",
+            ),
+            (
+                key_pair_request(CryptographicAlgorithm::DH, Some(2048), None),
+                "keypair for algorithm: DH is not supported",
+            ),
+            (
+                key_pair_request(
+                    CryptographicAlgorithm::EC,
+                    None,
+                    Some(RecommendedCurve::BRAINPOOLP256R1),
+                ),
+                "curve: BRAINPOOLP256R1, is not supported",
+            ),
+        ] {
+            match kms.create_key_pair(request, &owner).await {
+                Err(KmsError::NotSupported(message)) if message.contains(expected) => {}
+                other => {
+                    return Err(KmsError::Default(format!(
+                        "expected NotSupported({expected}), got {other:?}"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "non-fips")]
+    mod non_fips {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+            kmip_data_structures::KeyMaterial,
+            kmip_objects::Object,
+            kmip_operations::Get,
+            kmip_types::{KeyFormatType, LinkType, LinkedObjectIdentifier},
+        };
+        use openssl::{nid::Nid, pkey::Id};
+
+        use super::*;
+        use crate::core::{
+            KMS,
+            operations::create_key_pair::{key_pair_cost, resolve_ffc_length},
+        };
+
+        async fn get_object(
+            kms: &KMS,
+            owner: &UserId,
+            uid: &UniqueIdentifier,
+            format: Option<KeyFormatType>,
+        ) -> KResult<Object> {
+            Ok(kms
+                .get(Get::new(uid.clone(), false, None, format), owner)
+                .await?
+                .object)
+        }
+
+        /// Creates the key pair of `request` and checks that its keys link to each other.
+        async fn create_linked_pair(
+            kms: &KMS,
+            owner: &UserId,
+            request: CreateKeyPair,
+        ) -> KResult<(UniqueIdentifier, UniqueIdentifier)> {
+            let response = kms.create_key_pair(request, owner).await?;
+            let (sk, pk) = (
+                response.private_key_unique_identifier,
+                response.public_key_unique_identifier,
+            );
+            for (uid, link, other) in [
+                (&sk, LinkType::PublicKeyLink, &pk),
+                (&pk, LinkType::PrivateKeyLink, &sk),
+            ] {
+                let link_target = kms
+                    .get_attributes(GetAttributes::from(uid.to_string()), owner)
+                    .await?
+                    .attributes
+                    .get_link(link);
+                if link_target != Some(LinkedObjectIdentifier::TextString(other.to_string())) {
+                    return Err(KmsError::Default(format!(
+                        "{uid}: {link:?} is {link_target:?}, expected {other}"
+                    )));
+                }
+            }
+            Ok((sk, pk))
+        }
+
+        #[tokio::test]
+        #[expect(
+            clippy::panic_in_result_fn,
+            reason = "Result-returning test asserts with assert!/assert_eq!"
+        )]
+        async fn create_key_pair_on_brainpool_r1_curves() -> KResult<()> {
+            let kms = test_kms().await?;
+            let owner = UserId::from("brainpool_owner");
+            for (algorithm, curve, nid) in [
+                (
+                    CryptographicAlgorithm::EC,
+                    RecommendedCurve::BRAINPOOLP256R1,
+                    Nid::BRAINPOOL_P256R1,
+                ),
+                (
+                    CryptographicAlgorithm::ECDSA,
+                    RecommendedCurve::BRAINPOOLP384R1,
+                    Nid::BRAINPOOL_P384R1,
+                ),
+                (
+                    CryptographicAlgorithm::ECDH,
+                    RecommendedCurve::BRAINPOOLP512R1,
+                    Nid::BRAINPOOL_P512R1,
+                ),
+            ] {
+                // The Recommended Curve takes precedence over the Cryptographic Length.
+                let request = key_pair_request(algorithm, Some(384), Some(curve));
+                let (sk, pk) = create_linked_pair(&kms, &owner, request).await?;
+                let spki = get_object(&kms, &owner, &pk, Some(KeyFormatType::PKCS8)).await?;
+                let public_key =
+                    openssl::pkey::PKey::public_key_from_der(&spki.key_block()?.key_bytes()?)?;
+                assert_eq!(public_key.ec_key()?.group().curve_name(), Some(nid));
+                let private_key = get_object(&kms, &owner, &sk, None).await?;
+                let block = private_key.key_block()?;
+                assert_eq!(
+                    block.key_format_type,
+                    KeyFormatType::TransparentECPrivateKey
+                );
+                assert!(
+                    matches!(
+                        block.key_material()?,
+                        KeyMaterial::TransparentECPrivateKey { recommended_curve, .. }
+                            if *recommended_curve == curve
+                    ),
+                    "{curve}"
+                );
+            }
+            for curve in [
+                RecommendedCurve::BRAINPOOLP256T1,
+                RecommendedCurve::BRAINPOOLP160R1,
+            ] {
+                let request = key_pair_request(CryptographicAlgorithm::EC, None, Some(curve));
+                let result = kms.create_key_pair(request, &owner).await;
+                assert!(
+                    matches!(result, Err(KmsError::NotSupported(_))),
+                    "{curve}: {result:?}"
+                );
+            }
+            Ok(())
+        }
+
+        #[tokio::test]
+        #[expect(
+            clippy::panic_in_result_fn,
+            reason = "Result-returning test asserts with assert!/assert_eq!"
+        )]
+        async fn create_dsa_and_dh_key_pairs() -> KResult<()> {
+            let kms = test_kms().await?;
+            let owner = UserId::from("ffc_owner");
+            for (algorithm, length, bits, id, transparent) in [
+                (
+                    CryptographicAlgorithm::DSA,
+                    Some(2048),
+                    2048,
+                    Id::DSA,
+                    KeyFormatType::TransparentDSAPrivateKey,
+                ),
+                // The default length is 3072 bits.
+                (
+                    CryptographicAlgorithm::DSA,
+                    None,
+                    3072,
+                    Id::DSA,
+                    KeyFormatType::TransparentDSAPrivateKey,
+                ),
+                (
+                    CryptographicAlgorithm::DH,
+                    Some(2048),
+                    2048,
+                    Id::DH,
+                    KeyFormatType::TransparentDHPrivateKey,
+                ),
+                (
+                    CryptographicAlgorithm::DH,
+                    None,
+                    3072,
+                    Id::DH,
+                    KeyFormatType::TransparentDHPrivateKey,
+                ),
+                (
+                    CryptographicAlgorithm::DH,
+                    Some(4096),
+                    4096,
+                    Id::DH,
+                    KeyFormatType::TransparentDHPrivateKey,
+                ),
+            ] {
+                let request = key_pair_request(algorithm, length, None);
+                let (sk, pk) = create_linked_pair(&kms, &owner, request).await?;
+                let attributes = kms
+                    .get_attributes(GetAttributes::from(sk.to_string()), &owner)
+                    .await?
+                    .attributes;
+                assert_eq!(attributes.cryptographic_algorithm, Some(algorithm));
+                assert_eq!(attributes.cryptographic_length, Some(bits));
+
+                let spki = get_object(&kms, &owner, &pk, Some(KeyFormatType::PKCS8)).await?;
+                let public_key =
+                    openssl::pkey::PKey::public_key_from_der(&spki.key_block()?.key_bytes()?)?;
+                assert_eq!(public_key.id(), id);
+                assert_eq!(i64::from(public_key.bits()), i64::from(bits));
+
+                let default = get_object(&kms, &owner, &sk, None).await?;
+                assert_eq!(default.key_block()?.key_format_type, transparent);
+                let pkcs8 = get_object(&kms, &owner, &sk, Some(KeyFormatType::PKCS8)).await?;
+                let private_key =
+                    openssl::pkey::PKey::private_key_from_pkcs8(&pkcs8.key_block()?.key_bytes()?)?;
+                assert_eq!(private_key.id(), id);
+                assert!(private_key.public_eq(&public_key));
+            }
+            Ok(())
+        }
+
+        #[tokio::test]
+        async fn dh_key_pair_with_unsupported_length_is_refused() -> KResult<()> {
+            let kms = test_kms().await?;
+            let request = key_pair_request(CryptographicAlgorithm::DH, Some(1024), None);
+            match kms
+                .create_key_pair(request, &UserId::from("ffc_owner"))
+                .await
+            {
+                Err(KmsError::Kmip21Error(ErrorReason::Invalid_Attribute_Value, _)) => Ok(()),
+                other => Err(KmsError::Default(format!(
+                    "DH-1024 must be refused with Invalid_Attribute_Value, got {other:?}"
+                ))),
+            }
+        }
+
+        #[test]
+        #[expect(
+            clippy::panic_in_result_fn,
+            reason = "Result-returning test asserts with assert!/assert_eq!"
+        )]
+        fn ffc_length_is_resolved_against_the_allowlist() -> KResult<()> {
+            let (dsa, dh) = (CryptographicAlgorithm::DSA, CryptographicAlgorithm::DH);
+            for (algorithm, bits) in [(dsa, 2048), (dsa, 3072), (dh, 2048), (dh, 3072), (dh, 4096)]
+            {
+                assert_eq!(resolve_ffc_length(algorithm, Some(bits), None)?, bits);
+            }
+            assert_eq!(resolve_ffc_length(dsa, None, None)?, 3072);
+            assert_eq!(resolve_ffc_length(dh, None, None)?, 3072);
+            let qlength = CryptographicDomainParameters {
+                qlength: Some(256),
+                recommended_curve: None,
+            };
+            for (algorithm, length, domain) in [
+                (dsa, Some(1024), None),
+                (dsa, Some(4096), None),
+                (dh, Some(1024), None),
+                (dh, Some(1536), None),
+                (dh, Some(0), None),
+                (dsa, Some(-2048), None),
+                (dsa, Some(2048), Some(&qlength)),
+                (dh, None, Some(&qlength)),
+            ] {
+                let result = resolve_ffc_length(algorithm, length, domain);
+                assert!(
+                    matches!(
+                        result,
+                        Err(KmsError::Kmip21Error(
+                            ErrorReason::Invalid_Attribute_Value,
+                            _
+                        ))
+                    ),
+                    "{algorithm} {length:?} {domain:?}: {result:?}"
+                );
+            }
+            Ok(())
+        }
+
+        #[test]
+        fn dsa_key_pairs_are_charged_dh_key_pairs_are_not() {
+            let cost =
+                |algorithm, length| key_pair_cost(&key_pair_request(algorithm, length, None));
+            assert!(cost(CryptographicAlgorithm::DSA, Some(3072)) > 0);
+            assert!(cost(CryptographicAlgorithm::DSA, None) > 0);
+            assert!(
+                cost(CryptographicAlgorithm::DSA, Some(3072))
+                    > cost(CryptographicAlgorithm::DSA, Some(2048))
+            );
+            // A refused length must not use up the budget.
+            assert_eq!(cost(CryptographicAlgorithm::DSA, Some(1024)), 0);
+            assert_eq!(cost(CryptographicAlgorithm::DH, Some(4096)), 0);
         }
     }
 }
