@@ -1259,6 +1259,56 @@ async fn expect_identical_objects_row(
     }
 }
 
+/// The `object_attributes` rows of `uid` as sorted `(name, inst, value)` triples.
+async fn object_attribute_rows(pg: &PgPool, uid: &str) -> DbResult<Vec<(String, i32, String)>> {
+    Ok(pg
+        .raw_pool()
+        .get()
+        .await
+        .map_err(DbError::from)?
+        .query(
+            "SELECT name, inst, value FROM object_attributes WHERE id = $1 \
+             ORDER BY name, inst, value;",
+            &[&uid],
+        )
+        .await
+        .map_err(DbError::from)?
+        .iter()
+        .map(|row| (row.get(0), row.get(1), row.get(2)))
+        .collect())
+}
+
+/// Fail unless both nodes hold the same `object_attributes` rows for `uid`: an object rewrite
+/// deletes and reinserts them, so two concurrent rewrites could leave the union of both sets.
+/// The error names only the attributes that differ, not their values.
+async fn expect_identical_object_attributes(
+    label: &str,
+    pg1: &PgPool,
+    pg2: &PgPool,
+    uid: &str,
+) -> DbResult<()> {
+    let (rows1, rows2) = (
+        object_attribute_rows(pg1, uid).await?,
+        object_attribute_rows(pg2, uid).await?,
+    );
+    let mut differing: Vec<&str> = rows1
+        .iter()
+        .filter(|row| !rows2.contains(row))
+        .chain(rows2.iter().filter(|row| !rows1.contains(row)))
+        .map(|(name, _, _)| name.as_str())
+        .collect();
+    differing.sort_unstable();
+    differing.dedup();
+    if differing.is_empty() {
+        Ok(())
+    } else {
+        Err(DbError::ServerError(format!(
+            "{label}: object_attributes of {uid} differ between pg1 and pg2 for {}",
+            differing.join(", ")
+        )))
+    }
+}
+
 /// How many rows of `uid` every table that keys rows by an object identifier holds.
 async fn uid_rows(pg: &PgPool, uid: &str) -> DbResult<i64> {
     pg.raw_pool()
@@ -1306,10 +1356,11 @@ pub(crate) async fn test_db_pgedge_active_active() -> DbResult<()> {
     use std::collections::HashSet;
 
     use cosmian_kmip::{
-        kmip_0::kmip_types::State,
+        kmip_0::kmip_types::{RevocationReason, RevocationReasonCode, State},
         kmip_2_1::{
             KmipOperation, extra::tagging::VENDOR_ID_COSMIAN, kmip_attributes::Attributes,
-            kmip_types::CryptographicAlgorithm, requests::create_symmetric_key_kmip_object,
+            kmip_data_structures::KeyValue, kmip_types::CryptographicAlgorithm,
+            requests::create_symmetric_key_kmip_object,
         },
     };
     use cosmian_kms_interfaces::{AtomicOperation, ObjectsStore, PermissionsStore, UserId};
@@ -1549,27 +1600,55 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
     )?;
     expect_identical_objects_row("S3", &pg1, &pg2, &uid).await?;
 
-    // S17: the same conflicts as S1–S3, written the way the server's Destroy and Revoke write
-    // them: one transaction that rewrites the object and its attributes (state, dates), then
-    // the state. Each region writes different attributes; the whole `objects` row, attributes
-    // included, must end identical (#1908), not only the merged state.
+    // S17: the same conflicts as S1–S3, with the payloads the server's Destroy and Revoke write
+    // (#1908): one transaction that rewrites the object, its embedded attributes and its stored
+    // attributes (state, dates, revocation reason), then the state. Each region writes different
+    // attributes; after the merge the whole `objects` row and the `object_attributes` rows must
+    // be identical in both regions, not only the state. The objects start `Active`, the state a
+    // Revoke moves to Deactivated; the Destroy payload is written directly (the server would
+    // revoke first), since only the payload matters to the merge.
     let now = time::OffsetDateTime::now_utc();
-    let lifecycle_write = |state: State| {
-        let mut attributes = Attributes {
-            state: Some(state),
-            ..Attributes::default()
-        };
+    let lifecycle_write = |state: State, offset_secs: i64| -> DbResult<_> {
+        let at = now + time::Duration::seconds(offset_secs);
+        // destroy.rs: the destroyed attributes start from the embedded ones and are embedded
+        // in the zeroized object; revoke.rs: the same update applies to the embedded and the
+        // stored attributes.
+        let mut attributes = key_obj
+            .attributes()
+            .map_err(|e| DbError::DatabaseError(e.to_string()))?
+            .clone();
+        attributes.state = Some(state);
         match state {
-            State::Destroyed => attributes.destroy_date = Some(now),
-            State::Compromised => attributes.compromise_date = Some(now),
-            _ => attributes.deactivation_date = Some(now + time::Duration::seconds(1)),
+            State::Destroyed => attributes.destroy_date = Some(at),
+            State::Compromised => attributes.compromise_date = Some(at),
+            _ => attributes.deactivation_date = Some(at),
         }
-        let object = if state == State::Destroyed {
+        if state != State::Destroyed {
+            attributes.revocation_reason = Some(RevocationReason {
+                revocation_reason_code: if state == State::Compromised {
+                    RevocationReasonCode::KeyCompromise
+                } else {
+                    RevocationReasonCode::CessationOfOperation
+                },
+                revocation_message: None,
+            });
+        }
+        let mut object = if state == State::Destroyed {
             zeroized_object.clone()
         } else {
             key_obj.clone()
         };
-        (object, attributes)
+        let key_block = object
+            .key_block_mut()
+            .map_err(|e| DbError::DatabaseError(e.to_string()))?;
+        if let Some(KeyValue::Structure {
+            attributes: embedded,
+            ..
+        }) = key_block.key_value.as_mut()
+        {
+            *embedded = Some(Box::new(attributes.clone()));
+        }
+        Ok((object, attributes))
     };
     for (label, (node_a, state_a), (node_b, state_b), merged) in [
         (
@@ -1590,11 +1669,17 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
             (&pg2, State::Destroyed),
             State::Destroyed_Compromised,
         ),
+        (
+            "S17d",
+            (&pg1, State::Destroyed),
+            (&pg2, State::Compromised),
+            State::Destroyed_Compromised,
+        ),
     ] {
-        let uid = new_object(false).await?;
+        let uid = new_object(true).await?;
         set_replication(&pg1, &pg2, false).await?;
-        for (node, state) in [(node_a, state_a), (node_b, state_b)] {
-            let (object, attributes) = lifecycle_write(state);
+        for (offset_secs, (node, state)) in [(0, (node_a, state_a)), (1, (node_b, state_b))] {
+            let (object, attributes) = lifecycle_write(state, offset_secs)?;
             node.atomic(
                 &owner,
                 &[
@@ -1604,11 +1689,31 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
             )
             .await?;
         }
+        // While partitioned the rows differ: proves the comparison detects a difference and
+        // names the attributes column.
+        match expect_identical_objects_row(label, &pg1, &pg2, &uid).await {
+            Err(DbError::ServerError(message)) if message.contains("attributes") => {}
+            other => {
+                return Err(DbError::ServerError(format!(
+                    "{label}: partitioned rows must differ in `attributes`, got {other:?}"
+                )));
+            }
+        }
+        // The dates are indexed, so the `object_attributes` rows differ as well.
+        if expect_identical_object_attributes(label, &pg1, &pg2, &uid)
+            .await
+            .is_ok()
+        {
+            return Err(DbError::ServerError(format!(
+                "{label}: partitioned object_attributes rows must differ"
+            )));
+        }
         set_replication(&pg1, &pg2, true).await?;
         sync_both(&pg1, &pg2).await?;
         expect(label, state_on(&pg1, &uid).await?, merged)?;
         expect(label, state_on(&pg2, &uid).await?, merged)?;
         expect_identical_objects_row(label, &pg1, &pg2, &uid).await?;
+        expect_identical_object_attributes(label, &pg1, &pg2, &uid).await?;
     }
 
     // S4: a concurrent payload write must not bring key material back on a Destroyed row.
