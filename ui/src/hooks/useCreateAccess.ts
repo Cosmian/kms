@@ -5,8 +5,9 @@ import { fetchAuthMethod, getNoTTLVRequest, type AuthMethod } from "../utils/uti
  * Whether the caller may create or import objects, so the navigation can disable those entries.
  *
  * Optimistic (`true`) until the server answers: access is enforced server-side, this only drives
- * what the menus offer. Without authentication, or when the method cannot be determined (server
- * not yet reachable), access is granted without calling the permissions API.
+ * what the menus offer. Without authentication (`"None"`), access is granted without calling the
+ * permissions API; if the auth method or `/access/create` request fails, access falls back to
+ * `false`.
  */
 export function useCreateAccess(serverUrl: string): boolean {
     const [hasCreateAccess, setHasCreateAccess] = useState(true);
@@ -14,13 +15,13 @@ export function useCreateAccess(serverUrl: string): boolean {
     useEffect(() => {
         let cancelled = false;
         (async () => {
-            let method: AuthMethod | null = null;
+            let method: AuthMethod = undefined;
             try {
                 method = await fetchAuthMethod(serverUrl);
             } catch {
                 /* ignore */
             }
-            if (method === "None" || method === null) {
+            if (method === "None") {
                 if (!cancelled) setHasCreateAccess(true);
                 return;
             }

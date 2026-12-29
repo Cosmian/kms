@@ -20,7 +20,6 @@ test("renders the compact KMS title next to the full product name, left to CSS t
     expect(full).toHaveTextContent("Key Management System");
     // One heading only, so assistive technologies read a single title.
     expect(screen.getAllByRole("heading", { level: 1, hidden: true })).toHaveLength(1);
-    expect(short.className).toContain("wide:hidden");
-    expect(full.className).toContain("hidden");
-    expect(full.className).toContain("wide:inline");
+    expect(short.className.split(/\s+/)).toContain("wide:hidden");
+    expect(full.className.split(/\s+/)).toEqual(expect.arrayContaining(["hidden", "wide:inline"]));
 });

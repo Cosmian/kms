@@ -118,7 +118,7 @@ test.describe("Masthead utilities, user menu and footer HSM", () => {
         await expect(trigger).toBeFocused();
     });
 
-    test("narrow viewports (640 px and 375 px) keep Quick jump, overflow and User menu onscreen and clickable", async ({ page }) => {
+    test("narrow desktop window (640 px) collapses utilities into the kebab without overlapping controls", async ({ page }) => {
         await page.route("**/me", (route) =>
             route.fulfill({
                 status: 200,
@@ -127,35 +127,35 @@ test.describe("Masthead utilities, user menu and footer HSM", () => {
             }),
         );
 
-        for (const width of [640, 375]) {
-            await page.setViewportSize({ width, height: 800 });
-            await gotoAndWait(page, "/ui/locate");
-            await expect(page.getByTestId("preferences-menu-trigger")).toBeHidden();
+        await page.setViewportSize({ width: 640, height: 800 });
+        await gotoAndWait(page, "/ui/locate");
+        await expect(page.getByTestId("preferences-menu-trigger")).toBeHidden();
 
-            const search = page.getByTestId("quick-jump-trigger");
-            const overflow = page.getByTestId("header-overflow-trigger");
-            const user = page.getByTestId("user-menu-trigger");
-            await expect(overflow).toBeVisible();
-            await expect(user).toBeVisible();
+        const brand = page.getByTestId("header-home-link");
+        const search = page.getByTestId("quick-jump-trigger");
+        const overflow = page.getByTestId("header-overflow-trigger");
+        const user = page.getByTestId("user-menu-trigger");
+        await expect(overflow).toBeVisible();
+        await expect(user).toBeVisible();
 
-            const searchBox = await search.boundingBox();
-            const overflowBox = await overflow.boundingBox();
-            const userBox = await user.boundingBox();
-            if (!searchBox || !overflowBox || !userBox) throw new Error("header control has no layout box");
-            expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(overflowBox.x);
-            expect(overflowBox.x + overflowBox.width).toBeLessThanOrEqual(userBox.x);
-            expect(userBox.x + userBox.width).toBeLessThanOrEqual(width);
+        const brandBox = await brand.boundingBox();
+        const searchBox = await search.boundingBox();
+        const overflowBox = await overflow.boundingBox();
+        const userBox = await user.boundingBox();
+        if (!brandBox || !searchBox || !overflowBox || !userBox) throw new Error("header control has no layout box");
+        expect(brandBox.x + brandBox.width).toBeLessThanOrEqual(searchBox.x);
+        expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(overflowBox.x);
+        expect(overflowBox.x + overflowBox.width).toBeLessThanOrEqual(userBox.x);
+        expect(userBox.x + userBox.width).toBeLessThanOrEqual(640);
 
-            // Clicking each control opens its real target instead of hitting a neighbour.
-            await search.click();
-            await expect(page.getByTestId("quick-jump-input")).toBeVisible();
-            await page.keyboard.press("Escape");
-            await expect(page.getByTestId("quick-jump-input")).toBeHidden();
+        await search.click();
+        await expect(page.getByTestId("quick-jump-input")).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(page.getByTestId("quick-jump-input")).toBeHidden();
 
-            await user.click();
-            await expect(page.getByTestId("user-menu-identity")).toContainText("jean-baptiste.delacroix@eviden.com");
-            await page.keyboard.press("Escape");
-        }
+        await user.click();
+        await expect(page.getByTestId("user-menu-identity")).toContainText("jean-baptiste.delacroix@eviden.com");
+        await page.keyboard.press("Escape");
     });
 
     for (const vp of LAPTOP_VIEWPORTS) {

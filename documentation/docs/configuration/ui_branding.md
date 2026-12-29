@@ -96,6 +96,7 @@ Example:
 - `title`: Sets `document.title`.
 - `faviconUrl`: URL for the page favicon.
 - `logoAlt`: Used as the header label and `<img alt>`.
+- `shortTitle` *(optional)*: Compact header label shown below `1920 px`. Defaults to `"KMS"` for the built-in branding, or falls back to `logoAlt` when customized.
 - `logoLightUrl` / `logoDarkUrl`: Header logo depending on light/dark mode.
 - `loginTitle` / `loginSubtitle`: Login page texts.
 - `backgroundImageUrl`: Login background image.
