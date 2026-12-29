@@ -71,7 +71,7 @@ const TokenizeAggregateNumberForm: React.FC = () => {
                                 { required: true, whitespace: true, message: t("tokenizeAggregateNumber.pleaseEnterNumber") },
                                 numericFieldRule(t("common:invalidNumber")),
                             ]}
-                            help={t("tokenizeAggregateNumber.inputNumberHelp")}
+                            extra={t("tokenizeAggregateNumber.inputNumberHelp")}
                         >
                             <Input placeholder={t("tokenizeAggregateNumber.inputNumberPlaceholder")} />
                         </Form.Item>

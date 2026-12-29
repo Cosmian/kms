@@ -92,7 +92,7 @@ const TokenizeNoiseForm: React.FC = () => {
                                 { required: true, whitespace: true, message: t("tokenizeNoise.pleaseEnterValue") },
                                 numericFieldRule(t("common:invalidNumber")),
                             ]}
-                            help={t("tokenizeNoise.inputValueHelp")}
+                            extra={t("tokenizeNoise.inputValueHelp")}
                         >
                             <Input placeholder={t("tokenizeNoise.inputValuePlaceholder")} />
                         </Form.Item>

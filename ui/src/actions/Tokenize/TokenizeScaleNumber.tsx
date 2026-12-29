@@ -86,7 +86,7 @@ const TokenizeScaleNumberForm: React.FC = () => {
                                 { required: true, whitespace: true, message: t("tokenizeScaleNumber.pleaseEnterNumber") },
                                 numericFieldRule(t("common:invalidNumber")),
                             ]}
-                            help={t("tokenizeScaleNumber.inputNumberHelp")}
+                            extra={t("tokenizeScaleNumber.inputNumberHelp")}
                         >
                             <Input placeholder={t("tokenizeScaleNumber.inputNumberPlaceholder")} />
                         </Form.Item>
