@@ -71,7 +71,7 @@ graph LR
 
 ### masthead
 
-Covers the PatternFly-style masthead (brand link to `/ui/locate`, Download CLI icon, Preferences popover for theme and language, Help dropdown with Docs/API Docs/New features tour, User menu with permissions checklist, narrow kebab overflow), the optional 4-step guided tour (with and without configured HSMs), the footer HSM status link (`/ui/hsm-status`), header layout checks across six laptop viewports (`1280x720` to `2560x1440`), and a white-label brand with a long name and a wide logo at `1024` and `768` px.
+Covers the PatternFly-style masthead (brand link to `/ui/locate`, Download CLI icon, Preferences popover for theme and language, Help dropdown with Docs/API Docs/New features tour, User menu with permissions checklist, narrow kebab overflow), the optional 4-step guided tour (with and without configured HSMs), the footer HSM status link (`/ui/hsm-status`), header layout checks across six laptop viewports (`1280x720` to `2560x1440`), and a white-label brand with a long name and a wide logo at `1024` and `768` px, also with a small (`12 px`) browser font.
 
 ```mermaid
 graph LR
