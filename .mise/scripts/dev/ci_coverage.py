@@ -7,7 +7,7 @@
                                            #[ignore] Rust tests that no `cargo test --ignored` in any MISE script runs
                                            (--ci: only in the scripts a CI workflow reaches)
   ci_coverage.py suites [--strict]         test suites no CI job runs: Rust integration targets (`tests/*.rs`), UI Vitest
-                                           configs and Python unittest/pytest files
+                                           configs, Python unittest/pytest files, and shell test scripts no other file names
 
 "Reached by CI" is a static approximation, see the helpers below. It over-approximates (a task named in a
 non-comment, non-print line of a reachable file counts as called) so the inventories only list what is
@@ -642,6 +642,38 @@ def orphan_python_tests(coverage: dict[str, bool]) -> list[str]:
     return [rel for rel, covered in coverage.items() if not covered]
 
 
+def dead_shell_test_scripts() -> list[str]:
+    """Shell scripts under .mise/scripts/test that no other tracked file names: their caller was removed or renamed.
+
+    Any mention counts (a task, a script, Rust code, a README for a script run by hand); the script naming itself
+    and `CHANGELOG/` history do not.
+    """
+    scripts = subprocess.check_output(
+        ['git', 'ls-files', '.mise/scripts/test/*.sh'], cwd=REPO, text=True
+    ).split()
+    names = sorted({Path(p).name for p in scripts})
+    if not names:
+        return []
+    grep = subprocess.run(
+        ['git', 'grep', '-l', '-I', '-F', *(a for n in names for a in ('-e', n))]
+        + ['--', '.', ':!CHANGELOG/'],
+        cwd=REPO,
+        text=True,
+        capture_output=True,
+    )
+    if grep.returncode > 1:
+        raise RuntimeError(grep.stderr)
+    texts = {
+        path: (REPO / path).read_text(encoding='utf-8', errors='replace')
+        for path in grep.stdout.split()
+    }
+    return [
+        p
+        for p in scripts
+        if not any(Path(p).name in text for path, text in texts.items() if path != p)
+    ]
+
+
 def cmd_suites(strict: bool) -> int:
     files = reachable(load_tasks())[1]
     sections = {
@@ -652,6 +684,7 @@ def cmd_suites(strict: bool) -> int:
         'Python test files that no CI unittest/pytest run reaches': orphan_python_tests(
             python_test_coverage(files)
         ),
+        'Shell test scripts (.mise/scripts/test) that no other file names': dead_shell_test_scripts(),
     }
     missing = 0
     for title, items in sections.items():

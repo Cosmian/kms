@@ -207,6 +207,34 @@ class PythonTestsTest(RepoTest):
         )
 
 
+class ShellScriptsTest(RepoTest):
+    def setUp(self):
+        super().setUp()
+        base = '.mise/scripts/test/grp'
+        self.add(f'{base}/test_called.sh', '#!/usr/bin/env bash\n')
+        self.add(
+            '.mise/tasks/test/grp/leaf',
+            f'bash "${{REPO_ROOT}}/{base}/test_called.sh"\n',
+        )
+        self.add(f'{base}/test_from_rust.sh', '#!/usr/bin/env bash\n')
+        self.add('crate/a/src/lib.rs', f'// spawns {base}/test_from_rust.sh\n')
+        self.add(f'{base}/generate_fixtures.sh', '#!/usr/bin/env bash\n')
+        self.add('.mise/tasks/test/README.md', 'Run `generate_fixtures.sh` by hand.\n')
+        self.add(f'{base}/test_dead.sh', '# usage: test_dead.sh\nSELF=test_dead.sh\n')
+        self.add('CHANGELOG/x.md', '- Added `test_dead.sh`.\n')
+        self.add(f'{base}/test_alone.sh', '#!/usr/bin/env bash\n')
+        self.index()
+
+    def test_only_scripts_no_other_file_names_are_reported(self):
+        self.assertEqual(
+            cov.dead_shell_test_scripts(),
+            [
+                '.mise/scripts/test/grp/test_alone.sh',
+                '.mise/scripts/test/grp/test_dead.sh',
+            ],
+        )
+
+
 class SuitesCommandTest(unittest.TestCase):
     def suites(self, strict: bool, rust_orphans: list[str]) -> int:
         with mock.patch.multiple(
@@ -217,6 +245,7 @@ class SuitesCommandTest(unittest.TestCase):
             orphan_rust_targets=lambda runs: rust_orphans,
             orphan_vitest_configs=lambda files: [],
             python_test_coverage=lambda files: {},
+            dead_shell_test_scripts=lambda: [],
         ), contextlib.redirect_stdout(io.StringIO()):
             return cov.cmd_suites(strict)
 
