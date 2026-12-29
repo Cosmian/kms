@@ -86,6 +86,39 @@ groups:
           description: >-
             The convergence window between regions has exceeded 30 seconds for 5 minutes.
 
+      - alert: SpockApplyError
+        # The apply worker of this node rejected a replicated transaction. With the default
+        # exception_behaviour (transdiscard) the transaction is dropped while the subscription stays
+        # `replicating` and the lag stays low: only spock.exception_log records it. Fires for one hour
+        # after the last error; old rows of the table do not keep it firing.
+        # The timestamp is 0 when the table is empty.
+        expr: |
+          time() - pg_spock_exception_log_last_error_timestamp_seconds < 3600
+            and pg_spock_exception_log_last_error_timestamp_seconds > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: Spock dropped a replicated transaction on node {{ $labels.pg_node }}
+          description: >-
+            spock.exception_log of node {{ $labels.pg_node }} recorded an apply error in the last hour: rows
+            written in the other region may be missing on this node. Read the new rows of spock.exception_log,
+            fix the cause, then copy the missing rows (see "Operating Spock" in multi_region.md).
+
+      - alert: SpockReplicationSetIncomplete
+        # A table of schema public, other than the node-local cluster_nodes, is in no replication set:
+        # its writes never leave this node, while the slot and the lag look healthy.
+        expr: pg_spock_replication_set_missing_tables > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Node {{ $labels.pg_node }} does not replicate {{ $value }} table(s)
+          description: >-
+            {{ $value }} table(s) of schema public on node {{ $labels.pg_node }} are in no Spock replication set
+            for 5 minutes: their writes are not sent to the other region. Run
+            .mise/lib/multi_region_guards.sh (mr_guard_replication_set_complete) to list them, then
+            SELECT spock.repset_add_table('default', '<table>') for each.
+
   - name: galera
     rules:
       - alert: GaleraNodeDown

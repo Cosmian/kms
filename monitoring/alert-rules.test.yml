@@ -145,6 +145,60 @@ tests:
               summary: Spock replication spk_kms_n1_sub_n2_n1 is 45s behind
               description: The convergence window between regions has exceeded 30 seconds for 5 minutes.
 
+  # Synthetic time starts at 0: the timestamps below are seconds from the start of the test.
+  - name: a new apply error is reported for one hour, an empty or old exception log is not
+    interval: 1m
+    input_series:
+      # Node 1: empty log (0), then an apply error logged at t=10m (600 s).
+      - series: pg_spock_exception_log_last_error_timestamp_seconds{job="postgres-exporter", pg_node="1"}
+        values: 0x9 600x120
+      # Node 2: always empty.
+      - series: pg_spock_exception_log_last_error_timestamp_seconds{job="postgres-exporter", pg_node="2"}
+        values: 0x130
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SpockApplyError
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: SpockApplyError
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: postgres-exporter
+              pg_node: '1'
+            exp_annotations:
+              summary: Spock dropped a replicated transaction on node 1
+              description: 'spock.exception_log of node 1 recorded an apply error in the last hour: rows written in the other region may be missing on this
+                node. Read the new rows of spock.exception_log, fix the cause, then copy the missing rows (see "Operating Spock" in multi_region.md).'
+      # More than one hour after the last error: resolved, although the row is still in the log.
+      - eval_time: 75m
+        alertname: SpockApplyError
+        exp_alerts: []
+
+  - name: a table missing from the replication set for 5 minutes is reported, a complete set is not
+    interval: 1m
+    input_series:
+      - series: pg_spock_replication_set_missing_tables{job="postgres-exporter", pg_node="1"}
+        values: 0x4 2x20
+      - series: pg_spock_replication_set_missing_tables{job="postgres-exporter", pg_node="2"}
+        values: 0x25
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: SpockReplicationSetIncomplete
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: SpockReplicationSetIncomplete
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: postgres-exporter
+              pg_node: '1'
+            exp_annotations:
+              summary: Node 1 does not replicate 2 table(s)
+              description: "2 table(s) of schema public on node 1 are in no Spock replication set for 5 minutes: their writes are not sent to the other\
+                \ region. Run .mise/lib/multi_region_guards.sh (mr_guard_replication_set_complete) to list them, then SELECT spock.repset_add_table('default',\
+                \ '<table>') for each."
+
   # ── MySQL Galera ───────────────────────────────────────────────────────────
   - name: a Galera node that does not answer, or refuses queries, is reported after 1 minute
     interval: 15s

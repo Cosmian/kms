@@ -384,7 +384,9 @@ field test, 12 keys acknowledged in one region were missing in the other while t
 - Set `spock.exception_behaviour = sub_disable` in `postgresql.conf` on every node. Replication then stops at the
   first error, and resumes without loss once the cause is fixed and the subscription is enabled again
   (`spock.sub_enable`). Do not skip the failed transaction (`spock.alter_sub_skip_lsn`): that loses it.
-- Monitor `spock.exception_log` (any new row is an incident) and the subscription status.
+- Monitor `spock.exception_log` (any new row is an incident) and the subscription status. The monitoring stack of
+  the repository raises `SpockApplyError` for one hour after each new row (see `monitoring/README.md`,
+  "Multi-region monitoring").
 
 ### Reconnection after a partition
 
@@ -431,7 +433,9 @@ Run on the surviving node, then on the new one:
    ```
 
    This is the check of `mr_guard_replication_set_complete`, which `mise run test:db:multi-region-guards` runs only
-   against its own pgEdge test containers. Finish with the convergence check of the next section.
+   against its own pgEdge test containers. In production, the monitoring stack runs the same query on every node and
+   raises `SpockReplicationSetIncomplete` when a table stays outside the replication set for 5 minutes. Finish with
+   the convergence check of the next section.
 
 ### Health is not convergence
 
