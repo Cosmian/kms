@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     AuditConfig, AuthVerifierConfig, CmcConfig, CrlConfig, EstConfig, GoogleCseConfig, HsmConfig,
     HttpConfig, IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig, MainDBConfig, OcspConfig,
-    RolesConfig, ScepConfig, TspConfig, WorkspaceConfig,
+    OpaConfig, RolesConfig, ScepConfig, TspConfig, WorkspaceConfig,
     kv_config::KvConfig,
     logging::LoggingConfig,
     ui_config::UiConfig,
@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     config::{AzureEkmConfig, ProxyConfig, SocketServerConfig, TlsConfig},
-    core::operations::certify::template::CertTemplate,
+    core::{opa::redact_url_credentials, operations::certify::template::CertTemplate},
     error::KmsError,
     result::KResult,
     routes::aws_xks::AwsXksConfig,
@@ -151,6 +151,7 @@ impl Default for ClapConfig {
             roles: RolesConfig::default(),
             privileged_users: None,
             aws_xks_config: AwsXksConfig::default(),
+            opa: OpaConfig::default(),
             kmip_policy: KmipPolicyConfig::default(),
             azure_ekm_config: AzureEkmConfig::default(),
             auto_rotation_check_interval_secs: 0,
@@ -418,6 +419,9 @@ pub struct ClapConfig {
 
     #[clap(flatten)]
     pub aws_xks_config: AwsXksConfig,
+
+    #[clap(flatten)]
+    pub opa: OpaConfig,
 
     /// KMIP algorithm policy.
     ///
@@ -1045,6 +1049,11 @@ impl fmt::Debug for ClapConfig {
         );
         let x = x.field("expiry_alert_horizon_days", &self.expiry_alert_horizon_days);
         let x = x.field("keyset_warn_depth", &self.keyset_warn_depth);
+        let x = x.field(
+            "opa_url",
+            &self.opa.opa_url.as_deref().map(redact_url_credentials),
+        );
+        let x = x.field("opa_mode", &self.opa.opa_mode);
         let x = if self.auth_verifier.is_enabled() {
             x.field("auth_verifier_url", &self.auth_verifier.auth_verifier_url)
         } else {
@@ -1535,6 +1544,20 @@ mod tests {
         let conf = ClapConfig::default();
         let conf_str = toml::to_string_pretty(&conf).unwrap();
         debug!("Configuration TOML: {conf_str}");
+    }
+
+    /// The startup log prints `ClapConfig` with `{:?}`: credentials embedded in `--opa-url`
+    /// must not appear in it.
+    #[test]
+    fn test_debug_redacts_opa_url_credentials() {
+        let mut conf = ClapConfig::default();
+        conf.opa.opa_url = Some("https://kms:hunter2@opa.example.org:8181".to_owned());
+        let debug = format!("{conf:?}");
+        assert!(!debug.contains("hunter2"), "{debug}");
+        assert!(
+            debug.contains("https://***@opa.example.org:8181/"),
+            "{debug}"
+        );
     }
 
     #[test]

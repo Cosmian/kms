@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+#MISE description="Run the regression tests of the SBOM, CBOM and PSIRT generators (jsonschema from a hash-locked venv)"
+set -euo pipefail
+source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
+
+REPO_ROOT="$(get_repo_root)"
+TESTS_DIR="${REPO_ROOT}/.mise/scripts/test/pkg"
+# Reused between runs, like target/audit-compat-venv: the lockfile is compiled for Python 3.12.
+VENV_DIR="${REPO_ROOT}/target/sbom-tests-venv"
+
+print_header "SBOM, CBOM and PSIRT generator tests"
+[ -x "${VENV_DIR}/bin/python3" ] || "$(pick_python312)" -m venv "${VENV_DIR}"
+"${VENV_DIR}/bin/python3" -m pip install --quiet --require-hashes -r "${TESTS_DIR}/requirements-sbom.txt"
+"${VENV_DIR}/bin/python3" -m unittest discover -s "${TESTS_DIR}" -p 'test_*.py' -v
+print_success "SBOM, CBOM and PSIRT generator tests passed"

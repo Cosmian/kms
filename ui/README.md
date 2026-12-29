@@ -119,7 +119,7 @@ cd ui
 pnpm run test
 ```
 
-Runs unit tests, integration tests, and E2E tests in sequence.
+Runs unit tests, integration tests, and E2E tests in sequence. The integration tests (`ui/tests/integration/`) need a plain-HTTP KMS and the WASM package in `src/wasm/pkg`; `mise run test:ui:wasm` builds both and runs them in CI. Rebuild the package after any change to `crate/clients/wasm/`, a stale one makes the tests fail with `is not a function`.
 
 To run a layer add the adequate subprocess suffix (`test:unit`, `test:integration`, `test:e2e`).
 

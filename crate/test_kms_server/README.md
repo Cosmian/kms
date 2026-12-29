@@ -112,11 +112,13 @@ replays the steps sequentially.
 | Asymmetric | `rsa4096_pss_sha256_sign` | Creates an RSA-4096 key pair, signs data with PSS-SHA256, verifies the signature | 3 |
 | Asymmetric | `rsa_create_encrypt_decrypt` | Creates an RSA-2048 key pair, encrypts data with the public key, decrypts with the private key | 3 |
 | **PQC** | | | |
+| PQC | `ml_dsa_44_import_der_sign_verify` | Imports an ML-DSA-44 key pair from PKCS#8 / SPKI DER without a CryptographicAlgorithm: the algorithm is read from the key, the imported keys sign and verify, and altered data is rejected | 10 |
 | PQC | `ml_dsa_44_sign_verify` | Creates a ML-DSA-44 key pair (non-FIPS), signs data, verifies the signature | 3 |
 | PQC | `ml_dsa_65_sign_verify` | Creates a ML-DSA-65 key pair (non-FIPS), signs data, verifies the signature | 3 |
 | PQC | `ml_dsa_87_sign_verify` | Creates a ML-DSA-87 key pair (non-FIPS), signs data, verifies the signature | 3 |
 | PQC | `ml_kem_1024_encap_decap` | Creates a ML-KEM-1024 key pair, encapsulates to get ciphertext + shared secret, decapsulates and verifies shared secrets match | 3 |
 | PQC | `ml_kem_512_encap_decap` | Creates a ML-KEM-512 key pair, encapsulates to get ciphertext + shared secret, decapsulates and verifies shared secrets match | 3 |
+| PQC | `ml_kem_512_import_der_encap_decap` | Imports an ML-KEM-512 key pair from PKCS#8 / SPKI DER without a CryptographicAlgorithm: the algorithm is read from the key and the imported keys encapsulate and decapsulate | 9 |
 | PQC | `ml_kem_768_encap_decap` | Creates a ML-KEM-768 key pair, encapsulates to get ciphertext + shared secret, decapsulates and verifies shared secrets match | 3 |
 | PQC | `slh_dsa_sha2_128f_sign_verify` | Creates a SLH-DSA-SHA2-128f key pair (non-FIPS), signs data, verifies the signature | 3 |
 | PQC | `slh_dsa_sha2_128s_sign_verify` | Creates a SLH-DSA-SHA2-128s key pair (non-FIPS), signs data, verifies the signature | 3 |
@@ -418,6 +420,7 @@ replays the steps sequentially.
 | OPA | `opa/mode_exclusive_native_co_cert_denied` | OPA exclusive mode. A client authenticated via mTLS (cert CN = <owner.client@acme.com>) | 1 |
 | OPA | `opa/mode_exclusive_other_domain_allowed` | OPA exclusive mode. A CryptoOfficer from realm `kms-opa-other` (domain=kms-opa-other) | 3 |
 | OPA | `opa/mode_exclusive_super_admin_cross_domain` | OPA exclusive mode — SuperAdmin cross-domain positive test. | 3 |
+| OPA | `opa/mode_exclusive_user_encrypt_allowed` | OPA exclusive mode. The CryptoOfficer (default JWT client, owner) creates an AES key in | 3 |
 | OPA | `opa/mode_exclusive_user_role_denied` | OPA exclusive mode. The CryptoOfficer (default JWT client, owner) creates an AES key. | 3 |
 | OPA | `opa/mode_exclusive_user_wrong_domain` | OPA exclusive mode — multi-tenant isolation. | 3 |
 | OPA | `opa/mode_exclusive_wrong_domain` | OPA exclusive mode. The CryptoOfficer from realm `kms-opa-test` (default JWT client, | 3 |
@@ -814,11 +817,14 @@ description = "Creates an AES-256 symmetric key and retrieves it via Get"
 # kmip_version = [3, 0]
 
 # Optional: named identities for multi-user (access control) tests.
+# Each identity sets exactly one of: client_cert + client_key, access_token, access_token_env.
 # [identities.owner]
 # client_cert = "test_data/certificates/client_server/owner/owner.client.acme.com.crt"
 # client_key = "test_data/certificates/client_server/owner/owner.client.acme.com.key"
-# client_pkcs12 = "test_data/certificates/client_server/owner/owner.client.acme.com.p12"
-# client_pkcs12_password = "password"
+# [identities.workload]
+# access_token = "<bearer JWT>"
+# [identities.auditor]
+# access_token_env = "KMS_TEST_OPA_AUDITOR_JWT"   # env var set by the test setup
 
 # Steps executed sequentially against the KMS server
 [[steps]]

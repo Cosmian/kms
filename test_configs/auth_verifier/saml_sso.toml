@@ -11,11 +11,11 @@
 # Bound port: 8444 (nginx and the KMS reach it there).
 # Paired KMS fixture: test_configs/server/auth/saml_sso.toml
 #
-# Default credentials seeded at first start (realm = "_"): admin / change_me.
+# Super admin created at first start (realm = "_"): admin / kms-test-admin-password ([bootstrap_admin]).
 # The stack then creates the SAML realm `kms-saml` from the Keycloak IdP metadata.
 # =============================================================================
 
-# Never 0.0.0.0: the dev Auth Verifier seeds a default admin login.
+# Never 0.0.0.0: the bootstrap admin password below is a public test value.
 host_name = "127.0.0.1"
 host_port = 8444
 
@@ -43,3 +43,8 @@ connection_url = "sqlite::memory:"
 [saml_sp_params]
 saml_rsa_private_key = "/tmp/kms-saml-sso/saml-sp.key.pem"
 saml_certificate     = "/tmp/kms-saml-sso/saml-sp.cert.pem"
+
+# Super admin `admin` of realm "_" used by stack.sh and saml-sso.spec.ts to create the SAML
+# realm. Authentication 0.6.0 has no default password and refuses `change_me`. Public test value.
+[bootstrap_admin]
+password = "kms-test-admin-password"

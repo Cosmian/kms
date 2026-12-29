@@ -57,7 +57,7 @@ ignore = '''
 rust = '^crate/ | ^kmip$ | ^documentation/docs/google_cse/test_wrapped_private_key$ | ^pkg/kms\.toml$'
 
 # Code linked into cosmian_kms or the ckms / test_kms_server harness: triggers the units that still run on any
-# server change (forward-proxy, spire). The negative lookaheads carve out feature-owned paths.
+# server change (forward-proxy, authz, spire). The negative lookaheads carve out feature-owned paths.
 # sql/query.sql stays core: SQLite loads it under its query_sqlite.sql overrides (server_database/src/stores/mod.rs).
 server_core = '''
   ^crate/(kmip|kmip-derive|access|interfaces|crypto|test_kms_server)/
@@ -364,6 +364,11 @@ variants = ["fips", "non-fips"]
 sets = ["pki"]
 variants = ["fips", "non-fips"]
 
+[units.authz]
+sets = ["server_core"]
+files = '^\.mise/tasks/test/authz/ | ^\.mise/scripts/test/authz/ | ^test_configs/opa/ | ^test_configs/auth_verifier/(opa_rbac_integration\.toml|provision_opa_users\.sh)$ | ^test_configs/server/rbac/ | ^deploy/rbac_rego/'
+variants = ["non-fips"]
+
 [units.pki-macos]
 sets = ["pki", "ci_setup"]
 setup = "plain"
@@ -392,6 +397,7 @@ files = '''
 | ^\.mise/tasks/build/(ui|wasm)$
 | ^\.mise/scripts/test/ui/(test_ui|test_ui_auth|test_ui_oidc|test_ui_saml)\.sh$
 | ^\.mise/scripts/test/ui/saml_sso/
+| ^test_configs/server/test/ui_integration\.toml$
 '''
 variants = ["fips", "non-fips"]
 

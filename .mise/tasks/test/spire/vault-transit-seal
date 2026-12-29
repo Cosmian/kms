@@ -108,7 +108,7 @@ set_toml_value "${CKMS_CONF}" server_url "\"${KMS_ADDR}\""
 ckms_approle() {
   "$(get_ckms_bin)" --conf-path "${CKMS_CONF}" vault approle "$@" \
     --auth-verifier-url "https://localhost:8443" \
-    --admin-user admin --admin-password change_me --accept-invalid-certs
+    --admin-user admin --admin-password kms-test-admin-password --accept-invalid-certs
 }
 ckms_approle create-role "${APPROLE}" --token-ttl 3600 --token-policies default >/dev/null
 ROLE_ID="$(ckms_approle get-role-id "${APPROLE}" | tr -d '[:space:]')"

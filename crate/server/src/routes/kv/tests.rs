@@ -51,6 +51,8 @@ async fn inject_test_user<B: MessageBody + 'static>(
         req.extensions_mut().insert(AuthenticatedUser {
             username: UserId::from(user),
             auth_method: AuthMethod::DefaultUser,
+            roles: Vec::new(),
+            domain: None,
         });
     }
     next.call(req)

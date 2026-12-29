@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 """Self-check for kmip_json.py: pure helpers plus a stub `/kmip/2_1` server.
 
 Run: python3 .mise/scripts/lib/test_kmip_json.py
@@ -96,7 +97,10 @@ class KmipJsonTest(unittest.TestCase):
             path = Path(tmp, 'v.json')
             path.write_text(
                 json.dumps(
-                    {'tag': 'Get', 'value': ['{{id}}', '{{hex:id}}', '{{$KMIP_JSON_TEST_ENV}}']}
+                    {
+                        'tag': 'Get',
+                        'value': ['{{id}}', '{{hex:id}}', '{{$KMIP_JSON_TEST_ENV}}'],
+                    }
                 )
             )
             loaded = kj.load_vector(path, {'id': 'a"b\\c'})
@@ -122,7 +126,9 @@ class KmipJsonTest(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         create = json.dumps(kj.request('Create', 'k'))
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            self.assertEqual(kj.main(['wait-ready', '--url', self.url, '--timeout', '5']), 0)
+            self.assertEqual(
+                kj.main(['wait-ready', '--url', self.url, '--timeout', '5']), 0
+            )
             self.assertEqual(kj.main(['post', '--url', self.url, create]), 0)
             self.assertEqual(kj.main(['post', '--url', self.url, '{"tag": "Fail"}']), 1)
             with mock.patch('sys.stdin', io.StringIO(json.dumps(RESPONSE))):

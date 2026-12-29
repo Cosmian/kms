@@ -46,6 +46,7 @@ use super::{
 use crate::{
     core::{
         KMS,
+        opa::request_domain,
         operations::{
             disable_key::ensure_enabled,
             export_get::resolve_pkcs12_password,
@@ -283,7 +284,8 @@ async fn preserve_existing_system_feature_tags(
     operations: &mut [AtomicOperation],
 ) -> KResult<()> {
     for operation in operations {
-        if let AtomicOperation::Upsert((op_uid, object, attributes, Some(tags), _state)) = operation
+        if let AtomicOperation::Upsert((op_uid, object, attributes, Some(tags), _state, _)) =
+            operation
         {
             let existing_tags = kms.database.retrieve_tags(op_uid).await?;
             let mut added = false;
@@ -806,9 +808,16 @@ fn single_operation(
     // Use the state from attributes, defaulting to PreActive if not set
     let state = attributes.state.unwrap_or(State::PreActive);
     if replace_existing {
-        AtomicOperation::Upsert((uid, object, attributes, Some(tags), state))
+        AtomicOperation::Upsert((uid, object, attributes, Some(tags), state, request_domain()))
     } else {
-        AtomicOperation::Create((uid, owner.to_owned(), object, attributes, tags))
+        AtomicOperation::Create((
+            uid,
+            owner.to_owned(),
+            object,
+            attributes,
+            tags,
+            request_domain(),
+        ))
     }
 }
 

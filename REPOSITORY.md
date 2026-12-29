@@ -164,8 +164,8 @@ Simple (Cargo-only):
 
 ```sh
 cargo build
-cargo test --lib --workspace
-cargo test --lib --workspace --features non-fips
+cargo test --lib --tests --workspace
+cargo test --lib --tests --workspace --features non-fips
 ```
 
 ### 🪟 Windows

@@ -21,7 +21,7 @@ use cosmian_kms_server_database::reexport::{
         ttlv::{TTLV, TtlvDeserializer},
     },
     cosmian_kms_crypto::openssl::{
-        kmip_private_key_to_openssl, kmip_public_key_to_openssl, oid::nid_of,
+        kmip_private_key_to_openssl, kmip_public_key_to_openssl, oid::nid_of, pqc_algorithm,
     },
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
@@ -32,7 +32,7 @@ use openssl::{
     x509::X509ReqRef,
 };
 use serde::Deserialize;
-use x509_parser::prelude::{FromDer, SubjectPublicKeyInfo, X509CertificationRequest};
+use x509_parser::prelude::{FromDer, X509CertificationRequest};
 
 use crate::{config::ServerParams, error::KmsError, result::KResult};
 
@@ -163,62 +163,6 @@ fn wrap_policy_error(e: KmsError, operation_tag: &str, what: &str) -> KmsError {
     }
 }
 
-/// ML-DSA (FIPS 204) and SLH-DSA (FIPS 205) parameter sets, by `OpenSSL` short name
-/// (`rust-openssl` has no constants).
-const PQC_SIGNATURE_ALGORITHMS: [(&str, CryptographicAlgorithm); 15] = [
-    ("id-ml-dsa-44", CryptographicAlgorithm::MLDSA_44),
-    ("id-ml-dsa-65", CryptographicAlgorithm::MLDSA_65),
-    ("id-ml-dsa-87", CryptographicAlgorithm::MLDSA_87),
-    (
-        "id-slh-dsa-sha2-128s",
-        CryptographicAlgorithm::SLHDSA_SHA2_128s,
-    ),
-    (
-        "id-slh-dsa-sha2-128f",
-        CryptographicAlgorithm::SLHDSA_SHA2_128f,
-    ),
-    (
-        "id-slh-dsa-sha2-192s",
-        CryptographicAlgorithm::SLHDSA_SHA2_192s,
-    ),
-    (
-        "id-slh-dsa-sha2-192f",
-        CryptographicAlgorithm::SLHDSA_SHA2_192f,
-    ),
-    (
-        "id-slh-dsa-sha2-256s",
-        CryptographicAlgorithm::SLHDSA_SHA2_256s,
-    ),
-    (
-        "id-slh-dsa-sha2-256f",
-        CryptographicAlgorithm::SLHDSA_SHA2_256f,
-    ),
-    (
-        "id-slh-dsa-shake-128s",
-        CryptographicAlgorithm::SLHDSA_SHAKE_128s,
-    ),
-    (
-        "id-slh-dsa-shake-128f",
-        CryptographicAlgorithm::SLHDSA_SHAKE_128f,
-    ),
-    (
-        "id-slh-dsa-shake-192s",
-        CryptographicAlgorithm::SLHDSA_SHAKE_192s,
-    ),
-    (
-        "id-slh-dsa-shake-192f",
-        CryptographicAlgorithm::SLHDSA_SHAKE_192f,
-    ),
-    (
-        "id-slh-dsa-shake-256s",
-        CryptographicAlgorithm::SLHDSA_SHAKE_256s,
-    ),
-    (
-        "id-slh-dsa-shake-256f",
-        CryptographicAlgorithm::SLHDSA_SHAKE_256f,
-    ),
-];
-
 /// RSA PKCS#1 v1.5 with SHA-3 signatures (RFC 9688), by `OpenSSL` short name.
 const SHA3_RSA_SIGNATURES: [(&str, DigitalSignatureAlgorithm); 3] = [
     (
@@ -238,17 +182,6 @@ const SHA3_RSA_SIGNATURES: [(&str, DigitalSignatureAlgorithm); 3] = [
 /// The NID of an `OpenSSL` object name, or [`Nid::UNDEF`] when this build does not know it.
 fn nid_by_name(name: &str) -> Nid {
     Asn1Object::from_str(name).map_or(Nid::UNDEF, |obj| obj.nid())
-}
-
-/// ML-DSA or SLH-DSA algorithm of a key OpenSSL reports under no known `Id`, from its SPKI algorithm.
-fn algorithm_from_spki_oid<T: HasPublic>(key: &PKeyRef<T>) -> Option<CryptographicAlgorithm> {
-    let der = key.public_key_to_der().ok()?;
-    let (_, spki) = SubjectPublicKeyInfo::from_der(&der).ok()?;
-    let nid = nid_of(&spki.algorithm.algorithm.to_id_string());
-    PQC_SIGNATURE_ALGORITHMS
-        .iter()
-        .find(|(name, _)| nid != Nid::UNDEF && nid_by_name(name) == nid)
-        .map(|(_, alg)| *alg)
 }
 
 /// Certify: the certified public key must satisfy the active algorithm policy.
@@ -298,7 +231,7 @@ pub(crate) fn enforce_kmip_algorithm_policy_for_public_key<T: HasPublic>(
             Id::X25519 => (CryptographicAlgorithm::ECDH, RecommendedCurve::CURVE25519),
             Id::X448 => (CryptographicAlgorithm::ECDH, RecommendedCurve::CURVE448),
             _ => {
-                let Some(alg) = algorithm_from_spki_oid(public_key)
+                let Some(alg) = pqc_algorithm(public_key)
                     .or_else(|| attributes_hint.and_then(|a| a.cryptographic_algorithm))
                 else {
                     return deny(
@@ -1442,6 +1375,7 @@ mod tests {
             "owner",
             State::Active,
             Attributes::default(),
+            String::new(),
         ))
     }
 
@@ -1502,6 +1436,7 @@ mod tests {
             "owner",
             State::Active,
             Attributes::default(),
+            String::new(),
         );
         let params = custom_policy(KmipAllowlistsConfig {
             block_cipher_modes: Some(vec![BlockCipherMode::GCM]),
@@ -1658,6 +1593,7 @@ mod tests {
             "owner",
             State::Active,
             Attributes::default(),
+            String::new(),
         );
         let mut conf = ClapConfig::default();
         conf.kmip_policy.policy_id = Some("PQC".to_owned());

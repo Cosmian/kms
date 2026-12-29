@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="496" viewBox="0 0 820 496" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">OPA role hierarchy: SuperAdmin down to User, with own-domain scoping</title>
+  <desc id="d">SuperAdmin is cross-domain and subsumes DomainAdmin. DomainAdmin has full access in its own domain and subsumes CryptoOfficer (key lifecycle) and Auditor (read-only); CryptoOfficer subsumes User (crypto-use only). All roles below SuperAdmin are limited to their own domain.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="110" y="112" width="600" height="368" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <text class="zl" x="122" y="132" fill="#f14611">OWN DOMAIN</text>
+  </g>
+  <g id="edges">
+    <path class="edge" d="M410 72L410 144" marker-end="url(#ah)"/>
+    <path class="edge" d="M370 200L370 228Q370 236 362 236L258 236Q250 236 250 244L250 272" marker-end="url(#ah)"/>
+    <path class="edge" d="M450 200L450 228Q450 236 458 236L562 236Q570 236 570 244L570 272" marker-end="url(#ah)"/>
+    <path class="edge" d="M250 328L250 400" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="294" y="16" width="232" height="56" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="410" y="40" text-anchor="middle">SuperAdmin</text>
+    <text class="s" x="410" y="58" text-anchor="middle">cross-domain</text>
+    <rect x="294" y="144" width="232" height="56" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="410" y="168" text-anchor="middle">DomainAdmin</text>
+    <text class="s" x="410" y="186" text-anchor="middle">full access, own domain</text>
+    <rect x="134" y="272" width="232" height="56" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="250" y="296" text-anchor="middle">CryptoOfficer</text>
+    <text class="s" x="250" y="314" text-anchor="middle">key lifecycle, own domain</text>
+    <rect x="454" y="272" width="232" height="56" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="570" y="296" text-anchor="middle">Auditor</text>
+    <text class="s" x="570" y="314" text-anchor="middle">read-only, own domain</text>
+    <rect x="134" y="400" width="232" height="56" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="250" y="424" text-anchor="middle">User</text>
+    <text class="s" x="250" y="442" text-anchor="middle">crypto-use only, own domain</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="374" y="81" width="72" height="22" rx="9"/>
+    <text class="lbl" x="410" y="96.5" text-anchor="middle">subsumes</text>
+    <rect class="pill" x="274" y="225" width="72" height="22" rx="9"/>
+    <text class="lbl" x="310" y="240.5" text-anchor="middle">subsumes</text>
+    <rect class="pill" x="474" y="225" width="72" height="22" rx="9"/>
+    <text class="lbl" x="510" y="240.5" text-anchor="middle">subsumes</text>
+    <rect class="pill" x="214" y="353" width="72" height="22" rx="9"/>
+    <text class="lbl" x="250" y="368.5" text-anchor="middle">subsumes</text>
+  </g>
+</svg>

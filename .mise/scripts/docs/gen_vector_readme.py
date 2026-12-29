@@ -597,11 +597,14 @@ description = "Creates an AES-256 symmetric key and retrieves it via Get"
 # kmip_version = [3, 0]
 
 # Optional: named identities for multi-user (access control) tests.
+# Each identity sets exactly one of: client_cert + client_key, access_token, access_token_env.
 # [identities.owner]
 # client_cert = "test_data/certificates/client_server/owner/owner.client.acme.com.crt"
 # client_key = "test_data/certificates/client_server/owner/owner.client.acme.com.key"
-# client_pkcs12 = "test_data/certificates/client_server/owner/owner.client.acme.com.p12"
-# client_pkcs12_password = "password"
+# [identities.workload]
+# access_token = "<bearer JWT>"
+# [identities.auditor]
+# access_token_env = "KMS_TEST_OPA_AUDITOR_JWT"   # env var set by the test setup
 
 # Steps executed sequentially against the KMS server
 [[steps]]

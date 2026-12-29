@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="664" viewBox="0 0 800 664" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Mode 3 decision: Crypto Officers skip OPA, HSM-backed objects need both checks</title>
+  <desc id="d">A native Crypto Officer acting on a non-HSM object goes straight to the native KMS check. Any other request is denied when OPA denies, errors or times out; when OPA allows, a non-HSM object is granted and an HSM-backed object must also pass the native KMS check, which grants or denies.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .lbl{font-size:13px;font-weight:500}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <g id="zones">
+  </g>
+  <g id="edges">
+    <path class="edge" d="M360 56L360 88" marker-end="url(#ah)"/>
+    <path class="edge" d="M500 136L632 136Q640 136 640 144L640 348" marker-end="url(#ah)"/>
+    <path class="edge" d="M360 184L360 228" marker-end="url(#ah)"/>
+    <path class="edge" d="M260 264L128 264Q120 264 120 272L120 600" marker-end="url(#ah)"/>
+    <path class="edge" d="M360 300L360 352" marker-end="url(#ah)"/>
+    <path class="edge" d="M360 432L360 488" marker-end="url(#ah)"/>
+    <path class="edge" d="M460 392L530 392" marker-end="url(#ah)"/>
+    <path class="edge" d="M640 436L640 504Q640 512 632 512L440 512" marker-end="url(#ah)"/>
+    <path class="edge" d="M750 392L768 392Q776 392 776 400L776 616Q776 624 768 624L200 624" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="250" y="16" width="220" height="40" rx="18" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="360" y="41" text-anchor="middle">KMIP request arrives</text>
+    <polygon points="360,88 500,136 360,184 220,136" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="360" y="132" text-anchor="middle">Native Crypto Officer</text>
+    <text class="lbl" x="360" y="148" text-anchor="middle">on a non-HSM object?</text>
+    <polygon points="360,228 460,264 360,300 260,264" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="360" y="268.5" text-anchor="middle">OPA allows?</text>
+    <polygon points="360,352 460,392 360,432 260,392" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="360" y="388" text-anchor="middle">HSM-backed</text>
+    <text class="lbl" x="360" y="404" text-anchor="middle">object?</text>
+    <polygon points="640,348 750,392 640,436 530,392" fill="#fff" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="lbl" x="640" y="388" text-anchor="middle">Native KMS</text>
+    <text class="lbl" x="640" y="404" text-anchor="middle">check allows?</text>
+    <rect x="280" y="488" width="160" height="48" rx="18" fill="#e9f7ec" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="360" y="517" text-anchor="middle">Granted</text>
+    <rect x="40" y="600" width="160" height="48" rx="18" fill="#ffebe9" stroke="#cf222e" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="120" y="629" text-anchor="middle">Denied</text>
+  </g>
+  <g id="labels">
+    <rect x="548" y="125" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="566.5" y="141" text-anchor="middle" fill="#1a7f37">Yes</text>
+    <rect x="345" y="195" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="360" y="211" text-anchor="middle" fill="#cf222e">No</text>
+    <rect x="43" y="421" width="154" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="120" y="437" text-anchor="middle" fill="#cf222e">No, error or timeout</text>
+    <rect x="341.5" y="315" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="360" y="331" text-anchor="middle" fill="#1a7f37">Yes</text>
+    <rect x="345" y="449" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="360" y="465" text-anchor="middle" fill="#cf222e">No</text>
+    <rect x="476.5" y="381" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="495" y="397" text-anchor="middle" fill="#1a7f37">Yes</text>
+    <rect x="621.5" y="463" width="37" height="22" rx="9" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="lbl" x="640" y="479" text-anchor="middle" fill="#1a7f37">Yes</text>
+    <rect x="585" y="613" width="30" height="22" rx="9" fill="#ffebe9" stroke="#cf222e"/>
+    <text class="lbl" x="600" y="629" text-anchor="middle" fill="#cf222e">No</text>
+  </g>
+</svg>

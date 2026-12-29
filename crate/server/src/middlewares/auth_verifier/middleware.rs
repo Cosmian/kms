@@ -29,7 +29,7 @@ use crate::middlewares::AuthenticatedUser;
 pub(crate) struct AuthVerifier {
     validator: Option<Arc<AuthVerifierValidator>>,
     session_cookie_realm: Option<Arc<str>>,
-    expected_realm: Option<Arc<str>>,
+    expected_realms: Arc<[String]>,
 }
 
 impl AuthVerifier {
@@ -37,17 +37,17 @@ impl AuthVerifier {
     /// When `auth_verifier` is `None`, the middleware is a no-op (used with `Condition::new(false, …)`).
     /// When `session_cookie_realm` is set, requests without a bearer token may authenticate
     /// with an Auth Verifier `_ea_` session cookie issued for that realm.
-    /// When `expected_realm` is set, bearer tokens must be issued for that realm.
+    /// When `expected_realms` is not empty, bearer tokens must be issued for one of those realms.
     #[must_use]
     pub(crate) const fn new(
         auth_verifier: Option<Arc<AuthVerifierValidator>>,
         session_cookie_realm: Option<Arc<str>>,
-        expected_realm: Option<Arc<str>>,
+        expected_realms: Arc<[String]>,
     ) -> Self {
         Self {
             validator: auth_verifier,
             session_cookie_realm,
-            expected_realm,
+            expected_realms,
         }
     }
 }
@@ -68,7 +68,7 @@ where
             service: Rc::new(service),
             auth_verifier: self.validator.clone(),
             session_cookie_realm: self.session_cookie_realm.clone(),
-            expected_realm: self.expected_realm.clone(),
+            expected_realms: self.expected_realms.clone(),
         })
     }
 }
@@ -78,7 +78,7 @@ pub(crate) struct AuthVerifierMiddleware<S> {
     service: Rc<S>,
     auth_verifier: Option<Arc<AuthVerifierValidator>>,
     session_cookie_realm: Option<Arc<str>>,
-    expected_realm: Option<Arc<str>>,
+    expected_realms: Arc<[String]>,
 }
 
 impl<S, B> Service<ServiceRequest> for AuthVerifierMiddleware<S>
@@ -98,7 +98,7 @@ where
         let service = self.service.clone();
         let auth_verifier = self.auth_verifier.clone();
         let session_cookie_realm = self.session_cookie_realm.clone();
-        let expected_realm = self.expected_realm.clone();
+        let expected_realms = self.expected_realms.clone();
 
         Box::pin(async move {
             // Skip if a previous middleware already authenticated this request.
@@ -111,7 +111,7 @@ where
                     auth_verifier,
                     &req,
                     session_cookie_realm.as_deref(),
-                    expected_realm.as_deref(),
+                    &expected_realms,
                 )
                 .await
                 {
@@ -174,7 +174,7 @@ mod tests {
                 .wrap(AuthVerifier::new(
                     Some(auth_verifier),
                     realm.map(Arc::from),
-                    None,
+                    Arc::from([]),
                 ))
                 .route("/", web::route().to(identity)),
         )

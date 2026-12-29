@@ -59,6 +59,7 @@ use crate::{
     core::{
         KMS,
         kms::{fips_create_refusal, symmetric_key_bits},
+        opa::request_domain,
         operations::{
             disable_key::ensure_enabled,
             key_ops::crypto_op::ObjectLifecycleExt,
@@ -728,6 +729,7 @@ async fn derive_key_asymmetric(
             derived_object,
             attributes,
             tags,
+            request_domain(),
         )),
         versioned_update_op(
             &private_link_owm,
@@ -817,6 +819,7 @@ async fn persist_single_base_derived_object(
             &derived_object,
             attributes,
             &tags,
+            &request_domain(),
         )
         .await
         .map_err(|e| {
