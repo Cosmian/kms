@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest";
-import { isCryptoOfficerStatus, isPrivilegedUser, resolveCoRoleState, userInitials, type CryptoOfficerStatus } from "../../src/utils/userMenu";
+import {
+    isCryptoOfficerStatus,
+    isPrivilegedUser,
+    resolveCoRoleState,
+    userInitials,
+    type CryptoOfficerStatus,
+} from "../../src/utils/userMenu";
 
 const makeCoStatus = (overrides: Partial<CryptoOfficerStatus> = {}): CryptoOfficerStatus => ({
     enabled: true,
@@ -51,9 +57,7 @@ describe("resolveCoRoleState & isPrivilegedUser", () => {
     test("distinguishes config-active, ceremony-active, ceremony-inactive and non-CO users", () => {
         expect(resolveCoRoleState(makeCoStatus({ is_crypto_officer: true, require_ceremony: false, users: ["a"] }))).toBe("active");
         expect(
-            resolveCoRoleState(
-                makeCoStatus({ is_crypto_officer: true, require_ceremony: true, ceremony_activated: true, users: ["a"] }),
-            ),
+            resolveCoRoleState(makeCoStatus({ is_crypto_officer: true, require_ceremony: true, ceremony_activated: true, users: ["a"] })),
         ).toBe("active-ceremony");
         expect(
             resolveCoRoleState(

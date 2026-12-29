@@ -15,7 +15,7 @@ const baseProps = (overrides: Partial<HeaderActionsProps> = {}): HeaderActionsPr
     currentUser: "admin",
     hasCreateAccess: true,
     onLogout: vi.fn(),
-    onOpenQuickJump: vi.fn(),
+    onStartTour: vi.fn(),
     ...overrides,
 });
 
@@ -53,16 +53,17 @@ describe("HeaderActions", () => {
         expect(document.activeElement).toBe(screen.getByTestId("preferences-menu-trigger"));
     });
 
-    it("opens Help menu with Documentation, API Documentation and Quick jump trigger", async () => {
-        const onOpenQuickJump = vi.fn();
-        smokeRender(<HeaderActions {...baseProps({ onOpenQuickJump })} />);
+    it("opens Help menu with Documentation, API Documentation and Guided tour (without Quick jump)", async () => {
+        const onStartTour = vi.fn();
+        smokeRender(<HeaderActions {...baseProps({ onStartTour })} />);
 
         fireEvent.click(screen.getByTestId("help-menu-trigger"));
         await waitFor(() => expect(screen.getByTestId("help-docs-link")).toBeInTheDocument());
         expect(screen.getByTestId("help-api-docs-link")).toHaveAttribute("href", "/swagger");
+        expect(screen.queryByTestId("help-quick-jump")).not.toBeInTheDocument();
 
-        fireEvent.click(screen.getByTestId("help-quick-jump"));
-        expect(onOpenQuickJump).toHaveBeenCalledTimes(1);
+        fireEvent.click(screen.getByTestId("help-guided-tour"));
+        expect(onStartTour).toHaveBeenCalledTimes(1);
     });
 
     it("shows full identity and Logout in User menu for session auth and invokes onLogout", async () => {
@@ -163,9 +164,7 @@ describe("HeaderActions", () => {
             is_crypto_officer: false,
         });
 
-        const { unmount } = smokeRender(
-            <HeaderActions {...baseProps({ serverUrl: "http://127.0.0.1:9998", hasCreateAccess: true })} />,
-        );
+        const { unmount } = smokeRender(<HeaderActions {...baseProps({ serverUrl: "http://127.0.0.1:9998", hasCreateAccess: true })} />);
         fireEvent.click(screen.getByTestId("user-menu-trigger"));
         await waitFor(() => expect(getSpy).toHaveBeenCalledTimes(1));
         expect(screen.getByTestId("user-menu-create-perm")).toHaveTextContent("Can create objects");

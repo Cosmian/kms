@@ -3,6 +3,7 @@ import {
     BookOutlined,
     CheckCircleOutlined,
     ClockCircleOutlined,
+    CompassOutlined,
     DownloadOutlined,
     DownOutlined,
     LogoutOutlined,
@@ -10,7 +11,6 @@ import {
     MoonOutlined,
     MoreOutlined,
     QuestionCircleOutlined,
-    SearchOutlined,
     SettingOutlined,
     SunOutlined,
     UserOutlined,
@@ -20,15 +20,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SUPPORTED_LOCALES, type SupportedLocale } from "../../i18n";
 import { LOCALE_REGISTRY } from "../../i18n/localeRegistry";
-import { isApplePlatform } from "../../utils/quickJump";
 import type { UiFeatures } from "../../utils/uiConfig";
-import {
-    isCryptoOfficerStatus,
-    isPrivilegedUser,
-    resolveCoRoleState,
-    userInitials,
-    type CryptoOfficerStatus,
-} from "../../utils/userMenu";
+import { isCryptoOfficerStatus, isPrivilegedUser, resolveCoRoleState, userInitials, type CryptoOfficerStatus } from "../../utils/userMenu";
 import { AuthMethod, DOCS_BASE_URL, getNoTTLVRequest } from "../../utils/utils";
 import LanguageSwitcher from "../common/LanguageSwitcher";
 
@@ -44,7 +37,7 @@ export interface HeaderActionsProps {
     features?: UiFeatures | null;
     onLogout: () => Promise<void> | void;
     onCertLogout?: () => void;
-    onOpenQuickJump: () => void;
+    onStartTour: () => void;
 }
 
 const SESSION_AUTH_METHODS: ReadonlySet<AuthMethod> = new Set(["JWT", "AUTH_VERIFIER", "AUTH_VERIFIER_SAML", "SPIFFE"]);
@@ -63,7 +56,7 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
     features,
     onLogout,
     onCertLogout,
-    onOpenQuickJump,
+    onStartTour,
 }) => {
     const { t, i18n } = useTranslation("layout");
     const [prefsOpen, setPrefsOpen] = useState(false);
@@ -72,8 +65,6 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
     const [coState, setCoState] = useState<{ key: string; status: CryptoOfficerStatus | null } | null>(null);
     const prefsTriggerRef = useRef<HTMLButtonElement>(null);
     const prefsContentRef = useRef<HTMLDivElement>(null);
-    const apple = useMemo(isApplePlatform, []);
-    const shortcutHint = apple ? "⌘K" : "Ctrl+K";
 
     useEffect(() => {
         if (!prefsOpen) return;
@@ -202,19 +193,12 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
         },
         { type: "divider" },
         {
-            key: "quick-jump",
-            icon: <SearchOutlined />,
-            label: (
-                <span className="flex items-center justify-between gap-4" data-testid="help-quick-jump">
-                    <span>{t("quickJump.dialogTitle")}</span>
-                    <kbd className="rounded border border-slate-300 px-1.5 py-0.5 font-mono text-[11px] text-slate-600 dark:border-slate-600 dark:text-slate-300">
-                        {shortcutHint}
-                    </kbd>
-                </span>
-            ),
+            key: "guided-tour",
+            icon: <CompassOutlined />,
+            label: <span data-testid="help-guided-tour">{t("header.guidedTour")}</span>,
             onClick: () => {
                 setHelpOpen(false);
-                onOpenQuickJump();
+                onStartTour();
             },
         },
     ];
@@ -223,25 +207,25 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
         switch (coRoleState) {
             case "active":
                 return {
-                    icon: <CheckCircleOutlined className="shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />,
+                    icon: <CheckCircleOutlined className="shrink-0 text-emerald-600! dark:text-emerald-400!" aria-hidden="true" />,
                     text: t("header.coActive"),
                     muted: false,
                 };
             case "active-ceremony":
                 return {
-                    icon: <CheckCircleOutlined className="shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />,
+                    icon: <CheckCircleOutlined className="shrink-0 text-emerald-600! dark:text-emerald-400!" aria-hidden="true" />,
                     text: t("header.coCeremonyActive"),
                     muted: false,
                 };
             case "ceremony-inactive":
                 return {
-                    icon: <ClockCircleOutlined className="shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />,
+                    icon: <ClockCircleOutlined className="shrink-0 text-amber-600! dark:text-amber-400!" aria-hidden="true" />,
                     text: t("header.coCeremonyInactive"),
                     muted: false,
                 };
             case "not-assigned":
                 return {
-                    icon: <MinusCircleOutlined className="shrink-0 text-slate-400 dark:text-slate-500" aria-hidden="true" />,
+                    icon: <MinusCircleOutlined className="shrink-0 text-slate-400! dark:text-slate-500!" aria-hidden="true" />,
                     text: t("header.coNotAssigned"),
                     muted: true,
                 };
@@ -256,28 +240,28 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
             type: "group",
             label: (
                 <div className="max-w-[260px] py-0.5" data-testid="user-menu-identity">
-                    {displayUser && <div className="break-all text-sm font-medium text-slate-900 dark:text-slate-100">{displayUser}</div>}
+                    {displayUser && <div className="break-all text-sm font-medium text-slate-900! dark:text-slate-100!">{displayUser}</div>}
                     <Tag className="mt-1.5! mr-0!" data-testid="user-menu-auth-tag">
                         {authMethodLabel}
                     </Tag>
                     <ul
-                        className="mt-2.5 mb-0 list-none space-y-1 border-t border-slate-200 pt-2 pl-0 text-xs text-slate-700 dark:border-slate-700 dark:text-slate-200"
+                        className="mt-2.5! mb-0! list-none! space-y-1 border-t border-slate-200 pt-2! pl-0! text-xs text-slate-700! dark:border-slate-700 dark:text-slate-200!"
                         data-testid="user-menu-attributes"
                     >
                         <li
-                            className={`flex items-center gap-1.5 ${hasCreateAccess ? "" : "text-slate-500 dark:text-slate-400"}`}
+                            className={`flex items-center gap-1.5 ${hasCreateAccess ? "" : "text-slate-500! dark:text-slate-400!"}`}
                             data-testid="user-menu-create-perm"
                         >
                             {hasCreateAccess ? (
-                                <CheckCircleOutlined className="shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                                <CheckCircleOutlined className="shrink-0 text-emerald-600! dark:text-emerald-400!" aria-hidden="true" />
                             ) : (
-                                <MinusCircleOutlined className="shrink-0 text-slate-400 dark:text-slate-500" aria-hidden="true" />
+                                <MinusCircleOutlined className="shrink-0 text-slate-400! dark:text-slate-500!" aria-hidden="true" />
                             )}
                             <span>{hasCreateAccess ? t("header.permCreateAllowed") : t("header.permCreateDenied")}</span>
                         </li>
                         {coStatusRow && (
                             <li
-                                className={`flex items-center gap-1.5 ${coStatusRow.muted ? "text-slate-500 dark:text-slate-400" : ""}`}
+                                className={`flex items-center gap-1.5 ${coStatusRow.muted ? "text-slate-500! dark:text-slate-400!" : ""}`}
                                 data-testid="user-menu-co-status"
                             >
                                 {coStatusRow.icon}
@@ -286,7 +270,7 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                         )}
                         {privileged && (
                             <li className="flex items-center gap-1.5" data-testid="user-menu-privileged-perm">
-                                <CheckCircleOutlined className="shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                                <CheckCircleOutlined className="shrink-0 text-emerald-600! dark:text-emerald-400!" aria-hidden="true" />
                                 <span>{t("header.permPrivileged")}</span>
                             </li>
                         )}
@@ -354,7 +338,7 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
     return (
         <div className="flex items-center gap-1" data-testid="header-actions">
             {/* Desktop utilities (PatternFly Zone 3): Download CLI -> Settings -> Help */}
-            <div className="hidden items-center gap-1 md:flex">
+            <div className="hidden items-center gap-1 md:flex" data-testid="header-utilities">
                 {downloadTarget && (
                     <Tooltip title={t("main.downloadCli")}>
                         <Button

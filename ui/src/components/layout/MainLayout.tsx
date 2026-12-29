@@ -9,6 +9,7 @@ import Header from "./Header";
 import HeaderActions from "./HeaderActions";
 import QuickJump from "./QuickJump";
 import Sidebar from "./Sidebar";
+import UiTour from "./UiTour";
 import type { LayoutOutletContext } from "./NonFipsRoute";
 import { fetchUiConfig, type UiFeatures } from "../../utils/uiConfig";
 import { AuthMethod, getNoTTLVRequest } from "../../utils/utils";
@@ -40,7 +41,8 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
     const { t } = useTranslation("layout");
     const [downloadTarget, setDownloadTarget] = useState<string>();
     const [currentUser, setCurrentUser] = useState<string | null>(null);
-    const [quickJumpOpen, setQuickJumpOpen] = useState(false);
+    const [tourOpen, setTourOpen] = useState(false);
+    const [tourStep, setTourStep] = useState(0);
     const hasCreateAccess = useCreateAccess(serverUrl);
     const [uiConfig, setUiConfig] = useState<{ serverUrl: string; userId: typeof userId; features?: UiFeatures }>();
     const features = uiConfig && uiConfig.serverUrl === serverUrl && uiConfig.userId === userId ? uiConfig.features : null;
@@ -144,6 +146,23 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
         await logout();
     };
 
+    const startTour = useCallback(() => {
+        setTourStep(0);
+        setTourOpen(true);
+    }, []);
+
+    const closeTour = useCallback(() => {
+        setTourOpen(false);
+        setTourStep(0);
+    }, []);
+
+    const isSessionAuth =
+        authMethod === "JWT" || authMethod === "AUTH_VERIFIER" || authMethod === "AUTH_VERIFIER_SAML" || authMethod === "SPIFFE";
+    const hasUserMenu = Boolean(isSessionAuth ? userId : currentUser) || isSessionAuth || Boolean(onCertLogout);
+    const hasHsm = (serverInfo?.hsm_instances?.length ?? 0) > 0;
+    const hsmStepIndex = hasUserMenu ? 4 : 3;
+    const showTourHsmPreview = tourOpen && !hasHsm && tourStep === hsmStepIndex;
+
     return (
         <Layout>
             <Layout.Header className="fixed w-full z-10 h-16 px-3! sm:px-6! lg:px-[50px]! border-b flex items-center justify-between border-gray-300 dark:border-gray-700">
@@ -154,13 +173,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                         <Header isDarkMode={isDarkMode} />
                     </div>
                     <div className="mx-2 flex shrink-0 items-center lg:mx-3 lg:min-w-0 lg:shrink">
-                        <QuickJump
-                            isFips={isFips}
-                            features={features}
-                            hasCreateAccess={hasCreateAccess}
-                            open={quickJumpOpen}
-                            onOpenChange={setQuickJumpOpen}
-                        />
+                        <QuickJump isFips={isFips} features={features} hasCreateAccess={hasCreateAccess} />
                     </div>
                     <div className="flex shrink-0 items-center justify-end h-full lg:min-w-max lg:flex-1 lg:basis-0">
                         <HeaderActions
@@ -175,7 +188,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                             features={features}
                             onLogout={handleLogout}
                             onCertLogout={onCertLogout}
-                            onOpenQuickJump={() => setQuickJumpOpen(true)}
+                            onStartTour={startTour}
                         />
                     </div>
                 </div>
@@ -245,9 +258,18 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                             ) : undefined
                         }
                         hsmInstances={serverInfo?.hsm_instances}
+                        showTourHsmPreview={showTourHsmPreview}
                     />
                 </Layout>
             </Layout>
+            <UiTour
+                open={tourOpen}
+                current={tourStep}
+                hasHsm={hasHsm}
+                hasUserMenu={hasUserMenu}
+                onChange={setTourStep}
+                onClose={closeTour}
+            />
         </Layout>
     );
 };

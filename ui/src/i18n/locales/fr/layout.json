@@ -3,7 +3,8 @@
         "version": "Version du serveur KMS : {{version}}",
         "apiDocumentation": "Documentation de l'API",
         "hsmSummary_one": "HSM : {{instances}} ({{count}} slot)",
-        "hsmSummary_other": "HSM : {{instances}} ({{count}} slots)"
+        "hsmSummary_other": "HSM : {{instances}} ({{count}} slots)",
+        "hsmPreview": "HSM : 1 (2 slots) — exemple"
     },
     "header": {
         "hsmSlot": "slot",
@@ -16,6 +17,7 @@
         "language": "Langue",
         "help": "Aide",
         "documentation": "Documentation",
+        "guidedTour": "Nouveautés",
         "userMenu": "Menu utilisateur",
         "authNone": "Sans authentification",
         "moreActions": "Plus d'actions",
@@ -79,5 +81,22 @@
         "noResults": "Aucune page ou aucun outil correspondant.",
         "truncated": "Affichage des {{count}} premiers résultats. Affinez la recherche pour en voir plus.",
         "hint": "↑ ↓ pour naviguer · Entrée pour ouvrir · Échap pour fermer"
+    },
+    "tour": {
+        "welcomeTitle": "L'interface du KMS évolue",
+        "welcomeDescription": "Nous avons réorganisé l'en-tête pour accélérer la navigation et libérer de la place sur les écrans plus petits. Suivez une courte visite pour voir ce qui a bougé, ou passez-la et relancez-la quand vous voulez depuis Aide (?).",
+        "notNow": "Pas maintenant",
+        "previous": "Précédent",
+        "next": "Suivant",
+        "finish": "Terminer",
+        "quickJumpTitle": "Accès rapide ({{shortcut}})",
+        "quickJumpDescription": "Accédez à n'importe quelle page ou outil cryptographique au clavier sans parcourir le menu latéral.",
+        "utilitiesTitle": "Téléchargement CLI, préférences et aide",
+        "utilitiesDescription": "Téléchargez le CLI, changez de thème ou de langue dans Préférences, et ouvrez la documentation ou cette visite depuis Aide.",
+        "userMenuTitle": "Menu utilisateur et permissions",
+        "userMenuDescription": "Ouvrez ce menu pour voir votre identité complète, votre méthode d'authentification, votre statut Crypto Officer, vos droits de création et vous déconnecter.",
+        "hsmTitle": "Le statut des HSM passe en pied de page",
+        "hsmDescription": "Les instances HSM configurées et leurs slots apparaissent désormais ici en pied de page plutôt que dans l'en-tête. Survolez pour voir le détail ou cliquez pour ouvrir HSM Status.",
+        "hsmDescriptionEmpty": "Aucun HSM n'est configuré sur ce déploiement. S'il y en avait un, il apparaîtrait ici en pied de page plutôt que dans l'en-tête."
     }
 }
