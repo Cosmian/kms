@@ -136,7 +136,12 @@ impl CryptoOpSpec for SignOp {
             &params,
             request.digested_data.as_ref().map(Vec::len),
         )?;
-        sign_with_oracle(kms, request, Some(&params), owm.id(), prefix).await
+        let response = sign_with_oracle(kms, request, Some(&params), owm.id(), prefix).await;
+        // the HSM counted the signature (HSS/LMS one-time keys): the cached Count is stale
+        if response.is_ok() && owm.attributes().usage_limits.is_some() {
+            kms.database.object_cache().invalidate(owm.id()).await;
+        }
+        response
     }
 }
 
@@ -191,6 +196,8 @@ impl SigningKeyKind {
             CryptographicAlgorithm::Ed25519 => Some(Self::Ed25519),
             CryptographicAlgorithm::Ed448 => Some(Self::Ed448),
             a if a.is_pqc_signature() => Some(Self::Pqc(a)),
+            // stateful: HSS keys sign only in the HSM (issue #1890)
+            CryptographicAlgorithm::HSS_LMS => Some(Self::Pqc(CryptographicAlgorithm::HSS_LMS)),
             _ => None,
         }
     }
@@ -335,10 +342,11 @@ async fn sign_with_oracle(
         .sign(uid, data, params, input_is_digest)
         .await
         .map_err(|e| {
-            let reason = if matches!(e, InterfaceError::InvalidRequest(_)) {
-                ErrorReason::Invalid_Field
-            } else {
-                ErrorReason::Cryptographic_Failure
+            let reason = match e {
+                InterfaceError::InvalidRequest(_) => ErrorReason::Invalid_Field,
+                // like exhausted Usage Limits: the key may no longer sign
+                InterfaceError::KeyExhausted(_) => ErrorReason::Permission_Denied,
+                _ => ErrorReason::Cryptographic_Failure,
             };
             KmsError::Kmip21Error(reason, format!("Sign: crypto oracle error: {e}"))
         })?;

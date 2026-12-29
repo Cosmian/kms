@@ -1,4 +1,6 @@
 #[cfg(feature = "non-fips")]
+use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CryptographicAlgorithm;
+#[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::ffc::dsa_verify;
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
@@ -7,10 +9,7 @@ use cosmian_kms_server_database::reexport::{
             KmipOperation,
             kmip_objects::{Certificate, Object, ObjectType},
             kmip_operations::{SignatureVerify, SignatureVerifyResponse},
-            kmip_types::{
-                CryptographicAlgorithm, CryptographicParameters, UniqueIdentifier,
-                ValidityIndicator,
-            },
+            kmip_types::{CryptographicParameters, UniqueIdentifier, ValidityIndicator},
         },
     },
     cosmian_kms_crypto::{

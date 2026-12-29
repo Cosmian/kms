@@ -7,11 +7,44 @@
 
 use std::ptr;
 
+use cosmian_kmip::{
+    kmip_0::kmip_types::CryptographicUsageMask,
+    kmip_2_1::kmip_types::{CryptographicAlgorithm, KeyFormatType},
+};
 use foreign_types::ForeignTypeRef;
 use openssl::{pkey::Public, pkey_ctx::PkeyCtx};
+use zeroize::Zeroizing;
 
 use super::load_raw_public_key;
-use crate::error::CryptoError;
+use crate::{
+    crypto::{DerKeyMaterial, DerKeyPolicy, KeyPair, KeyPairIdentity, create_der_key_pair},
+    error::CryptoError,
+};
+
+/// The linked, tagged KMIP objects of an HSS/LMS key pair the HSM generates: Raw, with no key
+/// bytes (the HSM store discards them and generates the pair with `CKM_HSS_KEY_PAIR_GEN`).
+///
+/// # Errors
+/// Invalid user tags.
+pub fn create_hsm_hss_lms_key_pair(
+    identity: KeyPairIdentity<'_>,
+    cryptographic_length: i32,
+) -> Result<KeyPair, CryptoError> {
+    create_der_key_pair(
+        identity,
+        DerKeyMaterial {
+            private_key_der: &Zeroizing::new(Vec::new()),
+            public_key_der: &[],
+            cryptographic_length,
+            key_format_type: KeyFormatType::Raw,
+        },
+        DerKeyPolicy {
+            cryptographic_algorithm: CryptographicAlgorithm::HSS_LMS,
+            private_key_usage_mask: CryptographicUsageMask::Sign,
+            public_key_usage_mask: CryptographicUsageMask::Verify,
+        },
+    )
+}
 
 /// Maximum number of HSS levels (RFC 8554 §6).
 const HSS_MAX_LEVELS: u32 = 8;

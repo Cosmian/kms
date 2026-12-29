@@ -85,6 +85,7 @@ Columns:
 | Attribute name | Value | Set by | Stored on the object | Client may set | Build | Why a vendor attribute | Details |
 |---|---|---|---|---|---|---|---|
 | `hsm-label` | TextString, PKCS#11 `CKA_LABEL` | server, from the HSM key metadata | no, built each time an HSM key is read | no effect (not stored) | all | KMIP 2.1 has no attribute for a PKCS#11 label. | [KMIP operations on HSM keys](../hsm_support/hsm_kmip_operations.md) |
+| `hss-parameters` | TextString, HSS levels top to bottom, comma separated, each `<LMS type>/<LM-OTS type>` (e.g. `LMS_SHA256_M32_H5/LMOTS_SHA256_N32_W8`), 1 to 8 levels | client, in CreateKeyPair `HSS_LMS` on an `hsm::` private key id | no, consumed by CreateKeyPair (the HSM keeps the parameter set) | yes | non-FIPS | KMIP 2.1 has no attribute for an HSS/LMS parameter set. | [HSS/LMS](../certifications_and_compliance/cryptographic_algorithms/algorithms.md#hsslms--stateful-hash-based-signature-verification) |
 
 ### HSM key distribution
 
