@@ -5,3 +5,4 @@
     - `Sign` and `SignatureVerify` run in the HSM; digests are refused (`Invalid_Field`).
     - `Get Attributes` reports the remaining one-time keys as `Usage Limits` (unit `Object`); an exhausted key is refused with `Permission_Denied`. The object cache is refreshed after each HSM signature with usage limits, so the count is never stale.
     - CLI: `ckms pqc keys create -a hss-lms --hss-parameters <LEVELS> hsm::<slot>::<id>` creates the key pair on the HSM.
+    - Web UI: the PQC key creation form offers `HSS/LMS (HSM only)` with the HSM private key id and parameter set fields.
