@@ -1,6 +1,7 @@
 mod audit_middleware;
 mod azure_ekm;
 mod bulk_encrypt_decrypt_tests;
+mod certificate_expiry_tests;
 mod certificate_metadata_tests;
 mod certify_default_ca_tests;
 #[cfg(feature = "non-fips")]
