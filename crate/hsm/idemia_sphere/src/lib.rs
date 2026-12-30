@@ -45,7 +45,6 @@ impl HsmProvider for IdemiaSphereCapabilityProvider {
                 ..Default::default()
             },
             rsa: RsaCapabilities {
-                oaep_requires_source_data_ptr: true,
                 supports_oaep_key_wrap: false,
                 ..Default::default()
             },

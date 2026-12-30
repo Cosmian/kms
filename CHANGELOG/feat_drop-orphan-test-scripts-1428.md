@@ -1,6 +1,6 @@
 ## Bug Fixes
 
-- SoftHSM2: RSA-OAEP `Encrypt` (and the OAEP unwrap of the ECDH re-wrap) sent a non-NULL `pSourceData` for the empty label, which SoftHSM2 2.6.1 and 2.7.0 reject with `CKR_ARGUMENTS_BAD`; the KMS now sends NULL, the PKCS#11 encoding of an empty label. RSA-OAEP with SHA-1 works on SoftHSM2 in the non-FIPS build; SHA-256, the FIPS OAEP digest, stays refused by SoftHSM2 itself ([#1428](https://github.com/Cosmian/kms/issues/1428)).
+- SoftHSM2 and the Idemia SPHERE simulator (which forwards to SoftHSM2): RSA-OAEP `Encrypt` (and the OAEP unwrap of the ECDH re-wrap) sent a non-NULL `pSourceData` for the empty label, which SoftHSM2 2.6.1 and 2.7.0 reject with `CKR_ARGUMENTS_BAD`; the KMS now sends NULL, the PKCS#11 encoding of an empty label. RSA-OAEP with SHA-1 works on SoftHSM2 in the non-FIPS build; SHA-256, the FIPS OAEP digest, stays refused by SoftHSM2 itself ([#1428](https://github.com/Cosmian/kms/issues/1428)).
 - CI: the `test:cloud:secret-*` scripts ran `cargo test -p cosmian_kms_server`, which holds none of the secret-backend tests, so they ran 0 tests; they now run the `cosmian_kms_secret_backends` tests ([#1428](https://github.com/Cosmian/kms/issues/1428)).
 - `test:pkcs11:library` called a checker script that was never committed and always failed; `.mise/scripts/test/pkcs11/pkcs11_library_check.py` now checks `C_GetFunctionList`, the function-list version and the 68 PKCS#11 v2.40 entry points, and `test:hsm:softhsm2` runs it ([#1428](https://github.com/Cosmian/kms/issues/1428)).
 

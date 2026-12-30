@@ -177,8 +177,7 @@ pub struct RsaCapabilities {
     /// Whether RSA-OAEP (`C_EncryptInit`, `C_DecryptInit`, `C_WrapKey`, `C_UnwrapKey`) needs a
     /// non-null `pSourceData` pointer for an empty `CKZ_DATA_SPECIFIED` label. `NULL` is the
     /// PKCS#11 encoding of an empty label; `SoftHSM2` (`MechParamCheckRSAPKCSOAEP`) and AWS
-    /// `CloudHSM` reject anything else with `CKR_ARGUMENTS_BAD`. Idemia SPHERE keeps the pointer
-    /// it shipped with: no test exercises its RSA-OAEP.
+    /// `CloudHSM` reject anything else with `CKR_ARGUMENTS_BAD`.
     pub oaep_requires_source_data_ptr: bool,
 
     /// Whether `CKM_RSA_PKCS_OAEP` `C_WrapKey`/`C_UnwrapKey` of AES keys works.

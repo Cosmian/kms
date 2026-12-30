@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use cosmian_kms_base_hsm::{
-    HResult,
+    HResult, RsaOaepDigest,
     test_helpers::{get_hsm_password, get_hsm_slot_id, idemia_simulator_is_fips},
     tests_shared as shared,
 };
@@ -96,6 +96,20 @@ fn test_hsm_idemia_sphere_all() -> HResult<()> {
     shared::key_distribution_matches_capability(&hsm, &cfg)?;
     shared::destroy_all(&slot)?;
     Ok(())
+}
+
+/// RSA-OAEP-SHA1 encrypt/decrypt with an empty label. The simulator forwards to `SoftHSM2`, which
+/// accepts the empty label only as `pSourceData == NULL` and OAEP with SHA-1 only, which the FIPS
+/// build refuses, hence non-fips only; a `SECURITY_LEVEL=FIPS` simulator may refuse SHA-1 at use.
+#[cfg(feature = "non-fips")]
+#[test]
+#[ignore = "Requires the Idemia SPHERE HSM or the Windows Idemia HSM simulator"]
+fn test_hsm_idemia_sphere_rsa_oaep_encrypt() -> HResult<()> {
+    let slot = shared::instantiate_and_get_slot::<IdemiaSphereCapabilityProvider>(&cfg()?)?;
+    non_fips_only_step(
+        "rsa_oaep_encrypt",
+        shared::rsa_oaep_encrypt(&slot, RsaOaepDigest::SHA1),
+    )
 }
 
 #[test]
