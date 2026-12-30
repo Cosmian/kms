@@ -34,7 +34,12 @@ use crate::{
     error::KmsError,
     middlewares::UserId,
     result::KResult,
-    tests::test_utils::{https_clap_config, test_kms_with_config},
+    tests::{
+        test_utils::{https_clap_config, test_kms_with_config},
+        x509_fixtures::{
+            self, assert_error_queue_empty, clear_error_queue, flip_last_byte, rsa_key,
+        },
+    },
 };
 
 const DEFAULT_CA: &str = "default-ca";
@@ -202,6 +207,29 @@ async fn csr_without_issuer_is_signed_by_the_default_ca() -> KResult<()> {
     // empty Attributes are the same as no Attributes
     let id = certify_csr(&kms, request.clone(), Some(Attributes::default()), CA_OWNER).await?;
     assert_issued_by(&kms, &id, CA_OWNER, DEFAULT_CA, CA_OWNER, &request).await
+}
+
+/// A CSR whose signature does not verify is refused as `Invalid_CSR`, nothing is stored, and
+/// the thread's OpenSSL error queue is left empty (#1888).
+#[tokio::test]
+async fn csr_with_bad_signature_is_refused_and_drains_the_error_queue() -> KResult<()> {
+    let kms = kms(Some(DEFAULT_CA)).await?;
+    make_ca(&kms, Some(DEFAULT_CA), CA_OWNER).await?;
+    let before = located_certificates(&kms, CA_OWNER).await?;
+    let request = flip_last_byte(&x509_fixtures::csr(&rsa_key()).to_der()?);
+    clear_error_queue();
+    let refusal = certify_csr(&kms, request, None, CA_OWNER).await;
+    assert!(
+        matches!(
+            &refusal,
+            Err(KmsError::Kmip21Error(ErrorReason::Invalid_CSR, message))
+                if message.contains("the signature does not verify")
+        ),
+        "{refusal:?}"
+    );
+    assert_error_queue_empty();
+    assert_eq!(located_certificates(&kms, CA_OWNER).await?, before);
+    Ok(())
 }
 
 #[tokio::test]

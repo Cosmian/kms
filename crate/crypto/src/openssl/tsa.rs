@@ -10,7 +10,6 @@
 
 use std::{
     ffi::{c_int, c_long},
-    marker::PhantomData,
     mem::ManuallyDrop,
     ptr,
 };
@@ -25,77 +24,25 @@ use openssl::{
     x509::{X509, X509Ref, store::X509StoreBuilder, verify::X509VerifyParam},
 };
 
-use super::tsa_ffi::{
-    PKCS7_to_TS_TST_INFO, TS_MSG_IMPRINT, TS_MSG_IMPRINT_free, TS_MSG_IMPRINT_new,
-    TS_MSG_IMPRINT_set_algo, TS_MSG_IMPRINT_set_msg, TS_REQ, TS_REQ_free, TS_REQ_new,
-    TS_REQ_set_cert_req, TS_REQ_set_msg_imprint, TS_REQ_set_nonce, TS_REQ_set_version,
-    TS_REQ_to_TS_VERIFY_CTX, TS_RESP, TS_RESP_CTX, TS_RESP_CTX_add_flags, TS_RESP_CTX_add_md,
-    TS_RESP_CTX_add_policy, TS_RESP_CTX_free, TS_RESP_CTX_new, TS_RESP_CTX_set_accuracy,
-    TS_RESP_CTX_set_def_policy, TS_RESP_CTX_set_ess_cert_id_digest, TS_RESP_CTX_set_serial_cb,
-    TS_RESP_CTX_set_signer_cert, TS_RESP_CTX_set_signer_digest, TS_RESP_CTX_set_signer_key,
-    TS_RESP_create_response, TS_RESP_free, TS_RESP_get_token, TS_RESP_verify_response,
-    TS_RESP_verify_token, TS_TSA_NAME, TS_TST_INFO, TS_TST_INFO_free, TS_TST_INFO_get_time,
-    TS_VERIFY_CTX, TS_VERIFY_CTX_free, TS_VERIFY_CTX_set_flags, TS_VERIFY_CTX_set_store,
-    TS_VFY_IMPRINT, TS_VFY_NONCE, TS_VFY_SIGNATURE, TS_VFY_SIGNER, TS_VFY_VERSION, X509_ALGOR_free,
-    X509_ALGOR_new, X509_ALGOR_set_md, d2i_TS_REQ, d2i_TS_RESP, i2d_TS_REQ, i2d_TS_RESP,
+use super::{
+    ffi::{MemBio, Owned, check},
+    tsa_ffi::{
+        PKCS7_to_TS_TST_INFO, TS_MSG_IMPRINT, TS_MSG_IMPRINT_free, TS_MSG_IMPRINT_new,
+        TS_MSG_IMPRINT_set_algo, TS_MSG_IMPRINT_set_msg, TS_REQ, TS_REQ_free, TS_REQ_new,
+        TS_REQ_set_cert_req, TS_REQ_set_msg_imprint, TS_REQ_set_nonce, TS_REQ_set_version,
+        TS_REQ_to_TS_VERIFY_CTX, TS_RESP, TS_RESP_CTX, TS_RESP_CTX_add_flags, TS_RESP_CTX_add_md,
+        TS_RESP_CTX_add_policy, TS_RESP_CTX_free, TS_RESP_CTX_new, TS_RESP_CTX_set_accuracy,
+        TS_RESP_CTX_set_def_policy, TS_RESP_CTX_set_ess_cert_id_digest, TS_RESP_CTX_set_serial_cb,
+        TS_RESP_CTX_set_signer_cert, TS_RESP_CTX_set_signer_digest, TS_RESP_CTX_set_signer_key,
+        TS_RESP_create_response, TS_RESP_free, TS_RESP_get_token, TS_RESP_verify_response,
+        TS_RESP_verify_token, TS_TSA_NAME, TS_TST_INFO, TS_TST_INFO_free, TS_TST_INFO_get_time,
+        TS_VERIFY_CTX, TS_VERIFY_CTX_free, TS_VERIFY_CTX_set_flags, TS_VERIFY_CTX_set_store,
+        TS_VFY_IMPRINT, TS_VFY_NONCE, TS_VFY_SIGNATURE, TS_VFY_SIGNER, TS_VFY_VERSION,
+        X509_ALGOR_free, X509_ALGOR_new, X509_ALGOR_set_md, d2i_TS_REQ, d2i_TS_RESP, i2d_TS_REQ,
+        i2d_TS_RESP,
+    },
 };
 use crate::{crypto_bail, error::result::CryptoResult};
-
-/// An OpenSSL object freed on drop.
-struct Owned<T> {
-    ptr: *mut T,
-    free: unsafe extern "C" fn(*mut T),
-}
-
-impl<T> Owned<T> {
-    /// Wraps a freshly allocated object; a null pointer is an OpenSSL error.
-    fn new(ptr: *mut T, free: unsafe extern "C" fn(*mut T)) -> CryptoResult<Self> {
-        if ptr.is_null() {
-            return Err(ErrorStack::get().into());
-        }
-        Ok(Self { ptr, free })
-    }
-}
-
-impl<T> Drop for Owned<T> {
-    fn drop(&mut self) {
-        // SAFETY: `ptr` is non-null, owned by `self` and freed exactly once, with the
-        // function that matches its allocator.
-        unsafe { (self.free)(self.ptr) }
-    }
-}
-
-/// A read-only memory `BIO` over a slice that outlives it.
-struct MemBio<'a>(*mut openssl_sys::BIO, PhantomData<&'a [u8]>);
-
-impl<'a> MemBio<'a> {
-    fn over(data: &'a [u8]) -> CryptoResult<Self> {
-        let len = c_int::try_from(data.len())
-            .map_err(|e| crate::crypto_error!("time-stamp request is too large: {e}"))?;
-        // SAFETY: the BIO only reads `data`, which the `'a` lifetime keeps alive.
-        let bio = unsafe { openssl_sys::BIO_new_mem_buf(data.as_ptr().cast(), len) };
-        if bio.is_null() {
-            return Err(ErrorStack::get().into());
-        }
-        Ok(Self(bio, PhantomData))
-    }
-}
-
-impl Drop for MemBio<'_> {
-    fn drop(&mut self) {
-        // SAFETY: the BIO is non-null, owned by `self` and freed exactly once.
-        unsafe { openssl_sys::BIO_free_all(self.0) }
-    }
-}
-
-/// OpenSSL `TS_*` functions return 1 on success.
-fn check(ret: c_int) -> CryptoResult<()> {
-    if ret > 0 {
-        Ok(())
-    } else {
-        Err(ErrorStack::get().into())
-    }
-}
 
 /// DER-encodes `obj` with its `i2d_*` function.
 fn der_of<T>(

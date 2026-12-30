@@ -490,7 +490,7 @@ impl KmsClient {
     /// Args:
     ///     `key` (bytes): the key bytes
     ///     `key_format` (str): `aes`, `chacha20`, `pem`, `pkcs8-priv`, `pkcs8-pub`, `pkcs1-priv`,
-    ///         `pkcs1-pub`, `sec1`, `json-ttlv`, `pgp` (as `ckms ... keys import -f`)
+    ///         `pkcs1-pub`, `sec1`, `json-ttlv`, `pgp`, `hss-lms-pub` (as `ckms ... keys import -f`)
     ///     `unique_identifier` (Optional[str]): identifier of the key; generated when omitted
     ///     `tags` (Optional[List[str]]): tags to attach to the key
     ///     `replace_existing` (bool): replace a key with the same identifier

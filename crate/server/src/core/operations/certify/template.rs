@@ -10,7 +10,10 @@
 
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::kmip_2_1::kmip_attributes::Attributes,
-    cosmian_kms_crypto::openssl::oid::{nid_of, oid_string},
+    cosmian_kms_crypto::openssl::{
+        drain_error_queue,
+        oid::{nid_of, oid_string},
+    },
 };
 use openssl::{
     nid::Nid,
@@ -485,8 +488,7 @@ impl CertTemplate {
         let public_key = csr
             .public_key()
             .map_err(|e| invalid(format!("CSR has no usable public key: {e}")))?;
-        if !csr
-            .verify(&public_key)
+        if !drain_error_queue(csr.verify(&public_key))
             .map_err(|e| invalid(format!("CSR signature check failed: {e}")))?
         {
             return Err(invalid(
@@ -967,6 +969,30 @@ mod tests {
             Some("dev1.iot.example"),
         );
         t.validate_csr(&csr).unwrap();
+    }
+
+    /// A CSR whose signature does not verify fails the proof of possession, and leaves no
+    /// error on the thread's OpenSSL error queue (#1888).
+    #[test]
+    fn bad_csr_signature_drains_the_error_queue() {
+        use crate::tests::x509_fixtures::{
+            assert_error_queue_empty, clear_error_queue, flip_last_byte,
+        };
+
+        let csr = csr_with(
+            &rsa(2048),
+            "dev1.iot.example",
+            Some(client_auth()),
+            Some("dev1.iot.example"),
+        );
+        let corrupted = X509Req::from_der(&flip_last_byte(&csr.to_der().unwrap())).unwrap();
+        clear_error_queue();
+        let error = iot_template().validate_csr(&corrupted).unwrap_err();
+        assert!(
+            matches!(&error, KmsError::InvalidRequest(message) if message.contains("proof of possession failed")),
+            "{error}"
+        );
+        assert_error_queue_empty();
     }
 
     /// FIPS OpenSSL refuses to sign with a 1024-bit RSA key, so the weak CSR cannot be built there.

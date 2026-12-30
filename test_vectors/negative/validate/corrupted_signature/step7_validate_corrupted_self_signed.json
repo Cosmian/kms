@@ -1,0 +1,10 @@
+{
+  "tag": "Validate",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "vector-1888-corrupted-self-signed"
+    }
+  ]
+}

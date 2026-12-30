@@ -56,7 +56,7 @@ Possible values:  `"true", "false"`
 
 **`fpe`** [[8]](#8-ckms-fpe)  Manage FPE keys and perform FPE encryption/decryption through KMIP Encrypt/Decrypt
 
-**`pqc`** [[9]](#9-ckms-pqc)  Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encrypt, decrypt, encapsulate, decapsulate, sign, and verify
+**`pqc`** [[9]](#9-ckms-pqc)  Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encrypt, decrypt, encapsulate, decapsulate, sign, and verify (also HSS/LMS signatures)
 
 **`pgp`** [[10]](#10-ckms-pgp)  Create, import, export and use `OpenPGP` keys (non-FIPS builds only)
 
@@ -1082,7 +1082,7 @@ Import a secret data or a key in the KMS.
 
 `--key-format [-f] <KEY_FORMAT>` The input format. `pgp` accepts `GnuPG` transferable public or secret keys in binary or ASCII-armored form
 
-Possible values:  `"json-ttlv", "pem", "sec1", "pkcs1-priv", "pkcs1-pub", "pkcs8-priv", "pkcs8-pub", "aes", "chacha20", "pgp"` [default: `"json-ttlv"`]
+Possible values:  `"json-ttlv", "pem", "sec1", "pkcs1-priv", "pkcs1-pub", "pkcs8-priv", "pkcs8-pub", "aes", "chacha20", "pgp", "hss-lms-pub"` [default: `"json-ttlv"`]
 
 `--public-key-id [-p] <PUBLIC_KEY_ID>` For a private key: the corresponding KMS public key ID, if any
 
@@ -1587,7 +1587,7 @@ Import a secret data or a key in the KMS.
 
 `--key-format [-f] <KEY_FORMAT>` The input format. `pgp` accepts `GnuPG` transferable public or secret keys in binary or ASCII-armored form
 
-Possible values:  `"json-ttlv", "pem", "sec1", "pkcs1-priv", "pkcs1-pub", "pkcs8-priv", "pkcs8-pub", "aes", "chacha20", "pgp"` [default: `"json-ttlv"`]
+Possible values:  `"json-ttlv", "pem", "sec1", "pkcs1-priv", "pkcs1-pub", "pkcs8-priv", "pkcs8-pub", "aes", "chacha20", "pgp", "hss-lms-pub"` [default: `"json-ttlv"`]
 
 `--public-key-id [-p] <PUBLIC_KEY_ID>` For a private key: the corresponding KMS public key ID, if any
 
@@ -1772,7 +1772,7 @@ Possible values:  `"text", "integer", "float"` [default: `"text"`]
 
 ## 9 ckms pqc
 
-Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encrypt, decrypt, encapsulate, decapsulate, sign, and verify
+Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encrypt, decrypt, encapsulate, decapsulate, sign, and verify (also HSS/LMS signatures)
 
 ### Usage
 `ckms pqc <subcommand>`
@@ -1791,7 +1791,7 @@ Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encrypt, decrypt
 
 **`sign`** [[9.6]](#96-ckms-pqc-sign)  Sign data using a PQC private key (ML-DSA-44/65/87 or SLH-DSA).
 
-**`sign-verify`** [[9.7]](#97-ckms-pqc-sign-verify)  Verify a PQC signature (ML-DSA or SLH-DSA) for a given data file.
+**`sign-verify`** [[9.7]](#97-ckms-pqc-sign-verify)  Verify a PQC signature (ML-DSA, SLH-DSA or HSS/LMS) for a given data file.
 
 ---
 
@@ -1810,7 +1810,7 @@ Manage post-quantum keys (ML-KEM, ML-DSA)
 
 **`enable`** [[9.1.3]](#913-ckms-pqc-keys-enable)  Enable an object frozen by `disable`: it can be used again
 
-**`create`** [[9.1.4]](#914-ckms-pqc-keys-create)  Create a new post-quantum key pair (ML-KEM or ML-DSA).
+**`create`** [[9.1.4]](#914-ckms-pqc-keys-create)  Create a new post-quantum key pair (ML-KEM, ML-DSA, SLH-DSA, or HSS/LMS on an HSM).
 
 **`export`** [[9.1.5]](#915-ckms-pqc-keys-export)  Export a key or secret data from the KMS
 
@@ -1879,20 +1879,25 @@ Enable an object frozen by `disable`: it can be used again
 
 ## 9.1.4 ckms pqc keys create
 
-Create a new post-quantum key pair (ML-KEM or ML-DSA).
+Create a new post-quantum key pair (ML-KEM, ML-DSA, SLH-DSA, or HSS/LMS on an HSM).
 
 ### Usage
-`ckms pqc keys create [options]`
+`ckms pqc keys create [options] [PRIVATE_KEY_ID]
+`
 ### Arguments
 `--algorithm [-a] <ALGORITHM>` The PQC algorithm to use
 
-Possible values:  `"ml-kem-512", "ml-kem-768", "ml-kem-1024", "ml-dsa-44", "ml-dsa-65", "ml-dsa-87", "x25519-ml-kem-768", "x448-ml-kem-1024", "slh-dsa-sha2-128s", "slh-dsa-sha2-128f", "slh-dsa-sha2-192s", "slh-dsa-sha2-192f", "slh-dsa-sha2-256s", "slh-dsa-sha2-256f", "slh-dsa-shake-128s", "slh-dsa-shake-128f", "slh-dsa-shake-192s", "slh-dsa-shake-192f", "slh-dsa-shake-256s", "slh-dsa-shake-256f", "ml-kem-512-p256", "ml-kem-768-p256", "ml-kem-512-curve25519", "ml-kem-768-curve25519"`
+Possible values:  `"ml-kem-512", "ml-kem-768", "ml-kem-1024", "ml-dsa-44", "ml-dsa-65", "ml-dsa-87", "x25519-ml-kem-768", "x448-ml-kem-1024", "slh-dsa-sha2-128s", "slh-dsa-sha2-128f", "slh-dsa-sha2-192s", "slh-dsa-sha2-192f", "slh-dsa-sha2-256s", "slh-dsa-sha2-256f", "slh-dsa-shake-128s", "slh-dsa-shake-128f", "slh-dsa-shake-192s", "slh-dsa-shake-192f", "slh-dsa-shake-256s", "slh-dsa-shake-256f", "ml-kem-512-p256", "ml-kem-768-p256", "ml-kem-512-curve25519", "ml-kem-768-curve25519", "hss-lms"`
 
 `--tag [-t] <TAG>` Tag to associate with the key pair. To specify multiple tags, use the option multiple times
 
 `--sensitive <SENSITIVE>` Sensitive: if set, the private key will not be exportable
 
 Possible values:  `"true", "false"` [default: `"false"`]
+
+`--hss-parameters <LEVELS>` HSS/LMS parameter set, required with `hss-lms`: the levels from top to bottom, comma-separated, each `<LMS type>/<LM-OTS type>` (IANA names), e.g. `LMS_SHA256_M32_H10/LMOTS_SHA256_N32_W4,LMS_SHA256_M32_H5/LMOTS_SHA256_N32_W8`
+
+` <PRIVATE_KEY_ID>` The HSM private key id `hsm::<slot>::<key id>`, required with `hss-lms` (HSS/LMS keys are only created on an HSM)
 
 `--enroll-keyset [-n] <ENROLL_KEYSET>` Enroll this key in a keyset so it can be addressed via `name@latest`,
 `name@first`, `name@N` syntax. The keyset name is set automatically to
@@ -1995,7 +2000,7 @@ Import a secret data or a key in the KMS.
 
 `--key-format [-f] <KEY_FORMAT>` The input format. `pgp` accepts `GnuPG` transferable public or secret keys in binary or ASCII-armored form
 
-Possible values:  `"json-ttlv", "pem", "sec1", "pkcs1-priv", "pkcs1-pub", "pkcs8-priv", "pkcs8-pub", "aes", "chacha20", "pgp"` [default: `"json-ttlv"`]
+Possible values:  `"json-ttlv", "pem", "sec1", "pkcs1-priv", "pkcs1-pub", "pkcs8-priv", "pkcs8-pub", "aes", "chacha20", "pgp", "hss-lms-pub"` [default: `"json-ttlv"`]
 
 `--public-key-id [-p] <PUBLIC_KEY_ID>` For a private key: the corresponding KMS public key ID, if any
 
@@ -2262,7 +2267,7 @@ Sign data using a PQC private key (ML-DSA-44/65/87 or SLH-DSA).
 
 ## 9.7 ckms pqc sign-verify
 
-Verify a PQC signature (ML-DSA or SLH-DSA) for a given data file.
+Verify a PQC signature (ML-DSA, SLH-DSA or HSS/LMS) for a given data file.
 
 ### Usage
 `ckms pqc sign-verify [options] <FILE>
@@ -2483,7 +2488,7 @@ Import a secret data or a key in the KMS.
 
 `--key-format [-f] <KEY_FORMAT>` The input format. `pgp` accepts `GnuPG` transferable public or secret keys in binary or ASCII-armored form
 
-Possible values:  `"json-ttlv", "pem", "sec1", "pkcs1-priv", "pkcs1-pub", "pkcs8-priv", "pkcs8-pub", "aes", "chacha20", "pgp"` [default: `"json-ttlv"`]
+Possible values:  `"json-ttlv", "pem", "sec1", "pkcs1-priv", "pkcs1-pub", "pkcs8-priv", "pkcs8-pub", "aes", "chacha20", "pgp", "hss-lms-pub"` [default: `"json-ttlv"`]
 
 `--public-key-id [-p] <PUBLIC_KEY_ID>` For a private key: the corresponding KMS public key ID, if any
 
@@ -3500,7 +3505,7 @@ Import a secret data or a key in the KMS.
 
 `--key-format [-f] <KEY_FORMAT>` The input format. `pgp` accepts `GnuPG` transferable public or secret keys in binary or ASCII-armored form
 
-Possible values:  `"json-ttlv", "pem", "sec1", "pkcs1-priv", "pkcs1-pub", "pkcs8-priv", "pkcs8-pub", "aes", "chacha20", "pgp"` [default: `"json-ttlv"`]
+Possible values:  `"json-ttlv", "pem", "sec1", "pkcs1-priv", "pkcs1-pub", "pkcs8-priv", "pkcs8-pub", "aes", "chacha20", "pgp", "hss-lms-pub"` [default: `"json-ttlv"`]
 
 `--public-key-id [-p] <PUBLIC_KEY_ID>` For a private key: the corresponding KMS public key ID, if any
 
@@ -4974,7 +4979,7 @@ Import a secret data or a key in the KMS.
 
 `--key-format [-f] <KEY_FORMAT>` The input format. `pgp` accepts `GnuPG` transferable public or secret keys in binary or ASCII-armored form
 
-Possible values:  `"json-ttlv", "pem", "sec1", "pkcs1-priv", "pkcs1-pub", "pkcs8-priv", "pkcs8-pub", "aes", "chacha20", "pgp"` [default: `"json-ttlv"`]
+Possible values:  `"json-ttlv", "pem", "sec1", "pkcs1-priv", "pkcs1-pub", "pkcs8-priv", "pkcs8-pub", "aes", "chacha20", "pgp", "hss-lms-pub"` [default: `"json-ttlv"`]
 
 `--public-key-id [-p] <PUBLIC_KEY_ID>` For a private key: the corresponding KMS public key ID, if any
 
@@ -5409,7 +5414,7 @@ Import a secret data or a key in the KMS.
 
 `--key-format [-f] <KEY_FORMAT>` The input format. `pgp` accepts `GnuPG` transferable public or secret keys in binary or ASCII-armored form
 
-Possible values:  `"json-ttlv", "pem", "sec1", "pkcs1-priv", "pkcs1-pub", "pkcs8-priv", "pkcs8-pub", "aes", "chacha20", "pgp"` [default: `"json-ttlv"`]
+Possible values:  `"json-ttlv", "pem", "sec1", "pkcs1-priv", "pkcs1-pub", "pkcs8-priv", "pkcs8-pub", "aes", "chacha20", "pgp", "hss-lms-pub"` [default: `"json-ttlv"`]
 
 `--public-key-id [-p] <PUBLIC_KEY_ID>` For a private key: the corresponding KMS public key ID, if any
 
@@ -5758,7 +5763,7 @@ Import a secret data or a key in the KMS.
 
 `--key-format [-f] <KEY_FORMAT>` The input format. `pgp` accepts `GnuPG` transferable public or secret keys in binary or ASCII-armored form
 
-Possible values:  `"json-ttlv", "pem", "sec1", "pkcs1-priv", "pkcs1-pub", "pkcs8-priv", "pkcs8-pub", "aes", "chacha20", "pgp"` [default: `"json-ttlv"`]
+Possible values:  `"json-ttlv", "pem", "sec1", "pkcs1-priv", "pkcs1-pub", "pkcs8-priv", "pkcs8-pub", "aes", "chacha20", "pgp", "hss-lms-pub"` [default: `"json-ttlv"`]
 
 `--public-key-id [-p] <PUBLIC_KEY_ID>` For a private key: the corresponding KMS public key ID, if any
 
@@ -6177,7 +6182,7 @@ Import a secret data or a key in the KMS.
 
 `--key-format [-f] <KEY_FORMAT>` The input format. `pgp` accepts `GnuPG` transferable public or secret keys in binary or ASCII-armored form
 
-Possible values:  `"json-ttlv", "pem", "sec1", "pkcs1-priv", "pkcs1-pub", "pkcs8-priv", "pkcs8-pub", "aes", "chacha20", "pgp"` [default: `"json-ttlv"`]
+Possible values:  `"json-ttlv", "pem", "sec1", "pkcs1-priv", "pkcs1-pub", "pkcs8-priv", "pkcs8-pub", "aes", "chacha20", "pgp", "hss-lms-pub"` [default: `"json-ttlv"`]
 
 `--public-key-id [-p] <PUBLIC_KEY_ID>` For a private key: the corresponding KMS public key ID, if any
 

@@ -889,6 +889,61 @@ async fn encrypt_decrypt_round_trip_with_aad() -> KResult<()> {
     Ok(())
 }
 
+/// #1887: XKS names AES-GCM, so a key whose stored Cryptographic Parameters set another Block
+/// Cipher Mode (here CBC) still encrypts and decrypts with GCM: a 16-byte tag that is checked.
+#[tokio::test]
+async fn encrypt_decrypt_pin_gcm_over_the_stored_block_cipher_mode() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::BlockCipherMode, kmip_2_1::kmip_types::CryptographicParameters,
+    };
+
+    let kms = test_kms().await?;
+    let key_id = "xks-key-stored-cbc";
+    provision_xks_key(&kms, key_id, "arn:aws:iam::1:role/Creator").await?;
+    let owm = kms
+        .database
+        .retrieve_object(key_id)
+        .await?
+        .expect("provisioned key");
+    let mut attributes = owm.attributes().clone();
+    attributes.cryptographic_parameters = Some(CryptographicParameters {
+        block_cipher_mode: Some(BlockCipherMode::CBC),
+        ..CryptographicParameters::default()
+    });
+    kms.database
+        .update_object(key_id, owm.object(), &attributes, None)
+        .await?;
+
+    let plaintext = b"payload under a CBC-tagged key";
+    let enc = encrypt_inner(
+        http_req(),
+        encrypt_request("arn:aws:iam::1:role/Alice", plaintext),
+        key_id.to_owned(),
+        &kms,
+    )
+    .await?;
+    assert_eq!(STANDARD.decode(&enc.authenticationTag).unwrap().len(), 16);
+    let dec = decrypt_inner(
+        http_req(),
+        decrypt_request("arn:aws:iam::1:role/Bob", &enc),
+        key_id.to_owned(),
+        &kms,
+    )
+    .await?;
+    assert_eq!(STANDARD.decode(dec.plaintext).unwrap(), plaintext);
+
+    let mut tag = STANDARD.decode(&enc.authenticationTag).unwrap();
+    tag[0] ^= 1;
+    let mut tampered = decrypt_request("arn:aws:iam::1:role/Bob", &enc);
+    tampered.authenticationTag = STANDARD.encode(tag);
+    assert!(
+        decrypt_inner(http_req(), tampered, key_id.to_owned(), &kms)
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
 /// Issue #1363: a disabled XKS key is reported `DISABLED`, refused by encrypt and decrypt with
 /// `InvalidStateException`, and works again once enabled.
 #[tokio::test]

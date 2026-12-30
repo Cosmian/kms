@@ -110,7 +110,7 @@ symmetric key and CNSA 2.0 requires AES-256, so keys shorter than 256 bits are f
 |---|---|
 | `vulnerable` | RSA, DSA, DH, ECDSA, ECDH, EC (all curves), Ed25519, Ed448, X25519, X448, SM2, GOST R 34.10 |
 | `at-risk` | Symmetric keys shorter than 256 bits (AES-128, AES-192, 3DES, HMAC keys under 256 bits, ...); Covercrypt (non-FIPS only): the object attributes do not tell whether its post-quantum partitions are in use |
-| `safe` | ML-KEM, ML-DSA, SLH-DSA (non-FIPS only), the fixed hybrids X25519MLKEM768 and X448MLKEM1024 (their ML-KEM part protects the secret), XMSS, McEliece; symmetric keys of 256 bits or more (AES-256, ChaCha20) |
+| `safe` | ML-KEM, ML-DSA, SLH-DSA (non-FIPS only), the fixed hybrids X25519MLKEM768 and X448MLKEM1024 (their ML-KEM part protects the secret), XMSS, HSS/LMS (non-FIPS only, no NIST category), McEliece; symmetric keys of 256 bits or more (AES-256, ChaCha20) |
 | `unknown` | The object records no algorithm, or no size for a size-dependent algorithm |
 
 A certificate takes the worst verdict of its public key and of its signature algorithm: an
