@@ -59,6 +59,13 @@ ui/test-results
 .qwen/tmp/
 .github/agents/
 
+# Impeccable (AI design tool): these items are under testing and will be committed soon.
+# Please do not remove these lines without contacting the dev who wrote them.
+/PRODUCT.md
+/DESIGN.md
+.impeccable*
+/.github/hooks/impeccable.json
+
 # Misc
 TODO.md
 .venv/
