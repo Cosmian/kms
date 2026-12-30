@@ -96,6 +96,7 @@ import TokenizeWordMask from "./actions/Tokenize/TokenizeWordMask";
 import TokenizeWordPatternMask from "./actions/Tokenize/TokenizeWordPatternMask";
 import TokenizeWordTokenize from "./actions/Tokenize/TokenizeWordTokenize";
 import CreateImportPage from "./actions/Unified/CreateImportPage";
+import CryptoStudioPage from "./actions/Unified/CryptoStudioPage";
 import LocateForm from "./components/common/Locate";
 import MainLayout from "./components/layout/MainLayout";
 import FeatureRoute from "./components/layout/FeatureRoute";
@@ -341,6 +342,7 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                     >
                         <Route path="locate" element={<LocateForm />} />
                         <Route path="create-import" element={<CreateImportPage />} />
+                        <Route path="crypto-studio" element={<CryptoStudioPage />} />
                         {/* Distinct keys: switching pages must not carry the form state over. */}
                         <Route path="archive" element={<ArchiveForm key="archive" action="archive" />} />
                         <Route path="recover" element={<ArchiveForm key="recover" action="recover" />} />

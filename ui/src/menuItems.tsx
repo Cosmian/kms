@@ -21,6 +21,7 @@ import {
     SearchOutlined,
     SolutionOutlined,
     TeamOutlined,
+    ThunderboltOutlined,
     ToolOutlined,
     UsbOutlined,
     WindowsOutlined,
@@ -53,6 +54,11 @@ const baseMenu: MenuItem[] = [
         key: "create-import",
         label: "Create / Import",
         icon: <PlusCircleOutlined />,
+    },
+    {
+        key: "crypto-studio",
+        label: "Crypto Studio",
+        icon: <ThunderboltOutlined />,
     },
     {
         key: "archive",

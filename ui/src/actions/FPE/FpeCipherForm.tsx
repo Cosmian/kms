@@ -3,7 +3,8 @@ import React, { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import KeyIdInput from "../../components/common/KeyIdInput";
 import { useActionState } from "../../hooks/useActionState";
-import { hexToBytes, sendKmipRequest } from "../../utils/utils";
+import { buildFpeAuthenticatedData, parseFpeTweakHex } from "../../utils/fpe";
+import { sendKmipRequest } from "../../utils/utils";
 import * as wasm from "../../wasm/pkg";
 
 interface FpeCipherFormData {
@@ -17,34 +18,6 @@ interface FpeCipherFormData {
 
 interface FpeCipherFormProps {
     mode: "encrypt" | "decrypt";
-}
-
-/** Build the authenticated_data bytes that the KMS server expects for FPE. */
-function buildAuthenticatedData(dataType: string, alphabet?: string): Uint8Array | undefined {
-    if (dataType === "text") {
-        const alpha = alphabet ?? "alpha_numeric";
-        return new TextEncoder().encode(alpha);
-    }
-    if (dataType === "integer") {
-        const alpha = alphabet ?? "numeric";
-        return new TextEncoder().encode(JSON.stringify({ type: "integer", alphabet: alpha }));
-    }
-    if (dataType === "float") {
-        return new TextEncoder().encode(JSON.stringify({ type: "float" }));
-    }
-    return undefined;
-}
-
-const HEX_RE = /^[0-9a-fA-F]*$/;
-
-function parseTweakHex(hex: string, prefix: "fpeEncrypt" | "fpeDecrypt", t: (key: string) => string): Uint8Array {
-    if (hex.length % 2 !== 0) {
-        throw new Error(t(`${prefix}.tweakEvenHexError`));
-    }
-    if (!HEX_RE.test(hex)) {
-        throw new Error(t(`${prefix}.tweakHexCharsError`));
-    }
-    return hexToBytes(hex);
 }
 
 export const FpeCipherForm: React.FC<FpeCipherFormProps> = ({ mode }) => {
@@ -83,7 +56,12 @@ export const FpeCipherForm: React.FC<FpeCipherFormProps> = ({ mode }) => {
         execute(async () => {
             try {
                 // Validate tweak early so we get a clear error even if key ID is missing
-                const tweak = values.tweak ? parseTweakHex(values.tweak, prefix, t) : undefined;
+                const tweak = values.tweak
+                    ? parseFpeTweakHex(values.tweak, {
+                          evenHexError: t(`${prefix}.tweakEvenHexError`),
+                          hexCharsError: t(`${prefix}.tweakHexCharsError`),
+                      })
+                    : undefined;
 
                 const id = values.keyId ? values.keyId : values.tags ? JSON.stringify(values.tags) : undefined;
                 if (id === undefined) {
@@ -91,7 +69,7 @@ export const FpeCipherForm: React.FC<FpeCipherFormProps> = ({ mode }) => {
                 }
 
                 const inputBytes = new TextEncoder().encode(values.text);
-                const authenticatedData = buildAuthenticatedData(values.dataType, values.alphabet);
+                const authenticatedData = buildFpeAuthenticatedData(values.dataType, values.alphabet);
 
                 const request = isEncrypt
                     ? wasm.encrypt_fpe_ttlv_request(id, inputBytes, tweak, authenticatedData)
