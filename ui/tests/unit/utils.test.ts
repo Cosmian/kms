@@ -125,6 +125,12 @@ test("loginAuthVerifier handles 200 HTML, missing next_step, JSON errors, and va
     vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ error: "Bad password" }), { status: 401 })));
     await expect(loginAuthVerifier("https://kms.example.test", "u", "p")).rejects.toThrow("Bad password");
 
+    vi.stubGlobal("fetch", () => Promise.resolve(new Response("<html><body><h1>502 Bad Gateway</h1></body></html>", { status: 502 })));
+    await expect(loginAuthVerifier("https://kms.example.test", "u", "p")).rejects.toThrow("Login failed (502): 502 Bad Gateway");
+
+    vi.stubGlobal("fetch", () => Promise.resolve(new Response("", { status: 500 })));
+    await expect(loginAuthVerifier("https://kms.example.test", "u", "p")).rejects.toThrow("Login failed (500)");
+
     vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ next_step: "Authenticated" }), { status: 200 })));
     await expect(loginAuthVerifier("https://kms.example.test", "u", "p")).resolves.toBe("Authenticated");
 });

@@ -1,7 +1,5 @@
 import { getNoTTLVRequest, parseJsonResponse, stripHtml, UnexpectedResponseError } from "./utils";
 
-export { UnexpectedResponseError };
-
 type HealthStatus = "UP" | "DEGRADED" | "DOWN";
 
 export interface DependencyHealth {

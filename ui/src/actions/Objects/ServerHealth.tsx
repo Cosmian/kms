@@ -8,12 +8,12 @@ import { useAuth } from "../../contexts/useAuth";
 import {
     fetchClusterStatus,
     fetchHealth,
-    UnexpectedResponseError,
     type ClusterNode,
     type ClusterStatus,
     type DependencyHealth,
     type HealthResponse,
 } from "../../utils/health";
+import { UnexpectedResponseError } from "../../utils/utils";
 
 /** Auto-refresh periods in seconds, 0 being manual. A node heartbeat is 5 s and a node expires after 15 s. */
 // No period under 5 s: a refresh is 2 requests, and the server logs and audits each of them.
