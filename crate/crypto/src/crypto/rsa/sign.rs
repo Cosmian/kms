@@ -4,6 +4,7 @@ use cosmian_kmip::{
     kmip_2_1::{kmip_operations::Sign, kmip_types::CryptographicParameters},
 };
 use openssl::{
+    hash::MessageDigest,
     md::Md,
     pkey::{PKey, Private},
     pkey_ctx::PkeyCtx,
@@ -15,7 +16,7 @@ use crate::{
     CryptoError,
     crypto::signature_scheme::{KeyFamily, SignInput, SignatureScheme, resolve_signature_scheme},
     error::result::CryptoResult,
-    openssl::{hashing_algorithm_to_openssl, hashing_algorithm_to_openssl_ref},
+    openssl::hashing_algorithm_to_openssl_ref,
 };
 
 /// Whether an RSA signature may use SHA-1: never in a FIPS build (the provider forbids it).
@@ -155,7 +156,7 @@ pub fn sign_rsa_with_pkey(request: &Sign, private_key: &PKey<Private>) -> Crypto
             "RSASSA-PSS with MGF1-SHA-1 is not supported in FIPS mode".to_owned(),
         ));
     }
-    let digest = hashing_algorithm_to_openssl(hash)?;
+    let digest = map_kmip_hash_to_openssl(hash)?;
 
     if let Some(digested_data) = &request.digested_data {
         let mut buffer = Vec::new();
@@ -191,7 +192,7 @@ pub fn sign_rsa_with_pkey(request: &Sign, private_key: &PKey<Private>) -> Crypto
     let mut signer = Signer::new(digest, private_key)?;
     if let Some((mgf1_hash, salt_len)) = pss {
         signer.set_rsa_padding(Padding::PKCS1_PSS)?;
-        signer.set_rsa_mgf1_md(hashing_algorithm_to_openssl(mgf1_hash)?)?;
+        signer.set_rsa_mgf1_md(map_kmip_hash_to_openssl(mgf1_hash)?)?;
         signer.set_rsa_pss_saltlen(pss_saltlen(salt_len))?;
     }
     if let Some(corr) = &request.correlation_value {
@@ -205,10 +206,28 @@ pub(crate) fn pss_saltlen(salt_len: Option<i32>) -> RsaPssSaltlen {
     salt_len.map_or(RsaPssSaltlen::DIGEST_LENGTH, RsaPssSaltlen::custom)
 }
 
+/// OpenSSL digest of an RSA signature hash.
+pub(crate) fn map_kmip_hash_to_openssl(kmip_hash: KmipHash) -> CryptoResult<MessageDigest> {
+    Ok(match kmip_hash {
+        KmipHash::SHA1 => MessageDigest::sha1(),
+        KmipHash::SHA224 => MessageDigest::sha224(),
+        KmipHash::SHA256 => MessageDigest::sha256(),
+        KmipHash::SHA384 => MessageDigest::sha384(),
+        KmipHash::SHA512 => MessageDigest::sha512(),
+        KmipHash::SHA3256 => MessageDigest::sha3_256(),
+        KmipHash::SHA3384 => MessageDigest::sha3_384(),
+        KmipHash::SHA3512 => MessageDigest::sha3_512(),
+        h => {
+            return Err(CryptoError::NotSupported(format!(
+                "unsupported hashing algorithm {h:?} for RSA signature"
+            )));
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use cosmian_kmip::kmip_2_1::kmip_types::DigitalSignatureAlgorithm;
-    use openssl::hash::MessageDigest;
 
     use super::*;
     use crate::crypto::rsa::verify::rsa_verify;
