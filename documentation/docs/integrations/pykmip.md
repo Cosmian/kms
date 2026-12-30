@@ -91,7 +91,6 @@ The current test suite supports the following KMIP operations:
 
 - **all** - Execute all supported operations in sequence
 - **check** - Validate prerequisites and connectivity
-- **rust-test** - Run Rust-based PyKMIP integration tests
 
 ### Experimental/Unsupported Operations
 
