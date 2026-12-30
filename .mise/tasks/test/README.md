@@ -291,7 +291,7 @@ sequenceDiagram
 
 | Task | HSM Model | Platform | DB param |
 |------|-----------|----------|----------|
-| `softhsm2` | SoftHSM2 (software); the server `test_hsm_all` includes keyset rotation (re-key, retirement, all-generation processing; SoftHSM2 stores no key dates, so scheduling is asserted refused), the `rsa-aes-key-wrap` KEK test, which skips itself on SoftHSM2 (no RSA-OAEP `C_Encrypt`/`C_Decrypt`), and the `ecdh-aes-key-wrap` KEK test, which skips itself too (`C_DeriveKey` fails with `CKR_MECHANISM_PARAM_INVALID`); the RSA certificate transport key test is not run: SoftHSM2 has no RSA-OAEP `C_WrapKey` | All | configurable |
+| `softhsm2` | SoftHSM2 (software); the server `test_hsm_all` includes keyset rotation (re-key, retirement, all-generation processing; SoftHSM2 stores no key dates, so scheduling is asserted refused), the `rsa-aes-key-wrap` KEK test, which skips itself on SoftHSM2 (no RSA-OAEP `C_Encrypt`/`C_Decrypt`), and the `ecdh-aes-key-wrap` KEK test, which skips itself too (`C_DeriveKey` fails with `CKR_MECHANISM_PARAM_INVALID`); the RSA certificate transport key test is not run: SoftHSM2 has no RSA-OAEP `C_WrapKey`; then, in its own process, `test_hsm_reload` (HSM configuration reload on the three standard tokens: PIN change, slot added and removed, admins changed, instance added, removed and added back, invalid configurations refused, requests in flight, KEK checks, one audit event per attempt) | All | configurable |
 | `kryoptic` | Kryoptic 1.5.2 (PKCS#11 v3.0 software token built out of tree): loader tests, the server `test_hsm_all` (which includes the `rsa-aes-key-wrap` KEK test: migration from `rsa-oaep`, and the `ecdh-aes-key-wrap` HSM EC KEK test) and the `test_kms_server` HSM vector tests, the two-slot `hsm-bound` key distribution test (`test_hsm_key_distribution`: master key, in-HSM SP 800-108 derivation, wrapped import on a second slot, renewal; the task initialises the tokens of slots 1 and 2 and exports `HSM_SLOT_ID_2`), the same flow driven through the `ckms` binary (`tests::hsm::key_distribution`, after `kryoptic_provision_distribution_keks` provisions the distribution KEK on both slots in its own process), and (non-FIPS) the two-process RSA certificate transport key test (`provision`, server `test_hsm_transport_key_certificate`, `destroy`) | All | configurable |
 | `utimaco` | Utimaco simulator: loader tests, KMS startup with an HSM KEK and the server keyset rotation test, whose scheduler pass relies on the simulator storing `CKA_START_DATE` / `CKA_END_DATE`, then `test_hsm_rsa_aes_key_wrap_kek` (migration from `rsa-oaep` to `rsa-aes-key-wrap`, AES key creation, ReKey) and `test_hsm_ecdh_kek` (the `ecdh-aes-key-wrap` HSM EC KEK) | Linux only | passthrough |
 | `proteccio` | Proteccio | Linux only | passthrough |
@@ -346,6 +346,9 @@ sequenceDiagram
     HSM-->>Cargo: key handle
     Cargo->>HSM: PKCS#11 sign / encrypt
     HSM-->>Cargo: raw signature / ciphertext
+    Script->>Cargo: test_hsm_reload (HSM_SLOT_ID_2, HSM_SLOT_ID_3)
+    Cargo->>HSM: reconfigure slots, C_Login with the new PIN
+    HSM-->>Cargo: login result
     Cargo-->>Script: pass / fail
 ```
 

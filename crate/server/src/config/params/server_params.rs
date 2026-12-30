@@ -307,6 +307,9 @@ pub enum UnauthenticatedBind {
     AllowAny,
 }
 
+/// Loads the server configuration from its sources; see `ServerParams::config_loader`.
+pub type ConfigLoader = Arc<dyn Fn() -> KResult<ClapConfig> + Send + Sync>;
+
 /// The server-wide opt-ins that authenticate JWTs with no `email` claim by their `sub`
 /// claim; copied into every `JwtConfig` built from `--jwt-auth-provider`.
 #[derive(Debug, Default, Clone, Copy)]
@@ -407,9 +410,16 @@ pub struct ServerParams {
     /// The URL should be something like <https://cse.my_domain.com/ms_dke>
     pub ms_dke_service_url: Option<String>,
 
-    /// Configured HSM instances (zero, one, or many).
-    /// Index 0 uses prefix `"hsm"`, index N uses prefix `"hsmN"` (N ≥ 1).
+    /// HSM instances configured at startup (zero, one, or many): the legacy `[hsm]` keys use
+    /// prefix `"hsm"`, each `[[hsm_instances]]` entry `"hsm::<model>[_<n>]"`.
+    /// A reload of the HSM configuration does not change this value: read the configuration in
+    /// force with `KMS::hsm_runtime`.
     pub hsm_instances: Vec<HsmInstanceParams>,
+
+    /// Reads the configuration sources of the server again (same arguments, environment and
+    /// configuration file as at startup) when the HSM configuration is reloaded (`SIGHUP` or
+    /// `POST /hsm/reload`). `None` disables the reload.
+    pub config_loader: Option<ConfigLoader>,
 
     /// The Key Wrapping Key, if any
     pub key_wrapping_key: Option<String>,
@@ -1245,6 +1255,7 @@ impl ServerParams {
             google_cse: conf.google_cse_config,
             ms_dke_service_url: conf.ms_dke_service_url,
             hsm_instances,
+            config_loader: None,
             key_wrapping_algorithm,
             previous_key_wrapping_key,
             hsm_transport_key,

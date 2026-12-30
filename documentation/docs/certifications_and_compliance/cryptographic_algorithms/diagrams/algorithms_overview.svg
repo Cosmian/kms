@@ -95,7 +95,7 @@
     <rect x="220" y="368" width="588" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
     <text class="t" x="234" y="391">Signatures (Sign / Certify)</text>
     <text class="s" x="234" y="407"><tspan class="ok">FIPS:</tspan> RSASSA-PSS, ECDSA P-256/384/521, EdDSA, ML-DSA, SLH-DSA</text>
-    <text class="s" x="234" y="423"><tspan class="nf">Non-FIPS only:</tspan> ECDSA secp256k1</text>
+    <text class="s" x="234" y="423"><tspan class="nf">Non-FIPS only:</tspan> ECDSA secp256k1, HSS/LMS (Signature Verify only)</text>
     <rect x="220" y="452" width="588" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
     <text class="t" x="234" y="475">Key derivation (DeriveKey)</text>
     <text class="s" x="234" y="491"><tspan class="ok">FIPS:</tspan> PBKDF2, HKDF, NIST800-108-C, NIST800-108-F</text>

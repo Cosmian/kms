@@ -619,6 +619,7 @@
         "formatAes": "AES",
         "formatChacha20": "ChaCha20",
         "formatPgp": "OpenPGP (.asc or binary)",
+        "formatHssLmsPub": "HSS/LMS public key (RFC 8554, verification only)",
         "usageSign": "Sign",
         "usageVerify": "Verify",
         "usageEncrypt": "Encrypt",
@@ -1079,7 +1080,13 @@
         "accessibleNo": "No (no password)",
         "noSlots": "No slots configured",
         "errorFetching": "Error fetching HSM status: {{error}}",
-        "errorCard": "Error"
+        "errorCard": "Error",
+        "reload": "Reload configuration",
+        "reloadIntro": "Reload configuration applies the HSM settings of the server configuration file (PINs, slots, HSM instances, HSM admins) without a restart. Other settings need a restart.",
+        "reloadUnchanged": "The HSM configuration is unchanged.",
+        "reloadDone": "HSM configuration reloaded. Added: {{added}}. Removed: {{removed}}. Changed: {{changed}}.",
+        "reloadPinNotVerified": "The new PIN of these slots could not be checked, another session keeps the token logged in: {{slots}}.",
+        "reloadError": "The HSM configuration was not reloaded; the previous one stays in force: {{error}}"
     },
     "serverHealth": {
         "title": "Server Health",
@@ -1882,7 +1889,7 @@
     },
     "pqcVerify": {
         "title": "PQC Signature Verify",
-        "intro": "Verify a PQC signature (ML-DSA or SLH-DSA) for a given data file.",
+        "intro": "Verify a PQC signature (ML-DSA, SLH-DSA or HSS/LMS) for a given data file.",
         "introKey": "The key can be identified using either its ID or associated tags.",
         "dataFile": "Data File",
         "pleaseSelectDataFile": "Please select the data file",

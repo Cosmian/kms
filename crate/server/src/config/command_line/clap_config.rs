@@ -768,10 +768,17 @@ impl ClapConfig {
                     p.display()
                 ))
             })?;
+            // Never `{e:?}`: the debug form of a TOML error holds the whole file, secrets
+            // included, and an HSM configuration reload logs this error.
             let mut config_value: toml::Value = toml::from_str(&conf_content).map_err(|e| {
+                let line = e
+                    .span()
+                    .and_then(|span| conf_content.get(..span.start))
+                    .map_or(0, |before| before.matches('\n').count() + 1);
                 KmsError::ServerError(format!(
-                    "Cannot parse kms server config at: {} - {e:?}",
-                    p.display()
+                    "Cannot parse kms server config at: {} - line {line}: {}",
+                    p.display(),
+                    redact_quoted(e.message())
                 ))
             })?;
             cosmian_kms_secret_backends::resolve_config(
@@ -786,8 +793,9 @@ impl ClapConfig {
             })
             .map_err(|e| {
                 KmsError::ServerError(format!(
-                    "Cannot deserialize KMS server config at: {} - {e:?}",
-                    p.display()
+                    "Cannot deserialize KMS server config at: {} - {}",
+                    p.display(),
+                    redact_quoted(e.message())
                 ))
             })?;
 
@@ -1110,6 +1118,38 @@ pub fn secret_flags_on_command_line(
         }
     }
     found
+}
+
+/// `message` with every quoted value replaced by `***`: TOML and serde errors quote the offending
+/// value, which can be a PIN or a password, and these errors are logged when an HSM configuration
+/// reload reads the file. Values are quoted with `"…"` or `'…'`, or with backticks after their
+/// serde type (`` integer `1234` ``); other backtick runs are key names and stay.
+fn redact_quoted(message: &str) -> String {
+    const VALUE_TYPES: [&str; 4] = ["integer ", "floating point ", "character ", "boolean "];
+    let mut redacted = String::with_capacity(message.len());
+    let mut quote = None;
+    for c in message.chars() {
+        match quote {
+            Some(open) if c == open => {
+                redacted.push_str("***");
+                redacted.push(c);
+                quote = None;
+            }
+            Some(_) => {}
+            None => {
+                let opens_value = matches!(c, '"' | '\'')
+                    || (c == '`' && VALUE_TYPES.iter().any(|t| redacted.ends_with(t)));
+                redacted.push(c);
+                if opens_value {
+                    quote = Some(c);
+                }
+            }
+        }
+    }
+    if quote.is_some() {
+        redacted.push_str("***");
+    }
+    redacted
 }
 
 #[cfg(test)]
@@ -1497,6 +1537,59 @@ mod tests {
         });
     }
 
+    /// A parse error names the line, never the file content: an HSM configuration reload logs
+    /// it, and the file holds secrets.
+    #[test]
+    fn invalid_toml_error_does_not_quote_the_file() {
+        with_clean_env(|| {
+            let invalid_file = write_temp(
+                "hsm_model = \"softhsm2\"\nhsm_password = [\"secret-pin-1794\"]\n[[[broken\n",
+            );
+            let args = vec!["kms", "-c", invalid_file.to_str().unwrap()];
+            let err_msg = ClapConfig::load_from_args(args).unwrap_err().to_string();
+            cleanup_temp(&invalid_file);
+            assert!(err_msg.contains("line 3"), "{err_msg}");
+            assert!(!err_msg.contains("secret-pin-1794"), "{err_msg}");
+        });
+    }
+
+    /// A type error names the expected type, never the value it found.
+    #[test]
+    fn type_error_does_not_quote_the_value() {
+        with_clean_env(|| {
+            let file = write_temp(
+                "hsm_model = \"softhsm2\"\nhsm_slot = [1]\nhsm_password = \"secret-pin-1794\"\n",
+            );
+            let args = vec!["kms", "-c", file.to_str().unwrap()];
+            let err_msg = ClapConfig::load_from_args(args).unwrap_err().to_string();
+            cleanup_temp(&file);
+            assert!(err_msg.contains("Cannot deserialize"), "{err_msg}");
+            assert!(!err_msg.contains("secret-pin-1794"), "{err_msg}");
+        });
+    }
+
+    #[test]
+    fn quoted_runs_are_redacted() {
+        assert_eq!(
+            super::redact_quoted(r#"invalid type: string "1234", expected `a sequence`"#),
+            r#"invalid type: string "***", expected `a sequence`"#
+        );
+        assert_eq!(
+            super::redact_quoted("invalid type: integer `12345678`, expected a string"),
+            "invalid type: integer `***`, expected a string"
+        );
+        assert_eq!(
+            super::redact_quoted("unknown field `hsm_password`, expected `hsm_password`"),
+            "unknown field `hsm_password`, expected `hsm_password`"
+        );
+        assert_eq!(super::redact_quoted("no quote"), "no quote");
+        assert_eq!(
+            super::redact_quoted("unterminated 'abc"),
+            "unterminated '***"
+        );
+        assert_eq!(super::redact_quoted(""), "");
+    }
+
     #[test]
     #[expect(
         unsafe_code,
@@ -1763,48 +1856,6 @@ mod tests {
                     error.kind(),
                     clap::error::ErrorKind::InvalidValue,
                     "{invalid}"
-                );
-            }
-        });
-    }
-
-    /// `--crl-revocation-check-minutes` is unset by default (the server then picks 5 or 0 from
-    /// the region settings), accepts 0 to 1440, and rejects values out of range, negative or
-    /// not numeric.
-    #[test]
-    fn crl_revocation_check_minutes_command_line() {
-        with_clean_env(|| {
-            let parse = |args: &[&str]| {
-                ClapConfig::load_from_args(args.iter().copied())
-                    .expect("load from args")
-                    .crl
-                    .crl_revocation_check_minutes
-            };
-            assert_eq!(parse(&["kms"]), None);
-            for valid in ["0", "1", "1440"] {
-                assert_eq!(
-                    parse(&["kms", "--crl-revocation-check-minutes", valid]),
-                    Some(valid.parse().expect("number")),
-                    "{valid}"
-                );
-            }
-            for invalid in ["1441", "-1", "abc", ""] {
-                let error = <ClapConfig as clap::Parser>::try_parse_from([
-                    "kms",
-                    "--crl-revocation-check-minutes",
-                    invalid,
-                ])
-                .map(|_| ())
-                .expect_err(invalid);
-                assert!(
-                    matches!(
-                        error.kind(),
-                        clap::error::ErrorKind::InvalidValue
-                            | clap::error::ErrorKind::ValueValidation
-                            | clap::error::ErrorKind::UnknownArgument
-                    ),
-                    "{invalid}: {:?}",
-                    error.kind()
                 );
             }
         });

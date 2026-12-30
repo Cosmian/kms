@@ -1,7 +1,10 @@
 use std::{
     num::NonZeroUsize,
     ptr,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -271,6 +274,9 @@ pub struct SlotManager {
     /// Supported algorithms, computed once: the mechanism list does not change while the
     /// slot is open, and querying it costs a session open/close plus PKCS#11 round-trips.
     pub(crate) supported_algorithms: OnceLock<Vec<cosmian_kms_interfaces::CryptoAlgorithm>>,
+    /// Set when `C_Login` answered `CKR_USER_ALREADY_LOGGED_IN`: another session of the
+    /// application kept the token logged in, so the PIN of this manager was not checked.
+    pin_not_verified: AtomicBool,
 }
 
 impl SlotManager {
@@ -316,7 +322,71 @@ impl SlotManager {
             hsm_capabilities,
             session_semaphore,
             supported_algorithms: OnceLock::new(),
+            pin_not_verified: AtomicBool::new(false),
         })
+    }
+
+    /// Log the slot in now instead of at its first operation, to check its PIN.
+    ///
+    /// Returns `false` when the token answered `CKR_USER_ALREADY_LOGGED_IN`: PKCS#11 login is
+    /// application-wide, so while another session of this process keeps the token logged in, the
+    /// PIN cannot be checked. A slot without a PIN has nothing to check and returns `true`.
+    ///
+    /// # Errors
+    /// Fails if the token refuses the PIN (the refusal is latched, see `LoginSessionState`) or
+    /// if no session can be opened.
+    pub(crate) fn login(&self) -> HResult<bool> {
+        self.ensure_login_session()?;
+        Ok(!self.pin_not_verified.load(Ordering::Relaxed))
+    }
+
+    /// Wait until no operation runs on this slot, at most `timeout`, and keep it so.
+    ///
+    /// The returned guard holds every session permit: new operations queue until it is dropped.
+    ///
+    /// # Errors
+    /// Fails if operations still run after `timeout`; no permit is kept then.
+    pub(crate) async fn drain(&self, timeout: Duration) -> HResult<OwnedSemaphorePermit> {
+        acquire_all(
+            self.session_semaphore.clone(),
+            self.hsm_capabilities.max_concurrent_sessions,
+            timeout,
+        )
+        .await
+        .map_err(|e| HError::Default(format!("slot {}: {e}", self.slot_id)))
+    }
+
+    /// Stop using this manager after a reconfiguration replaced it (blocking: closes sessions).
+    ///
+    /// Its pooled and login sessions are closed, so that once every session of the token is
+    /// closed the token logs the application out (PKCS#11 v2.40 §5.6, `C_CloseSession`). Any later
+    /// session request on this manager fails instead of opening an unauthenticated session.
+    /// Call it only while holding the guard of [`Self::drain`].
+    pub(crate) fn retire(&self) {
+        // a poisoned lock still holds sessions that must be closed
+        let mut login_state = self
+            .login_state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        login_state.rejection = Some(format!(
+            "slot {} was reconfigured: retry the operation",
+            self.slot_id
+        ));
+        login_state.password = None;
+        if let Some(session) = login_state.session.take() {
+            session.close_keeping_login();
+        }
+        drop(login_state);
+        self.session_pool
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    /// Wake every request queued for a session of this retired manager: they get no permit and
+    /// look the slot up again (see `BaseHsm::with_session`).
+    pub(crate) fn close_session_queue(&self) {
+        self.session_semaphore.close();
     }
 
     /// Get the HSM capabilities configured for this slot manager.
@@ -453,10 +523,12 @@ impl SlotManager {
     /// entire lifetime of the checked-out session (see `SessionGuard`) and released only when
     /// the session is returned or dropped.
     ///
+    /// Returns `None` when a reconfiguration retired this manager while the request waited: the
+    /// caller must look the slot up again.
+    ///
     /// # Errors
-    /// Returns an error if no session frees up within [`HSM_SESSION_PERMIT_TIMEOUT`], or if the
-    /// semaphore has been closed (nothing calls `Semaphore::close`).
-    pub(crate) async fn acquire_session_permit(&self) -> HResult<OwnedSemaphorePermit> {
+    /// Returns an error if no session frees up within [`HSM_SESSION_PERMIT_TIMEOUT`].
+    pub(crate) async fn acquire_session_permit(&self) -> HResult<Option<OwnedSemaphorePermit>> {
         acquire_with_timeout(self.session_semaphore.clone(), HSM_SESSION_PERMIT_TIMEOUT).await
     }
 
@@ -574,6 +646,7 @@ impl SlotManager {
             }
             if rv == CKR_USER_ALREADY_LOGGED_IN {
                 warn!("user already logged in, ignoring logging");
+                self.pin_not_verified.store(true, Ordering::Relaxed);
             } else if rv != CKR_OK {
                 close_failed_login_session(hsm_lib, session_handle);
                 let message = format!(
@@ -603,19 +676,41 @@ impl SlotManager {
 /// Longest wait for a pooled HSM session before the request fails.
 const HSM_SESSION_PERMIT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Wait for a permit of `semaphore`, at most `timeout`.
+/// Wait for a permit of `semaphore`, at most `timeout`; `None` once the semaphore is closed.
 async fn acquire_with_timeout(
     semaphore: Arc<Semaphore>,
     timeout: Duration,
-) -> HResult<OwnedSemaphorePermit> {
-    tokio::time::timeout(timeout, semaphore.acquire_owned())
+) -> HResult<Option<OwnedSemaphorePermit>> {
+    let acquired = tokio::time::timeout(timeout, semaphore.acquire_owned())
         .await
         .map_err(|_elapsed| {
             HError::Default(format!(
                 "timed out after {timeout:?} waiting for an HSM session"
             ))
-        })?
-        .map_err(|e| HError::Default(format!("HSM session semaphore closed unexpectedly: {e}")))
+        })?;
+    Ok(acquired.ok())
+}
+
+/// Wait for all `permits` of `semaphore` at once, at most `timeout`.
+///
+/// Tokio semaphores are fair: while this waits, later requests queue behind it, so the wait ends
+/// as soon as the operations already running finish.
+async fn acquire_all(
+    semaphore: Arc<Semaphore>,
+    permits: usize,
+    timeout: Duration,
+) -> HResult<OwnedSemaphorePermit> {
+    tokio::time::timeout(
+        timeout,
+        semaphore.acquire_many_owned(u32::try_from(permits)?),
+    )
+    .await
+    .map_err(|_elapsed| {
+        HError::Default(format!(
+            "timed out after {timeout:?} waiting for the running HSM operations to finish"
+        ))
+    })?
+    .map_err(|e| HError::Default(format!("the HSM slot is already retired: {e}")))
 }
 
 #[cfg(test)]
@@ -626,7 +721,7 @@ mod tests {
     use tokio::sync::Semaphore;
     use zeroize::Zeroizing;
 
-    use super::{LoginSessionState, acquire_with_timeout, is_pin_rejection};
+    use super::{LoginSessionState, acquire_all, acquire_with_timeout, is_pin_rejection};
     use crate::HError;
 
     fn state_with_pin() -> LoginSessionState {
@@ -673,5 +768,55 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("timed out"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn closed_semaphore_yields_no_permit() {
+        let semaphore = Arc::new(Semaphore::new(1));
+        semaphore.close();
+        let permit = acquire_with_timeout(semaphore, Duration::from_secs(30))
+            .await
+            .unwrap();
+        assert!(permit.is_none());
+    }
+
+    #[tokio::test]
+    async fn drain_holds_every_permit_until_released() {
+        let semaphore = Arc::new(Semaphore::new(4));
+        let drained = acquire_all(semaphore.clone(), 4, Duration::from_secs(30))
+            .await
+            .unwrap();
+        assert_eq!(semaphore.available_permits(), 0);
+        drop(drained);
+        assert_eq!(semaphore.available_permits(), 4);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn drain_times_out_while_an_operation_runs_and_keeps_nothing() {
+        let semaphore = Arc::new(Semaphore::new(4));
+        let running = semaphore.clone().acquire_owned().await.unwrap();
+        let err = acquire_all(semaphore.clone(), 4, Duration::from_secs(30))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("timed out"), "{err}");
+        assert!(!semaphore.is_closed());
+        drop(running);
+        assert_eq!(semaphore.available_permits(), 4);
+    }
+
+    #[tokio::test]
+    async fn drain_waits_for_the_running_operation() {
+        let semaphore = Arc::new(Semaphore::new(2));
+        let running = semaphore.clone().acquire_owned().await.unwrap();
+        let waiter = tokio::spawn(acquire_all(semaphore.clone(), 2, Duration::from_secs(30)));
+        tokio::task::yield_now().await;
+        // a request arriving during the drain queues behind it
+        assert_eq!(
+            semaphore.clone().try_acquire_owned().unwrap_err(),
+            tokio::sync::TryAcquireError::NoPermits
+        );
+        drop(running);
+        let drained = waiter.await.unwrap().unwrap();
+        assert_eq!(drained.num_permits(), 2);
     }
 }

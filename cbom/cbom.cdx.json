@@ -1,10 +1,10 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
-  "serialNumber": "urn:uuid:2b459448-ae58-4c1a-96ab-388f434b913c",
+  "serialNumber": "urn:uuid:bd3c3c0b-bfa4-4b92-a9a3-742a1b5fb38f",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-29T00:35:59Z",
+    "timestamp": "2026-12-30T00:26:10Z",
     "tools": {
       "components": [
         {
@@ -3109,6 +3109,39 @@
     },
     {
       "type": "cryptographic-asset",
+      "bom-ref": "algo-hss-lms",
+      "name": "HSS/LMS",
+      "description": "KMIP Import/Register of HSS/LMS public keys and Signature Verify (NIST SP 800-208, RFC 8554; verify-only, non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "classicalSecurityLevel": 192,
+          "parameterSetIdentifier": "LMS SHA-256/192, SHA-256/256, SHAKE-256/192, SHAKE-256/256; H5-H25; W1-W8"
+        }
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
       "bom-ref": "algo-ml-dsa-44",
       "name": "ML-DSA-44",
       "description": "KMIP Create Key Pair, Sign and Signature Verify (FIPS 204; non-FIPS only)",
@@ -3745,6 +3778,7 @@
         "algo-ml-kem-1024",
         "algo-hybrid-kem-x25519-mlkem768",
         "algo-hybrid-kem-x448-mlkem1024",
+        "algo-hss-lms",
         "algo-ml-dsa-44",
         "algo-ml-dsa-65",
         "algo-ml-dsa-87",
@@ -4246,6 +4280,12 @@
     },
     {
       "ref": "algo-hybrid-kem-x448-mlkem1024",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-hss-lms",
       "dependsOn": [
         "lib-openssl"
       ]
