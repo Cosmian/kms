@@ -182,6 +182,7 @@ replays the steps sequentially.
 | KMIP Operations | `import_key` | Imports an AES-256 key with explicit UID, gets it, revokes, and destroys | 4 |
 | KMIP Operations | `interval_wire_types` | Protection Period, Rotate Interval and Rotate Offset are KMIP Intervals (KMIP 2.1 §4.43, | 6 |
 | KMIP Operations | `join_split_key_ceremony_uid_taken` | Regression for issue #1785. A Crypto Officer stamps a key with the ceremony attribute and | 16 |
+| KMIP Operations | `key_wrap_aes_gcm_iv_in_key_wrapping_data` | KMIP 2.1 §3.3 (#1935, KMIPKit D36): Get with an AES-GCM Key Wrapping Specification returns the 12-byte IV in IV/Counter/Nonce and ciphertext ‖ tag in the Key Value; a key wrapped that way round-trips through Register. A known-answer key wrapped by another implementation (Python cryptography AESGCM, IV in Key Wrapping Data) unwraps on Get and on Import with Key Wrap Type Not Wrapped, and Get As Registered returns its IV. The embedded layout of releases up to 5.31 (IV ‖ ciphertext ‖ tag, no IV/Counter/Nonce) still unwraps. | 12 |
 | KMIP Operations | `locate` | Creates two AES keys with distinct names, then locates them by ObjectType and Name | 3 |
 | KMIP Operations | `locate_by_deactivation_date` | Regression for #1680: Locate by a Deactivation Date (equality, then a two-instance range) returns the matching key only. | 6 |
 | KMIP Operations | `locate_by_sensitive` | Regression for #1680: Locate by Sensitive = true returns the sensitive key only. | 5 |
@@ -527,6 +528,7 @@ replays the steps sequentially.
 | Negative / Protocol | `negative/invalid_iv_length` | Tests that AES-CBC encryption fails when an IV with incorrect length (8 bytes instead of 16) is provided | 2 |
 | Negative / Protocol | `negative/join_split_key_not_a_split_key` | A JoinSplitKey request referencing an object that is not a Split Key fails with Invalid_Object_Type (KMIP 2.1 Table 246) | 2 |
 | Negative / Protocol | `negative/join_split_key_too_few_shares` | A JoinSplitKey request with fewer shares than the Split Key Parts of an XOR (n-of-n) split is rejected with Invalid_Field | 3 |
+| Negative / Protocol | `negative/key_wrap_aes_gcm_invalid_iv_length` | KMIP 2.1 §3.3 (#1935): the IV/Counter/Nonce of an AES-GCM wrapped key must be 12 bytes. Unwrapping a registered key with an 8-byte or an empty IV, or importing one with a 16-byte IV and Key Wrap Type Not Wrapped, fails with Cryptographic_Failure. So does unwrapping a Key Value shorter than the 16-byte tag (it used to return a server error). | 8 |
 | Negative / Lifecycle | `negative/lifecycle/create_hsm_key_without_hsm` | Attempts to create an AES-256 key with an HSM-prefixed UID (hsm::0::no_hsm_key) | 1 |
 | Negative / Lifecycle | `negative/lifecycle/create_invalid_algorithm` | Tests that key creation fails when specifying an unsupported cryptographic algorithm | 1 |
 | Negative / Lifecycle | `negative/lifecycle/create_zero_length_key` | Tests that key creation fails when CryptographicLength is set to zero | 1 |
