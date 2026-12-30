@@ -185,7 +185,7 @@ impl Default for DeriveKeyAction {
 
 impl DeriveKeyAction {
     pub async fn run(&self, kms_rest_client: &KmsClient) -> KmsCliResult<()> {
-        if let Some(x25519) = self.x25519_derivation(kms_rest_client) {
+        if let Some(x25519) = Self::x25519_derivation(self, kms_rest_client) {
             return x25519.await;
         }
 
@@ -308,16 +308,16 @@ impl DeriveKeyAction {
     /// The X25519 derivation when --x25519 is set.
     #[cfg(feature = "non-fips")]
     fn x25519_derivation<'a>(
-        &'a self,
+        action: &'a Self,
         kms_rest_client: &'a KmsClient,
     ) -> Option<impl Future<Output = KmsCliResult<()>> + 'a> {
-        self.x25519.then(|| self.run_x25519(kms_rest_client))
+        action.x25519.then(|| action.run_x25519(kms_rest_client))
     }
 
     /// No X25519 derivation without the `non-fips` feature.
     #[cfg(not(feature = "non-fips"))]
     const fn x25519_derivation(
-        &self,
+        _action: &Self,
         _kms_rest_client: &KmsClient,
     ) -> Option<std::future::Ready<KmsCliResult<()>>> {
         None
