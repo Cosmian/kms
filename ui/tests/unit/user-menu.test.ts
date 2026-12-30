@@ -3,6 +3,7 @@ import {
     isCryptoOfficerStatus,
     isPrivilegedUser,
     resolveCoRoleState,
+    userButtonLabel,
     userInitials,
     type CryptoOfficerStatus,
 } from "../../src/utils/userMenu";
@@ -34,6 +35,20 @@ describe("userInitials", () => {
         [undefined, null],
     ])("%j -> %j", (input, expected) => {
         expect(userInitials(input)).toBe(expected);
+    });
+});
+
+describe("userButtonLabel", () => {
+    test.each([
+        ["spiffe://prod.example.org/ns/key-management/sa/kms-operator", "kms-operator"],
+        ["spiffe://cosmian-test-a.local/webui-demo-user/", "webui-demo-user"],
+        ["SPIFFE://example.org/web", "web"],
+        ["spiffe://example.org", "spiffe://example.org"],
+        ["jean-baptiste.delacroix@eviden.com", "jean-baptiste.delacroix@eviden.com"],
+        ["CN=owner/O=Acme", "CN=owner/O=Acme"],
+        ["", ""],
+    ])("%j -> %j", (input, expected) => {
+        expect(userButtonLabel(input)).toBe(expected);
     });
 });
 

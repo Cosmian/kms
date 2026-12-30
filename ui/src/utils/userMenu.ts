@@ -44,6 +44,17 @@ export function userInitials(identity: string | null | undefined): string | null
 }
 
 /**
+ * Label for the header user button. A SPIFFE ID shows only its last path segment (the workload):
+ * all IDs of a trust domain share the same prefix, so the start of the ID tells nobody apart within
+ * the button width. The full ID stays in the menu and in the button's accessible name.
+ */
+export function userButtonLabel(identity: string): string {
+    if (!/^spiffe:\/\//i.test(identity)) return identity;
+    const segments = identity.slice("spiffe://".length).split("/").filter(Boolean);
+    return segments.length > 1 ? segments[segments.length - 1] : identity;
+}
+
+/**
  * Type guard for `/access/crypto_officer/status` JSON payloads.
  */
 export function isCryptoOfficerStatus(value: unknown): value is CryptoOfficerStatus {
