@@ -213,8 +213,9 @@ The end-of-life events (`Deactivated`, `Compromised`, `Destroyed`, `Destroyed_Co
 the stored attributes written in the same transaction. Last-update-wins keeps the `attributes` of one
 region's row, which can be those of the state that lost; when replication brings the conflicting events
 together, the trigger rebuilds `attributes` from these snapshots so that they describe the merged state:
-the snapshot of the event that gives the state wins, the others fill the attributes it lacks, the
-compromise reason and dates of a compromised state come last, and `State` is the merged state. A merged
+the snapshots fill what the kept row lacks, the event that gives the state adds its own date (and, for a
+revocation, its reason), the compromise reason and dates of a compromised state come last, and `State` is
+the merged state. The other region's later edits (name, links, custom attributes) are kept. A merged
 `Destroyed_Compromised` thus keeps both the destroy date and the compromise. A later write of the object by
 the region whose state lost is merged the same way when it replicates.
 
@@ -226,6 +227,8 @@ Limits:
 - When the row kept by last-update-wins already carries the merged state, it is kept as is, and the other
   region's dates and revocation reason are not added.
 - The rebuild never removes attributes: one deleted between two lifecycle events can come back.
+- Concurrency is detected from the state dates, which have a one-second resolution: two end-of-life writes
+  made in the same second in different regions are taken as sequential, and the attributes are not rebuilt.
 - The Locate index of a rebuilt object (`object_attributes`) is rebuilt at the next start of a KMS node or at
   the next write of the object; until then a Locate on its dates can still see the attributes of the region
   whose row last-update-wins kept.

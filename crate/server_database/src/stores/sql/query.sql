@@ -613,7 +613,8 @@ SELECT coalesce(
          OR (t.tgrelid = to_regclass('object_state_events')
              AND t.tgname = 'trg_object_state_events_apply')
          OR (t.tgrelid = to_regclass('object_state_event_tombstones')
-             AND t.tgname = 'trg_object_state_event_tombstones_apply'))) = 3
+             AND t.tgname = 'trg_object_state_event_tombstones_apply')
+         OR (t.tgrelid = to_regclass('objects') AND t.tgname = 'trg_objects_attributes_remerge'))) = 4
     AND to_regprocedure('kms_state_phase(text)') IS NOT NULL
     AND to_regprocedure('kms_state_join(text,text)') IS NOT NULL
     AND to_regprocedure('kms_effective_state(varchar)') IS NOT NULL

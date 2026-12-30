@@ -266,6 +266,8 @@ leader region and leaves it on a follower.
   attribute deleted between two snapshots can come back. The Locate index of a rebuilt object lags until the next
   start or write. A region still running an earlier release never rebuilds: upgrade every region before relying on
   attribute convergence. Every PostgreSQL deployment stores one attributes snapshot per end-of-life event.
+  Concurrency is detected from one-second state dates: two end-of-life writes of different regions in the same
+  second are taken as sequential and not rebuilt.
 
 ## Alternatives Considered
 

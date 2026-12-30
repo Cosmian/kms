@@ -1163,6 +1163,51 @@ pub(crate) async fn test_db_postgresql_attribute_merge_rules() -> DbResult<()> {
         )));
     }
 
+    // The deciding snapshot does not revert the other region's later edits: its Name, set at
+    // Destroy time, loses to the row's; its owned DestroyDate still applies (#1933 review N1).
+    let uid = object_with(vec![
+        ("Deactivated", Some(deactivated.clone()), 0, false),
+        (
+            "Destroyed",
+            Some(json!({"State": "Destroyed", "DestroyDate": "x1", "Name": "at-destroy"})),
+            1,
+            false,
+        ),
+    ])
+    .await?;
+    let cur = json!({"State": "Deactivated", "DeactivationDate": "d1",
+        "RevocationReason": "cessation", "Name": "renamed"});
+    let merged = merge(uid, "Destroyed", cur).await?;
+    if merged
+        != Some(
+            json!({"State": "Destroyed", "DeactivationDate": "d1", "DestroyDate": "x1",
+            "RevocationReason": "cessation", "Name": "renamed"}),
+        )
+    {
+        return Err(DbError::ServerError(format!(
+            "later edit of the losing region: got {merged:?}"
+        )));
+    }
+
+    // Positive: Revoke (cessation) in one region, Revoke (compromise) in the other, the row kept
+    // the cessation attributes: the merged Compromised takes the compromise reason and date.
+    let uid = object_with(vec![
+        ("Deactivated", Some(deactivated.clone()), 1, false),
+        ("Compromised", Some(compromised.clone()), 0, false),
+    ])
+    .await?;
+    let merged = merge(uid, "Compromised", deactivated.clone()).await?;
+    if merged
+        != Some(
+            json!({"State": "Compromised", "DeactivationDate": "d1", "CompromiseDate": "c1",
+            "RevocationReason": "key-compromise"}),
+        )
+    {
+        return Err(DbError::ServerError(format!(
+            "Compromised merge: got {merged:?}"
+        )));
+    }
+
     // Negative and edge cases: each returns NULL (last-update-wins row kept).
     let cases: Vec<MergeCase> = vec![
         (
@@ -1997,6 +2042,12 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
             (&pg2, State::Compromised),
             State::Destroyed_Compromised,
         ),
+        (
+            "S17f",
+            (&pg1, State::Compromised),
+            (&pg2, State::Deactivated),
+            State::Compromised,
+        ),
     ] {
         let uid = new_object(true).await?;
         set_replication(&pg1, &pg2, false).await?;
@@ -2063,8 +2114,13 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
         pg2.reconcile_attribute_index().await?;
         sync_both(&pg1, &pg2).await?;
         expect_identical_object_attributes(label, &pg1, &pg2, &uid).await?;
-        expect_indexed(label, &pg1, &uid, "DestroyDate").await?;
-        expect_indexed(label, &pg2, &uid, "DestroyDate").await?;
+        let indexed_date = if matches!(merged, State::Compromised) {
+            "CompromiseDate"
+        } else {
+            "DestroyDate"
+        };
+        expect_indexed(label, &pg1, &uid, indexed_date).await?;
+        expect_indexed(label, &pg2, &uid, indexed_date).await?;
     }
 
     // S17e: the region whose state lost writes the object again (attribute change, no state
@@ -2133,6 +2189,36 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
         }
     }
     expect_identical_objects_row("S18", &pg1, &pg2, &uid).await?;
+
+    // S19: a replicated write without conflict is left as written: a Revoke, then a later
+    // attribute change of the same region, reach the other region unchanged.
+    let uid = new_object(true).await?;
+    let (object, attributes) = lifecycle_write(State::Deactivated, 0)?;
+    pg1.atomic(
+        &owner,
+        &[
+            AtomicOperation::UpdateObject((uid.clone(), object, attributes, None)),
+            AtomicOperation::UpdateState((uid.clone(), State::Deactivated)),
+        ],
+    )
+    .await?;
+    sync_both(&pg1, &pg2).await?;
+    let (object, attributes) = lifecycle_write(State::Deactivated, 3)?;
+    pg1.update_object(&uid, &object, &attributes, None).await?;
+    let written = serde_json::to_value(&attributes)?;
+    sync_both(&pg1, &pg2).await?;
+    for (name, pg) in [("pg1", &pg1), ("pg2", &pg2)] {
+        for key in ["State", "DeactivationDate", "RevocationReason"] {
+            let stored = stored_attribute(pg, &uid, key).await?;
+            if stored.as_ref() != written.get(key) {
+                return Err(DbError::ServerError(format!(
+                    "S19 {name}: {key} {stored:?}, written {:?}",
+                    written.get(key)
+                )));
+            }
+        }
+    }
+    expect_identical_objects_row("S19", &pg1, &pg2, &uid).await?;
 
     // S4: a concurrent payload write must not bring key material back on a Destroyed row.
     let uid = new_object(false).await?;

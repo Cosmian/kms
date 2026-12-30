@@ -70,8 +70,9 @@ $f$;
 --     state and a date of that state (DeactivationDate, CompromiseDate, DestroyDate) that the
 --     deciding snapshot lacks or holds with another value. A later write of the same region carries
 --     the dates it read, so sequential writes and state-only drifts are never merged.
--- The result is the other snapshots in event order, then the row's attributes (a later write wins
--- over an older snapshot), then the deciding snapshot, then (compromised state) the compromise attributes of the latest Compromised snapshot,
+-- The result is the other snapshots in event order, then the deciding snapshot, then the row's
+-- attributes (a later write wins over an older snapshot), then the attributes the deciding operation
+-- owns (its state date; for a revocation its reason), then (compromised state) the compromise attributes of the latest Compromised snapshot,
 -- then `State`. So a merged Destroyed_Compromised keeps the destroy date and the compromise reason.
 -- Inputs are replicated rows only, so every region computes the same value.
 CREATE OR REPLACE FUNCTION kms_merged_attributes(p_object_id varchar, eff text, cur jsonb)
@@ -130,7 +131,15 @@ BEGIN
   LOOP
     acc := acc || snapshot;
   END LOOP;
-  acc := acc || cur || main_attrs;
+  -- The deciding snapshot only fills what the row lacks: it holds every attribute at the time of its
+  -- operation, so applying it whole would revert the other region's later edits (name, links, ...).
+  -- Then the attributes that operation owns: its state date and, for a revocation, its reason.
+  acc := acc || main_attrs || cur || jsonb_strip_nulls(jsonb_build_object(
+    kms_state_date_attribute(main_state), main_attrs -> kms_state_date_attribute(main_state),
+    'RevocationReason',
+    CASE WHEN main_state IN ('Deactivated', 'Compromised') THEN main_attrs -> 'RevocationReason' END,
+    'CompromiseOccurrenceDate',
+    CASE WHEN main_state = 'Compromised' THEN main_attrs -> 'CompromiseOccurrenceDate' END));
   IF eff IN ('Compromised', 'Destroyed_Compromised') THEN
     SELECT jsonb_strip_nulls(jsonb_build_object(
              'RevocationReason', e.attributes -> 'RevocationReason',

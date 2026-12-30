@@ -579,7 +579,7 @@ mr_guard_primary_keys() {
 mr_guard_state_event_triggers() {
   local container="$1" trg enabled def want repl
   for trg in trg_objects_state_derive trg_object_state_events_apply trg_object_state_event_tombstones_apply \
-    trg_object_state_events_rederive trg_object_state_event_tombstones_rederive; do
+    trg_object_state_events_rederive trg_object_state_event_tombstones_rederive trg_objects_attributes_remerge; do
     enabled="$(_mr_psql "${container}" "SELECT tgenabled FROM pg_trigger WHERE tgname='${trg}' AND NOT tgisinternal;")"
     if [ "$enabled" != "A" ]; then
       print_warning "state triggers: ${container} ${trg} missing or not ENABLE ALWAYS (tgenabled=${enabled:-<none>}, expected A)"
@@ -589,7 +589,7 @@ mr_guard_state_event_triggers() {
     want="AFTER INSERT"
     [ "$trg" = "trg_objects_state_derive" ] && want="BEFORE INSERT OR UPDATE"
     # Re-derivation must run after every replicated row of the applied transaction.
-    [[ "$trg" == *_rederive ]] && want="DEFERRABLE INITIALLY DEFERRED"
+    [[ "$trg" == *_rederive || "$trg" == *_remerge ]] && want="DEFERRABLE INITIALLY DEFERRED"
     if ! grep -q "$want" <<<"$def" || ! grep -q "FOR EACH ROW" <<<"$def"; then
       print_warning "state triggers: ${container} ${trg} is not ${want} FOR EACH ROW: ${def:-<none>}"
       return 1
