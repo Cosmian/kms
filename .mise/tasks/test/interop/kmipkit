@@ -124,8 +124,8 @@ openssl_non_fips_prefix
 print_status "Running kmipkit-verify..."
 if ! (cd "${KMIPKIT_DIR}" &&
   RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"$/\1/p' "${REPO_ROOT}/rust-toolchain.toml")" \
-    CARGO_TARGET_DIR="$(get_cargo_target_dir)/kmipkit" \
-    OPENSSL_DIR="${OPENSSL_NON_FIPS_PREFIX}" OPENSSL_STATIC=1 \
+  CARGO_TARGET_DIR="$(get_cargo_target_dir)/kmipkit" \
+  OPENSSL_DIR="${OPENSSL_NON_FIPS_PREFIX}" OPENSSL_STATIC=1 \
     cargo run --locked --release -p kmipkit-verify -- \
     --host 127.0.0.1 --server-name localhost --tls-port "${KMIP_PORT}" --https-port "${HTTP_PORT}" \
     --ca "${CERTS_DIR}/ca.crt" --cert "${CERTS_DIR}/client.crt" --key "${CERTS_DIR}/client.key" \
