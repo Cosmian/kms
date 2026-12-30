@@ -1,0 +1,22 @@
+{
+  "_comment": "Decrypt a JWE whose protected header says alg=dir enc=A128GCM with an AES-256 key must return 400 (RFC 7518 §5.3)",
+  "type": "expect_error",
+  "endpoint": "/v1/crypto/decrypt",
+  "setup_key": {
+    "kty": "oct",
+    "alg": "A256GCM"
+  },
+  "protected_json": {
+    "alg": "dir",
+    "enc": "A128GCM",
+    "kid": "$KID"
+  },
+  "body": {
+    "protected": "$PROTECTED",
+    "iv": "AAAAAAAAAAAAAAAA",
+    "ciphertext": "dGVzdA",
+    "tag": "AAAAAAAAAAAAAAAAAAAAAA"
+  },
+  "expected_status": 400,
+  "expected_error": "bad_request"
+}

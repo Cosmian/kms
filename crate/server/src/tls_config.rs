@@ -344,6 +344,10 @@ pub(crate) mod tests {
             dir.join(format!("{:08x}.r{suffix}", ca.subject_name_hash())),
             crl.to_pem()?,
         )?;
+        // `thisUpdate` comes from the precise clock but OpenSSL checks it against the coarse
+        // `time()` (one ~16 ms tick behind on Windows): until that catches up, the new CRL is
+        // "not yet valid" and an older CRL is used instead.
+        thread::sleep(Duration::from_millis(100));
         Ok(())
     }
 

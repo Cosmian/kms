@@ -11,7 +11,7 @@ use time::OffsetDateTime;
 
 use crate::error::UtilsError;
 
-/// Attribute criteria used to filter objects in a `Locate` request.
+/// Attribute criteria and paging of a `Locate` request.
 #[derive(Debug, Clone, Default)]
 pub struct LocateCriteria {
     /// Cryptographic algorithm of the object
@@ -26,6 +26,10 @@ pub struct LocateCriteria {
     pub vendor_attributes: Vec<VendorAttribute>,
     /// Inclusive ranges the objects' Date attributes must fall in
     pub date_ranges: Vec<LocateDateRange>,
+    /// KMIP `MaximumItems`: largest number of identifiers to return (the server caps it)
+    pub maximum_items: Option<i32>,
+    /// KMIP `OffsetItems`: number of matching objects to skip before the first returned one
+    pub offset_items: Option<i32>,
 }
 
 /// Identifiers of linked objects (certificate, private key, public key) used
@@ -40,7 +44,7 @@ pub struct ObjectLinkIds {
     pub public_key_id: Option<String>,
 }
 
-/// Build a KMIP `Locate` request from tags, attribute criteria and linked object ids.
+/// Build a KMIP `Locate` request from tags, attribute criteria, paging and linked object ids.
 ///
 /// # Errors
 /// Returns an error if the tags cannot be set on the attributes.
@@ -88,6 +92,8 @@ pub fn build_locate_request(
     Ok(Locate {
         attributes,
         date_ranges: criteria.date_ranges.clone(),
+        maximum_items: criteria.maximum_items,
+        offset_items: criteria.offset_items,
         ..Default::default()
     })
 }
@@ -207,7 +213,55 @@ pub fn parse_date_range(value: &str) -> Result<LocateDateRange, String> {
 
 #[cfg(test)]
 mod tests {
+    use cosmian_kmip::ttlv::to_ttlv;
+
     use super::*;
+
+    fn locate_with_paging(maximum_items: Option<i32>, offset_items: Option<i32>) -> Locate {
+        build_locate_request(
+            "cosmian",
+            Some(vec!["paging".to_owned()]),
+            &LocateCriteria {
+                object_type: Some(ObjectType::SymmetricKey),
+                maximum_items,
+                offset_items,
+                ..LocateCriteria::default()
+            },
+            &ObjectLinkIds::default(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[test]
+    fn paging_criteria_are_copied_into_the_request() {
+        let locate = locate_with_paging(Some(2), Some(3));
+        assert_eq!(locate.maximum_items, Some(2));
+        assert_eq!(locate.offset_items, Some(3));
+        // paging does not change the filter
+        assert_eq!(locate.attributes, locate_with_paging(None, None).attributes);
+        // values are copied as is: the server is the one that validates and caps them
+        let edge = locate_with_paging(Some(i32::MAX), Some(0));
+        assert_eq!(edge.maximum_items, Some(i32::MAX));
+        assert_eq!(edge.offset_items, Some(0));
+    }
+
+    #[test]
+    fn no_paging_criteria_send_no_paging_fields() {
+        let locate = locate_with_paging(None, None);
+        assert_eq!(locate.maximum_items, None);
+        assert_eq!(locate.offset_items, None);
+        let ttlv = format!("{:?}", to_ttlv(&locate).unwrap_or_else(|e| panic!("{e}")));
+        assert!(!ttlv.contains("MaximumItems"), "{ttlv}");
+        assert!(!ttlv.contains("OffsetItems"), "{ttlv}");
+        let paged = format!(
+            "{:?}",
+            to_ttlv(&locate_with_paging(Some(2), Some(3))).unwrap_or_else(|e| panic!("{e}"))
+        );
+        assert!(
+            paged.contains("MaximumItems") && paged.contains("OffsetItems"),
+            "{paged}"
+        );
+    }
 
     #[test]
     fn vendor_attribute_is_split_and_hex_decoded() {

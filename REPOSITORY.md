@@ -146,7 +146,7 @@ The non-FIPS mode can be enabled by passing the `--features non-fips` flag to `c
 The `interop` feature enables KMIP interoperability test operations, which are disabled by default for security reasons.
 These operations should only be enabled during testing: `cargo build --features interop` or `cargo test --features interop`.
 
-All builds link against OpenSSL 3.6.5. FIPS variants ship the FIPS provider and `fipsmodule.cnf`; non‑FIPS variants use the default/legacy providers. For non‑Nix development, ensure OpenSSL 3.6.5+ is available.
+All builds link against OpenSSL 3.6.5. FIPS variants ship the FIPS provider and `fipsmodule.cnf`; non‑FIPS variants use the default/legacy providers. For non‑Nix development, ensure OpenSSL 3.6.5+ is available. Non‑FIPS builds configure OpenSSL with `enable-lms` for HSS/LMS signature verification; an OpenSSL supplied through `OPENSSL_DIR` (vcpkg on Windows) without it cannot verify HSS/LMS signatures.
 
 ### 🖥️ Linux or macOS
 

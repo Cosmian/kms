@@ -4,17 +4,20 @@ use crate::{
     KmipError,
     kmip_0::kmip_types::CryptographicUsageMask,
     kmip_2_1::{
-        extra::fips::{
-            FIPS_PRIVATE_ECC_MASK_ECDH, FIPS_PRIVATE_ECC_MASK_SIGN,
-            FIPS_PRIVATE_ECC_MASK_SIGN_ECDH, FIPS_PUBLIC_ECC_MASK_ECDH, FIPS_PUBLIC_ECC_MASK_SIGN,
-            FIPS_PUBLIC_ECC_MASK_SIGN_ECDH,
+        extra::{
+            fips::{
+                FIPS_PRIVATE_ECC_MASK_ECDH, FIPS_PRIVATE_ECC_MASK_SIGN,
+                FIPS_PRIVATE_ECC_MASK_SIGN_ECDH, FIPS_PUBLIC_ECC_MASK_ECDH,
+                FIPS_PUBLIC_ECC_MASK_SIGN, FIPS_PUBLIC_ECC_MASK_SIGN_ECDH,
+            },
+            hss::{HssParameters, VENDOR_ATTR_HSS_PARAMETERS},
         },
         kmip_attributes::Attributes,
         kmip_objects::ObjectType,
         kmip_operations::CreateKeyPair,
         kmip_types::{
             CryptographicAlgorithm, CryptographicDomainParameters, KeyFormatType, RecommendedCurve,
-            UniqueIdentifier,
+            UniqueIdentifier, VendorAttributeValue,
         },
     },
     kmip_2_1_bail, time_normalize,
@@ -343,6 +346,57 @@ pub fn create_pqc_key_pair_request<T: IntoIterator<Item = impl AsRef<str>>>(
         common_attributes: Some(common_attributes),
         private_key_attributes: Some(private_key_attributes),
         public_key_attributes: Some(public_key_attributes),
+        ..CreateKeyPair::default()
+    })
+}
+
+/// Build a `CreateKeyPair` request for an HSS/LMS key pair generated in an HSM.
+///
+/// `private_key_id` must be an HSM identifier (`hsm::<slot>::<id>`): the server refuses
+/// software HSS keys. The private key is always sensitive; `parameters` travel in the
+/// `hss-parameters` vendor attribute.
+///
+/// # Errors
+/// Returns an error if the tags are invalid.
+pub fn create_hss_lms_key_pair_request<T: IntoIterator<Item = impl AsRef<str>>>(
+    vendor_id: &str,
+    private_key_id: UniqueIdentifier,
+    tags: T,
+    parameters: &HssParameters,
+) -> Result<CreateKeyPair, KmipError> {
+    let algorithm = Some(CryptographicAlgorithm::HSS_LMS);
+    let cryptographic_length = Some(parameters.cryptographic_length());
+    let mut common_attributes = Attributes {
+        cryptographic_algorithm: algorithm,
+        cryptographic_length,
+        activation_date: Some(time_normalize()?),
+        ..Attributes::default()
+    };
+    common_attributes.set_tags(vendor_id, tags)?;
+    common_attributes.set_vendor_attribute(
+        vendor_id,
+        VENDOR_ATTR_HSS_PARAMETERS,
+        VendorAttributeValue::TextString(parameters.to_string()),
+    );
+    let key_attributes = |object_type, mask| Attributes {
+        cryptographic_algorithm: algorithm,
+        cryptographic_length,
+        cryptographic_usage_mask: Some(mask),
+        key_format_type: Some(KeyFormatType::Raw),
+        object_type: Some(object_type),
+        ..Attributes::default()
+    };
+    Ok(CreateKeyPair {
+        common_attributes: Some(common_attributes),
+        private_key_attributes: Some(Attributes {
+            unique_identifier: Some(private_key_id),
+            sensitive: Some(true),
+            ..key_attributes(ObjectType::PrivateKey, CryptographicUsageMask::Sign)
+        }),
+        public_key_attributes: Some(key_attributes(
+            ObjectType::PublicKey,
+            CryptographicUsageMask::Verify,
+        )),
         ..CreateKeyPair::default()
     })
 }

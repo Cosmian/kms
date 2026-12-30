@@ -133,7 +133,7 @@ stdenv.mkDerivation rec {
       ${if static then "no-shared" else "shared"} \
       no-zlib \
       enable-fips \
-      ${if enableLegacy then "enable-legacy" else ""} \
+      ${if enableLegacy then "enable-legacy enable-lms" else ""} \
       --prefix=$out \
       --openssldir=/usr/local/cosmian/lib/ssl \
       --libdir=lib \
