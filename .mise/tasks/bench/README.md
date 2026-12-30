@@ -39,8 +39,9 @@ compare runs from the same benchmark machine. `--root <dir>` reads local reports
 `<dir>/kms/<version>/benchmarks/<report dir>/` instead of package.cosmian.com (served on a local port for the run).
 
 The nightly (`perf-benchmark.yml`) does not compare against the published release baseline: its benchmark job runs
-`bench:ab <release> --deb <release> --arms deb,head --rounds 1`, which measures the last release package and the checkout
-in the same session (the arm order alternates by day), and the compare job runs `bench:compare --root` on those two reports.
+`bench:ab <release> --deb <release> --arms deb,head --rounds 1 --interleave`, which measures the last release package and
+the checkout in the same session, alternating them every (mode, protocol) chunk (the first arm alternates by day), and the
+compare job runs `bench:compare --root` on those two reports.
 
 ## Same-machine A/B
 
@@ -51,6 +52,7 @@ separates those effects on one machine, in one session:
 - **The arms.** `<base_ref>` is built from source in a worktree (`--dir`, default `~/.cache/kms-bench-ab`, kept to reuse its build). The current checkout is the second arm. With `--deb`, that published version adds two arms, both run with the base tree's `bench:load --server-version`. The first runs outside nix-shell, the way the release baseline is measured (its `ckms` links the system OpenSSL). The second runs inside nix-shell, so its `ckms` is built like the source arms' `ckms`.
 - **Arm subset.** `--arms` takes a comma-separated subset of `deb,debnix,base,head` (default: all four with `--deb`, else `base,head`); at least two arms, and `deb`/`debnix` need `--deb`.
 - **Order.** Every round runs each arm once with `bench:load`, and the order reverses every round; `--reverse` starts round 1 with the reversed order.
+- **Interleave.** `--interleave` splits each round into one `bench:load --mode <m> --protocol <p>` per mode (the four modes for `--mode all`) and protocol, runs every arm on each chunk before the next one, reversing the arm order every chunk, then concatenates each arm's `criterion.json` and `load_*.json` and regenerates its report. Runner speed drift then lands on both arms instead of on one half of the session. Each chunk starts a fresh server and database, and adds about a minute of build check and startup per arm.
 - **Output.** `bench:compare --root <dir>/www` compares each pair whose two arms ran (code: base → HEAD; client build: package → package with nix-shell client; server packaging: package with nix-shell client → base; whole pipeline: package → base; CI view: package → HEAD; noise: round 1 → last round of each arm). The reports go to `<dir>/report/` (`summary.md` plus one table per pair), and the raw data to `<dir>/www/`.
 
 In CI: dispatch `perf-benchmark.yml` with `benchmark=ab` and `ab_base=<ref>` on the branch to measure. A released `X.Y.Z` base also gets its two package arms. The job uploads the reports as an artifact and publishes nothing.

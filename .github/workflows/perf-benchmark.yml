@@ -273,10 +273,11 @@ jobs:
           ARGS=(--variant "${WF_VARIANT}" --mode "${WF_MODE}" --criterion)
           if [[ "${SAME_SESSION}" == true ]]; then
             # Measure the last release package and this checkout in one session: a baseline measured on another
-            # day carries that day's runner speed into every row. The order alternates by day to spread drift.
+            # day carries that day's runner speed into every row. --interleave alternates the two every
+            # (mode, protocol) chunk, so runner drift within the session hits both; the first arm alternates by day.
             REVERSE=()
             if ((10#$(date -u +%j) % 2 == 0)); then REVERSE=(--reverse); fi
-            mise run bench:ab "${BASE_VERSION}" --deb "${BASE_VERSION}" --arms deb,head --rounds 1 \
+            mise run bench:ab "${BASE_VERSION}" --deb "${BASE_VERSION}" --arms deb,head --rounds 1 --interleave \
               --variant "${WF_VARIANT}" --mode "${WF_MODE}" --criterion --dir "${HOME}/.cache/kms-bench-ab" ${REVERSE[@]+"${REVERSE[@]}"}
           elif [[ -n "${WF_SERVER_VERSION}" ]]; then
             mise run bench:load "${ARGS[@]}" --server-version "${WF_SERVER_VERSION}"

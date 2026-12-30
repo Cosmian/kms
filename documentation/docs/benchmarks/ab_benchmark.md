@@ -12,7 +12,7 @@ Before it measured its own baseline, the nightly compare job (`mise run bench:co
 - A baseline taken on a fast day turns every later nightly into a false regression; one taken on a slow day hides real ones.
 - `env.json` records the CPU model and frequency, but the recorded frequency does not track the speed the runner delivers, so it cannot correct the numbers after the fact.
 
-Re-measuring the baseline repairs a bad one, but a single measurement cannot show that it was bad, nor that a branch's slowdown is real. Answering "is this branch slower than the release?" needs both measured together. The nightly now does that: its benchmark job runs `bench:ab <release> --deb <release> --arms deb,head --rounds 1`, and the compare job compares those two reports (`bench:compare --root`). The order of the two arms alternates by day.
+Re-measuring the baseline repairs a bad one, but a single measurement cannot show that it was bad, nor that a branch's slowdown is real. Answering "is this branch slower than the release?" needs both measured together. The nightly now does that: its benchmark job runs `bench:ab <release> --deb <release> --arms deb,head --rounds 1 --interleave`, and the compare job compares those two reports (`bench:compare --root`). Measuring each arm in one block of about 2.5 hours was not enough: the runner's speed drifted between the two blocks, and rows run early in the session looked 6 % slower on develop while rows run late looked 4 % faster. `--interleave` runs the two arms alternately on each (mode, protocol) chunk of about 12 minutes, so the drift hits both arms alike. The arm that starts alternates by day.
 
 ## What an A/B run separates
 

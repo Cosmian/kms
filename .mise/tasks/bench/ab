@@ -9,6 +9,7 @@
 #USAGE flag "-d --dir <d>" env="BENCH_AB_DIR" default="" help="Work directory outside the repository, kept between runs to reuse the base build (default: ~/.cache/kms-bench-ab)"
 #USAGE flag "--arms <list>" env="BENCH_AB_ARMS" default="" help="Comma-separated subset of deb,debnix,base,head (default: all of them with --deb, else base,head)"
 #USAGE flag "--reverse" env="BENCH_AB_REVERSE" help="Reverse the arm order in round 1 (and every odd round)"
+#USAGE flag "--interleave" env="BENCH_AB_INTERLEAVE" help="Run each round as one bench:load per (mode, protocol) chunk, alternating the arm order every chunk, then merge each arm's chunks into one report"
 set -euo pipefail
 source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
 
@@ -21,7 +22,9 @@ AB="${usage_dir:-${HOME}/.cache/kms-bench-ab}"
 WT="${AB}/src-base"
 WWW="${AB}/www/kms"
 OUT="${AB}/report"
-LOAD_ARGS=(--variant "${VARIANT}" --mode "${usage_mode:-encrypt}")
+MODE="${usage_mode:-encrypt}"
+INTERLEAVE="${usage_interleave:-}"
+LOAD_ARGS=(--variant "${VARIANT}")
 [ "${usage_criterion:-}" = "true" ] && LOAD_ARGS+=(--criterion)
 
 [[ "${ROUNDS}" =~ ^[1-9][0-9]*$ ]] || print_error "--rounds must be a positive integer, got '${ROUNDS}'"
@@ -69,7 +72,7 @@ else
 fi
 # No submodules: building and running bench:load needs none, and old pins can be unfetchable.
 mise trust --quiet "${WT}/mise.toml"
-rm -rf "${AB}/www" "${OUT}"
+rm -rf "${AB}/www" "${AB}/chunks" "${OUT}"
 mkdir -p "${WWW}" "${OUT}"
 
 # label|tree|kind: the base and the checkout built from source. The package runs from the base tree
@@ -85,13 +88,25 @@ if has debnix; then ARMS+=("${DN}|${WT}|debnix"); fi
 if has base; then ARMS+=("${B}|${WT}|src"); fi
 if has head; then ARMS+=("${N}|${ROOT}|src"); fi
 
+# Chunks of one round: (mode, protocol) pairs, which together run the same groups as --mode <MODE> --protocol all.
+CHUNKS=("${MODE}|all")
+if [ "${INTERLEAVE}" = "true" ]; then
+  modes=("${MODE}")
+  [ "${MODE}" = "all" ] && modes=(encrypt key-creation sign-verify batch)
+  CHUNKS=()
+  for m in "${modes[@]}"; do
+    for p in ttlv-json ttlv-bytes jose; do CHUNKS+=("${m}|${p}"); done
+  done
+fi
+
+# Runs one bench:load chunk of one arm and copies its report folder to <dest>.
 run_arm() {
-  local round="$1" label="$2" tree="$3" kind="$4"
+  local round="$1" label="$2" tree="$3" kind="$4" mode="$5" proto="$6" dest="$7"
   local docs="${tree}/documentation/docs/benchmarks/ckms_bench"
-  print_header "Round ${round}: ${label}"
+  print_header "Round ${round}: ${label} (mode ${mode}, protocol ${proto})"
   # bench:load replaces this folder on success: never let a stale copy pass for this run.
   rm -rf "${docs}"
-  local args=("${LOAD_ARGS[@]}")
+  local args=("${LOAD_ARGS[@]}" --mode "${mode}" --protocol "${proto}")
   [ "${kind}" = "src" ] || args+=(--server-version "${DEB}")
   if [ "${kind}" = "deb" ]; then
     (cd "${tree}" && env -u MISE_CONFIG_ROOT -u MISE_PROJECT_ROOT mise run bench:load "${args[@]}")
@@ -100,20 +115,57 @@ run_arm() {
       nix-shell shell.nix --argstr variant "${VARIANT}" --run "mise run bench:load ${args[*]@Q}")
   fi
   [ -d "${docs}" ] || print_error "${label}: bench:load wrote no report"
-  mkdir -p "${WWW}/${label}-r${round}/benchmarks/ckms_bench"
-  cp -r "${docs}/." "${WWW}/${label}-r${round}/benchmarks/ckms_bench/"
+  mkdir -p "${dest}"
+  cp -r "${docs}/." "${dest}/"
+}
+
+# Concatenates the raw data of one arm's chunks into <dest> and regenerates its report there and in the
+# arm's docs folder (the CI collects the checkout's folder). env.json comes from the first chunk.
+merge_chunks() {
+  local src="$1" tree="$2" kind="$3" dest="$4"
+  local version tmp f envs
+  if [ "${kind}" = "src" ]; then
+    version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' "${tree}/Cargo.toml")"
+  else
+    version="${DEB}" # the label ckms --version-label put in the Criterion ids, stripped by the report
+  fi
+  [ -n "${version}" ] || print_error "no workspace version in ${tree}/Cargo.toml"
+  tmp="$(mktemp -d)"
+  mkdir -p "${tmp}/${version}"
+  for f in "${src}"/*/criterion.json "${src}"/*/load_*.json; do
+    if [ -f "${f}" ]; then cat "${f}" >>"${tmp}/${version}/$(basename "${f}")"; fi
+  done
+  envs=("${src}"/*/env.json)
+  cp "${envs[0]}" "${tmp}/${version}/env.json"
+  python3 "${ROOT}/.mise/scripts/bench/plot_version_compare.py" "${tmp}" "${version}"
+  rm -rf "${dest}" "${tree}/documentation/docs/benchmarks/ckms_bench"
+  mkdir -p "${dest}" "${tree}/documentation/docs/benchmarks/ckms_bench"
+  cp -r "${tmp}/${version}/." "${dest}/"
+  cp -r "${tmp}/${version}/." "${tree}/documentation/docs/benchmarks/ckms_bench/"
+  rm -rf "${tmp}"
 }
 
 for ((r = 1; r <= ROUNDS; r++)); do
-  order=("${ARMS[@]}")
-  if ((r % 2 == FLIP)); then
-    order=()
-    for ((i = ${#ARMS[@]} - 1; i >= 0; i--)); do order+=("${ARMS[i]}"); done
-  fi
-  for arm in "${order[@]}"; do
-    IFS='|' read -r label tree kind <<<"${arm}"
-    run_arm "${r}" "${label}" "${tree}" "${kind}"
+  for ((k = 0; k < ${#CHUNKS[@]}; k++)); do
+    IFS='|' read -r mode proto <<<"${CHUNKS[k]}"
+    order=("${ARMS[@]}")
+    if (((r + k) % 2 == FLIP)); then
+      order=()
+      for ((i = ${#ARMS[@]} - 1; i >= 0; i--)); do order+=("${ARMS[i]}"); done
+    fi
+    for arm in "${order[@]}"; do
+      IFS='|' read -r label tree kind <<<"${arm}"
+      dest="${WWW}/${label}-r${r}/benchmarks/ckms_bench"
+      [ "${INTERLEAVE}" = "true" ] && dest="${AB}/chunks/${label}-r${r}/${mode}_${proto}"
+      run_arm "${r}" "${label}" "${tree}" "${kind}" "${mode}" "${proto}" "${dest}"
+    done
   done
+  if [ "${INTERLEAVE}" = "true" ]; then
+    for arm in "${ARMS[@]}"; do
+      IFS='|' read -r label tree kind <<<"${arm}"
+      merge_chunks "${AB}/chunks/${label}-r${r}" "${tree}" "${kind}" "${WWW}/${label}-r${r}/benchmarks/ckms_bench"
+    done
+  fi
 done
 
 # ── Pairwise reports, read from ${AB}/www by bench:compare --root ──
