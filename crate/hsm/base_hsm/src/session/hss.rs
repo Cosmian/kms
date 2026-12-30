@@ -10,6 +10,7 @@ use cosmian_kms_interfaces::{
     HsmObject, HssKeyState, HssLevel, HssParameters, KeyMaterial, KeyMetadata, KeyType, LmOtsType,
     LmsType, RotationSchedule,
 };
+use cosmian_logger::warn;
 use pkcs11_sys::{
     CK_ATTRIBUTE, CK_ATTRIBUTE_TYPE, CK_BBOOL, CK_FALSE, CK_KEY_TYPE, CK_MECHANISM,
     CK_MECHANISM_PTR, CK_OBJECT_HANDLE, CK_TRUE, CK_ULONG, CKA_COPYABLE, CKA_EXTRACTABLE,
@@ -19,7 +20,10 @@ use pkcs11_sys::{
     CKR_OBJECT_HANDLE_INVALID, CKR_OK,
 };
 
-use super::{deserialize_tagged_label, serialize_tagged_label, utf8_label};
+use super::{
+    aes_key_wrap::{bool_attribute, ulong_attribute},
+    deserialize_tagged_label, serialize_tagged_label, utf8_label,
+};
 use crate::{HError, HResult, hsm_call, session::Session};
 
 /// A copy of an HSS private key would sign with the same one-time keys as the original (RFC 8554,
@@ -85,22 +89,7 @@ fn hss_parameters_from_types(lms: &[CK_ULONG], lm_ots: &[CK_ULONG]) -> HResult<H
     HssParameters::new(&levels).map_err(|e| HError::Default(format!("HSS: {e}")))
 }
 
-fn ulong_attribute(type_: CK_ATTRIBUTE_TYPE, value: &CK_ULONG) -> HResult<CK_ATTRIBUTE> {
-    Ok(CK_ATTRIBUTE {
-        type_,
-        pValue: ptr::from_ref(value).cast::<std::ffi::c_void>().cast_mut(),
-        ulValueLen: CK_ULONG::try_from(size_of::<CK_ULONG>())?,
-    })
-}
-
-fn bool_attribute(type_: CK_ATTRIBUTE_TYPE, value: &CK_BBOOL) -> HResult<CK_ATTRIBUTE> {
-    Ok(CK_ATTRIBUTE {
-        type_,
-        pValue: ptr::from_ref(value).cast::<std::ffi::c_void>().cast_mut(),
-        ulValueLen: CK_ULONG::try_from(size_of::<CK_BBOOL>())?,
-    })
-}
-
+/// Not with the other attribute helpers: only the non-FIPS HSS code uses it.
 fn bytes_attribute(type_: CK_ATTRIBUTE_TYPE, value: &[u8]) -> HResult<CK_ATTRIBUTE> {
     Ok(CK_ATTRIBUTE {
         type_,
@@ -197,8 +186,11 @@ impl Session {
             .and_then(|value| check_hss_public_key(&value, parameters));
         if let Err(e) = checked {
             // never leave a key pair of the wrong strength behind
-            drop(self.destroy_object(priv_key_handle));
-            drop(self.destroy_object(pub_key_handle));
+            for handle in [priv_key_handle, pub_key_handle] {
+                if let Err(err) = self.destroy_object(handle) {
+                    warn!("HSS: could not destroy the rejected key {handle}: {err}");
+                }
+            }
             return Err(e);
         }
         self.object_handles_cache()
@@ -289,8 +281,7 @@ impl Session {
                 parameters,
                 keys_remaining: self.hss_keys_remaining(key_handle)?,
             };
-            let bits = usize::try_from(parameters.cryptographic_length())
-                .map_err(|e| HError::Default(e.to_string()))?;
+            let bits = usize::try_from(parameters.cryptographic_length())?;
             (sensitive == CK_TRUE, Some(state), bits)
         } else {
             let Some(value) = self.read_bytes_attribute(key_handle, CKA_VALUE)? else {
