@@ -1042,6 +1042,11 @@ pub(crate) async fn test_db_postgresql_attribute_merge_rules() -> DbResult<()> {
     use cosmian_kms_interfaces::{ObjectsStore, UserId};
     use serde_json::{Value, json};
 
+    // A lifecycle event: (state, snapshot, seconds after now, tombstoned).
+    type Event = (&'static str, Option<Value>, i32, bool);
+    // A merge case: (label, events, effective state, row attributes).
+    type MergeCase = (&'static str, Vec<Event>, &'static str, Value);
+
     log_init(option_env!("RUST_LOG"));
     let pg = get_pgsql().await?;
     let owner = UserId::from("attribute_merge_test_user");
@@ -1056,8 +1061,8 @@ pub(crate) async fn test_db_postgresql_attribute_merge_rules() -> DbResult<()> {
     .map_err(|e| DbError::DatabaseError(e.to_string()))?;
     let client = pg.raw_pool().get().await.map_err(DbError::from)?;
 
-    // A fresh object with the given events: (state, snapshot, seconds after now, tombstoned).
-    let object_with = |events: Vec<(&'static str, Option<Value>, i32, bool)>| {
+    // A fresh object with the given events.
+    let object_with = |events: Vec<Event>| {
         let (pg, owner, key_obj, client) = (&pg, &owner, &key_obj, &client);
         async move {
             let uid = pg
@@ -1159,12 +1164,7 @@ pub(crate) async fn test_db_postgresql_attribute_merge_rules() -> DbResult<()> {
     }
 
     // Negative and edge cases: each returns NULL (last-update-wins row kept).
-    let cases: Vec<(
-        &str,
-        Vec<(&'static str, Option<Value>, i32, bool)>,
-        &'static str,
-        Value,
-    )> = vec![
+    let cases: Vec<MergeCase> = vec![
         (
             "row already in the merged state",
             vec![
