@@ -52,7 +52,9 @@ The central table. One row per KMIP object.
 | `version` | `BIGINT NOT NULL DEFAULT 0` (PG/MySQL) / `INTEGER NOT NULL DEFAULT 0` (SQLite) | Optimistic-lock counter, incremented on every write; key rotation commits only if the version it read is still current. |
 | `written_at` | `TIMESTAMPTZ` (PG only, nullable) | Time of the last local write of the row, set by the lifecycle derive trigger and replicated with the row. See **Replication (`written_at`)** below. |
 
-**Downgrade (OPA domain).** The additive column is ignored by older KMS versions and existing object data remains intact. However, older versions do not enforce OPA domain policies; disable OPA and verify that standard access rights provide the required authorization before downgrading.
+**Replication (OPA domain).** All backends. In a cluster the instances share the column. Under Spock the column replicates with the `objects` row (whole-row last-update-wins), so every node must have it before any region starts this release: run the pre-start `ALTER TABLE` of [Multi-region active-active deployment](./multi_region.md) on every node.
+
+**Downgrade (OPA domain).** DEGRADED. The additive column is ignored by older KMS versions, which do not enforce OPA domain policies; disable OPA and verify that standard access rights provide the required authorization before downgrading. On Redis-with-Findex, an older KMS that rewrites an object drops its domain. On every backend, objects created by an older KMS (before the upgrade, or by a node of a previous release in a rolling upgrade) have no domain and are reachable only by their owner and `SuperAdmin` under OPA. To give such an object a domain, re-create or re-import it as a user of that domain.
 
 The following secondary indexes are created on `objects`:
 
@@ -606,7 +608,7 @@ the cluster. The rows are insert-only, keyed by the tuple:
 - PostgreSQL with Spock (multi-region): part of the replication set created by
   `spock.repset_add_all_tables('default', ARRAY['public'])`. On a deployment set up before this table
   existed, add it on every node after upgrading:
-  `SELECT spock.repset_add_table('default', 'derivation_reservations');`. Replication is asynchronous:
+  `SELECT spock.repset_add_table('default', 'derivation_reservations', synchronize_data := true);`, before serving traffic. Replication is asynchronous:
   during the replication lag two regions can both reserve the same tuple and derive the same key twice
   (a duplicate of the same key, never a disclosure); the two identical rows then converge.
 - Redis-with-Findex: not a multi-region backend; in a cluster the instances share the same Redis.

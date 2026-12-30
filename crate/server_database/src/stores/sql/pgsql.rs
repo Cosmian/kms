@@ -390,11 +390,9 @@ async fn write_index_entries(
     let nums: Vec<Option<i64>> = entries.iter().map(|e| e.num).collect();
     let stmt = tx
         .prepare_cached(pgsql_query("insert-object-attributes-unnest")?)
-        .await
-        .map_err(DbError::from)?;
+        .await?;
     tx.execute(&stmt, &[&uid, &names, &insts, &values, &nums])
-        .await
-        .map_err(DbError::from)?;
+        .await?;
     Ok(())
 }
 
@@ -404,9 +402,8 @@ async fn delete_attribute_index(
 ) -> DbResult<()> {
     let stmt = tx
         .prepare_cached(pgsql_query("delete-object-attributes")?)
-        .await
-        .map_err(DbError::from)?;
-    tx.execute(&stmt, &[&uid]).await.map_err(DbError::from)?;
+        .await?;
+    tx.execute(&stmt, &[&uid]).await?;
     Ok(())
 }
 
@@ -418,16 +415,15 @@ async fn reindex_object(
     version: i64,
     entries: &std::collections::BTreeSet<IndexEntry>,
 ) -> DbResult<()> {
-    let tx = client.transaction().await.map_err(DbError::from)?;
+    let tx = client.transaction().await?;
     let current = tx
         .query_opt(pgsql_query("select-object-version-for-update")?, &[&uid])
-        .await
-        .map_err(DbError::from)?
+        .await?
         .map(|row| row.get::<_, i64>(0));
     if current == Some(version) {
         write_index_entries(&tx, uid, entries).await?;
     }
-    tx.commit().await.map_err(DbError::from)?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -482,7 +478,11 @@ async fn timed_startup_step(client: &deadpool_postgres::Object, step: &str) -> D
     client
         .batch_execute(pgsql_query(step)?)
         .await
-        .map_err(|e| db_error!("startup step {step}: {e}"))?;
+        .map_err(|e| {
+            // Display of the driver error is only "db error": convert to keep the SQLSTATE.
+            let e = DbError::from(e);
+            db_error!("startup step {step}: {e}")
+        })?;
     tracing::info!(step, elapsed = ?started.elapsed(), "PostgreSQL startup step done");
     Ok(())
 }
@@ -624,6 +624,7 @@ impl PgPool {
             .map_err(DbError::from)?;
         let mut last = String::new();
         let mut total = 0_usize;
+        let mut failed = 0_usize;
         loop {
             let rows = client
                 .query(
@@ -648,20 +649,29 @@ impl PgPool {
                     Ok(entries) => entries,
                     Err(e) => {
                         tracing::warn!("attribute index: skipping object '{uid}': {e}");
+                        failed += 1;
                         continue;
                     }
                 };
                 if let Err(e) = reindex_object(&mut client, &uid, version, &entries).await {
                     tracing::warn!("attribute index: object '{uid}' not indexed: {e}");
+                    failed += 1;
                 }
             }
             total += count;
-            tracing::info!("attribute index: {count} objects reindexed ({total} so far)");
+            tracing::info!("attribute index: {count} objects checked ({total} so far)");
         }
-        tracing::info!(
-            "attribute index: reconciled {total} objects in {:?}",
-            started.elapsed()
-        );
+        if failed > 0 {
+            tracing::warn!(
+                "attribute index: reconciled {total} objects in {:?}, {failed} not indexed (Locate misses them until the next start)",
+                started.elapsed()
+            );
+        } else {
+            tracing::info!(
+                "attribute index: reconciled {total} objects in {:?}",
+                started.elapsed()
+            );
+        }
         Ok(())
     }
 
@@ -1067,7 +1077,9 @@ impl ObjectsStore for PgPool {
                     .map_err(|e| InterfaceError::from(DbError::from(e)))?;
                 let owner: String = row.get(3);
                 let state_str: String = row.get(4);
-                let domain: String = row.try_get(5).unwrap_or_default();
+                let domain: String = row
+                    .try_get(5)
+                    .map_err(|e| InterfaceError::from(DbError::from(e)))?;
                 let version: i64 = row.get(6);
                 let state = State::try_from(state_str.as_str())
                     .map_err(|e| InterfaceError::from(DbError::from(e)))?;
@@ -1779,7 +1791,9 @@ impl ObjectsStore for PgPool {
         length_bits: u32,
         counter: u32,
     ) -> InterfaceResult<bool> {
-        let length_bits = i32::try_from(length_bits).map_err(|e| db_error!("{e}"))?;
+        let length_bits = i32::try_from(length_bits).map_err(|e| {
+            db_error!("derivation length {length_bits} bits does not fit the database column: {e}")
+        })?;
         let counter = i64::from(counter);
         pg_retry!(self.pool, |client| {
             let inserted = client
@@ -1805,7 +1819,9 @@ impl ObjectsStore for PgPool {
         label_digest: &str,
         length_bits: u32,
     ) -> InterfaceResult<Option<u32>> {
-        let length_bits = i32::try_from(length_bits).map_err(|e| db_error!("{e}"))?;
+        let length_bits = i32::try_from(length_bits).map_err(|e| {
+            db_error!("derivation length {length_bits} bits does not fit the database column: {e}")
+        })?;
         pg_retry!(self.pool, |client| {
             let row = client
                 .query_one(
@@ -1817,7 +1833,11 @@ impl ObjectsStore for PgPool {
             row.get::<_, Option<i64>>(0)
                 .map(u32::try_from)
                 .transpose()
-                .map_err(|e| InterfaceError::from(db_error!("{e}")))
+                .map_err(|e| {
+                    InterfaceError::from(db_error!(
+                        "stored derivation counter is out of range: {e}"
+                    ))
+                })
         })
     }
 

@@ -18,6 +18,7 @@
 
 ### Setup action
 - PostgreSQL multi-region (Spock) deployments wired before this release: run `SELECT spock.repset_add_table('default', 'object_attributes');` on every node after the upgrade, so the new index table replicates. Single-region, MySQL/Galera and Redis deployments need nothing.
+- MySQL/MariaDB: the server must be MySQL 8.0.4 or later, or MariaDB 10.6 or later (`JSON_TABLE`); upgrade the database server before the KMS.
 
 ## Bug Fixes
 

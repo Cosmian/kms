@@ -392,10 +392,14 @@ DELETE
 FROM object_attributes
 WHERE id = ?;
 
+-- object_attributes.id is utf8mb4_bin, objects.id has the database collation: as for
+-- purge-orphan-gcm-invocations, a NOT IN would rescan objects for every index row on MariaDB.
 -- name: purge-orphan-object-attributes
-DELETE
-FROM object_attributes
-WHERE id NOT IN (SELECT id FROM objects);
+DELETE FROM object_attributes
+WHERE NOT EXISTS (SELECT 1
+                  FROM (SELECT DISTINCT CONVERT(id USING utf8mb4) COLLATE utf8mb4_bin AS id
+                        FROM objects) o
+                  WHERE o.id = object_attributes.id);
 
 -- name: select-objects-attribute-index-stale
 SELECT o.id, o.attributes, o.version

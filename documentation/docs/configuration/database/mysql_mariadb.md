@@ -3,6 +3,8 @@
 The KMS supports MySQL-compatible databases including MySQL, MariaDB, and Percona XtraDB Cluster.
 All use the same configuration with `database-type=mysql`.
 
+The server must be MySQL 8.0.4 or later, or MariaDB 10.6 or later: every object write uses `JSON_TABLE`. On an older server the KMS starts but every object write fails.
+
 ![MySQL, MariaDB and Percona XtraDB Cluster as the KMS database](diagrams/mysql_mariadb_overview.svg)
 
 !!! note Clustering Support

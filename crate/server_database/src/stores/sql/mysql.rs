@@ -140,7 +140,7 @@ fn my_sql_row_to_owm(row: &mysql_async::Row) -> Result<ObjectWithMetadata, DbErr
     let attrs_json: Value = row.get(2).context("missing attributes")?;
     let owner: String = row.get(3).context("missing owner")?;
     let state_str: String = row.get(4).context("missing state")?;
-    let domain: String = row.get(5).unwrap_or_default();
+    let domain: String = row.get(5).context("missing domain")?;
     let version: u64 = row.get(6).context("missing version")?;
     let object: Object =
         serde_json::from_str(&object_json).context("failed deserializing the object")?;
@@ -344,8 +344,13 @@ impl MySqlPool {
         conn.query_drop(mysql_query("purge-orphan-object-attributes")?)
             .await
             .map_err(DbError::from)?;
+        info!(
+            "attribute index: orphan rows purged in {:?}",
+            started.elapsed()
+        );
         let mut last = String::new();
         let mut total = 0_usize;
+        let mut failed = 0_usize;
         loop {
             let rows: Vec<mysql_async::Row> = conn
                 .exec(
@@ -373,20 +378,29 @@ impl MySqlPool {
                     Ok(entries) => entries,
                     Err(e) => {
                         warn!("attribute index: skipping object '{uid}': {e}");
+                        failed += 1;
                         continue;
                     }
                 };
                 if let Err(e) = reindex_object(&mut conn, &uid, version, &entries).await {
                     warn!("attribute index: object '{uid}' not indexed: {e}");
+                    failed += 1;
                 }
             }
             total += count;
-            info!("attribute index: {count} objects reindexed ({total} so far)");
+            info!("attribute index: {count} objects checked ({total} so far)");
         }
-        info!(
-            "attribute index: reconciled {total} objects in {:?}",
-            started.elapsed()
-        );
+        if failed > 0 {
+            warn!(
+                "attribute index: reconciled {total} objects in {:?}, {failed} not indexed (Locate misses them until the next start)",
+                started.elapsed()
+            );
+        } else {
+            info!(
+                "attribute index: reconciled {total} objects in {:?}",
+                started.elapsed()
+            );
+        }
         Ok(())
     }
 
@@ -1476,17 +1490,13 @@ impl Migrate for MySqlPool {
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
         // object_attributes is derived from objects: a table of a development build without `seq`
         // is dropped here, recreated below and rebuilt by reconcile_attribute_index.
-        let layout_sql = queries.get("object-attributes-layout").ok_or_else(|| {
-            DbError::DatabaseError("Missing SQL query: object-attributes-layout".to_owned())
-        })?;
+        let layout_sql = mysql_query("object-attributes-layout")?;
         let layout: Option<(i64, i64)> =
             conn.query_first(layout_sql).await.map_err(DbError::from)?;
         if let Some((total, 0)) = layout
             && total > 0
         {
-            let drop_sql = queries.get("drop-table-object_attributes").ok_or_else(|| {
-                DbError::DatabaseError("Missing SQL query: drop-table-object_attributes".to_owned())
-            })?;
+            let drop_sql = mysql_query("drop-table-object_attributes")?;
             conn.query_drop(drop_sql).await.map_err(DbError::from)?;
         }
         for name in [
@@ -1507,24 +1517,14 @@ impl Migrate for MySqlPool {
             "create-table-cron-locks",
             "create-table-cron-leases",
         ] {
-            let sql = queries
-                .get(name)
-                .ok_or_else(|| DbError::DatabaseError(format!("Missing SQL query: {name}")))?;
+            let sql = mysql_query(name)?;
             conn.query_drop(sql).await.map_err(DbError::from)?;
         }
         // Drop counters orphaned by an older KMS (downgrade then upgrade).
-        let purge_sql = queries.get("purge-orphan-gcm-invocations").ok_or_else(|| {
-            DbError::DatabaseError("Missing SQL query: purge-orphan-gcm-invocations".to_owned())
-        })?;
+        let purge_sql = mysql_query("purge-orphan-gcm-invocations")?;
         conn.query_drop(purge_sql).await.map_err(DbError::from)?;
         // Erase the sealed record of ceremony activations revoked by an older KMS.
-        let tombstone_sql = queries
-            .get("tombstone-revoked-crypto-officer-activations")
-            .ok_or_else(|| {
-                DbError::DatabaseError(
-                    "Missing SQL query: tombstone-revoked-crypto-officer-activations".to_owned(),
-                )
-            })?;
+        let tombstone_sql = mysql_query("tombstone-revoked-crypto-officer-activations")?;
         conn.query_drop(tombstone_sql)
             .await
             .map_err(DbError::from)?;
@@ -1532,54 +1532,38 @@ impl Migrate for MySqlPool {
         // Add wrapping_key_id column if not present.
         // MySQL 8.0 does not support `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`,
         // so we check with SHOW COLUMNS first.
-        let has_col_sql = queries.get("has-column-wrapping-key-id").ok_or_else(|| {
-            DbError::DatabaseError("Missing SQL query: has-column-wrapping-key-id".to_owned())
-        })?;
+        let has_col_sql = mysql_query("has-column-wrapping-key-id")?;
         let rows: Vec<mysql_async::Row> = conn.query(has_col_sql).await.map_err(DbError::from)?;
         if rows.is_empty() {
-            let add_col = queries.get("add-column-wrapping-key-id").ok_or_else(|| {
-                DbError::DatabaseError("Missing SQL query: add-column-wrapping-key-id".to_owned())
-            })?;
+            let add_col = mysql_query("add-column-wrapping-key-id")?;
             ddl_if_missing(&mut conn, add_col).await?;
         }
 
         // Add the optimistic-locking `version` column if not present (same reason as above).
-        let has_version_sql = queries.get("has-column-version").ok_or_else(|| {
-            DbError::DatabaseError("Missing SQL query: has-column-version".to_owned())
-        })?;
+        let has_version_sql = mysql_query("has-column-version")?;
         let rows: Vec<mysql_async::Row> =
             conn.query(has_version_sql).await.map_err(DbError::from)?;
         if rows.is_empty() {
-            let add_col = queries.get("add-column-version").ok_or_else(|| {
-                DbError::DatabaseError("Missing SQL query: add-column-version".to_owned())
-            })?;
+            let add_col = mysql_query("add-column-version")?;
             ddl_if_missing(&mut conn, add_col).await?;
         }
 
         // Add the authorization domain to legacy object tables.
-        let has_domain_sql = queries.get("has-column-domain").ok_or_else(|| {
-            DbError::DatabaseError("Missing SQL query: has-column-domain".to_owned())
-        })?;
+        let has_domain_sql = mysql_query("has-column-domain")?;
         let rows: Vec<mysql_async::Row> =
             conn.query(has_domain_sql).await.map_err(DbError::from)?;
         if rows.is_empty() {
-            let add_col = queries.get("add-column-domain").ok_or_else(|| {
-                DbError::DatabaseError("Missing SQL query: add-column-domain".to_owned())
-            })?;
+            let add_col = mysql_query("add-column-domain")?;
             ddl_if_missing(&mut conn, add_col).await?;
         }
 
         // Add activated_by column to crypto_officer_activations if not present.
         // MySQL 8.0 does not support ADD COLUMN IF NOT EXISTS.
-        let has_co_col_sql = queries.get("has-column-co-activated-by").ok_or_else(|| {
-            DbError::DatabaseError("Missing SQL query: has-column-co-activated-by".to_owned())
-        })?;
+        let has_co_col_sql = mysql_query("has-column-co-activated-by")?;
         let co_col_rows: Vec<mysql_async::Row> =
             conn.query(has_co_col_sql).await.map_err(DbError::from)?;
         if co_col_rows.is_empty() {
-            let add_co_col = queries.get("add-column-co-activated-by").ok_or_else(|| {
-                DbError::DatabaseError("Missing SQL query: add-column-co-activated-by".to_owned())
-            })?;
+            let add_co_col = mysql_query("add-column-co-activated-by")?;
             ddl_if_missing(&mut conn, add_co_col).await?;
         }
         // Note: MySQL does not support partial (filtered) unique indexes.
@@ -1589,9 +1573,7 @@ impl Migrate for MySqlPool {
 
         // Ensure the read-path indexes exist. MySQL 8.0 has no
         // `CREATE INDEX IF NOT EXISTS`, so check information_schema first.
-        let has_index_sql = queries
-            .get("has-index")
-            .ok_or_else(|| DbError::DatabaseError("Missing SQL query: has-index".to_owned()))?;
+        let has_index_sql = mysql_query("has-index")?;
         for (table, index_name, create_name) in [
             ("objects", "idx_objects_owner", "create-index-objects-owner"),
             ("objects", "idx_objects_state", "create-index-objects-state"),
@@ -1622,9 +1604,7 @@ impl Migrate for MySqlPool {
                 .await
                 .map_err(DbError::from)?;
             if existing.is_empty() {
-                let create_sql = queries.get(create_name).ok_or_else(|| {
-                    DbError::DatabaseError(format!("Missing SQL query: {create_name}"))
-                })?;
+                let create_sql = mysql_query(create_name)?;
                 ddl_if_missing(&mut conn, create_sql).await?;
             }
         }
