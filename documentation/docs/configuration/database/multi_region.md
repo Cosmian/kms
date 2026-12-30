@@ -310,7 +310,7 @@ runs the steps in order and stops at the first failure:
 ```bash
 .mise/scripts/ops/promote_region.sh \
   --region-id region-b --config /etc/cosmian/kms.toml \
-  --database-url postgresql://kms:***@region-b-db:5432/kms \
+  --database-url 'postgresql://kms:<PASSWORD>@region-b-db:5432/kms?sslmode=verify-full' \
   --old-leader-url https://kms.region-a.example.com \
   --claim-ttl-minutes 5 --restart-cmd 'systemctl restart cosmian_kms'
 ```

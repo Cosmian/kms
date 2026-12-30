@@ -346,7 +346,7 @@ Applying a lifecycle event or a tombstone locally also advances `objects.version
 
 **Downgrade.** DEGRADED. Release 5.29.0 predates the migration runner's newer-version check: it starts on this database. A binary with that check refuses startup only when the recorded database version exceeds its own version.
 
-Releases 5.30.0 and 5.31.0 reinstall their own apply triggers at startup and leave the two `_rederive` triggers in place, which then only re-derive the state in replication apply sessions. A region running such a release can again keep two different objects created concurrently with the same UID in two regions: upgrade every region before relying on convergence.
+Releases 5.30.0 and 5.31.0 have the newer-writer check: they skip their schema setup on this database and leave this release's triggers and functions in place, so `objects.written_at` keeps being maintained. Their own apply triggers are reinstalled only by the deliberate-downgrade procedure, or by a binary without the check (5.29.0); the two `_rederive` triggers then stay in place and only re-derive the state in replication apply sessions, and a region running such a binary can again keep two different objects created concurrently with the same UID in two regions: upgrade every region before relying on convergence.
 
 With the lifecycle triggers installed, older nodes' direct state writes are replaced by the event-derived state. Activate, Revoke and Destroy therefore cannot change the state of objects with events. Destroy can still zeroize their payload.
 
