@@ -751,7 +751,7 @@ Options:
           [env: KMS_CEREMONY_SECRET=]
 
       --ceremony-key-id <CEREMONY_KEY_ID>
-          UID of a KMS symmetric key to use as the ceremony record sealing key (ADP-26).
+          UID of a KMS symmetric key to use as the ceremony record sealing key.
 
           When set, the key material is read once at startup from the KMS object store (a direct
           database read that bypasses KMIP authorization) and used in place of `ceremony_secret`.
@@ -766,14 +766,14 @@ Options:
           ```bash
           # 1. Start server with require_ceremony = false
           # 2. Create the sealing key:
-          ckms sym keys create --id ceremony-seal-2026 --number-of-bits 256
+          ckms sym keys create --number-of-bits 256 ceremony-seal-2026
           # 3. Set ceremony_key_id = "ceremony-seal-2026" in kms.toml
           # 4. Enable require_ceremony = true and restart
           ```
 
           If both `ceremony_secret` and `ceremony_key_id` are set, `ceremony_key_id` takes precedence.
 
-          **Status**: implemented. The key is loaded once at startup (the log line
+          The key is loaded once at startup (the log line
           `ceremony sealing key loaded from object store` confirms it): restart the server after
           changing the referenced key or the setting.
 
@@ -793,7 +793,7 @@ Options:
 
           Generate a suitable key before enabling ceremony mode:
           ```bash
-          ckms sym keys create --id ceremony-wrap-2026 --number-of-bits 256
+          ckms sym keys create --number-of-bits 256 ceremony-wrap-2026
           ```
 
           Rotate by creating a new key, updating this value, and re-running the ceremony
@@ -830,7 +830,7 @@ Options:
           [env: KMS_OPA_URL=]
 
       --opa-mode <OPA_MODE>
-          OPA evaluation mode: `"disabled"` (default; OPA is not consulted), `"exclusive"` (OPA only) or `"enforcing"` (OPA is authoritative: an OPA allow is sufficient, with no ownership or DB grant check, and an OPA denial, error or timeout is final). In `"enforcing"` mode the KMS permission logic still applies to native Crypto Officers (and the candidates listed in `crypto_officer.users`) on non-HSM objects, who skip OPA, and to HSM-backed objects, which must also pass it after OPA allows. `"exclusive"` and `"enforcing"` require `--opa-url`
+          OPA evaluation mode: `"disabled"` (default; OPA is not consulted), `"exclusive"` (OPA only) or `"enforcing"` (OPA is authoritative: an OPA allow is sufficient, with no ownership or DB grant check, and an OPA denial, error or timeout is final). In `"enforcing"` mode the KMS permission logic still applies to native Crypto Officers (and the candidates listed in `[roles] crypto_officer_users`) on non-HSM objects, who skip OPA, and to HSM-backed objects, which must also pass it after OPA allows. `"exclusive"` and `"enforcing"` require `--opa-url`
 
           [env: KMS_OPA_MODE=]
           [default: disabled]

@@ -552,7 +552,6 @@ Crate path: `crate/server`
 | `warn` | `Auto-CRL: CRL regeneration failed for issuer '{issuer_id}': {e}` | `src/core/operations/revoke.rs` | `issuer_id`, `e` | Signing or DB error during auto-regen; Revoke still succeeds. |
 | `trace` | `Found {} revoked certificate(s) for issuer '{}'` | `src/core/operations/generate_crl.rs` | - | - |
 | `warn` | `Failed to load CRL from database for issuer '{issuer_id}': {e}` | `src/core/operations/generate_crl.rs` | `issuer_id`, `e` | - |
-| `warn` | `Failed to persist CRL to database for issuer '{issuer_certificate_id}': {e}` | `src/core/operations/generate_crl.rs` | `issuer_certificate_id`, `e` | - |
 | `warn` | `[crl-refresh-cron] CRL refresh failed for '{issuer_id}': {e}` | `src/cron.rs` | `issuer_id`, `e` | - |
 | `warn` | `[crl-refresh-cron] Failed to build runtime: {e}` | `src/cron.rs` | `e` | - |
 | `warn` | `[crl-refresh-cron] Failed to list CRL issuers from DB: {e}` | `src/cron.rs` | `e` | - |
@@ -848,7 +847,6 @@ Crate path: `crate/server`
 | `debug` | `[certificate-expiry] Skipping the scan on follower region` | `src/cron.rs` | - | - |
 | `info` | `certificate.expiry.warning: {} expires within {threshold_days} day(s)` | `src/core/operations/certificate_expiry.rs` | `threshold_days` | - |
 | `info` | `GET /support/bundle {user}` | `src/routes/support_bundle.rs` | `user` | - |
-| `warn` | `` vault pki: mount `{}` refused a CSR from `{user}`: {reason} `` | `src/routes/spire/pki.rs` | `user`, `reason` | - |
 | `info` | `Vault-compatible API enabled: transit at {transit_scope_path}, PKI at {}, auth proxy at /v1/auth` | `src/start_kms_server.rs` | `transit_scope_path` | - |
 | `debug` | `vault pki sign-intermediate: requested_validity_days={days}` | `src/routes/spire/pki.rs` | `days` | - |
 | `warn` | `CBOM: certificate {uid} is not valid DER, classified from its attributes: {e}` | `src/core/inventory/mod.rs` | `uid`, `e` | - |
@@ -895,7 +893,6 @@ Crate path: `crate/server`
 | `warn` | `[auto-rotate] Cannot record the renewal warning of {uid}: {e}` | `src/core/operations/auto_rotate.rs` | `uid`: key whose rotation is due; `e`: database error | The `expiring` warning is not sent this run; the next scheduled run retries it. |
 | `warn` | `[events] event {} not delivered to {}: {SATURATED}` | `src/core/events/dispatcher.rs` | event id, webhook URL, `SATURATED`: fixed reason text | The webhook already has 8 deliveries in flight (slow or unreachable receiver); the event is stored as a dead letter at once. |
 | `debug` | `alternative names not reported: {e}` | `src/core/operations/attributes/get.rs` | `e` | - |
-| `debug` | `certificate metadata of {} not derived: {e}` | `src/core/operations/attributes/get.rs` | `e` | - |
 | `debug` | `Created Key Pair with cryptographic algorithm {:?}` | `src/core/operations/create_key_pair.rs` | - | - |
 | `debug` | `Created Object of type {:?}` | `src/core/operations/create.rs` | - | - |
 | `error` | `KEY_{}: object {action}d by an administrator` | `src/core/operations/disable_key.rs` | `action` | - |
@@ -953,6 +950,15 @@ Crate path: `crate/server`
 | `trace` | `ApplicationSpecificInformation: {asi}` | `src/core/operations/attributes/add.rs` | `asi` | - |
 | `trace` | `ModifyAttribute: ApplicationSpecificInformation: {}` | `src/core/operations/attributes/modify.rs` | - | - |
 | `trace` | `Set Attribute: ApplicationSpecificInformation: {}` | `src/core/operations/attributes/set.rs` | - | - |
+| `warn` | `` AWS XKS: cannot read the grants of legacy-tagged key `{uid}`: {error} `` | `src/start_kms_server.rs` | `uid`, `error` | - |
+| `warn` | `` AWS XKS: cannot read the tags of legacy-tagged key `{uid}`: {error} `` | `src/start_kms_server.rs` | `uid`, `error` | - |
+| `warn` | `certificate metadata of {} not derived: {e}` | `src/core/operations/attributes/get.rs` | `e` | - |
+| `warn` | `CMC: revoke of {uid} failed: {}` | `src/core/operations/cmc.rs` | `uid` | - |
+| `warn` | `CMS verify: cannot encode the signer certificate: {e}` | `src/routes/cms/mod.rs` | `e` | - |
+| `warn` | `CMS verify: cannot parse the signer certificate: {e}` | `src/routes/cms/mod.rs` | `e` | - |
+| `warn` | `distribution KEK check on {kek_uid} failed: {e}` | `src/core/operations/export_get.rs` | `kek_uid`, `e` | - |
+| `warn` | `` vault pki: mount `{}` refused a CSR from `{user}`: {e} `` | `src/routes/spire/pki.rs` | `user`, `e` | - |
+| `warn` | `{action}: key {id} not {action}d: {e}` | `src/core/operations/disable_key.rs` | `action`, `id`, `e` | - |
 
 ### `cosmian_kms_server_database`
 

@@ -7,6 +7,7 @@
 //!
 //! 200 OK
 //! Content-Type: application/pkcs7-mime; smime-type=CMC-response    (a DER SignedData)
+//!            or application/pkcs7-mime; smime-type=certs-only      (a Simple PKI Response)
 //! ```
 //!
 //! The HTTP binding is RFC 5273 §4: the body is the binary DER of the CMS message, or of the
