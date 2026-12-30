@@ -543,7 +543,7 @@ no-fork-pr = true
 [units.windows-ui]
 strict = true
 sets = ["windows"]
-files = '^ui/ | ^crate/clients/wasm/ | ^crate/server/src/routes/ui_auth\.rs$ | ^\.mise/scripts/windows/test_ui\.ps1$ | ^test_data$'
+files = '^ui/ | ^crate/clients/wasm/ | ^crate/server/src/routes/ui_auth\.rs$ | ^\.mise/scripts/windows/test_ui\.ps1$ | ^test_data$ | ^test_vectors/ | ^test_configs/'
 setup = "windows"
 runners = ["windows-2022"]
 no-fork-pr = true
@@ -551,7 +551,7 @@ no-fork-pr = true
 [units.windows-cng-ksp]
 strict = true
 sets = ["windows"]
-files = '^crate/clients/(cng|pkcs11)/ | ^crate/clients/clap/src/actions/(cng|cng_verify)\.rs$ | ^\.mise/scripts/windows/test_cng_ksp\.ps1$ | ^test_data$'
+files = '^crate/clients/(cng|pkcs11)/ | ^crate/clients/clap/src/actions/(cng|cng_verify)\.rs$ | ^\.mise/scripts/windows/test_cng_ksp\.ps1$ | ^test_data$ | ^test_vectors/ | ^test_configs/'
 setup = "windows"
 runners = ["windows-2022"]
 no-fork-pr = true
@@ -594,6 +594,7 @@ files = '''
 | ^crate/server/src/tests/ekm_provider\.rs$
 | ^test_data$  # submodule pointer: holds the client certificates
 | ^test_configs/  # holds the mTLS fixture ekm_sql_server_mtls.toml
+| ^test_vectors/
 | ^\.mise/scripts/windows/test_ekm_sql_server\.ps1$
 '''
 setup = "windows"
