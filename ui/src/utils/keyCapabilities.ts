@@ -30,6 +30,7 @@ export interface KeyCapabilities {
 }
 
 export interface StudioHandoff {
+    id: number;
     textPayload?: string;
     fileBytes?: Uint8Array;
     fileName?: string;

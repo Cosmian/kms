@@ -60,16 +60,19 @@ const RsaKeyCreateForm: React.FC<{ embedded?: boolean }> = ({ embedded = false }
 
     return (
         <div className={embedded ? "" : "p-6"}>
-            {!embedded && <h1 className="text-2xl font-bold mb-6">{t("rsaKeysCreate.title")}</h1>}
-
-            <div className="mb-6 space-y-2">
-                <p>{t("rsaKeysCreate.intro")}</p>
-                <ul className="list-disc pl-5 space-y-1">
-                    <li>{t("rsaKeysCreate.introPublicKey")}</li>
-                    <li>{t("rsaKeysCreate.introPrivateKey")}</li>
-                </ul>
-                <p>{t("rsaKeysCreate.introTags")}</p>
-            </div>
+            {!embedded && (
+                <>
+                    <h1 className="text-2xl font-bold mb-6">{t("rsaKeysCreate.title")}</h1>
+                    <div className="mb-6 space-y-2">
+                        <p>{t("rsaKeysCreate.intro")}</p>
+                        <ul className="list-disc pl-5 space-y-1">
+                            <li>{t("rsaKeysCreate.introPublicKey")}</li>
+                            <li>{t("rsaKeysCreate.introPrivateKey")}</li>
+                        </ul>
+                        <p>{t("rsaKeysCreate.introTags")}</p>
+                    </div>
+                </>
+            )}
 
             <Form
                 form={form}

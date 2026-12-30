@@ -79,16 +79,19 @@ const SymKeyCreateForm: React.FC<{ embedded?: boolean }> = ({ embedded = false }
 
     return (
         <div className={embedded ? "" : "p-6"}>
-            {!embedded && <h1 className="text-2xl font-bold mb-6">{t("symKeysCreate.title")}</h1>}
-
-            <div className="mb-6 space-y-2">
-                <p>{t("symKeysCreate.intro")}</p>
-                <ul className="list-disc pl-5 space-y-1">
-                    <li>{t("symKeysCreate.introBytes")}</li>
-                    <li>{t("symKeysCreate.introRandom")}</li>
-                    <li>{t("symKeysCreate.introDefault")}</li>
-                </ul>
-            </div>
+            {!embedded && (
+                <>
+                    <h1 className="text-2xl font-bold mb-6">{t("symKeysCreate.title")}</h1>
+                    <div className="mb-6 space-y-2">
+                        <p>{t("symKeysCreate.intro")}</p>
+                        <ul className="list-disc pl-5 space-y-1">
+                            <li>{t("symKeysCreate.introBytes")}</li>
+                            <li>{t("symKeysCreate.introRandom")}</li>
+                            <li>{t("symKeysCreate.introDefault")}</li>
+                        </ul>
+                    </div>
+                </>
+            )}
 
             <Form
                 form={form}

@@ -76,28 +76,32 @@ const PqcKeysCreateForm: React.FC<{ embedded?: boolean }> = ({ embedded = false 
 
     return (
         <div className={embedded ? "" : "p-6"}>
-            {!embedded && <h1 className="text-2xl font-bold mb-6">{t("pqcKeysCreate.title")}</h1>}
-            <div className="mb-6 space-y-2">
-                <p>{t("pqcKeysCreate.intro")}</p>
-                <ul className="list-disc pl-5 space-y-1">
-                    <li>
-                        <Trans ns="actions" i18nKey="pqcKeysCreate.introMlKem" components={{ strong: <strong /> }} />
-                    </li>
-                    <li>
-                        <Trans ns="actions" i18nKey="pqcKeysCreate.introHybridKem" components={{ strong: <strong /> }} />
-                    </li>
-                    <li>
-                        <Trans ns="actions" i18nKey="pqcKeysCreate.introMlDsa" components={{ strong: <strong /> }} />
-                    </li>
-                    <li>
-                        <Trans ns="actions" i18nKey="pqcKeysCreate.introSlhDsa" components={{ strong: <strong /> }} />
-                    </li>
-                    <li>
-                        <Trans ns="actions" i18nKey="pqcKeysCreate.introHssLms" components={{ strong: <strong /> }} />
-                    </li>
-                </ul>
-                <p>{t("pqcKeysCreate.introTags")}</p>
-            </div>
+            {!embedded && (
+                <>
+                    <h1 className="text-2xl font-bold mb-6">{t("pqcKeysCreate.title")}</h1>
+                    <div className="mb-6 space-y-2">
+                        <p>{t("pqcKeysCreate.intro")}</p>
+                        <ul className="list-disc pl-5 space-y-1">
+                            <li>
+                                <Trans ns="actions" i18nKey="pqcKeysCreate.introMlKem" components={{ strong: <strong /> }} />
+                            </li>
+                            <li>
+                                <Trans ns="actions" i18nKey="pqcKeysCreate.introHybridKem" components={{ strong: <strong /> }} />
+                            </li>
+                            <li>
+                                <Trans ns="actions" i18nKey="pqcKeysCreate.introMlDsa" components={{ strong: <strong /> }} />
+                            </li>
+                            <li>
+                                <Trans ns="actions" i18nKey="pqcKeysCreate.introSlhDsa" components={{ strong: <strong /> }} />
+                            </li>
+                            <li>
+                                <Trans ns="actions" i18nKey="pqcKeysCreate.introHssLms" components={{ strong: <strong /> }} />
+                            </li>
+                        </ul>
+                        <p>{t("pqcKeysCreate.introTags")}</p>
+                    </div>
+                </>
+            )}
 
             <Form
                 form={form}

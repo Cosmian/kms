@@ -36,7 +36,7 @@ interface CryptoActionPanelProps {
     verb?: CryptoVerb;
     onVerbChange?: (verb: CryptoVerb) => void;
     onEnsureObject?: () => Promise<KmsObjectSummary | undefined>;
-    onRoundTrip?: (nextVerb: CryptoVerb, handoff: StudioHandoff, sourceObject?: KmsObjectSummary) => void;
+    onRoundTrip?: (nextVerb: CryptoVerb, handoff: Omit<StudioHandoff, "id">, sourceObject?: KmsObjectSummary) => void;
     handoff?: StudioHandoff | null;
     compact?: boolean;
     hideVerbSelector?: boolean;
@@ -247,20 +247,37 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
         }
     }, [availableVerbs, controlledVerb, internalVerb]);
 
-    useEffect(() => {
-        runIdRef.current += 1;
-        setRunning(false);
-        setErrorMsg(null);
-        setOutputText(null);
-        setOutputBytes(null);
-        setOutputIsBinary(false);
-        setSharedSecretBytes(null);
-        setRevealSecret(false);
-        setVerifyResult(null);
-    }, [object?.uid, activeVerb, macSubMode]);
+    const [appliedContext, setAppliedContext] = useState<{
+        uid?: string;
+        verb: CryptoVerb;
+        macSubMode: "compute" | "verify";
+    }>({
+        uid: object?.uid,
+        verb: activeVerb,
+        macSubMode,
+    });
+    const [appliedHandoffId, setAppliedHandoffId] = useState<number>(0);
 
-    useEffect(() => {
-        if (!handoff) return;
+    // Adjust derived state synchronously during render so the first committed frame after a verb/handoff
+    // transition already holds the handoff payload and cleared outputs (no intermediate stale-payload frame).
+    const verbChanged = appliedContext.verb !== activeVerb || appliedContext.macSubMode !== macSubMode;
+    const keySwitched = Boolean(appliedContext.uid && object?.uid && appliedContext.uid !== object.uid);
+    if (verbChanged || keySwitched || appliedContext.uid !== object?.uid) {
+        setAppliedContext({ uid: object?.uid, verb: activeVerb, macSubMode });
+        if (verbChanged || keySwitched) {
+            setRunning(false);
+            setErrorMsg(null);
+            setOutputText(null);
+            setOutputBytes(null);
+            setOutputIsBinary(false);
+            setSharedSecretBytes(null);
+            setRevealSecret(false);
+            setVerifyResult(null);
+        }
+    }
+
+    if (handoff && handoff.id !== appliedHandoffId) {
+        setAppliedHandoffId(handoff.id);
         if (handoff.fileBytes && handoff.fileName) {
             setInputMode("file");
             setFileBytes(handoff.fileBytes);
@@ -284,7 +301,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
         if (handoff.macSubMode) {
             setMacSubMode(handoff.macSubMode);
         }
-    }, [handoff]);
+    }
 
     const copyText = async (value: string) => {
         try {
@@ -803,7 +820,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
     const roundTripAction = useMemo<{
         nextVerb: CryptoVerb;
         label: string;
-        buildHandoff: () => StudioHandoff;
+        buildHandoff: () => Omit<StudioHandoff, "id">;
     } | null>(() => {
         if (!onRoundTrip) return null;
         if (activeVerb === "encrypt" && outputText) {

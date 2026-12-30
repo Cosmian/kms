@@ -31,6 +31,7 @@ are skipped because the underlying algorithm is not FIPS 140-3 approved:
 | `derive-key-flow`           | NIST SP 800-108 double pipeline mode                                                                                                                   | NIST800-108-DPI is not a FIPS service                  |
 | `derive-key-flow`           | ENCRYPT in ECB mode / not whole AES blocks                                                                                                             | ENCRYPT derivation is non-FIPS only                    |
 | `derive-key-flow`           | AWS Signature V4 signing key                                                                                                                           | AWS Signature V4 derivation is non-FIPS only           |
+| `unified-surfaces`          | FPE-FF1 dynamic alphabet round-trip and odd-length tweak rejection                                                                                     | FPE-FF1 is a non-FIPS algorithm                        |
 
 `symmetric-encrypt-decrypt` also has one test that runs only in FIPS mode: it checks that neither form offers
 AES-CTR, AES-CFB, AES-OFB or AES-CCM.
@@ -82,6 +83,20 @@ graph LR
     G[User menu] --> H[Identity, auth method and permissions]
     I[HSM in server-info] --> J[Footer HSM link opens /ui/hsm-status]
     K[6 laptop viewports] --> L[No overlap or horizontal overflow]
+```
+
+### unified-surfaces
+
+Covers progressive KMIP attribute disclosure on Create forms, the unified `/ui/create-import` surface (Symmetric, EC, PQC, FPE, plus fail-closed FIPS gating), and the verb-first `/ui/crypto-studio` surface (Symmetric Encrypt/Decrypt, ML-KEM Encapsulate/Decapsulate kept distinct from Encrypt/Decrypt, EC Sign/Verify with tamper detection, keyless SHA-256 Hash, and FPE dynamic alphabet/tweak validation).
+
+```mermaid
+graph LR
+    A[Create / Import] --> B[Create AES, EC, ML-KEM or FPE key]
+    B --> C[Crypto Studio verb selection]
+    C --> D[Encrypt / Decrypt round-trip]
+    C --> E[Encapsulate / Decapsulate KEM]
+    C --> F[Sign / Verify + tamper check]
+    C --> G[Keyless SHA-256 hash]
 ```
 
 ## SSH and password utilities
