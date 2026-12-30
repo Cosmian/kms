@@ -15,6 +15,7 @@ Key material **never leaves the KMS**. Only ciphertext, signatures, and MACs tra
 ## Table of Contents
 
 - [Authentication](#authentication)
+    - [Permissions on HSM keys](#permissions-on-hsm-keys)
 - [Endpoints](#endpoints)
     - [POST /v1/crypto/keys](#post-v1cryptokeys)
     - [DELETE /v1/crypto/keys/{kid}](#delete-v1cryptokeyskid)
@@ -39,6 +40,16 @@ Key material **never leaves the KMS**. Only ciphertext, signatures, and MACs tra
 The `/v1/crypto` endpoints share the same authentication as the rest of the KMS API.
 Pass a JWT bearer token, a TLS client certificate, or an API token, depending on your
 server configuration. See [Authentication](../../configuration/authentication.md).
+
+### Permissions on HSM keys
+
+Before signing, verifying or encrypting/decrypting with `alg: dir`, the API reads the
+attributes of `kid` to check `alg` or `enc` against the stored key. For a key stored in an HSM,
+a user who is not an administrator of that HSM therefore needs an explicit `GetAttributes` grant
+on the key, in addition to the grant for the operation itself (`Sign`, `SignatureVerify`,
+`Encrypt`, `Decrypt`). Without it, `/v1/crypto/sign`, `/v1/crypto/verify`,
+`/v1/crypto/encrypt` and `/v1/crypto/decrypt` with `alg: dir` answer HTTP 403. Keys stored in the
+KMS database are not affected.
 
 ---
 
