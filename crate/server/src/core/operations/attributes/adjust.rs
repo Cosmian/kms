@@ -508,7 +508,13 @@ mod tests {
             &other,
         )
         .await;
-        assert!(result.is_err(), "{result:?}");
+        assert!(
+            matches!(
+                result,
+                Err(KmsError::Kmip21Error(ErrorReason::Object_Not_Found, _))
+            ),
+            "{result:?}"
+        );
         let owm = kms
             .database
             .retrieve_object(&uid.to_string())

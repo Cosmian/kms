@@ -53,7 +53,9 @@ allowed_ekus = ["clientAuth"]
 ```
 
 The CA certificate must have its private key linked to it and held by the KMS (not an HSM key).
-It signs every certificate issued through CMC and every response. The same keys exist as
+It signs every certificate issued through CMC and every response: when the CA certificate
+has a `keyUsage` extension, it must include `digitalSignature` (as well as `keyCertSign`), or
+Full PKI Responses are signed with a key the certificate does not allow to sign them. The same keys exist as
 `--cmc-enabled`, `--cmc-ca-uid` and `--cmc-template`; see
 [server configuration](../configuration/server_configuration_file.md).
 
@@ -90,6 +92,8 @@ Limits and refusals:
   is reported in the response with HTTP `200` and a failure status: `badRequest`,
   `popFailed`, `popRequired`, `badIdentity`, `badAlg`, `badCertId`, `unsupportedExt` or
   `internalCAError`. Nothing is issued for a refused part.
+- A `revokeRequest` with CRL reason `certificateHold` (6) or `removeFromCRL` (8) is refused
+  (`failed`, `badRequest`): revocation is permanent.
 - A CRMF request may only carry a subject name made of CN, O, OU, C, ST, L and e-mail, once
   each. A CRMF template with extensions is refused (`unsupportedExt`): the `cmc_template` decides
   them instead. Key-encipherment and key-agreement proofs of possession (RFC 4211 §4.2, §4.3)

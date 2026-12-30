@@ -66,17 +66,13 @@ pub(crate) struct DefaultsStore(RwLock<Vec<ObjectDefaults>>);
 impl DefaultsStore {
     /// The defaults for an object of `object_type` in `object_group`, earlier Object Defaults
     /// first; `None` when none applies.
-    fn matching(
-        &self,
-        object_type: ObjectType,
-        object_group: Option<&String>,
-    ) -> Option<Attributes> {
+    fn matching(&self, object_type: ObjectType, object_group: Option<&str>) -> Option<Attributes> {
         // The list is replaced in one assignment: it is consistent even if a writer panicked.
         let defaults = self.0.read().unwrap_or_else(PoisonError::into_inner);
         let mut merged: Option<Attributes> = None;
         for d in defaults.iter().filter(|d| d.object_type == object_type) {
             let group_matches = d.object_groups.as_ref().is_none_or(|groups| {
-                object_group.is_some_and(|group| groups.object_group.contains(group))
+                object_group.is_some_and(|group| groups.object_group.iter().any(|g| g == group))
             });
             if let (true, Some(attributes)) = (group_matches, &d.attributes) {
                 merged
@@ -182,7 +178,7 @@ impl KMS {
     pub(crate) fn apply_object_defaults_to_create(&self, request: &mut Create) -> KResult<()> {
         let Some(defaults) = self.defaults.matching(
             request.object_type,
-            request.attributes.object_group.as_ref(),
+            request.attributes.object_group.as_deref(),
         ) else {
             return Ok(());
         };
@@ -213,10 +209,10 @@ impl KMS {
             (ObjectType::PrivateKey, &mut request.private_key_attributes),
             (ObjectType::PublicKey, &mut request.public_key_attributes),
         ] {
-            let own_group = target.as_ref().and_then(|a| a.object_group.as_ref());
+            let own_group = target.as_ref().and_then(|a| a.object_group.as_deref());
             let Some(defaults) = self
                 .defaults
-                .matching(object_type, own_group.or(group.as_ref()))
+                .matching(object_type, own_group.or(group.as_deref()))
             else {
                 continue;
             };

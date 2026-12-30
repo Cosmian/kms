@@ -15,11 +15,13 @@ use cosmian_kms_server_database::reexport::{
     },
     cosmian_kms_interfaces::{AtomicOperation, ObjectWithMetadata},
 };
-use cosmian_logger::debug;
+use cosmian_logger::{debug, warn};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    core::{KMS, uid_utils::ObjectHandle},
+    core::{
+        KMS, operations::key_ops::crypto_op::VERSIONED_UPDATE_MAX_ATTEMPTS, uid_utils::ObjectHandle,
+    },
     error::KmsError,
     middlewares::UserId,
     result::KResult,
@@ -71,8 +73,7 @@ async fn write_flag(
     disabled: bool,
     user: &UserId,
 ) -> KResult<()> {
-    const ATTEMPTS: usize = 3;
-    for attempt in 1..=ATTEMPTS {
+    for attempt in 1..=VERSIONED_UPDATE_MAX_ATTEMPTS {
         let id = owm.id().to_owned();
         let mut attributes = owm.attributes().clone();
         attributes.set_disabled(disabled);
@@ -103,7 +104,7 @@ async fn write_flag(
             Ok(_) => return Ok(()),
             Err(e) => {
                 let e = KmsError::from(e);
-                if !matches!(e, KmsError::Conflict(_)) || attempt == ATTEMPTS {
+                if !matches!(e, KmsError::Conflict(_)) || attempt == VERSIONED_UPDATE_MAX_ATTEMPTS {
                     return Err(e);
                 }
                 // Reload the committed row (not the cache) before retrying.
@@ -188,10 +189,17 @@ pub(crate) async fn set_keys_disabled(
         )));
     }
 
+    // Every target is tried: a failed write must not leave the later ones untouched, and the
+    // error names the objects left unchanged.
     let mut done = Vec::with_capacity(targets.len());
+    let mut failed = Vec::new();
     for owm in targets {
         let id = owm.id().to_owned();
-        write_flag(kms, owm, disabled, user).await?;
+        if let Err(e) = write_flag(kms, owm, disabled, user).await {
+            warn!("{action}: key {id} not {action}d: {e}");
+            failed.push(id);
+            continue;
+        }
         // Audit events must survive any RUST_LOG setting: error! level is intentional.
         tracing::error!(
             target: "audit",
@@ -202,6 +210,13 @@ pub(crate) async fn set_keys_disabled(
         );
         debug!("{action}d key {id}");
         done.push(id);
+    }
+    if !failed.is_empty() {
+        return Err(KmsError::ServerError(format!(
+            "{action}: failed for [{}]; {action}d: [{}]",
+            failed.join(", "),
+            done.join(", ")
+        )));
     }
     Ok(KeyDisableResponse {
         unique_identifiers: done,
