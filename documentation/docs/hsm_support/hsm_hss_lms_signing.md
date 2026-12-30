@@ -110,5 +110,7 @@ When the count reaches 0, Sign is refused with `Permission_Denied`. Create a new
 
 - Non-FIPS builds only.
 - Single-part Sign only.
+- The HSM bounds the signature size: Thales Luna documents a limit of about 64 KB per signature, so parameter
+  sets with many levels may be refused there ([Thales LMS and HSS](https://thalesdocs.com/gphsm/luna/7/docs/pci/Content/sdk/extensions/pqc/LMS_and_HSS.htm)).
 - Locate cannot filter HSM keys by `Cryptographic Algorithm = HSS_LMS`; an unfiltered Locate lists them.
 - No XMSS/XMSS^MT, and no vendor-defined LMS mechanisms (such as Utimaco's).
