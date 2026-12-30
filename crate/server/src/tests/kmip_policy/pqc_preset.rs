@@ -184,6 +184,54 @@ fn slh_dsa_public_key_is_identified_by_spki() {
     enforce_for(&pqc_policy, &sha2_256s).unwrap();
 }
 
+/// HSS/LMS (SP 800-208) public-key import passes the `DEFAULT` and `PQC` presets, and is denied
+/// by a custom allowlist that does not list it.
+#[cfg(feature = "non-fips")]
+#[test]
+fn presets_allow_hss_lms_import_and_custom_allowlist_denies_it() {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+        kmip_data_structures::{KeyBlock, KeyMaterial, KeyValue},
+        kmip_objects::{Object, PublicKey},
+        kmip_operations::Import,
+        kmip_types::{KeyFormatType, UniqueIdentifier},
+    };
+    use zeroize::Zeroizing;
+
+    use super::helpers::params_with_allowlists;
+
+    let import = Operation::Import(Box::new(Import {
+        unique_identifier: UniqueIdentifier::TextString(String::new()),
+        object_type: ObjectType::PublicKey,
+        replace_existing: None,
+        key_wrap_type: None,
+        attributes: Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::HSS_LMS),
+            ..Default::default()
+        },
+        object: Object::PublicKey(PublicKey {
+            key_block: KeyBlock {
+                key_format_type: KeyFormatType::Raw,
+                key_compression_type: None,
+                key_value: Some(KeyValue::Structure {
+                    key_material: KeyMaterial::ByteString(Zeroizing::new(vec![0; 60]).into()),
+                    attributes: None,
+                }),
+                cryptographic_algorithm: Some(CryptographicAlgorithm::HSS_LMS),
+                cryptographic_length: Some(256),
+                key_wrapping_data: None,
+            },
+        }),
+    }));
+    enforce(&params_with_default_policy(), "Import", &import)
+        .expect("DEFAULT policy should allow HSS/LMS");
+    enforce(&params_with_pqc_policy(), "Import", &import).expect("PQC policy should allow HSS/LMS");
+
+    let mut conf = crate::config::ClapConfig::default();
+    conf.kmip_policy.policy_id = Some("CUSTOM".to_owned());
+    conf.kmip_policy.allowlists.algorithms = Some(vec![CryptographicAlgorithm::MLDSA_65]);
+    assert_policy_denied(enforce(&params_with_allowlists(conf), "Import", &import));
+}
+
 /// A `ConfigurableKEM` key with only a classical component must not pass the `PQC` policy.
 #[cfg(feature = "non-fips")]
 #[test]

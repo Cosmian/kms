@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="820" height="396" viewBox="0 0 820 396" role="img" aria-labelledby="t d" class="d">
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="524" viewBox="0 0 820 524" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
   <title id="t">Post-quantum migration with the KMS: PQC keys, certificates, hybrid TLS and policy enforcement</title>
-  <desc id="d">The ckms CLI and applications connect to the KMS over TLS with a hybrid key exchange selected by the tls_groups setting. Inside the KMS, the PQC KMIP policy refuses classical keys, then requests reach the PQC keys (ML-KEM and hybrid KEM, ML-DSA-65, SLH-DSA-SHAKE-256f) and the ML-DSA certificate authority that issues certificates.</desc>
+  <desc id="d">The ckms CLI and applications connect to the KMS over TLS with a hybrid key exchange selected by the tls_groups setting. Inside the KMS, the PQC KMIP policy refuses classical keys, then requests reach the PQC keys (ML-KEM and hybrid KEM, ML-DSA-65, SLH-DSA-SHAKE-256f), the verify-only HSS/LMS public keys of firmware signers (non-FIPS builds) and the ML-DSA certificate authority that issues certificates.</desc>
   <defs>
     <style>
       .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
@@ -42,6 +42,9 @@
     </clipPath>
     <clipPath id="c4">
       <rect x="584" y="244" width="208" height="112" rx="10"/>
+    </clipPath>
+    <clipPath id="c5">
+      <rect x="584" y="396" width="208" height="96" rx="10"/>
     </clipPath>
     <symbol id="i-terminal" viewBox="0 0 24 24">
       <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -88,7 +91,7 @@
     </symbol>
   </defs>
   <g id="zones">
-    <rect class="zone" x="312" y="16" width="496" height="364" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <rect class="zone" x="312" y="16" width="496" height="492" rx="14" fill="#fff1ec" stroke="#f14611"/>
     <text class="zl" x="328" y="36" fill="#f14611">EVIDEN KMS</text>
   </g>
   <g id="edges">
@@ -97,6 +100,7 @@
     <path class="edge" d="M432 180L432 236" marker-end="url(#ah)"/>
     <path class="edge" d="M536 268L552 268Q560 268 560 260L560 124Q560 116 568 116L584 116" marker-end="url(#ah)"/>
     <path class="edge" d="M536 300L584 300" marker-end="url(#ah)"/>
+    <path class="edge" d="M536 348L552 348Q560 348 560 356L560 436Q560 444 568 444L584 444" marker-end="url(#ah)"/>
   </g>
   <g id="nodes">
     <rect x="12" y="52" width="188" height="128" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
@@ -141,6 +145,12 @@
     <text class="s" x="688" y="310" text-anchor="middle">certificate authority</text>
     <text class="s" x="688" y="326" text-anchor="middle">in the KMS</text>
     <text class="s" x="688" y="342" text-anchor="middle">issues certificates</text>
+    <rect x="584" y="396" width="208" height="96" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="584" y="396" width="208" height="4" fill="#f14611" clip-path="url(#c5)"/>
+    <use href="#i-key" x="678" y="409" width="20" height="20"/>
+    <text class="t" x="688" y="446" text-anchor="middle">HSS/LMS public keys</text>
+    <text class="s" x="688" y="462" text-anchor="middle">verify-only, non-FIPS</text>
+    <text class="s" x="688" y="478" text-anchor="middle">firmware signatures</text>
   </g>
   <g id="labels">
     <rect class="pill" x="214" y="105" width="84" height="22" rx="9"/>

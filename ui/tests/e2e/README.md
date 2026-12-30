@@ -5,16 +5,18 @@ End-to-end tests validating the UI → WASM → KMIP → KMS pipeline.
 ## FIPS mode
 
 Run `mise run test:ui --variant fips` to execute the suite
-against a FIPS-mode KMS server. Four spec files are automatically skipped in
+against a FIPS-mode KMS server. Seven spec files are automatically skipped in
 FIPS mode because they exercise algorithms that are not NIST-approved:
 
-| Skipped spec          | Reason                                              |
-| --------------------- | --------------------------------------------------- |
-| `covercrypt-flow`     | Covercrypt is a non-FIPS algorithm                  |
-| `fpe`                 | FPE-FF1 is a non-FIPS algorithm                     |
-| `tokenize`            | Anonymization endpoints are non-FIPS only           |
-| `pgp-key-flow`        | OpenPGP is not available in FIPS mode               |
-| `non-fips-algorithms` | Camellia, ARIA, SM4 and Brainpool are non-FIPS only |
+| Skipped spec             | Reason                                                                                               |
+| ------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `covercrypt-flow`        | Covercrypt is a non-FIPS algorithm                                                                   |
+| `fpe`                    | FPE-FF1 is a non-FIPS algorithm                                                                      |
+| `tokenize`               | Anonymization endpoints are non-FIPS only                                                            |
+| `pgp-key-flow`           | OpenPGP is not available in FIPS mode                                                                |
+| `non-fips-algorithms`    | Camellia, ARIA, SM4 and Brainpool are non-FIPS only                                                  |
+| `pqc-hss-lms-verify`     | HSS/LMS verification is non-FIPS only (no LMS in the OpenSSL FIPS provider 3.5.9)                    |
+| `pqc-hss-lms-hsm-create` | HSS/LMS key creation on an HSM is non-FIPS only (its FIPS test checks that `hss-lms` is not offered) |
 
 In addition, specific individual tests inside otherwise-FIPS-compatible spec files
 are skipped because the underlying algorithm is not FIPS 140-3 approved:
@@ -641,6 +643,38 @@ Covers:
 - Hybrid KEM X25519MLKEM768 encapsulate → decapsulate
 - SLH-DSA-SHA2-128s sign → verify (signatures > 1 000 bytes)
 - Configurable hybrid KEMs (ML-KEM-512-P256, ML-KEM-768-P256, ML-KEM-512-Curve25519, ML-KEM-768-Curve25519) key creation with mocked `branding.json`
+
+### pqc-hss-lms-verify
+
+```mermaid
+graph LR
+    A[Import RFC 8554 TC1<br/>public key<br/>format hss-lms-pub] --> B[Verify TC1 signature]
+    B --> C{Valid}
+    A --> D[Verify tampered signature]
+    D --> E{Invalid}
+    F[Import a non-HSS file] --> G[Error]
+```
+
+Covers HSS/LMS (NIST SP 800-208) verification with the RFC 8554 Appendix F Test Case 1 fixtures
+(`fixtures/hss-lms-rfc8554-tc1.{pub,msg,sig}`): import in the `hss-lms-pub` format, `Valid` for the RFC
+signature, `Invalid` for a signature with one flipped bit, and refusal of a file that is not an HSS
+public key. On Windows the Valid and Invalid tests are skipped: the vcpkg OpenSSL of Windows builds has
+no LMS, so the server refuses the import.
+
+### pqc-hss-lms-hsm-create
+
+```mermaid
+graph LR
+    A[Select HSS/LMS HSM only] --> B[HSM key id + parameter set fields]
+    B --> C[Software key id] --> D{Feature_Not_Supported}
+    B --> E[Invalid parameter set] --> F{Parser error}
+    B --> G[Empty key id] --> H{Form validation}
+```
+
+Covers the `hss-lms` option of the PQC key creation form (non-FIPS): the E2E server has no HSM with
+`CKM_HSS`, so a software key id is refused by the server, an invalid `hss-parameters` value shows the
+WASM parser error, and an empty HSM key id is blocked by the form. In FIPS mode it checks that the
+option is not offered.
 
 ## Cloud Integrations
 

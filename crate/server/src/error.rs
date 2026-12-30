@@ -282,6 +282,9 @@ impl From<InterfaceError> for KmsError {
             InterfaceError::InvalidRequest(msg) => Self::InvalidRequest(msg),
             InterfaceError::Conflict(msg) => Self::Conflict(msg),
             InterfaceError::Sensitive(msg) => Self::Kmip21Error(ErrorReason::Sensitive, msg),
+            InterfaceError::KeyExhausted(msg) => {
+                Self::Kmip21Error(ErrorReason::Permission_Denied, msg)
+            }
             other => Self::Default(other.to_string()),
         }
     }

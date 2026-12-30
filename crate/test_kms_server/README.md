@@ -95,6 +95,7 @@ replays the steps sequentially.
 | Asymmetric | `ec_p521_sign_verify` | Creates a NIST P-521 key pair, signs data with ECDSA, verifies the signature | 3 |
 | Asymmetric | `eddsa_ed25519_sign` | Creates an Ed25519 key pair, signs data with EdDSA, verifies the signature | 3 |
 | Asymmetric | `eddsa_ed448_sign` | Creates an Ed448 key pair (non-FIPS), signs data, verifies the signature | 3 |
+| Asymmetric | `hss_lms_import_rejected` | A FIPS build refuses the RFC 8554 Test Case 1 HSS public key with Feature_Not_Supported: the OpenSSL FIPS provider 3.5.9 has no LMS | 1 |
 | Asymmetric | `ml_dsa_44_export_raw` | Creates a ML-DSA-44 key pair (PKCS8 format), exports both private and public keys as Raw format | 3 |
 | Asymmetric | `ml_kem_768_export_raw` | Creates a ML-KEM-768 key pair (PKCS8 format), exports both private and public keys as Raw format | 3 |
 | Asymmetric | `rsa2048_aes_key_wrap` | Creates an RSA-2048 key pair, wraps 32-byte AES key material with RSA-AES (PaddingMethod=None), then unwraps and verifies | 3 |
@@ -445,6 +446,7 @@ replays the steps sequentially.
 | Negative / Create | `negative/create/non_fips_symmetric_in_fips` | Tests that a FIPS build refuses to create Camellia, ARIA and SM4 symmetric keys with Feature_Not_Supported | 3 |
 | Negative / Create | `negative/create/sm4_invalid_length` | Tests that Create rejects an SM4 key of 256 bits (SM4 keys are 128 bits) with Invalid_Attribute_Value (non-FIPS) | 1 |
 | Negative / CreateKeyPair | `negative/create_key_pair/dh_invalid_length` | Tests that Create Key Pair rejects a 1024-bit DH key pair (the server offers the 2048, 3072 and 4096-bit RFC 3526 MODP groups) with Invalid_Attribute_Value (non-FIPS) | 1 |
+| Negative / CreateKeyPair | `negative/create_key_pair/hss_lms_software_key_rejected` | HSS/LMS private keys are stateful (NIST SP 800-208): the KMS creates them only in an HSM with CKM_HSS (hsm:: private key id). A software CreateKeyPair, or any in a FIPS build, fails with Feature_Not_Supported | 1 |
 | Negative / CreateKeyPair | `negative/create_key_pair/invalid_attribute` | Tests that Create Key Pair rejects different Cryptographic Algorithms for the private and public key (KMIP 2.1 Table 191) with Invalid_Attribute | 1 |
 | Negative / CreateKeyPair | `negative/create_key_pair/invalid_attribute_value` | Tests that Create Key Pair rejects an RSA Cryptographic Length of 0 with Invalid_Attribute_Value (KMIP 2.1 Table 192) | 1 |
 | Negative / CreateKeyPair | `negative/create_key_pair/invalid_field` | Tests that Create Key Pair rejects a request without a Cryptographic Algorithm with Invalid_Field (KMIP 2.1 Table 192) | 1 |
@@ -477,6 +479,7 @@ replays the steps sequentially.
 | Negative / Decrypt | `negative/decrypt/decrypt_empty_tag_gcm` | Tests that AES-GCM decryption fails when AuthenticatedEncryptionTag is missing | 3 |
 | Negative / Decrypt | `negative/decrypt/decrypt_hsm_bound_key` | Tests that a key marked hsm-bound and wrapped under an HSM key is never unwrapped by the KMS: Decrypt is refused (it can only be unwrapped inside an HSM) | 2 |
 | Negative / Decrypt | `negative/decrypt/decrypt_missing_iv_cbc` | When IVCounterNonce is absent from a CBC Decrypt request the KMS must return | 2 |
+| Negative / Decrypt | `negative/decrypt/decrypt_ml_kem_truncated_ciphertext` | Decapsulating a 32-byte ciphertext with an ML-KEM-768 private key fails with Cryptographic_Failure; the same key then encapsulates and decapsulates normally | 4 |
 | Negative / Decrypt | `negative/decrypt/decrypt_tag_on_unauthenticated_mode` | With the AES-256-CTR KAT key (NIST SP 800-38A F.5), a Decrypt that carries a non-empty Authenticated Encryption Tag fails with Invalid_Field instead of ignoring it, since AES-CTR has no tag; an empty tag is accepted and returns the plaintext | 3 |
 | Negative / Decrypt | `negative/decrypt/decrypt_truncated_ciphertext` | Tests that AES-GCM decryption fails when ciphertext is too short (1 byte) | 2 |
 | Negative / Decrypt | `negative/decrypt/decrypt_wrong_key` | Tests that AES-GCM decryption fails when using a different key than the one used for encryption | 4 |
@@ -516,6 +519,8 @@ replays the steps sequentially.
 | Negative / Protocol | `negative/get_wrap_mac_sign` | KMIP 2.1 §11.62: only the Encrypt Wrapping Method is supported; MAC/sign is refused with Feature_Not_Supported (not Key_Wrap_Type_Not_Supported, which is about Key Wrap Type), while Encrypt with the same KEK succeeds (#1686, KMIPKit item 21g) | 4 |
 | Negative / Hash | `negative/hash/hash_missing_algorithm` | Tests that Hash operation fails when CryptographicParameters has no HashingAlgorithm | 1 |
 | Negative / Hash | `negative/hash/hash_unknown_correlation_value` | KMIP 2.1 §6.1.24.1: a Correlation Value the server never issued returns Invalid_Correlation_Value | 1 |
+| Negative / Import | `negative/import/hss_lms_malformed_public_key` | Import refuses an HSS public key whose level count is 9 (RFC 8554 section 6 allows 1 to 8) with Invalid_Field | 1 |
+| Negative / Import | `negative/import/hss_lms_private_key_rejected` | The KMS is verify-only for stateful hash-based signatures (NIST SP 800-208): Import of an HSS/LMS private key fails with Feature_Not_Supported | 1 |
 | Negative / Import | `negative/import/invalid_field` | Tests that Import rejects a request whose Object Type differs from the type of the supplied object with Invalid_Field (KMIP 2.1 Table 240) | 1 |
 | Negative / Import | `negative/import/invalid_message` | Tests that Import expects Invalid_Message | 1 |
 | Negative / Import | `negative/import/object_already_exists` | Tests that Import of an existing Unique Identifier without Replace Existing fails with Object_Already_Exists (KMIP 2.1 Table 240) | 2 |
@@ -657,6 +662,7 @@ replays the steps sequentially.
 | non-FIPS | `non-fips/derive_key_nist800_108dpi` | DeriveKey NIST800_108DPI with the parameters KMIPKit sends (AES, CBC, SHA-256, an IV, 16 bytes of Derivation Data): AES selects CMAC-AES-256, the IV is ignored, 128 bits. Expected value: A(1) = CMAC(K, DD || [128]_32), K(1) = CMAC(K, A(1) || [1]_32 || DD || [128]_32), computed with openssl mac -cipher AES-256-CBC CMAC | 3 |
 | non-FIPS | `non-fips/derive_key_x25519` | Creates two X25519 key pairs, derives a non-exportable shared secret with DeriveKey, and verifies the stored SecretData attributes | 14 |
 | non-FIPS | `non-fips/encrypt_decrypt_camellia_aria_sm4` | Non-FIPS round trips: Camellia-256-CBC with PKCS#5 padding, ARIA-256-GCM with additional authenticated data (a changed AAD fails the tag check) and SM4-128 with the default mode (CBC); SM4-GCM is refused | 17 |
+| non-FIPS | `non-fips/hss_lms_import_verify` | Imports the RFC 8554 Appendix F Test Case 1 HSS public key (L = 2, LMS_SHA256_M32_H5, LMOTS_SHA256_N32_W8) in Raw format, checks the server-set algorithm and length, verifies the RFC signature (Valid), a signature with one flipped bit (Invalid) and refuses Digested Data (Invalid_Field) | 5 |
 | non-FIPS | `non-fips/kmip_versions/v1_2/aes256_ctr_stored_mode` | A KMIP 1.2 Decrypt without Cryptographic Parameters is read as AES-GCM and its last 16 bytes are split off as a tag; on a key that stores AES-CTR this tag is refused with Invalid_Field instead of returning the plaintext without its last 16 bytes | 6 |
 | non-FIPS | `non-fips/kmip_versions/v1_3/aes256_ccm` | Symmetric key lifecycle with AES-256-CCM using KMIP 1.3: the 16-byte CCM tag is appended to the Encrypt Data and split off the Decrypt Data; a forged tag and Data shorter than a tag fail with Cryptographic_Failure | 8 |
 | non-FIPS | `non-fips/query_validations_none` | A non-FIPS build loads no validated cryptographic module and returns no Validation Information (KMIP 2.1 §6.1.40 allows it) (#1853) | 1 |

@@ -713,6 +713,7 @@ impl HSM for FakeHsm {
                     .derive_only
                     .contains(key_id)
                     .then_some(KeyUsageFlags::DERIVE),
+                hss: None,
             })
         };
         if self.ecdh_kek.is_some() && key_id == ECDH_KEK_ID {
