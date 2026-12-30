@@ -162,6 +162,9 @@ pub struct KMS {
     /// Audit file store (if audit logging is enabled)
     pub(crate) audit_store: Option<AuditStore>,
 
+    /// Queue of the key lifecycle events, set once the dispatcher started (only when enabled).
+    pub(crate) events: OnceLock<Arc<crate::core::events::EventBus>>,
+
     /// Per-node floor of the CRL Number (RFC 5280 §5.2.3).
     ///
     /// Seeded on startup from `max(unix_timestamp, db_max_crl_number + 1)`. It alone
@@ -464,6 +467,7 @@ impl KMS {
             metrics,
             crl_counter,
             audit_store: Self::create_audit_store(&server_params).await?,
+            events: OnceLock::new(),
             rng,
             enrollment_guard: EnrollmentGuard::default(),
             hsm_not_extractable: moka::sync::Cache::builder()

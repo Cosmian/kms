@@ -137,6 +137,7 @@
     "certificates/certs/revoke": "Révoquer",
     "certificates/certs/destroy": "Détruire",
     "certificates/certs/validate": "Valider",
+    "certificates/certs/expiry": "Expiration",
     "certificates/certs/generate-crl": "Télécharger la CRL",
     "certificates/certs/generate-csr": "Générer une CSR",
     "certificates/certs/timestamp": "Horodatage",
@@ -181,5 +182,6 @@
     "cc/keys/destroy": "Détruire",
     "cc/encrypt": "Chiffrer",
     "cc/decrypt": "Déchiffrer",
-    "cc/access-structure": "Structure d'accès"
+    "cc/access-structure": "Structure d'accès",
+    "events": "Événements"
 }

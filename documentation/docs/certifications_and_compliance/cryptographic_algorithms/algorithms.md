@@ -533,6 +533,8 @@ Counter and feedback modes run in the OpenSSL provider's `KBKDF` (the FIPS provi
 
 `NIST800-108-C` with an HSM master key as base runs the counter-mode KDF of NIST SP 800-108r1 inside the HSM, with the PKCS#11 v3.0 mechanism `CKM_SP800_108_COUNTER_KDF` and AES-CMAC (NIST SP 800-38B) as the pseudorandom function. With the HSM-format Derivation Data `Label || 0x00 || [counter]_32`, a database AES key derives in software the same bytes the HSM derives. For an HSM base key the server never holds the derived key: it stores and exports the wrapped blob. The models that offer it, and what each one stores or enforces, are listed in [Algorithms supported by each HSM model](../../hsm_support/algorithm_support.md#key-derivation-and-distribution); the workflow is in [Deriving and distributing keys between HSMs](../../hsm_support/hsm_key_derivation_distribution.md).
 
+The webhook signing keys of [event notifications](../../configuration/event-notifications.md) are derived in software from the events signing secret with the NIST SP 800-108r1 KDF in counter mode, PRF HMAC-SHA256 (FIPS 198-1) through OpenSSL, one 256-bit key per webhook. This is internal to the server and is not a KMIP derivation method.
+
 ## Password-based key derivation
 
 The randomness of cryptographic keys is essential for the security of cryptographic applications. Sometimes, passwords may be the only input required from the users who are eligible to access the data. Due to the low entropy and possibly poor randomness of those passwords, they are not suitable to be used directly as cryptographic keys. The KMS addresses this problem by providing methods to derive a password into a secure cryptographic key.
@@ -621,6 +623,7 @@ NIST Special Publications:
     - Description of high-entropy data derivation into secure master key.
 - NIST.SP.800-108r1-upd1, Key Derivation Using Pseudorandom Functions, *August 2022*
     - Counter, feedback and double-pipeline modes with an AES-CMAC or HMAC pseudorandom function: the `NIST800-108-C`, `NIST800-108-F` and `NIST800-108-DPI` derivation methods.
+    - Counter-mode KDF with an HMAC-SHA256 pseudorandom function: the webhook signing keys of event notifications.
 - NIST.SP.800-131Ar2, Transitioning the Use of Cryptographic Algorithms and Key Lengths, *March 2019*
     - Key length specification for different domain parameters, algorithms and cryptographic schemes.
 - NIST.SP.800-132, Recommendation for Password-Based Key Derivation, *December 2010*
