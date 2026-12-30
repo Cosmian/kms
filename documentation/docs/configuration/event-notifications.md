@@ -148,7 +148,7 @@ processed): de-duplicate on `X-KMS-Event-Id`.
 
 ## Manage subscriptions
 
-Subscriptions are managed by [Crypto Officers](./authorization.md) only (a user listed in
+Subscriptions are managed by [Crypto Officers](./authorization/key_ceremony.md#the-officeroperator-two-roles-model) only (a user listed in
 `crypto_officer_users`), with the CLI, the Web UI (menu **Events**) or the REST API.
 
 ```bash
