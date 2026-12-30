@@ -215,8 +215,10 @@ async fn test_db_postgresql_mtls_connection() -> KResult<()> {
     let client_cert = get_cert_path("certificates/client_server/db/postgres-client.crt");
     let client_key = get_cert_path("certificates/client_server/db/postgres-client.key");
 
-    let mut url =
-        Url::parse("postgres://kms:kms@127.0.0.1:5433/kms").expect("Failed to parse base URL");
+    // `test:db:psql` publishes postgres-mtls on the slot port of `.mise/lib/test_slots.sh`
+    let port = std::env::var("KMS_SLOT_POSTGRES_MTLS_PORT").unwrap_or_else(|_| "5433".to_owned());
+    let mut url = Url::parse(&format!("postgres://kms:kms@127.0.0.1:{port}/kms"))
+        .expect("Failed to parse base URL");
     {
         let mut query = url.query_pairs_mut();
         query.append_pair("sslmode", "require");

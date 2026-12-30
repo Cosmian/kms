@@ -164,7 +164,7 @@ cargo test -p cosmian_kms_server_database --lib "${FEATURES_FLAG[@]}" \
   error::db_error::characterization_tests::terminated_backend_is_retryable \
   stores::sql::pgsql::tests::pg_connection_released_during_backoff
 
-# Client-certificate (mTLS) connection to postgres-mtls (127.0.0.1:5433, slot 0).
+# Client-certificate (mTLS) connection to postgres-mtls (port ${KMS_SLOT_POSTGRES_MTLS_PORT:-5433}).
 cargo test -p cosmian_kms_server --lib "${FEATURES_FLAG[@]}" \
   -- --ignored --exact tests::mtls_db::test_db_postgresql_mtls_connection
 
