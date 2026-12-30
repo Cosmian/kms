@@ -467,7 +467,8 @@ Keys generated and kept in an HSM are the exception (non-FIPS builds): `CreateKe
 `hsm::<slot>::<id>` private key id and the `hss-parameters` vendor attribute generates the key pair
 with PKCS#11 3.1 `CKM_HSS_KEY_PAIR_GEN` (sensitive, non-extractable, non-copyable), and `Sign` runs
 in the HSM with `CKM_HSS`. The HSM keeps the one-time-key counter, reported as KMIP `Usage Limits`;
-an exhausted key is refused with `Permission_Denied`. The HSM key must not be cloned or restored on
+an exhausted key is refused with `Permission_Denied`. `Sign` is refused with an HSS key whose
+`CKA_EXTRACTABLE` or `CKA_COPYABLE` is not false. The HSM key must not be cloned or restored on
 another HSM.
 
 ![HSS/LMS SignatureVerify: one OpenSSL LMS verification per HSS level](diagrams/algorithms_hss-lms-verify.svg)
