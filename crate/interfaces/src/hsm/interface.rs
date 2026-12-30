@@ -44,6 +44,23 @@ pub enum HsmKeypairAlgorithm {
     /// X25519 (`CKM_EC_MONTGOMERY_KEY_PAIR_GEN`) for ECDH key agreement.
     #[cfg(feature = "non-fips")]
     X25519,
+    /// HSS/LMS (`CKM_HSS_KEY_PAIR_GEN`, PKCS#11 3.1) with this parameter set, for stateful
+    /// hash-based signing. The private key is always sensitive and never extractable.
+    #[cfg(feature = "non-fips")]
+    Hss(cosmian_kmip::kmip_2_1::extra::hss::HssParameters),
+}
+
+impl HsmKeypairAlgorithm {
+    /// Whether the private key is created sensitive whatever the request says: a stateful
+    /// HSS/LMS key must never leave the HSM (one-time keys could otherwise be reused).
+    #[must_use]
+    pub const fn is_always_sensitive(&self) -> bool {
+        match self {
+            #[cfg(feature = "non-fips")]
+            Self::Hss(_) => true,
+            _ => false,
+        }
+    }
 }
 
 /// Elliptic curves supported for HSM-delegated key generation and signing.
@@ -245,6 +262,9 @@ pub enum KeyMaterial {
     RsaPublicKey(RsaPublicKeyMaterial),
     EcPrivateKey(EcPrivateKeyMaterial),
     EcPublicKey(EcPublicKeyMaterial),
+    /// HSS/LMS public key, RFC 8554 §6.1 encoding (`CKA_VALUE`).
+    #[cfg(feature = "non-fips")]
+    HssPublicKey(Vec<u8>),
 }
 
 /// Prints the variant and sizes only: the `AesKey` bytes must never reach the logs.
@@ -259,6 +279,11 @@ impl std::fmt::Debug for KeyMaterial {
             Self::RsaPublicKey(key) => f.debug_tuple("RsaPublicKey").field(key).finish(),
             Self::EcPrivateKey(key) => f.debug_tuple("EcPrivateKey").field(key).finish(),
             Self::EcPublicKey(key) => f.debug_tuple("EcPublicKey").field(key).finish(),
+            #[cfg(feature = "non-fips")]
+            Self::HssPublicKey(key) => f
+                .debug_tuple("HssPublicKey")
+                .field(&format_args!("<{} bytes>", key.len()))
+                .finish(),
         }
     }
 }

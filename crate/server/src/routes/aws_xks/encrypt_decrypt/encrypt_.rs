@@ -7,9 +7,12 @@ use actix_web::{
     web::{Data, Json, Path},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
-    kmip_operations::Encrypt,
-    kmip_types::{CryptographicAlgorithm, CryptographicParameters, UniqueIdentifier},
+use cosmian_kms_server_database::reexport::cosmian_kmip::{
+    kmip_0::kmip_types::BlockCipherMode,
+    kmip_2_1::{
+        kmip_operations::Encrypt,
+        kmip_types::{CryptographicAlgorithm, CryptographicParameters, UniqueIdentifier},
+    },
 };
 use openssl::hash::{Hasher, MessageDigest};
 use serde::{Deserialize, Serialize};
@@ -216,6 +219,8 @@ pub(crate) async fn encrypt_inner(
     let cryptographic_parameters = match request.encryptionAlgorithm {
         EncryptionAlgorithm::AES_GCM => CryptographicParameters {
             cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            // Explicit: the key's stored mode must not replace the GCM the caller named.
+            block_cipher_mode: Some(BlockCipherMode::GCM),
             ..Default::default()
         },
     };

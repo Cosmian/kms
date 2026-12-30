@@ -7,6 +7,7 @@ use cosmian_kms_cli_actions::reexport::cosmian_kmip::kmip_2_1::extra::tagging::{
 #[cfg(feature = "non-fips")]
 use cosmian_logger::log_init;
 use test_kms_server::start_default_test_kms_server_with_cert_auth;
+use uuid::Uuid;
 
 #[cfg(feature = "non-fips")]
 use crate::tests::elliptic_curve::create_key_pair::create_ec_key_pair;
@@ -25,6 +26,7 @@ use crate::{
         symmetric::create_key::create_symmetric_key,
         utils::{
             ckms_bin, extract_uids::extract_locate_uids, load_client_config, recover_cmd_logs,
+            run_ckms_expect_error,
         },
     },
 };
@@ -372,6 +374,98 @@ pub(crate) async fn test_locate_symmetric_key() -> CosmianResult<()> {
     )?;
     assert_eq!(ids.len(), 1);
     assert!(ids.contains(&key_id));
+
+    Ok(())
+}
+
+/// Run `ckms locate <args>` and return the located UIDs and the stderr text.
+fn locate_page(cli_conf_path: &str, args: &[&str]) -> CosmianResult<(Vec<String>, String)> {
+    let mut cmd = ckms_bin();
+    cmd.env(CKMS_CONF_ENV, cli_conf_path)
+        .arg("locate")
+        .args(args);
+    let output = recover_cmd_logs(&mut cmd);
+    let stderr = std::str::from_utf8(&output.stderr)?.to_owned();
+    if !output.status.success() {
+        return Err(CosmianError::Default(stderr));
+    }
+    let uids = extract_locate_uids(std::str::from_utf8(&output.stdout)?).unwrap_or_default();
+    Ok((uids, stderr))
+}
+
+#[tokio::test]
+pub(crate) async fn test_locate_maximum_and_offset_items() -> CosmianResult<()> {
+    const HINT: &str = "More objects may match";
+    let ctx = start_default_test_kms_server_with_cert_auth().await;
+    let conf = load_client_config("cert_owner.toml", ctx);
+    // a tag unique to this test: the server is shared with other tests
+    let tag = format!("paging-{}", Uuid::new_v4().simple());
+    let mut keys = vec![
+        create_symmetric_key(&conf, &["--tag", &tag])?,
+        create_symmetric_key(&conf, &["--tag", &tag])?,
+        create_symmetric_key(&conf, &["--tag", &tag])?,
+    ];
+    keys.sort();
+
+    // first page: full, and no total from the server, so the next offset is suggested
+    let (first, stderr) = locate_page(&conf, &["--tag", &tag, "--maximum-items", "2"])?;
+    assert_eq!(first.len(), 2, "{first:?}");
+    assert!(
+        stderr.contains(HINT) && stderr.contains("--offset-items 2"),
+        "{stderr}"
+    );
+
+    // second page: the remaining key, no hint
+    let (second, stderr) = locate_page(
+        &conf,
+        &["--tag", &tag, "--maximum-items", "2", "--offset-items", "2"],
+    )?;
+    assert_eq!(second.len(), 1, "{second:?}");
+    assert!(!stderr.contains(HINT), "{stderr}");
+    let mut union = [first, second].concat();
+    union.sort();
+    assert_eq!(union, keys, "pages must be disjoint and cover every key");
+
+    // an offset at the end of the matches finds nothing
+    let (past_end, stderr) = locate_page(&conf, &["--tag", &tag, "--offset-items", "3"])?;
+    assert!(past_end.is_empty(), "{past_end:?}");
+    assert!(!stderr.contains(HINT), "{stderr}");
+
+    // no paging flag, or a limit above the server cap: every key and the server total, no hint
+    for args in [
+        vec!["--tag", &tag],
+        vec!["--tag", &tag, "--maximum-items", "5000"],
+    ] {
+        let (mut all, stderr) = locate_page(&conf, &args)?;
+        all.sort();
+        assert_eq!(all, keys, "{args:?}");
+        assert!(!stderr.contains(HINT), "{args:?}: {stderr}");
+    }
+
+    // a page holding exactly the remaining keys still gets the hint: the server sends no total
+    let (exact, stderr) = locate_page(&conf, &["--tag", &tag, "--maximum-items", "3"])?;
+    assert_eq!(exact.len(), 3, "{exact:?}");
+    assert!(stderr.contains("--offset-items 3"), "{stderr}");
+
+    // values the client rejects before sending anything
+    for (flag, value) in [
+        ("--maximum-items", "0"),
+        ("--maximum-items", "-1"),
+        ("--maximum-items", "abc"),
+        ("--maximum-items", "2147483648"),
+        ("--offset-items", "-1"),
+    ] {
+        let flag_value = format!("{flag}={value}");
+        let err = run_ckms_expect_error(&conf, &["locate", "--tag", &tag, &flag_value])?;
+        assert!(err.contains(flag), "{flag_value}: {err}");
+    }
+
+    // the server bounds the offset and its error reaches the user
+    let err = run_ckms_expect_error(
+        &conf,
+        &["locate", "--tag", &tag, "--offset-items", "1000001"],
+    )?;
+    assert!(err.contains("OffsetItems exceeds"), "{err}");
 
     Ok(())
 }

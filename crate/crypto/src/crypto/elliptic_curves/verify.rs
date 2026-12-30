@@ -17,6 +17,7 @@ use crate::crypto::elliptic_curves::VERIFY_256_DATA_LENGTH;
 use crate::{
     crypto::{elliptic_curves::sign::ecdsa_digest, signature_scheme::SignInput},
     error::{CryptoError, result::CryptoResult},
+    openssl::drain_error_queue,
 };
 
 pub fn ecdsa_verify(
@@ -48,7 +49,7 @@ pub fn ecdsa_verify(
         // during verification) must map to Invalid, not an operation error.
         let is_valid = openssl::ecdsa::EcdsaSig::from_der(signature)
             .ok()
-            .and_then(|ecdsa_sig| ecdsa_sig.verify(data, &ec_key).ok())
+            .and_then(|ecdsa_sig| drain_error_queue(ecdsa_sig.verify(data, &ec_key)).ok())
             .unwrap_or(false);
         return Ok(if is_valid {
             ValidityIndicator::Valid
@@ -248,6 +249,87 @@ mod test {
                 ValidityIndicator::Valid,
                 "ECDSA signature must verify for digest data"
             );
+        }
+    }
+
+    /// A failed prehashed ECDSA verification answers `Invalid` and leaves no error on the
+    /// thread's OpenSSL error queue (#1888).
+    #[test]
+    fn prehashed_ecdsa_verify_drains_the_error_queue() {
+        use cosmian_kmip::kmip_2_1::kmip_types::{
+            CryptographicParameters, DigitalSignatureAlgorithm, ValidityIndicator,
+        };
+        use openssl::{
+            ec::{EcGroup, EcKey},
+            ecdsa::EcdsaSig,
+            error::ErrorStack,
+            hash::{MessageDigest, hash},
+            nid::Nid,
+            pkey::PKey,
+        };
+
+        use super::ecdsa_verify;
+
+        let cases = [
+            (
+                Nid::X9_62_PRIME256V1,
+                MessageDigest::sha256(),
+                DigitalSignatureAlgorithm::ECDSAWithSHA256,
+            ),
+            (
+                Nid::SECP384R1,
+                MessageDigest::sha384(),
+                DigitalSignatureAlgorithm::ECDSAWithSHA384,
+            ),
+        ];
+        for (nid, md, algorithm) in cases {
+            let group = EcGroup::from_curve_name(nid).unwrap();
+            let key = EcKey::generate(&group).unwrap();
+            let other = EcKey::generate(&group).unwrap();
+            let public =
+                PKey::from_ec_key(EcKey::from_public_key(&group, key.public_key()).unwrap())
+                    .unwrap();
+            let digest = hash(md, b"error queue").unwrap();
+            let signature = EcdsaSig::sign(&digest, &key).unwrap().to_der().unwrap();
+            let wrong_key = EcdsaSig::sign(&digest, &other).unwrap().to_der().unwrap();
+            let mut flipped = signature.clone();
+            *flipped.last_mut().unwrap() ^= 0x01;
+            // well-formed DER, but `s` equals the group order: OpenSSL raises EC_R_BAD_SIGNATURE
+            let mut order = openssl::bn::BigNum::new().unwrap();
+            group
+                .order(&mut order, &mut openssl::bn::BigNumContext::new().unwrap())
+                .unwrap();
+            let out_of_range = EcdsaSig::from_private_components(
+                EcdsaSig::sign(&digest, &key)
+                    .unwrap()
+                    .r()
+                    .to_owned()
+                    .unwrap(),
+                order,
+            )
+            .unwrap()
+            .to_der()
+            .unwrap();
+            let params = CryptographicParameters {
+                digital_signature_algorithm: Some(algorithm),
+                ..Default::default()
+            };
+            let verify = |signature: &[u8]| {
+                drop(ErrorStack::get());
+                let validity = ecdsa_verify(&public, &digest, signature, &params, true).unwrap();
+                assert!(
+                    ErrorStack::get().errors().is_empty(),
+                    "{nid:?}: OpenSSL error queue not drained"
+                );
+                validity
+            };
+
+            assert_eq!(verify(&signature), ValidityIndicator::Valid);
+            let bad_signatures: [&[u8]; 5] =
+                [&wrong_key, &flipped, &out_of_range, &signature[..8], &[]];
+            for bad in bad_signatures {
+                assert_eq!(verify(bad), ValidityIndicator::Invalid, "{nid:?}");
+            }
         }
     }
 }

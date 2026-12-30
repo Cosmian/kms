@@ -227,7 +227,7 @@ fn set_deterministic_nonce(ctx: &mut PkeyCtxRef<Private>) -> bool {
         openssl_sys::EVP_PKEY_CTX_set_params(ctx.as_ptr(), params.as_ptr())
     };
     if set_ok <= 0 {
-        return false;
+        return crate::openssl::drain_error_queue(false);
     }
     let mut effective: c_uint = 0;
     // SAFETY: same invariants as above; `effective` outlives the call.
@@ -238,7 +238,10 @@ fn set_deterministic_nonce(ctx: &mut PkeyCtxRef<Private>) -> bool {
         ];
         openssl_sys::EVP_PKEY_CTX_get_params(ctx.as_ptr(), params.as_mut_ptr())
     };
-    get_ok > 0 && effective == 1
+    if get_ok <= 0 {
+        return crate::openssl::drain_error_queue(false);
+    }
+    effective == 1
 }
 
 /// `EdDSA` (e.g., `Ed25519`) signing helper. Uses OpenSSL's one-shot signer without digest.

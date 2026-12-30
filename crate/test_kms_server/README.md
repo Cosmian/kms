@@ -136,6 +136,7 @@ replays the steps sequentially.
 | **KMIP Operations** | | | |
 | KMIP Operations | `activate` | Creates a pre-active key, verifies encrypt fails, activates it, encrypts successfully | 6 |
 | KMIP Operations | `adjust_attribute` | Protection Period 100 incremented by Interval 5 gives 105; Decrement without a value subtracts 1; an absent Rotate Offset starts at 0; a read-only attribute and Negate on an interval are refused | 9 |
+| KMIP Operations | `application_specific_information_instances` | Non-regression for #1858 (KMIP 2.1 §4.4, multiple instances permitted): Create accepts two Application Specific Information instances and Get Attributes returns both; Locate matches one stored instance per requested instance; Add Attribute adds an instance, Set Attribute refuses several (§6.1.51), Modify Attribute needs a Current Attribute to pick one (§6.1.34) and Delete Attribute removes the instance it names (§6.1.13). | 14 |
 | KMIP Operations | `archive_locate_storage_mask` | Archive only sets the Archive Date: a default Locate still returns the archived key, a Storage Status Mask with only Archival Storage returns nothing, On-line plus Archival returns it, and Recover leaves it on-line | 8 |
 | KMIP Operations | `archive_recover` | Archive records an Archive Date (record-only, the object stays usable); a second Archive is refused with Object_Archived; Recover deletes the Archive Date and is idempotent | 9 |
 | KMIP Operations | `attribute_management` | Tests GetAttributes, SetAttribute, AddAttribute, DeleteAttribute, ModifyAttribute, GetAttributeList | 9 |
@@ -445,6 +446,7 @@ replays the steps sequentially.
 | Negative / Create | `negative/create/non_fips_symmetric_in_fips` | Tests that a FIPS build refuses to create Camellia, ARIA and SM4 symmetric keys with Feature_Not_Supported | 3 |
 | Negative / Create | `negative/create/sm4_invalid_length` | Tests that Create rejects an SM4 key of 256 bits (SM4 keys are 128 bits) with Invalid_Attribute_Value (non-FIPS) | 1 |
 | Negative / CreateKeyPair | `negative/create_key_pair/dh_invalid_length` | Tests that Create Key Pair rejects a 1024-bit DH key pair (the server offers the 2048, 3072 and 4096-bit RFC 3526 MODP groups) with Invalid_Attribute_Value (non-FIPS) | 1 |
+| Negative / CreateKeyPair | `negative/create_key_pair/hss_lms_software_key_rejected` | HSS/LMS private keys are stateful (NIST SP 800-208): the KMS creates them only in an HSM with CKM_HSS (hsm:: private key id). A software CreateKeyPair, or any in a FIPS build, fails with Feature_Not_Supported | 1 |
 | Negative / CreateKeyPair | `negative/create_key_pair/invalid_attribute` | Tests that Create Key Pair rejects different Cryptographic Algorithms for the private and public key (KMIP 2.1 Table 191) with Invalid_Attribute | 1 |
 | Negative / CreateKeyPair | `negative/create_key_pair/invalid_attribute_value` | Tests that Create Key Pair rejects an RSA Cryptographic Length of 0 with Invalid_Attribute_Value (KMIP 2.1 Table 192) | 1 |
 | Negative / CreateKeyPair | `negative/create_key_pair/invalid_field` | Tests that Create Key Pair rejects a request without a Cryptographic Algorithm with Invalid_Field (KMIP 2.1 Table 192) | 1 |
@@ -463,7 +465,8 @@ replays the steps sequentially.
 | Negative / CryptoParams | `negative/crypto_params/encrypt_gcm_caller_iv_fips` | A FIPS build generates every AES-GCM IV inside the FIPS module (SP 800-38D 9.1, FIPS 140-3 IG C.H) and refuses an IV supplied by the caller | 2 |
 | Negative / CryptoParams | `negative/crypto_params/encrypt_gcm_invalid_tag_length` | Tests that AES-GCM encryption fails with an invalid authentication tag length | 2 |
 | Negative / CryptoParams | `negative/crypto_params/encrypt_gcm_tag_length_12_fips` | A FIPS build seals AES-GCM with the full 16-byte tag only (SP 800-38D 5.2.1.2) | 2 |
-| Negative / CryptoParams | `negative/crypto_params/encrypt_mode_algo_mismatch` | Documents that encryption succeeds when CryptographicParameters algorithm differs from key algorithm — server uses the key's actual algorithm, ignoring algorithm field in CryptographicParameters | 2 |
+| Negative / CryptoParams | `negative/crypto_params/encrypt_hmac_key_with_aes` | An HMAC-SHA256 key created with the Encrypt and Decrypt usage mask is still bound to HMAC: Encrypt and Decrypt naming AES-GCM are refused with Bad_Cryptographic_Parameters instead of running AES under the HMAC key (#1887, key separation) | 3 |
+| Negative / CryptoParams | `negative/crypto_params/encrypt_mode_algo_mismatch` | An Encrypt naming AES in its CryptographicParameters is refused on a ChaCha20-Poly1305 key with Bad_Cryptographic_Parameters: a symmetric key is bound to its own Cryptographic Algorithm (#1887) | 2 |
 | Negative / CryptoParams | `negative/crypto_params/encrypt_unsupported_mode` | Tests that AES encryption fails with an unsupported BlockCipherMode | 2 |
 | Negative / CryptoParams | `negative/crypto_params/encrypt_unsupported_padding` | Documents that AES-GCM encryption ignores unsupported PaddingMethod (GCM handles padding internally) | 2 |
 | Negative / CryptoParams | `negative/crypto_params/hash_unsupported_algo` | Tests that hashing fails when using an unsupported algorithm (MD5) | 1 |
@@ -476,6 +479,7 @@ replays the steps sequentially.
 | Negative / Decrypt | `negative/decrypt/decrypt_empty_tag_gcm` | Tests that AES-GCM decryption fails when AuthenticatedEncryptionTag is missing | 3 |
 | Negative / Decrypt | `negative/decrypt/decrypt_hsm_bound_key` | Tests that a key marked hsm-bound and wrapped under an HSM key is never unwrapped by the KMS: Decrypt is refused (it can only be unwrapped inside an HSM) | 2 |
 | Negative / Decrypt | `negative/decrypt/decrypt_missing_iv_cbc` | When IVCounterNonce is absent from a CBC Decrypt request the KMS must return | 2 |
+| Negative / Decrypt | `negative/decrypt/decrypt_ml_kem_truncated_ciphertext` | Decapsulating a 32-byte ciphertext with an ML-KEM-768 private key fails with Cryptographic_Failure; the same key then encapsulates and decapsulates normally | 4 |
 | Negative / Decrypt | `negative/decrypt/decrypt_tag_on_unauthenticated_mode` | With the AES-256-CTR KAT key (NIST SP 800-38A F.5), a Decrypt that carries a non-empty Authenticated Encryption Tag fails with Invalid_Field instead of ignoring it, since AES-CTR has no tag; an empty tag is accepted and returns the plaintext | 3 |
 | Negative / Decrypt | `negative/decrypt/decrypt_truncated_ciphertext` | Tests that AES-GCM decryption fails when ciphertext is too short (1 byte) | 2 |
 | Negative / Decrypt | `negative/decrypt/decrypt_wrong_key` | Tests that AES-GCM decryption fails when using a different key than the one used for encryption | 4 |
@@ -620,17 +624,20 @@ replays the steps sequentially.
 | Negative / Sign | `negative/sign/invalid_message` | Tests that Sign expects Invalid_Message | 1 |
 | Negative / Sign | `negative/sign/item_not_found` | Tests that Sign expects Item_Not_Found | 1 |
 | Negative / Sign | `negative/sign/wrong_key_lifecycle_state` | Tests that Sign expects Wrong_Key_Lifecycle_State | 2 |
+| Negative / Protocol | `negative/sign_algorithm_contradicts_key` | Sign and SignatureVerify refuse with Bad_Cryptographic_Parameters a request Cryptographic Algorithm of another family than the key (RSA on an EC P-256 key, MLDSA_87 on an ML-DSA-44 key) and any Digital Signature Algorithm on an Ed25519 key, instead of ignoring them; Ed25519 on the Ed25519 key still signs (#1887) | 8 |
 | Negative / Protocol | `negative/sign_contradictory_parameters` | Sign refuses with Bad_Cryptographic_Parameters a Padding Method that contradicts the Digital Signature Algorithm, and a Hashing Algorithm whose output length differs from the Digested Data length | 3 |
 | Negative / Sign | `negative/sign_verify/sign_with_public_key` | Tests that signing fails when attempting to use a public key instead of private key | 2 |
 | Negative / Sign | `negative/sign_verify/verify_corrupted_signature` | Tests that signature verification returns Invalid when the signature is fabricated | 3 |
 | Negative / Sign | `negative/sign_verify/verify_wrong_key` | Tests that signature verification returns Invalid when verifying with a different key pair | 4 |
 | Negative / Protocol | `negative/sign_with_encrypt_key` | Tests that signing fails when the private key only has Decrypt usage mask (no Sign permission) | 2 |
 | Negative / SignatureVerify | `negative/signature_verify/certificate_without_verify_usage` | KMIP 2.1 §6.1.56: a Certificate is a Signature Verify object type, so one whose Cryptographic Usage Mask lacks Verify is refused with Incompatible_Cryptographic_Usage_Mask, not Invalid_Object_Type (#1686) | 5 |
+| Negative / SignatureVerify | `negative/signature_verify/ec_digested_wrong_signature` | P-384 ECDSA over a SHA-384 digest (DigestedData): the key's own signature is Valid; a signature made by another key and a well-formed signature whose s equals the group order are Invalid, not an error. The server keeps serving requests afterwards (issue #1888). | 6 |
 | Negative / SignatureVerify | `negative/signature_verify/item_not_found` | Tests that Signature Verify expects Item_Not_Found | 1 |
 | Negative / SignatureVerify | `negative/signature_verify/wrong_key_lifecycle_state` | Tests that Signature Verify expects Wrong_Key_Lifecycle_State | 2 |
 | Negative / TypeMismatch | `negative/type_mismatch/encrypt_with_secret_data` | Tests that encryption fails when attempting to use a Secret Data object instead of a cryptographic key | 2 |
 | Negative / TypeMismatch | `negative/type_mismatch/import_malformed_key` | Tests that importing a key with mismatched key material size and declared CryptographicLength fails | 1 |
 | Negative / TypeMismatch | `negative/type_mismatch/revoke_already_destroyed` | Documents that the server allows revoking a key that has already been destroyed (surprising but accepted behavior) | 4 |
+| Negative / Validate | `negative/validate/corrupted_signature` | Validate of an RSA-2048 CA and its leaf is Valid; with the leaf's last signature byte flipped the chain is Invalid (X509_verify_cert), and so is a P-256 self-signed certificate with its last signature byte flipped (signature cascade). The server keeps serving requests afterwards (issue #1888). | 8 |
 | Negative / Validate | `negative/validate/item_not_found` | Tests that Validate expects Object_Not_Found | 1 |
 | Negative / Protocol | `negative/wrong_key_type_encrypt` | Tests that encrypt fails when using a private key (wrong key type for encryption) | 2 |
 | **non-FIPS CryptographicParameters** | | | |

@@ -728,6 +728,22 @@ pub enum UniqueIdentifierEnumeration {
     // Extensions 8XXXXXXX
 }
 
+/// Designates the Data output of an earlier operation of the same batch, given in place of a
+/// `Data` Byte String (KMIP 2.1 §7.9 Table 360, §11.13 Table 444). If an operation appears
+/// multiple times in a request, it is the most recent that is referred to. MAC designates the
+/// MAC Data output and Sign the Signature Data output.
+#[kmip_enum]
+pub enum DataEnumeration {
+    Decrypt = 0x0000_0001,
+    Encrypt = 0x0000_0002,
+    Hash = 0x0000_0003,
+    MAC = 0x0000_0004,
+    RNGRetrieve = 0x0000_0005,
+    Sign = 0x0000_0006,
+    SignatureVerify = 0x0000_0007,
+    // Extensions 8XXXXXXX
+}
+
 #[derive(Serialize, Deserialize, Clone, Eq, PartialEq, Debug)]
 #[serde(untagged)]
 pub enum LinkedObjectIdentifier {

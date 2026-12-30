@@ -1,0 +1,55 @@
+name = "Negative: Validate - corrupted certificate signature"
+description = """
+Validate of an RSA-2048 CA and its leaf is Valid; with the leaf's last signature byte flipped the \
+chain is Invalid (X509_verify_cert), and so is a P-256 self-signed certificate with its last \
+signature byte flipped (signature cascade). The server keeps serving requests afterwards (issue #1888).
+"""
+
+[[steps]]
+operation = "Import"
+request = "step1_import_ca.json"
+assert_success = true
+
+[[steps]]
+operation = "Import"
+request = "step2_import_leaf.json"
+assert_success = true
+
+[[steps]]
+operation = "Validate"
+request = "step3_validate_chain.json"
+assert_success = true
+
+[steps.assert_fields]
+ValidityIndicator = "Valid"
+
+[[steps]]
+operation = "Import"
+request = "step4_import_corrupted_leaf.json"
+assert_success = true
+
+[[steps]]
+operation = "Validate"
+request = "step5_validate_corrupted_chain.json"
+assert_success = true
+
+[steps.assert_fields]
+ValidityIndicator = "Invalid"
+
+[[steps]]
+operation = "Import"
+request = "step6_import_corrupted_self_signed.json"
+assert_success = true
+
+[[steps]]
+operation = "Validate"
+request = "step7_validate_corrupted_self_signed.json"
+assert_success = true
+
+[steps.assert_fields]
+ValidityIndicator = "Invalid"
+
+[[steps]]
+operation = "DiscoverVersions"
+request = "step8_liveness.json"
+assert_success = true

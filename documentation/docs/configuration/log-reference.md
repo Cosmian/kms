@@ -930,6 +930,9 @@ Crate path: `crate/server`
 | `info` | `unwrapped a KMS <= 4.18 RFC 5649 wrapped key for resource_name {:?}` | `src/routes/google_cse/operations.rs` | - | - |
 | `trace` | `state {state} does not allow operation {operation_type}` | `src/core/retrieve_object_utils.rs` | `state`, `operation_type` | - |
 | `debug` | `ignoring authorization claims from an issuer not listed in --jwt-trust-authorization-claims: roles={:?} domain={:?}` | `src/middlewares/jwt/jwt_token_auth.rs` | - | - |
+| `trace` | `ApplicationSpecificInformation: {asi}` | `src/core/operations/attributes/add.rs` | `asi` | - |
+| `trace` | `ModifyAttribute: ApplicationSpecificInformation: {}` | `src/core/operations/attributes/modify.rs` | - | - |
+| `trace` | `Set Attribute: ApplicationSpecificInformation: {}` | `src/core/operations/attributes/set.rs` | - | - |
 
 ### `cosmian_kms_server_database`
 

@@ -160,6 +160,10 @@ fn generate_hsm_keypair(
                     .to_owned(),
             ));
         }
+        // HSS private keys are always sensitive: `sensitive` is ignored
+        HsmKeypairAlgorithm::Hss(parameters) => {
+            session.generate_hss_key_pair(sk_id, pk_id, &parameters, Some(tags))?;
+        }
     }
     Ok(())
 }

@@ -27,8 +27,9 @@ use zeroize::Zeroizing;
 pub use super::scep_cms::{EnvelopeAlgorithms, KeyTransport, MAX_RECIPIENTS};
 use super::{
     cms_ffi::{CMS_BINARY, CMS_NOSMIMECAP, CMS_SignerInfo},
+    ffi::MemBio,
     scep_cms::{
-        MemBio, SIGNER_DIGESTS, add_recipient, check_envelope_algorithms,
+        SIGNER_DIGESTS, add_recipient, check_envelope_algorithms,
         envelope_algorithms as parse_envelope_algorithms, get_attr, hash_and_mgf1, seal,
         set_oaep_key_transport, signer_digest, signer_signature_algorithm,
         signer_signature_parameters,

@@ -1,6 +1,6 @@
 {
   "type": "expect_error",
-  "description": "POST /v1/crypto/encrypt: alg=dir but kid points to an RSA private key owned by the caller — the key cannot encrypt, so the server returns 422 (crypto_failure)",
+  "description": "POST /v1/crypto/encrypt: alg=dir but kid points to an RSA private key owned by the caller — dir requires an AES key whose size matches enc, so the server returns 400 (bad_request) before encrypting (#1886)",
   "endpoint": "/v1/crypto/encrypt",
   "setup_key": {"kty": "RSA", "bits": 2048},
   "body": {
@@ -9,6 +9,6 @@
     "enc": "A256GCM",
     "data": "dGVzdA"
   },
-  "expected_status": 422,
-  "expected_error": "crypto_failure"
+  "expected_status": 400,
+  "expected_error": "bad_request"
 }

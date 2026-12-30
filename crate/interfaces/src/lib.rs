@@ -5,11 +5,14 @@ mod object_handle;
 mod stores;
 mod user_id;
 
-pub use cosmian_kmip::kmip_0::kmip_types::HashingAlgorithm;
+pub use cosmian_kmip::{
+    kmip_0::kmip_types::HashingAlgorithm,
+    kmip_2_1::extra::hss::{HssLevel, HssParameters, LmOtsType, LmsType},
+};
 pub use crypto_oracle::{
     CryptoAlgorithm, CryptoOracle, EcdhRewrap, EncryptedContent, EncryptionKeyMetadata,
-    KeyMetadata, KeyUsageFlags, KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, RotationSchedule,
-    RsaOaepRewrap, SigningAlgorithm, SigningKeyMetadata, Sp800108Derivation,
+    HssKeyState, KeyMetadata, KeyUsageFlags, KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata,
+    RotationSchedule, RsaOaepRewrap, SigningAlgorithm, SigningKeyMetadata, Sp800108Derivation,
 };
 pub use error::{InterfaceError, InterfaceResult};
 pub use hsm::{
@@ -37,6 +40,25 @@ pub enum KeyType {
     RsaPublicKey,
     EcPrivateKey,
     EcPublicKey,
+    /// HSS/LMS private key (`CKK_HSS`), signing only, never extractable.
+    #[cfg(feature = "non-fips")]
+    HssPrivateKey,
+    /// HSS/LMS public key (`CKK_HSS`), RFC 8554 §6.1 encoding in `CKA_VALUE`.
+    #[cfg(feature = "non-fips")]
+    HssPublicKey,
+}
+
+impl KeyType {
+    /// Whether this is the public half of a key pair.
+    #[must_use]
+    pub const fn is_public_key(&self) -> bool {
+        match self {
+            Self::RsaPublicKey | Self::EcPublicKey => true,
+            #[cfg(feature = "non-fips")]
+            Self::HssPublicKey => true,
+            _ => false,
+        }
+    }
 }
 
 #[macro_export]

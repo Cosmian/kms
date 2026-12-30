@@ -1,3 +1,4 @@
+mod application_specific_information;
 mod audit_middleware;
 mod azure_ekm;
 mod bulk_encrypt_decrypt_tests;
@@ -57,3 +58,4 @@ pub(crate) mod test_validate;
 #[cfg(feature = "non-fips")]
 mod ttlv_tests;
 mod wrap_certificate_usage_mask;
+pub(crate) mod x509_fixtures;

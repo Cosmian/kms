@@ -461,7 +461,15 @@ HSS/LMS ([RFC 8554](https://www.rfc-editor.org/rfc/rfc8554), approved by
 [NIST SP 800-208](https://csrc.nist.gov/pubs/sp/800/208/final)) signs with one-time keys whose
 counter must never be reused. The KMS **verifies only**: it stores HSS/LMS public keys and answers
 `SignatureVerify`, but refuses HSS/LMS private keys (`Feature_Not_Supported`), key generation and
-`Sign`. A replicated KMS cannot guarantee that a one-time key is used once.
+`Sign` in software. A replicated KMS cannot guarantee that a one-time key is used once.
+
+Keys generated and kept in an HSM are the exception (non-FIPS builds): `CreateKeyPair` with an
+`hsm::<slot>::<id>` private key id and the `hss-parameters` vendor attribute generates the key pair
+with PKCS#11 3.1 `CKM_HSS_KEY_PAIR_GEN` (sensitive, non-extractable, non-copyable), and `Sign` runs
+in the HSM with `CKM_HSS`. The HSM keeps the one-time-key counter, reported as KMIP `Usage Limits`;
+an exhausted key is refused with `Permission_Denied`. `Sign` is refused with an HSS key whose
+`CKA_EXTRACTABLE` or `CKA_COPYABLE` is not false. The HSM key must not be cloned or restored on
+another HSM.
 
 ![HSS/LMS SignatureVerify: one OpenSSL LMS verification per HSS level](diagrams/algorithms_hss-lms-verify.svg)
 

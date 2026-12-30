@@ -25,7 +25,7 @@ use cosmian_kmip::{
         kmip_objects::{Object, ObjectType, PrivateKey, PublicKey, SymmetricKey},
         kmip_types::{
             CryptographicAlgorithm, CryptographicDomainParameters, KeyFormatType, RecommendedCurve,
-            RotateName, RotateNameType, VendorAttributeValue,
+            RotateName, RotateNameType, UsageLimits, UsageLimitsUnit, VendorAttributeValue,
         },
     },
 };
@@ -40,7 +40,7 @@ use crate::{
     KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, ObjectWithMetadata, ObjectsStore,
     RotationSchedule, RsaOaepRewrap, SigningAlgorithm, SigningKeyMetadata, Sp800108Derivation,
     UserId,
-    crypto_oracle::{EncryptedContent, KeyMetadata, KeyUsageFlags},
+    crypto_oracle::{EncryptedContent, HssKeyState, KeyMetadata, KeyUsageFlags},
 };
 
 /// Key pair kinds an HSM can create, for the error of an unrecognized algorithm.
@@ -48,8 +48,8 @@ use crate::{
 const SUPPORTED_HSM_KEYPAIRS: &str =
     "RSA and elliptic-curve (EC/ECDSA/ECDH, Ed25519, Ed448) key pairs";
 #[cfg(feature = "non-fips")]
-const SUPPORTED_HSM_KEYPAIRS: &str = "RSA and elliptic-curve (EC/ECDSA/ECDH, secp256k1, secp192k1, \
-                                      Ed25519, Ed448, X25519) key pairs";
+const SUPPORTED_HSM_KEYPAIRS: &str = "RSA, elliptic-curve (EC/ECDSA/ECDH, secp256k1, secp192k1, \
+                                      Ed25519, Ed448, X25519) and HSS/LMS key pairs";
 
 /// Map an `EcCurve` (HSM interface curve enum) to the corresponding KMIP `RecommendedCurve`.
 /// FIPS-approved NIST prime curves and the Edwards curves (`EdDSA`) are always covered; the
@@ -645,7 +645,7 @@ impl ObjectsStore for HsmStore {
         operations: &[AtomicOperation],
     ) -> InterfaceResult<Vec<String>> {
         if let Some((uid, _object, attributes, mut tags, algorithm)) =
-            is_asymmetric_keypair_creation(operations)
+            is_asymmetric_keypair_creation(operations, &self.vendor_id)?
         {
             debug!("Creating {algorithm:?} keypair with uid: {uid}");
             if !self.is_admin(user) {
@@ -664,6 +664,8 @@ impl ObjectsStore for HsmStore {
                 HsmKeypairAlgorithm::Secp256k1 | HsmKeypairAlgorithm::X25519 => 256,
                 #[cfg(feature = "non-fips")]
                 HsmKeypairAlgorithm::Secp192k1 => 192,
+                #[cfg(feature = "non-fips")]
+                HsmKeypairAlgorithm::Hss(parameters) => parameters.cryptographic_length(),
             };
             // PKCS#11 generates both key objects from one shared tag set. Include both
             // system tags so private and public provider discovery can find the pair.
@@ -685,7 +687,7 @@ impl ObjectsStore for HsmStore {
                     .map_err(|e| {
                         InterfaceError::InvalidRequest(format!("Invalid key length: {e}"))
                     })?,
-                    attributes.sensitive.unwrap_or(false),
+                    algorithm.is_always_sensitive() || attributes.sensitive.unwrap_or(false),
                     &tags,
                 )
                 .await?;
@@ -1245,6 +1247,13 @@ impl CryptoOracle for HsmStore {
                             .to_owned(),
                     ));
                 }
+                #[cfg(feature = "non-fips")]
+                Some(KeyType::HssPrivateKey | KeyType::HssPublicKey) => {
+                    return Err(InterfaceError::InvalidRequest(
+                        "HSS/LMS keys cannot be used to encrypt: they only support Sign/Verify"
+                            .to_owned(),
+                    ));
+                }
             }
         };
         ensure_key_wrap_supported(&cryptographic_algorithm, &supported_algorithms, slot_id)?;
@@ -1301,6 +1310,14 @@ impl CryptoOracle for HsmStore {
                     KeyType::EcPrivateKey | KeyType::EcPublicKey => {
                         return Err(InterfaceError::InvalidRequest(
                             "EC keys cannot be used to decrypt: EC keys only support Sign/Verify"
+                                .to_owned(),
+                        ));
+                    }
+                    #[cfg(feature = "non-fips")]
+                    KeyType::HssPrivateKey | KeyType::HssPublicKey => {
+                        return Err(InterfaceError::InvalidRequest(
+                            "HSS/LMS keys cannot be used to decrypt: they only support \
+                             Sign/Verify"
                                 .to_owned(),
                         ));
                     }
@@ -1516,9 +1533,11 @@ impl CryptoOracle for HsmStore {
             let key_type = match metadata.key_type.clone() {
                 KeyType::RsaPrivateKey => KeyType::RsaPrivateKey,
                 KeyType::EcPrivateKey => KeyType::EcPrivateKey,
+                #[cfg(feature = "non-fips")]
+                KeyType::HssPrivateKey => KeyType::HssPrivateKey,
                 other => {
                     return Err(InterfaceError::InvalidRequest(format!(
-                        "Sign: key {uid} is a {other:?}, expected an RSA or EC private key"
+                        "Sign: key {uid} is a {other:?}, expected an RSA, EC or HSS private key"
                     )));
                 }
             };
@@ -1562,9 +1581,11 @@ impl CryptoOracle for HsmStore {
                 | KeyType::RsaPrivateKey
                 | KeyType::EcPublicKey
                 | KeyType::EcPrivateKey) => key_type,
+                #[cfg(feature = "non-fips")]
+                key_type @ (KeyType::HssPublicKey | KeyType::HssPrivateKey) => key_type,
                 other => {
                     return Err(InterfaceError::InvalidRequest(format!(
-                        "SignatureVerify: key {uid} is a {other:?}, expected an RSA or EC key"
+                        "SignatureVerify: key {uid} is a {other:?}, expected an RSA, EC or HSS key"
                     )));
                 }
             };
@@ -1820,6 +1841,20 @@ fn build_sensitive_stub_attributes(meta: &KeyMetadata) -> Attributes {
             ec_curve_to_usage_mask(meta.curve, ObjectType::PublicKey),
             ec_key_format_type(ObjectType::PublicKey),
         ),
+        #[cfg(feature = "non-fips")]
+        KeyType::HssPrivateKey => (
+            CryptographicAlgorithm::HSS_LMS,
+            ObjectType::PrivateKey,
+            CryptographicUsageMask::Sign,
+            KeyFormatType::Raw,
+        ),
+        #[cfg(feature = "non-fips")]
+        KeyType::HssPublicKey => (
+            CryptographicAlgorithm::HSS_LMS,
+            ObjectType::PublicKey,
+            CryptographicUsageMask::Verify,
+            KeyFormatType::Raw,
+        ),
     };
     let usage_mask = meta
         .usage
@@ -1834,10 +1869,43 @@ fn build_sensitive_stub_attributes(meta: &KeyMetadata) -> Attributes {
         sensitive: Some(meta.sensitive),
         rotate_name: meta.rotate_name.as_deref().map(RotateName::text),
         rotate_generation: meta.rotate_generation,
+        usage_limits: meta.hss.as_ref().and_then(hss_usage_limits),
         ..Attributes::default()
     };
     apply_schedule_and_validity(&mut attributes, meta);
     attributes
+}
+
+/// The remaining signatures of an HSS/LMS private key as KMIP Usage Limits (unit `Object`):
+/// the Count is `CKA_HSS_KEYS_REMAINING`, read from the HSM on every retrieve.
+fn hss_usage_limits(state: &HssKeyState) -> Option<UsageLimits> {
+    Some(UsageLimits {
+        usage_limits_unit: UsageLimitsUnit::Object,
+        usage_limits_count: Some(i64::try_from(state.keys_remaining?).unwrap_or(i64::MAX)),
+        usage_limits_total: i64::try_from(state.parameters.total_signatures()).unwrap_or(i64::MAX),
+    })
+}
+
+/// A Raw HSS/LMS key object: the RFC 8554 §6.1 public key, or no bytes for the private key
+/// that never leaves the HSM.
+#[cfg(feature = "non-fips")]
+fn hss_raw_key_object(object_type: ObjectType, bytes: &[u8], attributes: Attributes) -> Object {
+    let key_block = KeyBlock {
+        key_format_type: KeyFormatType::Raw,
+        key_compression_type: None,
+        cryptographic_algorithm: Some(CryptographicAlgorithm::HSS_LMS),
+        cryptographic_length: attributes.cryptographic_length,
+        key_value: Some(KeyValue::Structure {
+            key_material: KmipKeyMaterial::ByteString(Zeroizing::new(bytes.to_vec()).into()),
+            attributes: Some(Box::new(attributes)),
+        }),
+        key_wrapping_data: None,
+    };
+    if object_type == ObjectType::PrivateKey {
+        Object::PrivateKey(PrivateKey { key_block })
+    } else {
+        Object::PublicKey(PublicKey { key_block })
+    }
 }
 
 /// Build a stub KMIP `Object` for a non-extractable (sensitive) HSM key.
@@ -1980,6 +2048,27 @@ fn build_sensitive_stub_object(meta: &KeyMetadata) -> Object {
                 })
             }
         }
+        #[cfg(feature = "non-fips")]
+        KeyType::HssPrivateKey | KeyType::HssPublicKey => {
+            let object_type = if meta.key_type == KeyType::HssPrivateKey {
+                ObjectType::PrivateKey
+            } else {
+                ObjectType::PublicKey
+            };
+            hss_raw_key_object(
+                object_type,
+                &[],
+                Attributes {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::HSS_LMS),
+                    cryptographic_length: Some(length),
+                    object_type: Some(object_type),
+                    key_format_type: Some(KeyFormatType::Raw),
+                    sensitive: Some(meta.sensitive),
+                    usage_limits: meta.hss.as_ref().and_then(hss_usage_limits),
+                    ..Attributes::default()
+                },
+            )
+        }
     }
 }
 
@@ -2045,6 +2134,16 @@ fn build_find_attributes(meta: &Option<KeyMetadata>, filter: HsmObjectFilter) ->
                 attrs.object_type = Some(ObjectType::PublicKey);
                 attrs.key_format_type = Some(ec_key_format_type(ObjectType::PublicKey));
                 attrs.cryptographic_domain_parameters = m.curve.map(ec_domain_parameters_for_curve);
+            }
+            #[cfg(feature = "non-fips")]
+            KeyType::HssPrivateKey | KeyType::HssPublicKey => {
+                attrs.cryptographic_algorithm = Some(CryptographicAlgorithm::HSS_LMS);
+                attrs.object_type = Some(if m.key_type == KeyType::HssPrivateKey {
+                    ObjectType::PrivateKey
+                } else {
+                    ObjectType::PublicKey
+                });
+                attrs.key_format_type = Some(KeyFormatType::Raw);
             }
         }
     } else {
@@ -2217,8 +2316,15 @@ fn check_basic_compatibility(
 /// - the attributes of the private key
 /// - the `HsmKeypairAlgorithm` to delegate key generation to (RSA or EC)
 #[cfg(not(feature = "non-fips"))]
-const fn hsm_keypair_algorithm(attributes: &Attributes) -> Option<HsmKeypairAlgorithm> {
-    match attributes.cryptographic_algorithm {
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "same signature as the non-fips twin, which refuses HSS/LMS without parameters"
+)]
+const fn hsm_keypair_algorithm(
+    attributes: &Attributes,
+    _vendor_id: &str,
+) -> InterfaceResult<Option<HsmKeypairAlgorithm>> {
+    Ok(match attributes.cryptographic_algorithm {
         Some(CryptographicAlgorithm::RSA) => Some(HsmKeypairAlgorithm::RSA),
         Some(CryptographicAlgorithm::EC | CryptographicAlgorithm::ECDSA) => {
             Some(HsmKeypairAlgorithm::EC)
@@ -2228,12 +2334,29 @@ const fn hsm_keypair_algorithm(attributes: &Attributes) -> Option<HsmKeypairAlgo
         Some(CryptographicAlgorithm::Ed25519) => Some(HsmKeypairAlgorithm::Ed25519),
         Some(CryptographicAlgorithm::Ed448) => Some(HsmKeypairAlgorithm::Ed448),
         _ => None,
-    }
+    })
 }
 
+/// As the FIPS version, plus the non-FIPS curves and HSS/LMS, whose parameter set is read from
+/// the `hss-parameters` vendor attribute of `vendor_id`.
 #[cfg(feature = "non-fips")]
-fn hsm_keypair_algorithm(attributes: &Attributes) -> Option<HsmKeypairAlgorithm> {
-    match attributes.cryptographic_algorithm {
+fn hsm_keypair_algorithm(
+    attributes: &Attributes,
+    vendor_id: &str,
+) -> InterfaceResult<Option<HsmKeypairAlgorithm>> {
+    use cosmian_kmip::kmip_2_1::extra::hss::{HssParameters, VENDOR_ATTR_HSS_PARAMETERS};
+    Ok(match attributes.cryptographic_algorithm {
+        Some(CryptographicAlgorithm::HSS_LMS) => {
+            let parameters = HssParameters::from_attributes(attributes, vendor_id)
+                .map_err(|e| InterfaceError::InvalidRequest(e.to_string()))?
+                .ok_or_else(|| {
+                    InterfaceError::InvalidRequest(format!(
+                        "an HSS/LMS key pair needs the {VENDOR_ATTR_HSS_PARAMETERS} vendor \
+                         attribute"
+                    ))
+                })?;
+            Some(HsmKeypairAlgorithm::Hss(parameters))
+        }
         Some(CryptographicAlgorithm::RSA) => Some(HsmKeypairAlgorithm::RSA),
         Some(CryptographicAlgorithm::ECDH)
             if matches!(
@@ -2282,34 +2405,40 @@ fn hsm_keypair_algorithm(attributes: &Attributes) -> Option<HsmKeypairAlgorithm>
         Some(CryptographicAlgorithm::Ed25519) => Some(HsmKeypairAlgorithm::Ed25519),
         Some(CryptographicAlgorithm::Ed448) => Some(HsmKeypairAlgorithm::Ed448),
         _ => None,
-    }
+    })
 }
 
-fn is_asymmetric_keypair_creation(
-    operations: &[AtomicOperation],
-) -> Option<(
+/// The private key creation of a key pair the HSM can generate, if `operations` hold one.
+///
+/// # Errors
+/// An HSS/LMS key pair without a valid `hss-parameters` vendor attribute.
+type KeypairCreation = (
     String,
     Object,
     Attributes,
     HashSet<String>,
     HsmKeypairAlgorithm,
-)> {
-    operations.iter().find_map(|op| match op {
-        AtomicOperation::Create((uid, _owner, object, attributes, tags, _domain)) => {
-            if object.object_type() != ObjectType::PrivateKey {
-                return None;
-            }
-            let algorithm = hsm_keypair_algorithm(attributes)?;
-            Some((
+);
+
+fn is_asymmetric_keypair_creation(
+    operations: &[AtomicOperation],
+    vendor_id: &str,
+) -> InterfaceResult<Option<KeypairCreation>> {
+    for op in operations {
+        if let AtomicOperation::Create((uid, _owner, object, attributes, tags, _domain)) = op
+            && object.object_type() == ObjectType::PrivateKey
+            && let Some(algorithm) = hsm_keypair_algorithm(attributes, vendor_id)?
+        {
+            return Ok(Some((
                 uid.clone(),
                 object.clone(),
                 attributes.clone(),
                 tags.clone(),
                 algorithm,
-            ))
+            )));
         }
-        _ => None,
-    })
+    }
+    Ok(None)
 }
 
 /// Parse the `uid` into a `(slot_id, key_id)` pair, stripping the given prefix.
@@ -2615,6 +2744,39 @@ fn to_object_with_metadata(
                 String::new(),
             ))
         }
+        #[cfg(feature = "non-fips")]
+        KeyMaterial::HssPublicKey(bytes) => {
+            // RFC 8554 §6.1: u32str(L) || LMS type || LM-OTS type || I (16) || T[1] (m bytes)
+            let m = bytes.len().checked_sub(28).filter(|m| matches!(m, 24 | 32));
+            let length = m.and_then(|m| i32::try_from(8 * m).ok()).ok_or_else(|| {
+                InterfaceError::InvalidRequest(format!(
+                    "HSS/LMS public key {uid}: invalid length {}",
+                    bytes.len()
+                ))
+            })?;
+            let mut attributes = Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::HSS_LMS),
+                cryptographic_length: Some(length),
+                object_type: Some(ObjectType::PublicKey),
+                cryptographic_usage_mask: Some(CryptographicUsageMask::Verify),
+                key_format_type: Some(KeyFormatType::Raw),
+                ..Attributes::default()
+            };
+            let mut tags = hsm_object.tags().clone();
+            tags.insert(SYSTEM_TAG_PUBLIC_KEY.to_owned());
+            attributes
+                .set_tags(vendor_id, tags)
+                .map_err(|e| InterfaceError::InvalidRequest(format!("Invalid tags: {e}")))?;
+            let object = hss_raw_key_object(ObjectType::PublicKey, bytes, attributes.clone());
+            Ok(ObjectWithMetadata::new(
+                uid.to_owned(),
+                object,
+                user.to_owned(),
+                State::Active,
+                attributes,
+                String::new(),
+            ))
+        }
     }
 }
 
@@ -2815,6 +2977,7 @@ mod tests {
             rotate_name: None,
             rotate_generation: None,
             usage: None,
+            hss: None,
         }
     }
 
@@ -3331,6 +3494,134 @@ mod tests {
         Ok(())
     }
 
+    /// An HSS/LMS private key creation on an `hsm::` id reaches the HSM with the parameter set of
+    /// the `hss-parameters` vendor attribute, `8 * m` bits, and always sensitive; without the
+    /// vendor attribute it is refused before reaching the HSM.
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "tests: a panic is the failure signal"
+    )]
+    async fn test_atomic_create_hss_keypair_is_sensitive_with_parameters() -> InterfaceResult<()> {
+        use cosmian_kmip::kmip_2_1::extra::hss::{HssParameters, VENDOR_ATTR_HSS_PARAMETERS};
+
+        let text = "LMS_SHA256_M24_H10/LMOTS_SHA256_N24_W4,LMS_SHA256_M24_H5/LMOTS_SHA256_N24_W8";
+        let parameters: HssParameters = text
+            .parse()
+            .map_err(|e: cosmian_kmip::KmipError| InterfaceError::Default(e.to_string()))?;
+        let mut mock = MockHsm::new();
+        mock.expect_create_keypair()
+            .withf(move |slot, ids, algorithm, bits, sensitive, _tags| {
+                *slot == 0
+                    && ids.private == b"k"
+                    && matches!(algorithm, HsmKeypairAlgorithm::Hss(p) if *p == parameters)
+                    && *bits == 192
+                    && *sensitive
+            })
+            .times(1)
+            .returning(|_, _, _, _, _, _| Ok(()));
+        mock.expect_supports_key_dates().return_const(false);
+        let store = HsmStore::new(Arc::new(mock), &["admin".to_owned()], "cosmian", "hsm");
+        let object = Object::PrivateKey(cosmian_kmip::kmip_2_1::kmip_objects::PrivateKey {
+            key_block: cosmian_kmip::kmip_2_1::kmip_data_structures::KeyBlock {
+                key_format_type: KeyFormatType::Raw,
+                key_compression_type: None,
+                key_value: None,
+                cryptographic_algorithm: None,
+                cryptographic_length: None,
+                key_wrapping_data: None,
+            },
+        });
+        let create = |attributes: Attributes| {
+            crate::AtomicOperation::Create((
+                "hsm::0::k".to_owned(),
+                UserId::from("admin"),
+                object.clone(),
+                attributes,
+                HashSet::new(),
+                String::new(),
+            ))
+        };
+        let without_parameters = Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::HSS_LMS),
+            cryptographic_length: Some(192),
+            sensitive: Some(false),
+            ..Attributes::default()
+        };
+        let mut with_parameters = without_parameters.clone();
+        with_parameters.set_vendor_attribute(
+            "cosmian",
+            VENDOR_ATTR_HSS_PARAMETERS,
+            VendorAttributeValue::TextString(text.to_owned()),
+        );
+        let admin = UserId::from("admin");
+        let Err(InterfaceError::InvalidRequest(message)) =
+            store.atomic(&admin, &[create(without_parameters)]).await
+        else {
+            return Err(InterfaceError::Default(
+                "an HSS key pair without parameters must be refused".to_owned(),
+            ));
+        };
+        assert!(message.contains(VENDOR_ATTR_HSS_PARAMETERS), "{message}");
+        let ids = store.atomic(&admin, &[create(with_parameters)]).await?;
+        assert_eq!(ids, ["hsm::0::k", "hsm::0::k_pk"]);
+        Ok(())
+    }
+
+    /// A sensitive HSS/LMS private key reports its remaining signatures as Usage Limits, the
+    /// Total being the capacity of the parameter set (`2^(5+5)`).
+    #[cfg(feature = "non-fips")]
+    #[test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "tests: a panic is the failure signal"
+    )]
+    fn test_hss_stub_attributes_report_usage_limits() -> InterfaceResult<()> {
+        use cosmian_kmip::kmip_2_1::kmip_types::{UsageLimits, UsageLimitsUnit};
+
+        use crate::HssKeyState;
+
+        let parameters = "LMS_SHA256_M32_H5/LMOTS_SHA256_N32_W8,LMS_SHA256_M32_H5/\
+                          LMOTS_SHA256_N32_W8"
+            .parse()
+            .map_err(|e: cosmian_kmip::KmipError| InterfaceError::Default(e.to_string()))?;
+        let meta = KeyMetadata {
+            key_type: KeyType::HssPrivateKey,
+            sensitive: true,
+            hss: Some(HssKeyState {
+                parameters,
+                keys_remaining: Some(1000),
+            }),
+            ..test_metadata("k", HashSet::new())
+        };
+        let attributes = build_sensitive_stub_attributes(&meta);
+        assert_eq!(
+            attributes.cryptographic_algorithm,
+            Some(CryptographicAlgorithm::HSS_LMS)
+        );
+        assert_eq!(attributes.object_type, Some(ObjectType::PrivateKey));
+        assert_eq!(attributes.sensitive, Some(true));
+        assert_eq!(
+            attributes.usage_limits,
+            Some(UsageLimits {
+                usage_limits_unit: UsageLimitsUnit::Object,
+                usage_limits_count: Some(1000),
+                usage_limits_total: 1024,
+            })
+        );
+        let object = build_sensitive_stub_object(&meta);
+        assert_eq!(object.object_type(), ObjectType::PrivateKey);
+        assert_eq!(
+            object
+                .attributes()
+                .ok()
+                .and_then(|a| a.usage_limits.clone()),
+            attributes.usage_limits
+        );
+        Ok(())
+    }
+
     #[test]
     fn test_hsm_object_filter_accepts_ecdh_filters() {
         let attrs = Attributes {
@@ -3372,6 +3663,7 @@ mod tests {
                 rotate_name: None,
                 rotate_generation: None,
                 usage: None,
+                hss: None,
             }))
         });
 
@@ -3404,6 +3696,7 @@ mod tests {
                 rotate_name: None,
                 rotate_generation: None,
                 usage: None,
+                hss: None,
             }))
         });
 
@@ -3551,6 +3844,7 @@ mod tests {
             rotate_name: None,
             rotate_generation: None,
             usage: None,
+            hss: None,
         };
 
         let attrs = build_sensitive_stub_attributes(&meta);
@@ -3876,6 +4170,7 @@ mod tests {
                 rotate_name: None,
                 rotate_generation: None,
                 usage: None,
+                hss: None,
             };
             assert_eq!(build_sensitive_stub_object(&meta).object_type(), expected);
         }
@@ -3915,6 +4210,7 @@ mod characterization_tests {
             rotate_name: None,
             rotate_generation: None,
             usage: None,
+            hss: None,
         }
     }
 

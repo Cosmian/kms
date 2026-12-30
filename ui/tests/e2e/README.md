@@ -5,17 +5,18 @@ End-to-end tests validating the UI → WASM → KMIP → KMS pipeline.
 ## FIPS mode
 
 Run `mise run test:ui --variant fips` to execute the suite
-against a FIPS-mode KMS server. Six spec files are automatically skipped in
+against a FIPS-mode KMS server. Seven spec files are automatically skipped in
 FIPS mode because they exercise algorithms that are not NIST-approved:
 
-| Skipped spec          | Reason                                                                            |
-| --------------------- | --------------------------------------------------------------------------------- |
-| `covercrypt-flow`     | Covercrypt is a non-FIPS algorithm                                                |
-| `fpe`                 | FPE-FF1 is a non-FIPS algorithm                                                   |
-| `tokenize`            | Anonymization endpoints are non-FIPS only                                         |
-| `pgp-key-flow`        | OpenPGP is not available in FIPS mode                                             |
-| `non-fips-algorithms` | Camellia, ARIA, SM4 and Brainpool are non-FIPS only                               |
-| `pqc-hss-lms-verify`  | HSS/LMS verification is non-FIPS only (no LMS in the OpenSSL FIPS provider 3.5.9) |
+| Skipped spec             | Reason                                                                                               |
+| ------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `covercrypt-flow`        | Covercrypt is a non-FIPS algorithm                                                                   |
+| `fpe`                    | FPE-FF1 is a non-FIPS algorithm                                                                      |
+| `tokenize`               | Anonymization endpoints are non-FIPS only                                                            |
+| `pgp-key-flow`           | OpenPGP is not available in FIPS mode                                                                |
+| `non-fips-algorithms`    | Camellia, ARIA, SM4 and Brainpool are non-FIPS only                                                  |
+| `pqc-hss-lms-verify`     | HSS/LMS verification is non-FIPS only (no LMS in the OpenSSL FIPS provider 3.5.9)                    |
+| `pqc-hss-lms-hsm-create` | HSS/LMS key creation on an HSM is non-FIPS only (its FIPS test checks that `hss-lms` is not offered) |
 
 In addition, specific individual tests inside otherwise-FIPS-compatible spec files
 are skipped because the underlying algorithm is not FIPS 140-3 approved:
@@ -375,7 +376,12 @@ identifier) and the Locate State filter offering only the six KMIP states (no `A
 graph LR
     A[Navigate Locate] --> B[Search]
     B --> C[View results table]
+    C --> D[Load more: next batch of 1000]
 ```
+
+"Load more" mocks the Locate responses (a full batch of 1000 identifiers without `LocatedItems`, then a short
+batch) and checks the appended count, the skip of an identifier already listed, and that a short batch or a real
+search with few matches offers no "Load more".
 
 ### locate-filters
 
@@ -654,6 +660,21 @@ Covers HSS/LMS (NIST SP 800-208) verification with the RFC 8554 Appendix F Test 
 signature, `Invalid` for a signature with one flipped bit, and refusal of a file that is not an HSS
 public key. On Windows the Valid and Invalid tests are skipped: the vcpkg OpenSSL of Windows builds has
 no LMS, so the server refuses the import.
+
+### pqc-hss-lms-hsm-create
+
+```mermaid
+graph LR
+    A[Select HSS/LMS HSM only] --> B[HSM key id + parameter set fields]
+    B --> C[Software key id] --> D{Feature_Not_Supported}
+    B --> E[Invalid parameter set] --> F{Parser error}
+    B --> G[Empty key id] --> H{Form validation}
+```
+
+Covers the `hss-lms` option of the PQC key creation form (non-FIPS): the E2E server has no HSM with
+`CKM_HSS`, so a software key id is refused by the server, an invalid `hss-parameters` value shows the
+WASM parser error, and an empty HSM key id is blocked by the form. In FIPS mode it checks that the
+option is not offered.
 
 ## Cloud Integrations
 

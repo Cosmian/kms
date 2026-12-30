@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use assert_cmd::prelude::CommandCargoExt;
 use cosmian_kms_cli_actions::reexport::{
     cosmian_kms_client::reexport::cosmian_kms_client_utils::import_utils::ImportKeyFormat,
     cosmian_kms_crypto::kat_vectors::{HssLmsVerifyGroup, hss_lms_verify_groups},
@@ -135,4 +136,130 @@ mod verification {
         );
         Ok(())
     }
+}
+
+/// Two-level SHA-256/256 parameter set accepted by `--hss-parameters`.
+const HSS_PARAMETERS: &str =
+    "LMS_SHA256_M32_H10/LMOTS_SHA256_N32_W4,LMS_SHA256_M32_H5/LMOTS_SHA256_N32_W8";
+
+/// `ckms pqc keys create` with `args`: stdout on success, stderr on failure.
+fn pqc_keys_create(conf: &str, args: &[&str]) -> CosmianResult<String> {
+    let mut cmd = std::process::Command::cargo_bin(crate::tests::PROG_NAME)?;
+    cmd.env(crate::config::CKMS_CONF_ENV, conf)
+        .arg(SUB_COMMAND)
+        .args(["keys", "create"])
+        .args(args);
+    let output = crate::tests::utils::recover_cmd_logs(&mut cmd);
+    if output.status.success() {
+        return Ok(String::from_utf8(output.stdout)?);
+    }
+    Err(CosmianError::Default(String::from_utf8(output.stderr)?))
+}
+
+fn pqc_keys_create_error(conf: &str, args: &[&str]) -> String {
+    pqc_keys_create(conf, args)
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_default()
+}
+
+/// A valid `hss-lms` request reaches the server, which refuses a software (non-HSM) key id.
+#[tokio::test]
+async fn test_pqc_hss_lms_create_software_key_refused_ckms() -> CosmianResult<()> {
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+    let error = pqc_keys_create_error(
+        &conf,
+        &[
+            "-a",
+            "hss-lms",
+            "--hss-parameters",
+            HSS_PARAMETERS,
+            "hss-software-key",
+        ],
+    );
+    assert!(
+        error.contains("software HSS/LMS keys are not supported"),
+        "{error}"
+    );
+    Ok(())
+}
+
+/// Missing or malformed `--hss-parameters`, a missing key id and `--hss-parameters` on
+/// another algorithm are refused by the CLI.
+#[tokio::test]
+async fn test_pqc_hss_lms_create_invalid_arguments_ckms() -> CosmianResult<()> {
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+    let nine_levels = ["LMS_SHA256_M32_H5/LMOTS_SHA256_N32_W8"; 9].join(",");
+    for (name, args, expected) in [
+        (
+            "missing parameters",
+            vec!["-a", "hss-lms", "hsm::0::hss"],
+            "requires --hss-parameters",
+        ),
+        (
+            "missing key id",
+            vec!["-a", "hss-lms", "--hss-parameters", HSS_PARAMETERS],
+            "requires --hss-parameters and the HSM private key id",
+        ),
+        (
+            "wrong case",
+            vec![
+                "-a",
+                "hss-lms",
+                "--hss-parameters",
+                "lms_sha256_m32_h5/LMOTS_SHA256_N32_W8",
+                "hsm::0::hss",
+            ],
+            "unknown LMS type 'lms_sha256_m32_h5'",
+        ),
+        (
+            "no slash",
+            vec![
+                "-a",
+                "hss-lms",
+                "--hss-parameters",
+                "LMS_SHA256_M32_H5",
+                "hsm::0::hss",
+            ],
+            "is not <LMS type>/<LM-OTS type>",
+        ),
+        (
+            "hash mismatch",
+            vec![
+                "-a",
+                "hss-lms",
+                "--hss-parameters",
+                "LMS_SHA256_M32_H5/LMOTS_SHA256_N24_W8",
+                "hsm::0::hss",
+            ],
+            "use different hash functions",
+        ),
+        (
+            "nine levels",
+            vec![
+                "-a",
+                "hss-lms",
+                "--hss-parameters",
+                &nine_levels,
+                "hsm::0::hss",
+            ],
+            "9 levels, at most 8",
+        ),
+        (
+            "parameters with ml-dsa-44",
+            vec!["-a", "ml-dsa-44", "--hss-parameters", HSS_PARAMETERS],
+            "apply only to hss-lms",
+        ),
+        (
+            "key id with ml-dsa-44",
+            vec!["-a", "ml-dsa-44", "hsm::0::hss"],
+            "apply only to hss-lms",
+        ),
+    ] {
+        let error = pqc_keys_create_error(&conf, &args);
+        assert!(error.contains(expected), "{name}: {error}");
+    }
+    Ok(())
 }

@@ -1,0 +1,98 @@
+name = "Application Specific Information: several instances"
+description = """
+Non-regression for #1858 (KMIP 2.1 §4.4, multiple instances permitted): Create accepts two \
+Application Specific Information instances and Get Attributes returns both; Locate matches one \
+stored instance per requested instance; Add Attribute adds an instance, Set Attribute refuses \
+several (§6.1.51), Modify Attribute needs a Current Attribute to pick one (§6.1.34) and Delete \
+Attribute removes the instance it names (§6.1.13).
+"""
+
+[[steps]]
+operation = "Create"
+request = "step01_create_two_instances.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step02_get_attributes.json"
+assert_success = true
+assert_count = { ApplicationNamespace = 2 }
+[steps.assert_any_field]
+ApplicationNamespace = "vec-1858-a"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step02_get_attributes.json"
+assert_success = true
+[steps.assert_any_field]
+ApplicationNamespace = "vec-1858-b"
+
+[[steps]]
+operation = "Locate"
+request = "step03_locate_by_second_instance.json"
+assert_success = true
+[steps.assert_any_field]
+UniqueIdentifier = "{{key_id}}"
+
+[[steps]]
+operation = "Locate"
+request = "step04_locate_cross_instance.json"
+assert_success = true
+[steps.assert_none_field]
+UniqueIdentifier = "{{key_id}}"
+
+[[steps]]
+operation = "AddAttribute"
+request = "step05_add_attribute.json"
+assert_success = true
+
+[[steps]]
+operation = "GetAttributes"
+request = "step02_get_attributes.json"
+assert_success = true
+assert_count = { ApplicationNamespace = 3 }
+
+[[steps]]
+operation = "SetAttribute"
+request = "step06_set_attribute_several.json"
+assert_success = false
+assert_error_reason = "Multi_Valued_Attribute"
+
+[[steps]]
+operation = "ModifyAttribute"
+request = "step07_modify_without_current.json"
+assert_success = false
+assert_error_reason = "Invalid_Field"
+
+[[steps]]
+operation = "ModifyAttribute"
+request = "step08_modify_with_current.json"
+assert_success = true
+
+[[steps]]
+operation = "GetAttributes"
+request = "step02_get_attributes.json"
+assert_success = true
+assert_count = { ApplicationNamespace = 3 }
+[steps.assert_any_field]
+ApplicationData = "data-b2"
+
+[[steps]]
+operation = "DeleteAttribute"
+request = "step09_delete_one_instance.json"
+assert_success = true
+
+[[steps]]
+operation = "GetAttributes"
+request = "step02_get_attributes.json"
+assert_success = true
+assert_count = { ApplicationNamespace = 2 }
+[steps.assert_none_field]
+ApplicationNamespace = "vec-1858-a"
+
+[[steps]]
+operation = "Destroy"
+request = "step10_destroy.json"
+assert_success = true

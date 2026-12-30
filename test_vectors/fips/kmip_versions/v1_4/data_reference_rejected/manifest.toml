@@ -1,0 +1,13 @@
+name = "KMIP 1.4 Data reference rejected"
+description = """
+Non-regression for #1852: KMIP 1.4 defines Data as a Byte String only, so a Data sent as an \
+Enumeration is refused with Invalid Message instead of being read as one byte.
+"""
+wire_format = "binary"
+kmip_version = [1, 4]
+
+[[steps]]
+operation = "Hash (Data = Enumeration 3)"
+request = "step1_hash_enum.json"
+assert_success = false
+assert_error_reason = "Invalid_Message"

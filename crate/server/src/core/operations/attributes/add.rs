@@ -151,6 +151,14 @@ pub(crate) async fn add_attribute(
                 }
                 names.push(name);
             }
+            Attribute::ApplicationSpecificInformation(asi) => {
+                // Multi-instance (KMIP 2.1 §4.4): each Add creates one more instance.
+                trace!("ApplicationSpecificInformation: {asi}");
+                attributes
+                    .application_specific_information
+                    .get_or_insert_with(Vec::new)
+                    .push(asi);
+            }
             Attribute::Description(description) => {
                 trace!("Description: {:?}", description);
                 if attributes.description.is_some() {

@@ -23,7 +23,7 @@ use super::policy::{
     apply_hsm_validity_date, apply_kmip_tag_edit, chacha20_iv_length_pin,
     check_chacha20_iv_length_unchanged, check_deactivation_date_state, check_grant,
     check_read_only, check_rotation_attribute, check_sql_rotate_name, check_vendor_attribute,
-    parse_kmip_user_tags, read_only_error, validity_date_attribute,
+    parse_kmip_user_tags, read_only_error, set_single_instance, validity_date_attribute,
 };
 use crate::{
     core::{
@@ -274,23 +274,15 @@ pub(super) async fn set_on_object(
             }
             Attribute::Name(name) => {
                 trace!("Set Attribute: Name: {}", name);
-                let names = attributes.name.get_or_insert(vec![]);
-                match names.len() {
-                    0 => names.push(name),
-                    1 => {
-                        if let Some(first) = names.first_mut() {
-                            *first = name;
-                        }
-                    }
-                    _ => {
-                        return Err(KmsError::Kmip21Error(
-                            ErrorReason::Multi_Valued_Attribute,
-                            "SetAttribute: Name has several instances; use ModifyAttribute with a \
-                             Current Attribute or DeleteAttribute"
-                                .to_owned(),
-                        ));
-                    }
-                }
+                set_single_instance(&mut attributes.name, name, "Name")?;
+            }
+            Attribute::ApplicationSpecificInformation(asi) => {
+                trace!("Set Attribute: ApplicationSpecificInformation: {}", asi);
+                set_single_instance(
+                    &mut attributes.application_specific_information,
+                    asi,
+                    "ApplicationSpecificInformation",
+                )?;
             }
         }
     }
