@@ -1,0 +1,8 @@
+name = "Negative: Create Key Pair - HSS/LMS outside an HSM"
+description = "HSS/LMS private keys are stateful (NIST SP 800-208): the KMS creates them only in an HSM with CKM_HSS (hsm:: private key id). A software CreateKeyPair, or any in a FIPS build, fails with Feature_Not_Supported"
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_key_pair.json"
+assert_success = false
+assert_error_reason = "Feature_Not_Supported"

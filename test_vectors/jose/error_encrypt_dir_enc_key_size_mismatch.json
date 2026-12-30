@@ -1,0 +1,17 @@
+{
+  "_comment": "Encrypt with alg=dir enc=A128GCM on an AES-256 key must return 400 — with dir the key is the CEK, whose size enc fixes (RFC 7518 §5.3)",
+  "type": "expect_error",
+  "endpoint": "/v1/crypto/encrypt",
+  "setup_key": {
+    "kty": "oct",
+    "alg": "A256GCM"
+  },
+  "body": {
+    "kid": "$KID",
+    "alg": "dir",
+    "enc": "A128GCM",
+    "data": "dGVzdA"
+  },
+  "expected_status": 400,
+  "expected_error": "bad_request"
+}

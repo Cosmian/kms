@@ -1,0 +1,13 @@
+{
+  "_comment": "Key lifecycle: create AKP ML-DSA-44 key pair (RFC 9964 §4) → sign/verify ML-DSA-44 → delete → verify gone",
+  "type": "key_lifecycle",
+  "algorithm": "ML-DSA-44",
+  "operation": "sign",
+  "request": {
+    "data_plaintext": "lifecycle test payload for ML-DSA-44 signature"
+  },
+  "key": {
+    "kty": "AKP",
+    "alg": "ML-DSA-44"
+  }
+}

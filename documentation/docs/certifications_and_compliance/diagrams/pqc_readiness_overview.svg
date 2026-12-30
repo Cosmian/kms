@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="548" viewBox="0 0 820 548" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
   <title id="t">Post-quantum readiness of the Eviden KMS: keys, TLS, policy, audit log and inventory</title>
-  <desc id="d">The Eviden KMS splits its post-quantum capabilities in two zones. Available: PQC keys (ML-KEM, ML-DSA, SLH-DSA, hybrid KEM), hybrid PQC TLS, the PQC KMIP policy preset, ML-DSA signed audit log checkpoints and the build-time CBOM. Not yet available: managed-key CBOM inventory (#1369), ML-DSA JWT verification (#1671) and LMS/XMSS verification (#1673).</desc>
+  <desc id="d">The Eviden KMS splits its post-quantum capabilities in two zones. Available: PQC keys (ML-KEM, ML-DSA, SLH-DSA, hybrid KEM), hybrid PQC TLS, the PQC KMIP policy preset, ML-DSA signed audit log checkpoints, the build-time CBOM and verify-only HSS/LMS signature verification (non-FIPS builds). Not yet available: managed-key CBOM inventory (#1369), ML-DSA JWT verification (#1671) and XMSS verification (#1673).</desc>
   <defs>
     <style>
       .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
@@ -78,10 +78,16 @@
     <text class="s" x="404" y="336" text-anchor="middle">checkpoints</text>
     <rect x="362" y="366" width="84" height="20" rx="10" fill="#e9f7ec" stroke="#1a7f37"/>
     <text class="st" x="404" y="380" text-anchor="middle" fill="#1a7f37">Available</text>
-    <rect x="156" y="412" width="240" height="104" rx="10" fill="#fff" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
-    <text class="t" x="276" y="438" text-anchor="middle">Build-time CBOM</text>
-    <rect x="234" y="486" width="84" height="20" rx="10" fill="#e9f7ec" stroke="#1a7f37"/>
-    <text class="st" x="276" y="500" text-anchor="middle" fill="#1a7f37">Available</text>
+    <rect x="28" y="412" width="240" height="104" rx="10" fill="#fff" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="148" y="438" text-anchor="middle">Build-time CBOM</text>
+    <rect x="106" y="486" width="84" height="20" rx="10" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="st" x="148" y="500" text-anchor="middle" fill="#1a7f37">Available</text>
+    <rect x="284" y="412" width="240" height="104" rx="10" fill="#fff" stroke="#1a7f37" stroke-width="1.5" filter="url(#sh)"/>
+    <text class="t" x="404" y="438" text-anchor="middle">HSS/LMS verification</text>
+    <text class="s" x="404" y="456" text-anchor="middle">verify-only, non-FIPS</text>
+    <text class="s" x="404" y="472" text-anchor="middle">(#1673)</text>
+    <rect x="362" y="486" width="84" height="20" rx="10" fill="#e9f7ec" stroke="#1a7f37"/>
+    <text class="st" x="404" y="500" text-anchor="middle" fill="#1a7f37">Available</text>
     <rect x="580" y="172" width="212" height="104" rx="10" fill="#fff" stroke="#d4a72c" stroke-width="1.5" stroke-dasharray="6 4" filter="url(#sh)"/>
     <text class="t" x="686" y="198" text-anchor="middle">Managed-key CBOM</text>
     <text class="s" x="686" y="216" text-anchor="middle">inventory (#1369)</text>
@@ -93,7 +99,7 @@
     <rect x="622" y="366" width="128" height="20" rx="10" fill="#fff8c5" stroke="#d4a72c"/>
     <text class="st" x="686" y="380" text-anchor="middle" fill="#9a6700">Not yet available</text>
     <rect x="580" y="412" width="212" height="104" rx="10" fill="#fff" stroke="#d4a72c" stroke-width="1.5" stroke-dasharray="6 4" filter="url(#sh)"/>
-    <text class="t" x="686" y="438" text-anchor="middle">LMS/XMSS</text>
+    <text class="t" x="686" y="438" text-anchor="middle">XMSS</text>
     <text class="s" x="686" y="456" text-anchor="middle">verification (#1673)</text>
     <rect x="622" y="486" width="128" height="20" rx="10" fill="#fff8c5" stroke="#d4a72c"/>
     <text class="st" x="686" y="500" text-anchor="middle" fill="#9a6700">Not yet available</text>

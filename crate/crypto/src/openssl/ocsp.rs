@@ -31,6 +31,8 @@ use time::OffsetDateTime;
 
 pub use super::crl::CrlReasonCode;
 use super::{
+    drain_error_queue,
+    ffi::ffi_error,
     ocsp_ffi::{
         self, ASN1_GENERALIZEDTIME_free, ASN1_GENERALIZEDTIME_set, ASN1_INTEGER_to_BN,
         ASN1_STRING_get0_data, ASN1_STRING_length, BN_bn2hex, BN_free, CRL_REASON_AA_COMPROMISE,
@@ -224,7 +226,7 @@ pub fn parse_ocsp_request(request_der: &[u8]) -> Result<Vec<ParsedOcspQuery>, Cr
         // SAFETY: i is in [0, count), req is non-null.
         let one_req = unsafe { ocsp_ffi::OCSP_request_onereq_get0(req.as_ptr(), i) };
         if one_req.is_null() {
-            return Err(CryptoError::Default(format!(
+            return Err(ffi_error(format_args!(
                 "OCSP_request_onereq_get0 returned null for index {i}"
             )));
         }
@@ -232,7 +234,7 @@ pub fn parse_ocsp_request(request_der: &[u8]) -> Result<Vec<ParsedOcspQuery>, Cr
         // SAFETY: one_req is non-null.
         let cid = unsafe { ocsp_ffi::OCSP_onereq_get0_id(one_req) };
         if cid.is_null() {
-            return Err(CryptoError::Default(format!(
+            return Err(ffi_error(format_args!(
                 "OCSP_onereq_get0_id returned null for index {i}"
             )));
         }
@@ -277,7 +279,8 @@ pub fn verify_issuer_hashes_match_ca(
         let ref_cid =
             unsafe { ocsp_ffi::OCSP_cert_to_id(md.as_ptr(), ptr::null(), ca_cert.as_ptr()) };
         if ref_cid.is_null() {
-            return Ok(false);
+            // A client-chosen `hashAlgorithm` reaches this failure: drain its errors.
+            return Ok(drain_error_queue(false));
         }
         let _cid_guard = CidGuard(ref_cid);
 
@@ -398,7 +401,7 @@ pub fn build_ocsp_response(
     // SAFETY: OCSP_BASICRESP_new returns null on OOM.
     let brsp = unsafe { openssl_sys::OCSP_BASICRESP_new() };
     if brsp.is_null() {
-        return Err(CryptoError::Default("OCSP_BASICRESP_new failed".to_owned()));
+        return Err(ffi_error("OCSP_BASICRESP_new failed"));
     }
     // SAFETY: `brsp` is non-null and freshly allocated; `OcspBasicResponse` frees it.
     let brsp = unsafe { OcspBasicResponse::from_ptr(brsp) };
@@ -412,18 +415,14 @@ pub fn build_ocsp_response(
     // SAFETY: ASN1_GENERALIZEDTIME_set allocates a new object when first arg is null.
     let this_update = unsafe { ASN1_GENERALIZEDTIME_set(ptr::null_mut(), now_epoch) };
     if this_update.is_null() {
-        return Err(CryptoError::Default(
-            "ASN1_GENERALIZEDTIME_set (thisUpdate) failed".to_owned(),
-        ));
+        return Err(ffi_error("ASN1_GENERALIZEDTIME_set (thisUpdate) failed"));
     }
     let _this_update_guard = GeneralizedTimeGuard(this_update);
 
     // SAFETY: ASN1_GENERALIZEDTIME_set allocates a new object when first arg is null.
     let next_update = unsafe { ASN1_GENERALIZEDTIME_set(ptr::null_mut(), next_epoch) };
     if next_update.is_null() {
-        return Err(CryptoError::Default(
-            "ASN1_GENERALIZEDTIME_set (nextUpdate) failed".to_owned(),
-        ));
+        return Err(ffi_error("ASN1_GENERALIZEDTIME_set (nextUpdate) failed"));
     }
     let _next_update_guard = GeneralizedTimeGuard(next_update);
 
@@ -490,7 +489,7 @@ pub fn build_ocsp_response(
     };
 
     if signed != 1 {
-        return Err(CryptoError::Default("OCSP_basic_sign failed".to_owned()));
+        return Err(ffi_error("OCSP_basic_sign failed"));
     }
 
     // ── Wrap in OcspResponse ─────────────────────────────────────────────────────
@@ -533,8 +532,8 @@ fn add_single_response(
         // SAFETY: ASN1_GENERALIZEDTIME_set allocates a new object.
         let gt = unsafe { ASN1_GENERALIZEDTIME_set(ptr::null_mut(), rt_epoch) };
         if gt.is_null() {
-            return Err(CryptoError::Default(
-                "ASN1_GENERALIZEDTIME_set (revocationTime) failed".to_owned(),
+            return Err(ffi_error(
+                "ASN1_GENERALIZEDTIME_set (revocationTime) failed",
             ));
         }
         Ok(gt)
@@ -560,9 +559,7 @@ fn add_single_response(
     }
 
     if single.is_null() {
-        return Err(CryptoError::Default(
-            "OCSP_basic_add1_status failed".to_owned(),
-        ));
+        return Err(ffi_error("OCSP_basic_add1_status failed"));
     }
     Ok(())
 }
@@ -671,9 +668,7 @@ fn handle_nonce(
             // SAFETY: nonce.as_ptr() is valid for len bytes; OCSP_add1_basic_nonce copies the data.
             let rc = unsafe { ocsp_ffi::OCSP_basic_add1_nonce(brsp, nonce.as_ptr(), len) };
             if rc != 1 {
-                return Err(CryptoError::Default(
-                    "OCSP_add1_basic_nonce failed".to_owned(),
-                ));
+                return Err(ffi_error("OCSP_add1_basic_nonce failed"));
             }
         }
         _ => { /* Optional with no nonce — nothing to do */ }
@@ -697,9 +692,7 @@ fn add_archive_cutoff(
     // SAFETY: ASN1_GENERALIZEDTIME_set allocates when first arg is null.
     let cutoff_gt = unsafe { ASN1_GENERALIZEDTIME_set(ptr::null_mut(), cutoff_epoch) };
     if cutoff_gt.is_null() {
-        return Err(CryptoError::Default(
-            "ASN1_GENERALIZEDTIME_set (archiveCutoff) failed".to_owned(),
-        ));
+        return Err(ffi_error("ASN1_GENERALIZEDTIME_set (archiveCutoff) failed"));
     }
     let _gt_guard = GeneralizedTimeGuard(cutoff_gt);
 
@@ -718,6 +711,7 @@ fn add_archive_cutoff(
     };
     if rc != 1 {
         // Non-fatal: archive-cutoff is informational only.
+        drain_error_queue(());
     }
     Ok(())
 }
@@ -743,8 +737,8 @@ fn extract_query_from_cert_id(
         )
     };
     if rc != 1 || name_hash_ptr.is_null() || key_hash_ptr.is_null() || serial_ptr.is_null() {
-        return Err(CryptoError::Default(
-            "OCSP_id_get0_info failed or returned null fields".to_owned(),
+        return Err(ffi_error(
+            "OCSP_id_get0_info failed or returned null fields",
         ));
     }
 
@@ -791,15 +785,13 @@ fn extract_serial_hex(cid: *mut openssl_sys::OCSP_CERTID) -> Result<String, Cryp
         )
     };
     if rc != 1 || serial_ptr.is_null() {
-        return Err(CryptoError::Default(
-            "OCSP_id_get0_info failed to extract serial".to_owned(),
-        ));
+        return Err(ffi_error("OCSP_id_get0_info failed to extract serial"));
     }
 
     // SAFETY: serial_ptr is non-null and borrowed from cid.
     let bn = unsafe { ASN1_INTEGER_to_BN(serial_ptr, ptr::null_mut()) };
     if bn.is_null() {
-        return Err(CryptoError::Default("ASN1_INTEGER_to_BN failed".to_owned()));
+        return Err(ffi_error("ASN1_INTEGER_to_BN failed"));
     }
     // SAFETY: bn is non-null; BN_bn2hex returns a malloc'd string.
     let hex_ptr = unsafe { BN_bn2hex(bn) };
@@ -807,7 +799,7 @@ fn extract_serial_hex(cid: *mut openssl_sys::OCSP_CERTID) -> Result<String, Cryp
     unsafe { BN_free(bn) };
 
     if hex_ptr.is_null() {
-        return Err(CryptoError::Default("BN_bn2hex failed".to_owned()));
+        return Err(ffi_error("BN_bn2hex failed"));
     }
 
     // SAFETY: hex_ptr is a valid NUL-terminated ASCII string.
@@ -917,6 +909,7 @@ mod tests {
     use time::OffsetDateTime;
 
     use super::*;
+    use crate::openssl::assert_leaves_error_queue_empty;
 
     /// Generate a self-signed CA certificate + private key for testing.
     fn create_test_ca() -> (X509, openssl::pkey::PKey<openssl::pkey::Private>) {
@@ -1381,6 +1374,42 @@ mod tests {
         let queries = parse_ocsp_request(&req.to_der().expect("to_der")).expect("parse");
         assert!(verify_issuer_hashes_match_ca(&queries, &sub).expect("verify"));
         assert!(!verify_issuer_hashes_match_ca(&queries, &root).expect("verify"));
+    }
+
+    #[test]
+    fn test_verify_issuer_hashes_match_ca_drains_the_error_queue() {
+        let (ca, _) = create_test_ca();
+        let req_der = build_request_with_digest(&ca, MessageDigest::sha256());
+        let mut queries = parse_ocsp_request(&req_der).expect("parse_ocsp_request");
+        assert!(
+            assert_leaves_error_queue_empty(|| verify_issuer_hashes_match_ca(&queries, &ca))
+                .expect("verify")
+        );
+        // OpenSSL resolves SHAKE128 but `OCSP_cert_to_id` cannot digest with it (no default
+        // output length), so a client-chosen `hashAlgorithm` makes the FFI call fail.
+        let good = queries.first().expect("one query").clone();
+        let shake = ParsedOcspQuery {
+            hash_algorithm_nid: Nid::SHAKE128.as_raw(),
+            ..good.clone()
+        };
+        let undefined = ParsedOcspQuery {
+            hash_algorithm_nid: Nid::UNDEF.as_raw(),
+            ..good
+        };
+        for bad in [shake.clone(), undefined] {
+            assert!(
+                !assert_leaves_error_queue_empty(|| verify_issuer_hashes_match_ca(
+                    std::slice::from_ref(&bad),
+                    &ca
+                ))
+                .expect("verify")
+            );
+        }
+        queries.push(shake);
+        assert!(
+            !assert_leaves_error_queue_empty(|| verify_issuer_hashes_match_ca(&queries, &ca))
+                .expect("verify")
+        );
     }
 
     #[test]

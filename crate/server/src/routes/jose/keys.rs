@@ -13,12 +13,12 @@ use cosmian_kms_server_database::reexport::{
             kmip_objects::{Object, PrivateKey, PublicKey, SymmetricKey},
             kmip_operations::{Destroy, Import, ImportResponse, Operation, Revoke, SetAttribute},
             kmip_types::{
-                KeyFormatType, Link, LinkType, LinkedObjectIdentifier, RecommendedCurve,
-                UniqueIdentifier,
+                CryptographicAlgorithm, KeyFormatType, Link, LinkType, LinkedObjectIdentifier,
+                RecommendedCurve, UniqueIdentifier,
             },
             requests::{
-                EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request,
-                import_object_request, symmetric_key_create_request,
+                EcKeyUsage, create_ec_key_pair_request, create_pqc_key_pair_request,
+                create_rsa_key_pair_request, import_object_request, symmetric_key_create_request,
             },
         },
     },
@@ -120,8 +120,9 @@ pub(crate) async fn create_key(
             "EC" => generate_ec_key_pair(&kms, &user, &body).await,
             "RSA" => generate_rsa_key_pair(&kms, &user, &body).await,
             "OKP" => generate_okp_key_pair(&kms, &user, &body).await,
+            "AKP" => generate_akp_key_pair(&kms, &user, &body).await,
             other => Err(CryptoApiError::BadRequest(format!(
-                "Unsupported key type '{other}'. Supported: oct, EC, RSA, OKP. \
+                "Unsupported key type '{other}'. Supported: oct, EC, RSA, OKP, AKP. \
                  alg={alg_str}"
             ))),
         }
@@ -170,14 +171,14 @@ pub(crate) async fn delete_key(
     Ok(HttpResponse::NoContent().finish())
 }
 
-/// Public JWK members (`x`, `y`, `n`, `e`) of the generated public key `kid_public`.
+/// Public JWK members (`x`, `y`, `n`, `e`, `pub`) of the generated public key `kid_public`.
 ///
 /// All `None` for a curve without a JWK form (e.g. Ed448, secp256k1).
 async fn public_jwk_members(
     kms: &KMS,
     user: &UserId,
     kid_public: &str,
-) -> Result<[Option<String>; 4], CryptoApiError> {
+) -> Result<[Option<String>; 5], CryptoApiError> {
     let owm = Box::pin(retrieve_object_for_operation(
         ObjectHandle::from(kid_public),
         KmipOperation::Get,
@@ -192,14 +193,20 @@ async fn public_jwk_members(
     let Some(jwk) = crate::routes::jwks::object_to_jwk(kid_public, &object, owm.attributes())
         .map_err(CryptoApiError::from)?
     else {
-        return Ok([None, None, None, None]);
+        return Ok([None, None, None, None, None]);
     };
     let member = |name: &str| {
         jwk.get(name)
             .and_then(serde_json::Value::as_str)
             .map(ToOwned::to_owned)
     };
-    Ok([member("x"), member("y"), member("n"), member("e")])
+    Ok([
+        member("x"),
+        member("y"),
+        member("n"),
+        member("e"),
+        member("pub"),
+    ])
 }
 
 // ─── Internal: symmetric key generation ─────────────────────────────────────
@@ -261,6 +268,7 @@ async fn generate_symmetric_key(
         y: None,
         n: None,
         e: None,
+        pub_key: None,
     })
 }
 
@@ -279,6 +287,7 @@ async fn generate_ec_key_pair(
 
     let recommended_curve = curve_from_crv(crv)?;
     let alg = body.alg.as_deref();
+    ensure_es_alg_on_curve(alg, crv)?;
 
     let tags: &[&str] = if kms.params.jwks_endpoint.auto_tag {
         &[JWKS_TAG]
@@ -337,7 +346,7 @@ async fn generate_ec_key_pair(
 
     let kid = resp.private_key_unique_identifier.to_string();
     let kid_public = resp.public_key_unique_identifier.to_string();
-    let [x, y, n, e] = public_jwk_members(kms, user, &kid_public).await?;
+    let [x, y, n, e, pub_key] = public_jwk_members(kms, user, &kid_public).await?;
 
     let key_ops = alg.map_or_else(
         || vec!["sign".to_owned(), "verify".to_owned()],
@@ -355,6 +364,7 @@ async fn generate_ec_key_pair(
         y,
         n,
         e,
+        pub_key,
     })
 }
 
@@ -433,7 +443,7 @@ async fn generate_rsa_key_pair(
 
     let kid = resp.private_key_unique_identifier.to_string();
     let kid_public = resp.public_key_unique_identifier.to_string();
-    let [x, y, n, e] = public_jwk_members(kms, user, &kid_public).await?;
+    let [x, y, n, e, pub_key] = public_jwk_members(kms, user, &kid_public).await?;
 
     let key_ops = alg.map_or_else(
         || vec!["sign".to_owned(), "verify".to_owned()],
@@ -451,6 +461,7 @@ async fn generate_rsa_key_pair(
         y,
         n,
         e,
+        pub_key,
     })
 }
 
@@ -547,7 +558,7 @@ async fn generate_okp_key_pair(
 
     let kid = resp.private_key_unique_identifier.to_string();
     let kid_public = resp.public_key_unique_identifier.to_string();
-    let [x, y, n, e] = public_jwk_members(kms, user, &kid_public).await?;
+    let [x, y, n, e, pub_key] = public_jwk_members(kms, user, &kid_public).await?;
 
     let key_ops = alg.map_or_else(
         || vec!["sign".to_owned(), "verify".to_owned()],
@@ -565,6 +576,69 @@ async fn generate_okp_key_pair(
         y,
         n,
         e,
+        pub_key,
+    })
+}
+
+// ─── Internal: AKP (ML-DSA-44) key pair generation ──────────────────────────
+
+/// RFC 9964 §4: an AKP key carries a required `alg` and no curve; ML-DSA-44 is the only
+/// JOSE ML-DSA `alg` this API signs with.
+async fn generate_akp_key_pair(
+    kms: &KMS,
+    user: &UserId,
+    body: &KeyCreateRequest,
+) -> Result<KeyCreateResponse, CryptoApiError> {
+    if body.alg.as_deref() != Some("ML-DSA-44") {
+        return Err(CryptoApiError::BadRequest(
+            "Field 'alg' must be 'ML-DSA-44' for AKP keys (RFC 9964).".to_owned(),
+        ));
+    }
+    if body.crv.is_some() {
+        return Err(CryptoApiError::BadRequest(
+            "Field 'crv' is not allowed for AKP keys (RFC 9964).".to_owned(),
+        ));
+    }
+
+    let tags: &[&str] = if kms.params.jwks_endpoint.auto_tag {
+        &[JWKS_TAG]
+    } else {
+        &[]
+    };
+    let create_req = create_pqc_key_pair_request(
+        kms.vendor_id(),
+        tags,
+        CryptographicAlgorithm::MLDSA_44,
+        false,
+    )
+    .map_err(|e| CryptoApiError::InternalError(e.to_string()))?;
+
+    enforce_kmip_algorithm_policy_for_request(
+        &kms.params,
+        &Operation::CreateKeyPair(Box::new(create_req.clone())),
+    )
+    .map_err(CryptoApiError::from)?;
+    let resp = kms
+        .create_key_pair(create_req, user)
+        .await
+        .map_err(CryptoApiError::from)?;
+
+    let kid = resp.private_key_unique_identifier.to_string();
+    let kid_public = resp.public_key_unique_identifier.to_string();
+    let [.., pub_key] = public_jwk_members(kms, user, &kid_public).await?;
+
+    Ok(KeyCreateResponse {
+        kid,
+        kid_public: Some(kid_public),
+        kty: "AKP".to_owned(),
+        alg: body.alg.clone(),
+        crv: None,
+        key_ops: vec!["sign".to_owned(), "verify".to_owned()],
+        x: None,
+        y: None,
+        n: None,
+        e: None,
+        pub_key,
     })
 }
 
@@ -681,6 +755,7 @@ async fn import_symmetric_key(
         y: None,
         n: None,
         e: None,
+        pub_key: None,
     })
 }
 
@@ -806,6 +881,7 @@ async fn import_ec_key(
     let _recommended_curve = curve_from_crv(crv)?;
     let nid = nid_from_crv(crv)?;
     let alg = body.alg.as_deref();
+    ensure_es_alg_on_curve(alg, crv)?;
 
     let d_bytes = b64_decode("d", d_str)?;
 
@@ -953,6 +1029,7 @@ async fn import_ec_key(
         y: None,
         n: None,
         e: None,
+        pub_key: None,
     })
 }
 
@@ -1085,6 +1162,7 @@ async fn import_rsa_key(
         y: None,
         n: None,
         e: None,
+        pub_key: None,
     })
 }
 
@@ -1212,6 +1290,7 @@ async fn import_rsa_public_key(
         y: None,
         n: None,
         e: None,
+        pub_key: None,
     })
 }
 
@@ -1344,6 +1423,7 @@ async fn import_okp_key(
         y: None,
         n: None,
         e: None,
+        pub_key: None,
     })
 }
 
@@ -1361,11 +1441,30 @@ pub(crate) fn nid_from_crv(crv: &str) -> Result<Nid, CryptoApiError> {
     }
 }
 
+/// Reject an `ES*` `alg` on a curve other than the one it signs on (RFC 7518 §3.4).
+fn ensure_es_alg_on_curve(alg: Option<&str>, crv: &str) -> Result<(), CryptoApiError> {
+    let Some(alg) = alg else {
+        return Ok(());
+    };
+    let required = match alg {
+        "ES256" => "P-256",
+        "ES384" => "P-384",
+        "ES512" => "P-521",
+        _ => return Ok(()),
+    };
+    if crv != required {
+        return Err(CryptoApiError::BadRequest(format!(
+            "Algorithm '{alg}' requires crv '{required}', not '{crv}' (RFC 7518 §3.4)."
+        )));
+    }
+    Ok(())
+}
+
 /// Derive `key_ops` strings from a JOSE algorithm.
 fn key_ops_from_alg(alg: &str) -> Vec<String> {
     match alg {
         "RS256" | "RS384" | "RS512" | "PS256" | "PS384" | "PS512" | "ES256" | "ES384" | "ES512"
-        | "EdDSA" | "MLDSA44" | "HS256" | "HS384" | "HS512" => {
+        | "EdDSA" | "HS256" | "HS384" | "HS512" => {
             vec!["sign".to_owned(), "verify".to_owned()]
         }
         // ECDH-ES* key management — the static key is used to derive bits, not to
@@ -1381,6 +1480,14 @@ fn key_ops_from_alg(alg: &str) -> Vec<String> {
 /// Rejects mismatches like `kty=RSA` + `alg=ES256` which could lead to
 /// algorithm confusion or key confusion attacks.
 fn validate_alg_kty_consistency(alg: &str, kty: &str) -> Result<(), CryptoApiError> {
+    // Up to 5.31 `OKP` + `MLDSA44` created an Ed25519 key (#1886).
+    if alg == "MLDSA44" {
+        return Err(CryptoApiError::BadRequest(
+            "Algorithm 'MLDSA44' cannot create or import a key: ML-DSA-44 keys use kty 'AKP' \
+             and alg 'ML-DSA-44' (RFC 9964)."
+                .to_owned(),
+        ));
+    }
     let valid = match kty {
         "oct" => matches!(
             alg,
@@ -1396,8 +1503,9 @@ fn validate_alg_kty_consistency(alg: &str, kty: &str) -> Result<(), CryptoApiErr
         ),
         "OKP" => matches!(
             alg,
-            "EdDSA" | "MLDSA44" | "ECDH-ES" | "ECDH-ES+A128KW" | "ECDH-ES+A256KW"
+            "EdDSA" | "ECDH-ES" | "ECDH-ES+A128KW" | "ECDH-ES+A256KW"
         ),
+        "AKP" => alg == "ML-DSA-44",
         _ => false, // Unknown kty will be rejected downstream
     };
     if !valid {
@@ -1406,4 +1514,60 @@ fn validate_alg_kty_consistency(alg: &str, kty: &str) -> Result<(), CryptoApiErr
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ensure_es_alg_on_curve, validate_alg_kty_consistency};
+
+    /// #1886: `OKP` + `MLDSA44` created an Ed25519 key; ML-DSA-44 keys are `AKP` (RFC 9964).
+    #[test]
+    fn ml_dsa_44_keys_are_akp_only() {
+        validate_alg_kty_consistency("ML-DSA-44", "AKP").unwrap();
+        validate_alg_kty_consistency("EdDSA", "OKP").unwrap();
+        for (alg, kty) in [
+            ("MLDSA44", "OKP"),
+            ("MLDSA44", "AKP"),
+            ("MLDSA44", "oct"),
+            ("MLDSA44", "EC"),
+            ("MLDSA44", "RSA"),
+            ("ML-DSA-44", "OKP"),
+            ("ML-DSA-44", "EC"),
+            ("ml-dsa-44", "AKP"),
+            ("ML-DSA-65", "AKP"),
+            ("EdDSA", "AKP"),
+            ("", "AKP"),
+        ] {
+            assert!(
+                validate_alg_kty_consistency(alg, kty).is_err(),
+                "alg {alg:?} with kty {kty:?} must be rejected"
+            );
+        }
+    }
+
+    /// RFC 7518 §3.4: each `ES*` algorithm signs on one curve.
+    #[test]
+    fn es_alg_must_match_crv() {
+        for (alg, crv) in [
+            (Some("ES256"), "P-256"),
+            (Some("ES384"), "P-384"),
+            (Some("ES512"), "P-521"),
+            (Some("ECDH-ES"), "P-384"),
+            (None, "P-521"),
+        ] {
+            assert!(ensure_es_alg_on_curve(alg, crv).is_ok(), "{alg:?} on {crv}");
+        }
+        for (alg, crv) in [
+            ("ES384", "P-256"),
+            ("ES512", "P-256"),
+            ("ES256", "P-384"),
+            ("ES256", "P-521"),
+            ("ES256", "p-256"),
+        ] {
+            assert!(
+                ensure_es_alg_on_curve(Some(alg), crv).is_err(),
+                "{alg} on {crv} must be rejected"
+            );
+        }
+    }
 }

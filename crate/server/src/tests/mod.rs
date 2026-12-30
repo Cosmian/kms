@@ -17,6 +17,8 @@ mod enrollment_tests;
 pub(crate) mod google_cse;
 mod health_endpoint;
 mod hsm;
+#[cfg(feature = "non-fips")]
+mod hss_lms_tests;
 mod issuer_profile_tests;
 mod jose;
 mod jwks_endpoint;
@@ -56,3 +58,4 @@ pub(crate) mod test_validate;
 #[cfg(feature = "non-fips")]
 mod ttlv_tests;
 mod wrap_certificate_usage_mask;
+pub(crate) mod x509_fixtures;

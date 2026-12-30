@@ -15,7 +15,8 @@ use serde::Deserialize;
 use super::{
     CryptoApiError, CryptoResult, JoseAlgorithm, VerifyRequest,
     VerifyResponse as CryptoVerifyResponse, b64_decode, ecdsa_coord_size, ecdsa_p1363_to_der,
-    ensure_json_object, jose_to_kmip_params, jws_signing_input,
+    ensure_json_object, ensure_jws_alg_matches_key, jose_to_kmip_params, jws_signing_input,
+    stored_key,
 };
 use crate::{
     core::{KMS, operations::algorithm_policy::enforce_kmip_algorithm_policy_for_request},
@@ -110,6 +111,9 @@ pub(crate) async fn verify(
         &Operation::SignatureVerify(verify_req.clone()),
     )
     .map_err(CryptoApiError::from)?;
+    // The KMIP layer verifies with the key's own scheme: a header `alg` naming another one
+    // must not be reported valid (#1886).
+    ensure_jws_alg_matches_key(alg, &*stored_key(&kms, &user, &kid).await?)?;
     let valid = match kms.signature_verify(verify_req, &user).await {
         Ok(resp) => matches!(resp.validity_indicator, Some(ValidityIndicator::Valid)),
         // The key cannot verify at all (wrong type or usage mask): a caller error, not a

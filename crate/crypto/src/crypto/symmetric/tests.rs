@@ -485,7 +485,10 @@ fn aes_gcm_streaming_iv_available_after_first_data() {
     let mut stream = SymCipher::Aes128Gcm
         .gcm_stream_cipher_generated_iv(&key, &[])
         .unwrap();
-    assert_eq!(stream.update(&[]).unwrap(), Vec::<u8>::new());
+    assert_eq!(
+        crate::openssl::assert_leaves_error_queue_empty(|| stream.update(&[])).unwrap(),
+        Vec::<u8>::new()
+    );
     assert!(stream.generated_iv().is_none());
     stream.update(b"first part").unwrap();
     assert_eq!(stream.generated_iv().unwrap().len(), AES_128_GCM_IV_LENGTH);

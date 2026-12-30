@@ -1,11 +1,17 @@
-use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::{
-        BlockCipherMode, CryptographicUsageMask, HashingAlgorithm, PaddingMethod,
+use cosmian_kms_server_database::reexport::{
+    cosmian_kmip::{
+        kmip_0::kmip_types::{
+            BlockCipherMode, CryptographicUsageMask, HashingAlgorithm, PaddingMethod,
+        },
+        kmip_2_1::{
+            kmip_attributes::Attributes,
+            kmip_types::{
+                CryptographicAlgorithm, CryptographicParameters, DigitalSignatureAlgorithm,
+                RecommendedCurve,
+            },
+        },
     },
-    kmip_2_1::kmip_types::{
-        CryptographicAlgorithm, CryptographicParameters, DigitalSignatureAlgorithm,
-        RecommendedCurve,
-    },
+    cosmian_kms_interfaces::ObjectWithMetadata,
 };
 use serde::{Deserialize, Serialize};
 
@@ -309,7 +315,7 @@ pub(crate) fn usage_mask_from_alg(alg: &str) -> CryptographicUsageMask {
     match alg {
         // Signature algorithms
         "RS256" | "RS384" | "RS512" | "PS256" | "PS384" | "PS512" | "ES256" | "ES384" | "ES512"
-        | "EdDSA" | "MLDSA44" => CryptographicUsageMask::Sign | CryptographicUsageMask::Verify,
+        | "EdDSA" => CryptographicUsageMask::Sign | CryptographicUsageMask::Verify,
         // MAC algorithms
         "HS256" | "HS384" | "HS512" => {
             CryptographicUsageMask::MACGenerate | CryptographicUsageMask::MACVerify
@@ -370,6 +376,138 @@ pub(crate) fn jose_oaep_hashes(
             "jose_oaep_hashes called with non-OAEP alg '{other}'"
         ))),
     }
+}
+
+// ─── alg ↔ stored key binding ───────────────────────────────────────────────
+
+/// Curve an `ES*` algorithm signs on (RFC 7518 §3.4); `None` for any other algorithm.
+pub(crate) const fn es_curve(alg: JoseAlgorithm) -> Option<RecommendedCurve> {
+    match alg {
+        JoseAlgorithm::ES256 => Some(RecommendedCurve::P256),
+        JoseAlgorithm::ES384 => Some(RecommendedCurve::P384),
+        JoseAlgorithm::ES512 => Some(RecommendedCurve::P521),
+        _ => None,
+    }
+}
+
+/// Whether the JWS `alg` may sign or verify with a stored key of algorithm `key_alg` on `curve`.
+///
+/// The KMIP layer picks the signature scheme from the key type, so a JWS header `alg` that
+/// does not match the key would mislabel the signature.
+fn jws_alg_accepts(
+    alg: JoseAlgorithm,
+    key_alg: CryptographicAlgorithm,
+    curve: Option<RecommendedCurve>,
+) -> bool {
+    use CryptographicAlgorithm as A;
+    match alg {
+        JoseAlgorithm::RS256
+        | JoseAlgorithm::RS384
+        | JoseAlgorithm::RS512
+        | JoseAlgorithm::PS256
+        | JoseAlgorithm::PS384
+        | JoseAlgorithm::PS512 => key_alg == A::RSA,
+        // Keys created without `alg` are `EC`, PKCS#8 imports are `ECDH`: the usage mask,
+        // checked by KMIP, decides whether they may sign.
+        JoseAlgorithm::ES256 | JoseAlgorithm::ES384 | JoseAlgorithm::ES512 => {
+            matches!(key_alg, A::EC | A::ECDSA | A::ECDH) && curve == es_curve(alg)
+        }
+        // RFC 8037 §3.1
+        JoseAlgorithm::EdDSA => matches!(key_alg, A::Ed25519 | A::Ed448),
+        JoseAlgorithm::MLDSA44 => key_alg == A::MLDSA_44,
+        JoseAlgorithm::HS256 => key_alg == A::HMACSHA256,
+        JoseAlgorithm::HS384 => key_alg == A::HMACSHA384,
+        JoseAlgorithm::HS512 => key_alg == A::HMACSHA512,
+        JoseAlgorithm::Dir
+        | JoseAlgorithm::RsaOaep
+        | JoseAlgorithm::RsaOaep256
+        | JoseAlgorithm::EcdhEs
+        | JoseAlgorithm::EcdhEsA128KW
+        | JoseAlgorithm::EcdhEsA256KW => false,
+    }
+}
+
+/// Whether `dir` with `enc` may use a stored key of algorithm `key_alg` and `bits` length:
+/// the key is the CEK, so it must be AES of the size `enc` fixes (RFC 7518 §5.3).
+fn dir_key_accepts(
+    enc: JoseEncAlgorithm,
+    key_alg: CryptographicAlgorithm,
+    bits: Option<i32>,
+) -> bool {
+    key_alg == CryptographicAlgorithm::AES
+        && bits.and_then(|b| usize::try_from(b).ok()) == Some(cek_size_bytes(enc) * 8)
+}
+
+/// Cryptographic length of a stored key: key block first, then the object attributes.
+fn stored_key_length(owm: &ObjectWithMetadata) -> Option<i32> {
+    owm.object()
+        .key_block()
+        .ok()
+        .and_then(|kb| kb.cryptographic_length)
+        .or_else(|| owm.attributes().cryptographic_length)
+}
+
+/// Curve of a stored key: the recommended curve of the key block attributes, then of the object
+/// attributes (HSM keys), then the length (PKCS#8 imports record no curve).
+fn stored_key_curve(owm: &ObjectWithMetadata) -> Option<RecommendedCurve> {
+    let curve_of = |attributes: &Attributes| {
+        attributes
+            .cryptographic_domain_parameters
+            .as_ref()
+            .and_then(|p| p.recommended_curve)
+    };
+    owm.object()
+        .attributes()
+        .ok()
+        .and_then(curve_of)
+        .or_else(|| curve_of(owm.attributes()))
+        // shortcut: a 256-bit PKCS#8 import without a recorded curve is taken for P-256 (a
+        // secp256k1 one too), record the curve at import if secp256k1 JOSE signing is needed.
+        .or_else(|| match stored_key_length(owm) {
+            Some(256) => Some(RecommendedCurve::P256),
+            Some(384) => Some(RecommendedCurve::P384),
+            Some(521) => Some(RecommendedCurve::P521),
+            _ => None,
+        })
+}
+
+/// 400 error for a JOSE `alg`/`enc` that does not match the stored key.
+fn key_mismatch(
+    name: &str,
+    owm: &ObjectWithMetadata,
+    key_alg: Option<CryptographicAlgorithm>,
+) -> CryptoApiError {
+    let key_alg = key_alg.map_or_else(|| "unknown algorithm".to_owned(), |a| a.to_string());
+    CryptoApiError::BadRequest(format!(
+        "Algorithm '{name}' does not match key '{}' ({key_alg}).",
+        owm.id()
+    ))
+}
+
+/// Reject a JWS `alg` that does not match the stored key `owm` (fail closed when the key
+/// algorithm or, for `ES*`, its curve cannot be resolved).
+pub(crate) fn ensure_jws_alg_matches_key(
+    alg: JoseAlgorithm,
+    owm: &ObjectWithMetadata,
+) -> Result<(), CryptoApiError> {
+    let key_alg = owm.resolve_key_algorithm();
+    if key_alg.is_some_and(|k| jws_alg_accepts(alg, k, stored_key_curve(owm))) {
+        return Ok(());
+    }
+    Err(key_mismatch(alg.as_str(), owm, key_alg))
+}
+
+/// Reject a `dir` `enc` that does not match the stored key `owm` (fail closed when the key
+/// algorithm or length cannot be resolved).
+pub(crate) fn ensure_dir_key_matches_enc(
+    enc: JoseEncAlgorithm,
+    owm: &ObjectWithMetadata,
+) -> Result<(), CryptoApiError> {
+    let key_alg = owm.resolve_key_algorithm();
+    if key_alg.is_some_and(|k| dir_key_accepts(enc, k, stored_key_length(owm))) {
+        return Ok(());
+    }
+    Err(key_mismatch(enc.as_str(), owm, key_alg))
 }
 
 /// Return the CEK size in bytes for a given content-encryption algorithm.
@@ -487,6 +625,96 @@ mod characterization_tests {
             assert!(
                 serde_json::from_value::<JoseAlgorithm>(name.into()).is_err(),
                 "{name:?} must be rejected by serde"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod key_binding_tests {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::{
+        CryptographicAlgorithm as A, RecommendedCurve as C,
+    };
+
+    use super::{JoseAlgorithm as J, JoseEncAlgorithm as E, dir_key_accepts, jws_alg_accepts};
+
+    /// #1886: the JWS `alg` must name the scheme the stored key actually signs with.
+    #[test]
+    fn jws_alg_binds_to_key_algorithm_and_curve() {
+        let accepted = [
+            (J::RS256, A::RSA, None),
+            (J::PS512, A::RSA, None),
+            (J::ES256, A::ECDSA, Some(C::P256)),
+            (J::ES256, A::EC, Some(C::P256)),
+            (J::ES256, A::ECDH, Some(C::P256)),
+            (J::ES384, A::ECDSA, Some(C::P384)),
+            (J::ES512, A::ECDSA, Some(C::P521)),
+            (J::EdDSA, A::Ed25519, Some(C::CURVEED25519)),
+            (J::EdDSA, A::Ed448, Some(C::CURVEED448)),
+            (J::MLDSA44, A::MLDSA_44, None),
+            (J::HS256, A::HMACSHA256, None),
+            (J::HS512, A::HMACSHA512, None),
+        ];
+        for (alg, key_alg, curve) in accepted {
+            assert!(
+                jws_alg_accepts(alg, key_alg, curve),
+                "{alg} on {key_alg:?}/{curve:?} must be accepted"
+            );
+        }
+        let rejected = [
+            // The issue: an Ed25519 signature labelled ML-DSA-44.
+            (J::MLDSA44, A::Ed25519, Some(C::CURVEED25519)),
+            (J::MLDSA44, A::MLDSA_65, None),
+            (J::MLDSA44, A::SLHDSA_SHA2_128s, None),
+            (J::EdDSA, A::MLDSA_44, None),
+            (J::EdDSA, A::RSA, None),
+            (J::RS256, A::Ed25519, Some(C::CURVEED25519)),
+            (J::PS256, A::ECDSA, Some(C::P256)),
+            (J::ES256, A::RSA, None),
+            (J::ES256, A::Ed25519, Some(C::CURVEED25519)),
+            (J::ES256, A::ECDSA, Some(C::P384)),
+            (J::ES384, A::ECDSA, Some(C::P256)),
+            (J::ES512, A::ECDSA, Some(C::P256)),
+            (J::ES256, A::ECDSA, Some(C::SECP256K1)),
+            (J::ES256, A::ECDH, Some(C::CURVE25519)),
+            // Fail closed: no curve.
+            (J::ES256, A::ECDSA, None),
+            (J::HS256, A::HMACSHA384, None),
+            (J::HS256, A::AES, None),
+            (J::RS256, A::AES, None),
+            (J::Dir, A::AES, None),
+            (J::RsaOaep, A::RSA, None),
+            (J::EcdhEs, A::ECDH, Some(C::P256)),
+        ];
+        for (alg, key_alg, curve) in rejected {
+            assert!(
+                !jws_alg_accepts(alg, key_alg, curve),
+                "{alg} on {key_alg:?}/{curve:?} must be rejected"
+            );
+        }
+    }
+
+    /// RFC 7518 §5.3: with `dir` the key is the CEK, whose size `enc` fixes.
+    #[test]
+    fn dir_enc_binds_to_aes_key_length() {
+        for (enc, bits) in [(E::A128GCM, 128), (E::A192GCM, 192), (E::A256GCM, 256)] {
+            assert!(
+                dir_key_accepts(enc, A::AES, Some(bits)),
+                "{enc} on AES-{bits}"
+            );
+        }
+        for (enc, key_alg, bits) in [
+            (E::A128GCM, A::AES, Some(256)),
+            (E::A256GCM, A::AES, Some(128)),
+            (E::A192GCM, A::AES, Some(256)),
+            (E::A256GCM, A::AES, None),
+            (E::A256GCM, A::HMACSHA256, Some(256)),
+            (E::A256GCM, A::RSA, Some(256)),
+            (E::A128GCM, A::AES, Some(-128)),
+        ] {
+            assert!(
+                !dir_key_accepts(enc, key_alg, bits),
+                "{enc} on {key_alg:?}/{bits:?} must be rejected"
             );
         }
     }

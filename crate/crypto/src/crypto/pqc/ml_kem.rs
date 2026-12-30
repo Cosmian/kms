@@ -14,6 +14,7 @@ use super::{ml_kem_algorithm_name, pqc_keygen};
 use crate::{
     crypto::{DerKeyMaterial, DerKeyPolicy, KeyPair, KeyPairIdentity, create_der_key_pair},
     error::CryptoError,
+    openssl::ffi::ffi_error,
 };
 
 /// Create an ML-KEM key pair.
@@ -89,7 +90,7 @@ pub(crate) fn kem_encapsulate<T: HasPublic>(
     // every call below; the output buffers are sized by the preceding size query.
     unsafe {
         if openssl_sys::EVP_PKEY_encapsulate_init(ctx, ptr::null()) != 1 {
-            return Err(CryptoError::Default(format!(
+            return Err(ffi_error(format_args!(
                 "{label} encapsulate: EVP_PKEY_encapsulate_init failed"
             )));
         }
@@ -105,7 +106,7 @@ pub(crate) fn kem_encapsulate<T: HasPublic>(
             ptr::from_mut(&mut secret_len),
         ) != 1
         {
-            return Err(CryptoError::Default(format!(
+            return Err(ffi_error(format_args!(
                 "{label} encapsulate: size query failed"
             )));
         }
@@ -123,7 +124,7 @@ pub(crate) fn kem_encapsulate<T: HasPublic>(
             ptr::from_mut(&mut secret_len),
         ) != 1
         {
-            return Err(CryptoError::Default(format!("{label} encapsulate failed")));
+            return Err(ffi_error(format_args!("{label} encapsulate failed")));
         }
 
         if wrapped_len != expected_wrapped {
@@ -169,7 +170,7 @@ pub(crate) fn kem_decapsulate<T: HasPrivate>(
     // sized by the preceding size query.
     unsafe {
         if openssl_sys::EVP_PKEY_decapsulate_init(ctx, ptr::null()) != 1 {
-            return Err(CryptoError::Default(format!(
+            return Err(ffi_error(format_args!(
                 "{label} decapsulate: EVP_PKEY_decapsulate_init failed"
             )));
         }
@@ -184,7 +185,7 @@ pub(crate) fn kem_decapsulate<T: HasPrivate>(
             ciphertext.len(),
         ) != 1
         {
-            return Err(CryptoError::Default(format!(
+            return Err(ffi_error(format_args!(
                 "{label} decapsulate: size query failed"
             )));
         }
@@ -200,7 +201,7 @@ pub(crate) fn kem_decapsulate<T: HasPrivate>(
             ciphertext.len(),
         ) != 1
         {
-            return Err(CryptoError::Default(format!("{label} decapsulate failed")));
+            return Err(ffi_error(format_args!("{label} decapsulate failed")));
         }
 
         if secret_len != expected_secret {
@@ -218,6 +219,7 @@ mod tests {
     use cosmian_kmip::kmip_2_1::{kmip_attributes::Attributes, kmip_types::KeyFormatType};
 
     use super::*;
+    use crate::openssl::assert_leaves_error_queue_empty;
 
     #[test]
     fn ml_kem_512_roundtrip() {
@@ -372,6 +374,26 @@ mod tests {
             result.is_err(),
             "wrong-size ciphertext must return Err, not panic"
         );
+    }
+
+    #[test]
+    fn ml_kem_decapsulate_drains_the_error_queue() {
+        let (priv_der, pub_der, _bits) =
+            super::super::pqc_keygen("ML-KEM-768", None, None).unwrap();
+        let (ss, ct) = assert_leaves_error_queue_empty(|| ml_kem_encapsulate(&pub_der)).unwrap();
+        let recovered =
+            assert_leaves_error_queue_empty(|| ml_kem_decapsulate(&priv_der, &ct)).unwrap();
+        assert_eq!(recovered, ss);
+        // ML-KEM-768 ciphertexts are 1088 bytes
+        for len in [32, 1087, 1089] {
+            let err =
+                assert_leaves_error_queue_empty(|| ml_kem_decapsulate(&priv_der, &vec![0; len]))
+                    .unwrap_err();
+            assert!(err.to_string().contains("ML-KEM decapsulate"), "{err}");
+        }
+        // right length, random bytes: implicit rejection yields a pseudo-random secret
+        assert_leaves_error_queue_empty(|| ml_kem_decapsulate(&priv_der, &[0x5A; 1088])).unwrap();
+        assert_leaves_error_queue_empty(|| ml_kem_decapsulate(&priv_der, &[])).unwrap_err();
     }
 
     #[test]
