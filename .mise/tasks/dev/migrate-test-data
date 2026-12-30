@@ -57,7 +57,7 @@ fi
 
 # ── 4. Apply each change ──
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf -- "${tmp:?}"' EXIT
 : >"$tmp/empty"
 added=0 merged=0 deleted=0
 WRITTEN=() CONFLICTS=()

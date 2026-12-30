@@ -448,7 +448,7 @@ variants = ["fips", "non-fips"]
 sets = ["kmip_wire", "interop_shared"]
 files = '''
   ^\.mise/tasks/test/interop/kmipkit$
-| ^\.mise/scripts/test/kmipkit/
+| ^\.mise/scripts/test/interop/kmipkit/
 '''
 variants = ["non-fips"]
 
@@ -543,7 +543,7 @@ no-fork-pr = true
 [units.windows-ui]
 strict = true
 sets = ["windows"]
-files = '^ui/ | ^crate/clients/wasm/ | ^crate/server/src/routes/ui_auth\.rs$ | ^\.mise/scripts/windows/test_ui\.ps1$ | ^test_data$ | ^test_vectors/ | ^test_configs/'
+files = '^ui/ | ^crate/clients/wasm/ | ^crate/server/src/routes/ui_auth\.rs$ | ^\.mise/scripts/windows/test_ui\.ps1$ | ^test_data$'
 setup = "windows"
 runners = ["windows-2022"]
 no-fork-pr = true
@@ -551,7 +551,7 @@ no-fork-pr = true
 [units.windows-cng-ksp]
 strict = true
 sets = ["windows"]
-files = '^crate/clients/(cng|pkcs11)/ | ^crate/clients/clap/src/actions/(cng|cng_verify)\.rs$ | ^\.mise/scripts/windows/test_cng_ksp\.ps1$ | ^test_data$ | ^test_vectors/ | ^test_configs/'
+files = '^crate/clients/(cng|pkcs11)/ | ^crate/clients/clap/src/actions/(cng|cng_verify)\.rs$ | ^\.mise/scripts/windows/test_cng_ksp\.ps1$ | ^test_data$'
 setup = "windows"
 runners = ["windows-2022"]
 no-fork-pr = true
@@ -562,6 +562,7 @@ sets = ["windows"]
 files = '''
   ^crate/hsm/
 | ^crate/server/src/tests/
+| ^test_vectors/hsm/
 | ^crate/test_kms_server/src/(hsm_startup_tests|test_server)\.rs$
 | ^\.mise/tasks/test/hsm/(idemia-sphere-simulator|other)$
 | ^\.mise/scripts/windows/(test_hsm_idemia|test_hsm_other|hsm_common|prepare_windows_fips_provider)\.ps1$
@@ -593,7 +594,6 @@ files = '''
 | ^crate/server/src/tests/ekm_provider\.rs$
 | ^test_data$  # submodule pointer: holds the client certificates
 | ^test_configs/  # holds the mTLS fixture ekm_sql_server_mtls.toml
-| ^test_vectors/
 | ^\.mise/scripts/windows/test_ekm_sql_server\.ps1$
 '''
 setup = "windows"

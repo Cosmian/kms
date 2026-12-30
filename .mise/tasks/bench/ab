@@ -7,6 +7,9 @@
 #USAGE flag "-m --mode <m>" env="BENCH_MODE" default="encrypt" help="bench:load mode" { choices "all" "encrypt" "key-creation" "sign-verify" "batch" }
 #USAGE flag "--criterion" env="BENCH_CRITERION" help="Also run the Criterion micro-benchmarks in every arm"
 #USAGE flag "-d --dir <d>" env="BENCH_AB_DIR" default="" help="Work directory outside the repository, kept between runs to reuse the base build (default: ~/.cache/kms-bench-ab)"
+#
+# The HEAD arm runs bench:load in the current checkout, which rewrites the tracked report in
+# documentation/docs/benchmarks/ckms_bench; the task restores it on exit.
 set -euo pipefail
 source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
 source "${MISE_CONFIG_ROOT}/.mise/lib/kms_server.sh"
@@ -29,6 +32,14 @@ require_cmd nix-shell "bench:load builds from source inside nix-shell (see perf-
 require_cmd python3
 case "${AB}/" in "${ROOT}/"*) print_error "--dir must be outside the repository: nested mise configs would mix the two trees." ;; esac
 
+HTTP_PID=""
+cleanup() {
+  [ -z "${HTTP_PID}" ] || kill "${HTTP_PID}" 2>/dev/null || true
+  # Restore the tracked report the HEAD arm overwrote (or deleted, on failure).
+  git -C "${ROOT}" checkout -- documentation/docs/benchmarks/ckms_bench 2>/dev/null || true
+}
+trap cleanup EXIT
+
 print_header "A/B benchmark: ${BASE} vs $(git -C "${ROOT}" rev-parse --short HEAD)"
 df -h "${HOME}" | tail -1
 
@@ -45,7 +56,7 @@ else
 fi
 # No submodules: building and running bench:load needs none, and old pins can be unfetchable.
 mise trust --quiet "${WT}/mise.toml"
-rm -rf "${AB}/www" "${OUT}"
+rm -rf -- "${AB:?}/www" "${OUT:?}"
 mkdir -p "${WWW}" "${OUT}"
 
 # label|tree|kind: the base and the checkout built from source. The package runs from the base tree
@@ -63,7 +74,7 @@ run_arm() {
   local docs="${tree}/documentation/docs/benchmarks/ckms_bench"
   print_header "Round ${round}: ${label}"
   # bench:load replaces this folder on success: never let a stale copy pass for this run.
-  rm -rf "${docs}"
+  rm -rf -- "${docs:?}"
   local args=("${LOAD_ARGS[@]}")
   [ "${kind}" = "src" ] || args+=(--server-version "${DEB}")
   if [ "${kind}" = "deb" ]; then
@@ -93,7 +104,6 @@ done
 PORT="$(kms_pick_free_port)"
 python3 -m http.server --bind 127.0.0.1 --directory "${AB}/www" "${PORT}" >/dev/null 2>&1 &
 HTTP_PID=$!
-trap 'kill "${HTTP_PID}" 2>/dev/null || true' EXIT
 wait_for_port 127.0.0.1 "${PORT}" 15 || print_error "report server did not start"
 
 compare() {

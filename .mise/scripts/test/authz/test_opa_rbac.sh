@@ -23,6 +23,7 @@ set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 source "${SCRIPT_DIR}/../../common.sh"
 source "${SCRIPT_DIR}/../../../lib/kms_server.sh"
+source "${SCRIPT_DIR}/../../../lib/spire_test.sh"
 
 init_build_env "$@"
 setup_test_logging
@@ -34,9 +35,8 @@ KMS_URL="http://127.0.0.1:${KMS_PORT}"
 OPA_PORT="$(kms_pick_free_port)"
 OPA_URL="http://127.0.0.1:${OPA_PORT}"
 OPA_CONTAINER="kms-opa-rbac-test-$$"
-# Pinned by digest, like deploy/rbac_rego/docker-compose.yml: a mutable tag would let an
-# upstream image change decide the policy under test.
-OPA_IMAGE="openpolicyagent/opa:1.22.0-static-debug@sha256:b5dde1457f91dd775a72b7865e6b3d0deb537ddf474726dc356ecb01f970ac4d"
+# Digest-pinned `opa` service of the root docker-compose.yml (single source of truth).
+OPA_IMAGE="$(compose_image opa)"
 
 KMS_PID=""
 SQLITE_PATH=""
@@ -89,42 +89,23 @@ make_jwt() {
 }
 
 # ── KMIP request helpers ──────────────────────────────────────────────────────
-# Both kmip_* helpers strip LD_LIBRARY_PATH before calling curl so the system
-# curl does not load the FIPS OpenSSL 3.1.2 shared library (which is older than
-# the OpenSSL the system libcurl was compiled against).
-# Returns the HTTP status code for a KMIP /kmip/2_1 POST.
-kmip_post_status() {
+# run_isolated strips the Nix OpenSSL environment so the system curl does not load the FIPS
+# OpenSSL 3.1.2 shared library (older than the one the system libcurl was compiled against).
+# kmip_curl <jwt> <body> [curl args...]: POST to /kmip/2_1, with a bearer token when <jwt> is set.
+kmip_curl() {
   local jwt="$1" body="$2"
-  if [ -n "$jwt" ]; then
-    env -u LD_LIBRARY_PATH -u LD_PRELOAD curl -s -o /dev/null -w "%{http_code}" \
-      -X POST "${KMS_URL}/kmip/2_1" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer ${jwt}" \
-      -d "$body"
-  else
-    env -u LD_LIBRARY_PATH -u LD_PRELOAD curl -s -o /dev/null -w "%{http_code}" \
-      -X POST "${KMS_URL}/kmip/2_1" \
-      -H "Content-Type: application/json" \
-      -d "$body"
-  fi
+  shift 2
+  local auth=()
+  [ -z "$jwt" ] || auth=(-H "Authorization: Bearer ${jwt}")
+  run_isolated curl -s "$@" -X POST "${KMS_URL}/kmip/2_1" \
+    -H "Content-Type: application/json" ${auth[@]+"${auth[@]}"} -d "$body"
 }
 
+# Returns the HTTP status code for a KMIP /kmip/2_1 POST.
+kmip_post_status() { kmip_curl "$1" "$2" -o /dev/null -w "%{http_code}"; }
+
 # Returns the raw KMIP response body (JSON TTLV).
-kmip_response_body() {
-  local jwt="$1" body="$2"
-  if [ -n "$jwt" ]; then
-    env -u LD_LIBRARY_PATH -u LD_PRELOAD curl -s \
-      -X POST "${KMS_URL}/kmip/2_1" \
-      -H "Content-Type: application/json" \
-      -H "Authorization: Bearer ${jwt}" \
-      -d "$body"
-  else
-    env -u LD_LIBRARY_PATH -u LD_PRELOAD curl -s \
-      -X POST "${KMS_URL}/kmip/2_1" \
-      -H "Content-Type: application/json" \
-      -d "$body"
-  fi
-}
+kmip_response_body() { kmip_curl "$1" "$2"; }
 
 # Build the TTLV JSON for a Create symmetric key request.
 create_aes256_request() {
@@ -204,20 +185,12 @@ echo "==> Waiting for OPA to be ready..."
 # Unset LD_LIBRARY_PATH for curl: the Nix FIPS shell sets LD_LIBRARY_PATH to OpenSSL 3.1.2,
 # but the system curl requires a newer OpenSSL ABI (3.3+), causing a version mismatch.
 # OPA communication is plain HTTP — no TLS — so resetting the OpenSSL env vars is safe.
-for i in $(seq 1 30); do
-  if env -u LD_LIBRARY_PATH -u LD_PRELOAD curl -sf "${OPA_URL}/health" >/dev/null 2>&1; then
-    echo "OPA ready."
-    break
-  fi
-  [ "$i" -eq 30 ] && {
-    echo "ERROR: OPA failed to start after 30s" >&2
-    exit 1
-  }
-  sleep 1
-done
+wait_for_command 30 run_isolated curl -sf -o /dev/null "${OPA_URL}/health" ||
+  print_error "OPA failed to start after 30s"
+print_status "OPA ready."
 
 # Smoke-test OPA policy is loaded
-POLICY_COUNT=$(env -u LD_LIBRARY_PATH -u LD_PRELOAD curl -sf "${OPA_URL}/v1/policies" | grep -c '"id"' || true)
+POLICY_COUNT=$(run_isolated curl -sf "${OPA_URL}/v1/policies" | grep -c '"id"' || true)
 if [ "${POLICY_COUNT}" -lt 1 ]; then
   echo "ERROR: OPA loaded no policies. Check ${REGO_FILE}" >&2
   exit 1
@@ -240,7 +213,7 @@ opa_input() {
 assert_opa() {
   local desc="$1" expected="$2" input="$3"
   local response actual
-  response=$(env -u LD_LIBRARY_PATH -u LD_PRELOAD curl -sf "${OPA_URL}/v1/data/kms/allow" \
+  response=$(run_isolated curl -sf "${OPA_URL}/v1/data/kms/allow" \
     -H "Content-Type: application/json" \
     -d "$input" || echo '{}')
   # OPA returns {"result": true} or {"result": false} or {} when result is undefined (=false)
@@ -383,11 +356,10 @@ echo "==> Fetching crate dependencies (online)..."
 CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc \
   RUSTC_WRAPPER="" \
   cargo fetch --locked
-# shellcheck disable=SC2068
 CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc \
   RUSTC_WRAPPER="" \
   CARGO_NET_OFFLINE=true \
-  cargo build ${FEATURES_FLAG[@]+${FEATURES_FLAG[@]}} --features insecure --bin cosmian_kms
+  cargo build "${FEATURES_FLAG[@]}" --features insecure --bin cosmian_kms
 
 # ── Step 4: Start KMS ─────────────────────────────────────────────────────────
 SQLITE_PATH="$(mktemp -d -t kms-opa-rbac-XXXXXX)"
@@ -400,19 +372,15 @@ set_toml_value "${KMS_CONF_PATH}" sqlite_path "\"${SQLITE_PATH}\""
 set_toml_value "${KMS_CONF_PATH}" opa_url "\"${OPA_URL}\""
 
 echo "==> Starting KMS (enforcing OPA mode)..."
-# shellcheck disable=SC2068
 CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc \
   RUSTC_WRAPPER="" \
   CARGO_NET_OFFLINE=true \
-  cargo run ${FEATURES_FLAG[@]+${FEATURES_FLAG[@]}} --features insecure --bin cosmian_kms -- \
+  cargo run "${FEATURES_FLAG[@]}" --features insecure --bin cosmian_kms -- \
   --config "${KMS_CONF_PATH}" &
 KMS_PID=$!
 
-if ! _wait_for_port "127.0.0.1" "${KMS_PORT}" 60; then
-  echo "ERROR: KMS failed to start on port ${KMS_PORT}" >&2
-  exit 1
-fi
-echo "KMS started (PID=${KMS_PID})."
+wait_for_port "127.0.0.1" "${KMS_PORT}" 60 || print_error "KMS failed to start on port ${KMS_PORT}"
+print_status "KMS started (PID=${KMS_PID})."
 
 # ── Step 5: Craft test JWTs ───────────────────────────────────────────────────
 echo "==> Crafting test JWTs..."
@@ -513,8 +481,9 @@ KEY_UID=$(printf '%s' "$CREATE_RESP" | grep -o '"UniqueIdentifier".*"value":"[^"
   grep -o '"value":"[^"]*"' | head -1 | cut -d'"' -f4 || true)
 
 if [ -z "${KEY_UID:-}" ]; then
-  echo "  SKIP: Could not extract UID from Create response; skipping cross-domain test"
+  echo "  FAIL: Could not extract UID from Create response; cross-domain test not run"
   echo "        Response: ${CREATE_RESP}"
+  FAIL=$((FAIL + 1))
 else
   echo "  Created key UID: ${KEY_UID}"
   JWT_OTHER_DOMAIN=$(make_jwt "officer@other.com" "other.com" '["CryptoOfficer"]')
@@ -528,14 +497,12 @@ fi
 echo ""
 echo "Phase 2 results: ${PASS} passed, ${FAIL} failed"
 
-echo "OPA RBAC tests completed successfully."
-
 # ── Phase 3: Rust integration tests (vector_runner.rs `test_vec_opa_*`) ───────
 #
 # Requires the Cosmian Authentication Verifier binary to be built.
 # Build with: cargo build -p auth_verifier --manifest-path authentication/Cargo.toml
 #
-# If the binary is not available, Phase 3 is skipped (with a prominent warning).
+# If the build fails, Phase 3 fails in CI and is skipped locally (with a prominent warning).
 echo ""
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo "Phase 3: Rust vector_runner.rs integration tests (real auth server)"
@@ -543,28 +510,15 @@ echo "━━━━━━━━━━━━━━━━━━━━━━━━�
 
 AUTH_SERVER_PORT="$(kms_pick_free_port)"
 AUTH_SERVER_URL="https://127.0.0.1:${AUTH_SERVER_PORT}"
-AUTH_VERIFIER_BIN=""
-
-# Locate auth_verifier binary (prefer release, fall back to debug).
-for candidate in \
-  "${REPO_ROOT}/authentication/target/release/auth_verifier" \
-  "${REPO_ROOT}/authentication/target/debug/auth_verifier"; do
-  if [[ -x "${candidate}" ]]; then
-    AUTH_VERIFIER_BIN="${candidate}"
-    break
+# Always build (incremental): a stale binary from another target dir must never be used.
+if ! AUTH_VERIFIER_BIN="$(spire_build_auth_verifier "${REPO_ROOT}")"; then
+  # CI must not report success without the only runner of the ignored test_vec_opa_* tests.
+  if [[ "${CI:-}" == "true" ]]; then
+    print_error "auth_verifier build failed: Phase 3 cannot run in CI"
   fi
-done
-
-if [[ -z "${AUTH_VERIFIER_BIN}" ]]; then
-  echo "WARNING: auth_verifier binary not found. Attempting to build..."
-  if cargo build -p auth_verifier \
-    --manifest-path "${REPO_ROOT}/authentication/Cargo.toml" 2>&1; then
-    AUTH_VERIFIER_BIN="${REPO_ROOT}/authentication/target/debug/auth_verifier"
-  else
-    echo "WARNING: Could not build auth_verifier. Phase 3 SKIPPED."
-    echo "         To enable: cargo build -p auth_verifier --manifest-path authentication/Cargo.toml"
-    PHASE3_SKIPPED=true
-  fi
+  echo "WARNING: Could not build auth_verifier. Phase 3 SKIPPED."
+  echo "         To enable: cargo build -p auth_verifier --manifest-path authentication/Cargo.toml"
+  PHASE3_SKIPPED=true
 fi
 
 if [[ "${PHASE3_SKIPPED:-false}" != "true" ]]; then
@@ -590,20 +544,9 @@ if [[ "${PHASE3_SKIPPED:-false}" != "true" ]]; then
   # Wait for auth verifier to be ready (HTTPS health check; the certificate must verify
   # against the test CA, so TLS verification stays on).
   echo "==> Waiting for auth verifier to be ready..."
-  ready=false
-  for i in $(seq 1 30); do
-    if env -u LD_LIBRARY_PATH -u LD_PRELOAD \
-      curl -s --cacert "${CA_CERT}" \
-      "${AUTH_SERVER_URL}/health" >/dev/null 2>&1; then
-      ready=true
-      break
-    fi
-    sleep 1
-  done
-  if [[ "${ready}" != "true" ]]; then
-    echo "ERROR: auth verifier failed to start after 30s" >&2
+  if ! wait_for_command 30 run_isolated curl -s -o /dev/null --cacert "${CA_CERT}" "${AUTH_SERVER_URL}/health"; then
     cat "${REPO_ROOT}/target/auth_verifier_integration.log" >&2
-    exit 1
+    print_error "auth verifier failed to start after 30s"
   fi
   echo "Auth verifier ready (PID=${AUTH_SERVER_PID})."
 
@@ -643,13 +586,11 @@ if [[ "${PHASE3_SKIPPED:-false}" != "true" ]]; then
   echo "==> Running Rust OPA vector tests (--include-ignored -- test_vec_opa_)..."
   PHASE3_FAIL=0
 
-  # shellcheck disable=SC2068
   if CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc \
     RUSTC_WRAPPER="" \
     CARGO_NET_OFFLINE=true \
     cargo test \
-    ${FEATURES_FLAG[@]+${FEATURES_FLAG[@]}} \
-    --features non-fips \
+    "${FEATURES_FLAG[@]}" \
     -p test_kms_server \
     --lib \
     -- \
