@@ -1259,6 +1259,67 @@ async fn expect_identical_objects_row(
     }
 }
 
+/// Fail unless the stored `attributes` of `uid` on `pg` agree with the merged end-of-life state
+/// (#1933): their `State` is `merged`, a destroyed object carries its `DestroyDate` and a
+/// compromised one its `CompromiseDate`. Last-update-wins alone keeps the attributes of one
+/// region, which can be those of the state that lost.
+async fn expect_merged_attributes(
+    label: &str,
+    pg: &PgPool,
+    uid: &str,
+    merged: cosmian_kmip::kmip_0::kmip_types::State,
+) -> DbResult<()> {
+    let row = pg
+        .raw_pool()
+        .get()
+        .await
+        .map_err(DbError::from)?
+        .query_one(
+            "SELECT attributes ->> 'State', attributes ? 'DestroyDate', \
+             attributes ? 'CompromiseDate' FROM objects WHERE id = $1;",
+            &[&uid],
+        )
+        .await
+        .map_err(DbError::from)?;
+    let (state, has_destroy_date, has_compromise_date): (Option<String>, bool, bool) =
+        (row.get(0), row.get(1), row.get(2));
+    let destroyed = matches!(
+        merged,
+        cosmian_kmip::kmip_0::kmip_types::State::Destroyed
+            | cosmian_kmip::kmip_0::kmip_types::State::Destroyed_Compromised
+    );
+    let compromised = matches!(
+        merged,
+        cosmian_kmip::kmip_0::kmip_types::State::Compromised
+            | cosmian_kmip::kmip_0::kmip_types::State::Destroyed_Compromised
+    );
+    if state.as_deref() != Some(merged.to_string().as_str())
+        || (destroyed && !has_destroy_date)
+        || (compromised && !has_compromise_date)
+    {
+        return Err(DbError::ServerError(format!(
+            "{label}: attributes of {uid} disagree with the merged state {merged}: State \
+             {state:?}, DestroyDate {has_destroy_date}, CompromiseDate {has_compromise_date}"
+        )));
+    }
+    Ok(())
+}
+
+/// Fail unless `name` is indexed in `object_attributes` for `uid` on `pg`.
+async fn expect_indexed(label: &str, pg: &PgPool, uid: &str, name: &str) -> DbResult<()> {
+    if object_attribute_rows(pg, uid)
+        .await?
+        .iter()
+        .any(|(indexed, _, _)| indexed == name)
+    {
+        Ok(())
+    } else {
+        Err(DbError::ServerError(format!(
+            "{label}: {name} of {uid} is not indexed"
+        )))
+    }
+}
+
 /// The `object_attributes` rows of `uid` as sorted `(name, inst, value)` triples.
 async fn object_attribute_rows(pg: &PgPool, uid: &str) -> DbResult<Vec<(String, i32, String)>> {
     Ok(pg
@@ -1714,6 +1775,18 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
         expect(label, state_on(&pg2, &uid).await?, merged)?;
         expect_identical_objects_row(label, &pg1, &pg2, &uid).await?;
         expect_identical_object_attributes(label, &pg1, &pg2, &uid).await?;
+        // #1933: the converged attributes describe the merged state, not the losing region's.
+        expect_merged_attributes(label, &pg1, &uid, merged).await?;
+        expect_merged_attributes(label, &pg2, &uid, merged).await?;
+        // The merge marks the attribute index stale; the reindex at the next start rebuilds it
+        // from the merged attributes, in both regions.
+        pg1.reconcile_attribute_index().await?;
+        sync_both(&pg1, &pg2).await?;
+        pg2.reconcile_attribute_index().await?;
+        sync_both(&pg1, &pg2).await?;
+        expect_identical_object_attributes(label, &pg1, &pg2, &uid).await?;
+        expect_indexed(label, &pg1, &uid, "DestroyDate").await?;
+        expect_indexed(label, &pg2, &uid, "DestroyDate").await?;
     }
 
     // S4: a concurrent payload write must not bring key material back on a Destroyed row.

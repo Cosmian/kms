@@ -56,6 +56,9 @@ ALTER TABLE objects ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0;
 -- name: add-column-written-at
 ALTER TABLE objects ADD COLUMN IF NOT EXISTS written_at TIMESTAMPTZ;
 
+-- name: add-column-object_state_events-attributes
+ALTER TABLE object_state_events ADD COLUMN IF NOT EXISTS attributes jsonb;
+
 -- name: has-table-objects
 SELECT to_regclass('objects') IS NOT NULL;
 
@@ -558,11 +561,14 @@ CREATE TABLE IF NOT EXISTS object_state_event_tombstones (
 -- name: create-index-object_state_events-object_id
 CREATE INDEX IF NOT EXISTS idx_object_state_events_object_id ON object_state_events (object_id);
 
+-- `attributes` keeps the end-of-life attributes the merge trigger rebuilds a conflicting row from.
 -- name: insert-object-state-event
-INSERT INTO object_state_events (event_id, object_id, state, object, wrapping_key_id)
+INSERT INTO object_state_events (event_id, object_id, state, object, wrapping_key_id, attributes)
 SELECT gen_random_uuid(), id, $2::varchar,
        CASE WHEN $2::varchar IN ('Destroyed', 'Destroyed_Compromised') THEN object END,
-       CASE WHEN $2::varchar IN ('Destroyed', 'Destroyed_Compromised') THEN wrapping_key_id END
+       CASE WHEN $2::varchar IN ('Destroyed', 'Destroyed_Compromised') THEN wrapping_key_id END,
+       CASE WHEN $2::varchar IN ('Deactivated', 'Compromised', 'Destroyed', 'Destroyed_Compromised')
+            THEN attributes END
 FROM objects WHERE id = $1;
 
 -- name: tombstone-object-state-events

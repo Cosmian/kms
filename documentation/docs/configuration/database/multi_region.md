@@ -83,13 +83,14 @@ SELECT spock.repset_add_table('default', 'object_attributes');
 
 Until then `mr_guard_replication_set_complete` fails and a Locate on custom attributes does not see the objects created in the other regions. Replication is asynchronous: an object just created in another region may not be found by its custom attributes for the replication lag.
 
-**`objects.written_at` column.** This release adds the `written_at` column to `objects` at startup (see [Database tables](tables.md#objects)). Spock discards a replicated transaction whose `objects` row carries a column the receiving node does not have, so a region upgraded first would lose its writes in the regions not yet upgraded. Before starting this release in any region, run on every node:
+**`objects.written_at` and `object_state_events.attributes` columns.** This release adds the `written_at` column to `objects` and the `attributes` column to `object_state_events` at startup (see [Database tables](tables.md#objects)). Spock discards a replicated transaction whose row carries a column the receiving node does not have, so a region upgraded first would lose its writes in the regions not yet upgraded. Before starting this release in any region, run on every node:
 
 ```sql
 ALTER TABLE objects ADD COLUMN IF NOT EXISTS written_at TIMESTAMPTZ;
+ALTER TABLE object_state_events ADD COLUMN IF NOT EXISTS attributes jsonb;
 ```
 
-The previous release keeps working with the column. `mr_guard_state_event_triggers` fails on a node without it.
+The previous release keeps working with the columns. `mr_guard_state_event_triggers` fails on a node without them.
 
 `kms_migration_lock` and `kms_cron_locks` exist on MySQL only. The full list and the purpose of each table is in
 [Database tables](tables.md).
@@ -207,6 +208,16 @@ with a sticky *compromised* flag, so `Compromised` joined with `Destroyed` yield
 The `Destroyed` event also carries the zeroized object written by the Destroy operation, in the same
 transaction. A concurrent payload write from another region therefore cannot bring key material back
 on a destroyed object.
+
+The end-of-life events (`Deactivated`, `Compromised`, `Destroyed`, `Destroyed_Compromised`) also carry
+the stored attributes written in the same transaction. Last-update-wins keeps the `attributes` of one
+region's row, which can be those of the state that lost; when replication brings the conflicting events
+together, the trigger rebuilds `attributes` from these snapshots so that they describe the merged state:
+the snapshot of the event that gives the state wins, the others fill the attributes it lacks, and `State`
+is the merged state. A merged `Destroyed_Compromised` thus keeps both the destroy date and the
+compromise. The Locate index of such an object (`object_attributes`) is rebuilt at the next start of a KMS
+node or at the next write of the object; until then a Locate on its dates can still see the attributes of
+the region whose row last-update-wins kept.
 
 ### Backward transitions
 

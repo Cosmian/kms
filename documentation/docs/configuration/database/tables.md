@@ -316,7 +316,7 @@ reactivate the role. Restrict write access to this table and audit its changes. 
 
 ## `object_state_events` and `object_state_event_tombstones`
 
-PostgreSQL only. Insert-only lifecycle log from which `objects.state` is derived by `ENABLE ALWAYS` triggers (see [State conflict resolution](./postgresql_multi_region.md#state-conflict-resolution-lifecycle-event-log)). Both tables have a UUID primary key and are never updated.
+PostgreSQL only. Insert-only lifecycle log from which `objects.state` is derived by `ENABLE ALWAYS` triggers (see [State conflict resolution](./postgresql_multi_region.md#state-conflict-resolution-lifecycle-event-log)). Both tables have a UUID primary key and are never updated. The `attributes` column is added at startup (`ALTER TABLE … ADD COLUMN IF NOT EXISTS`).
 
 | Column | Type | Description |
 | ------ | ---- | ----------- |
@@ -326,6 +326,7 @@ PostgreSQL only. Insert-only lifecycle log from which `objects.state` is derived
 | `object` | `VARCHAR` | For `Destroyed` events, the zeroized object JSON snapshot; otherwise `NULL`. |
 | `wrapping_key_id` | `VARCHAR(128)` | For `Destroyed` events, the wrapping key id snapshot; otherwise `NULL`. |
 | `recorded_at` | `TIMESTAMPTZ` | When the event was recorded. |
+| `attributes` | `JSONB` | For `Deactivated`, `Compromised`, `Destroyed` and `Destroyed_Compromised` events, the `objects.attributes` snapshot of the writing transaction, from which the merge trigger rebuilds the attributes of a row after a multi-region conflict; otherwise `NULL`, and `NULL` in events written by an older KMS. |
 
 `object_state_event_tombstones` holds only `event_id UUID PRIMARY KEY`: an event listed there no longer counts (used by backward transitions such as batch UNDO).
 
@@ -340,6 +341,8 @@ Releases 5.30.0 and 5.31.0 reinstall their own apply triggers at startup and lea
 With the lifecycle triggers installed, older nodes' direct state writes are replaced by the event-derived state. Activate, Revoke and Destroy therefore cannot change the state of objects with events. Destroy can still zeroize their payload.
 
 Stop all older nodes before starting this release. Do not use mixed-version rolling restarts. Repeat lifecycle operations served by older nodes after the cutover; startup cannot reconstruct transitions that the trigger suppressed.
+
+Older releases ignore `object_state_events.attributes` and write their events without it; the merge trigger keeps last-update-wins `attributes` for a conflict whose deciding event has no snapshot.
 
 Older releases' deletes and `clear_database` leave events and tombstones behind. Startup purges these orphans and adds baseline events for event-less objects.
 
