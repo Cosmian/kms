@@ -7,6 +7,7 @@ use cosmian_kms_client::{CbomRequest, KmsClient, write_bytes_to_file};
 
 use crate::{
     actions::console,
+    cli_bail,
     error::result::{KmsCliResult, KmsCliResultHelper},
 };
 
@@ -67,6 +68,10 @@ impl CbomAction {
     /// # Errors
     /// Returns an error if the server refuses the request or the output cannot be written.
     pub async fn run(&self, kms_rest_client: KmsClient) -> KmsCliResult<()> {
+        // the server splits the tag filter on commas
+        if let Some(tag) = self.tags.iter().find(|tag| tag.contains(',')) {
+            cli_bail!("--tag {tag}: a tag filter cannot contain a comma");
+        }
         let request = CbomRequest {
             owner: self.owner.clone(),
             tags: (!self.tags.is_empty()).then(|| self.tags.join(",")),

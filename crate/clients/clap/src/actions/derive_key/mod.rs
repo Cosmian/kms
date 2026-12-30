@@ -70,7 +70,7 @@ pub struct DeriveKeyAction {
     /// counter and feedback modes), and outside FIPS mode NIST800-108-DPI (double-pipeline
     /// iteration mode), ENCRYPT and AWS-SIGV4 (AWS Signature Version 4 signing key).
     /// Ignored with --x25519.
-    /// NIST800-108-C with an HSM master key (`hsm::<model>::<slot>::<id>`), --counter, --label or
+    /// NIST800-108-C with an HSM master key (`hsm::[<model>::]<slot>::<id>`), --counter, --label or
     /// --wrapping-key-id runs inside the HSM: --counter and --wrapping-key-id are required, and the
     /// derived key is returned wrapped by the distribution key and cannot be used in the KMS.
     /// Otherwise the KMS derives from the key with the --derivation-data
@@ -148,7 +148,7 @@ pub struct DeriveKeyAction {
     pub label: Option<String>,
 
     /// HSM NIST800-108-C only (selects the HSM path): the distribution key that wraps the
-    /// derived key, on the same HSM slot as the master key (`hsm::<model>::<slot>::<id>`).
+    /// derived key, on the same HSM slot as the master key (`hsm::[<model>::]<slot>::<id>`).
     #[clap(long)]
     pub wrapping_key_id: Option<String>,
 }
@@ -185,14 +185,20 @@ impl Default for DeriveKeyAction {
 
 impl DeriveKeyAction {
     pub async fn run(&self, kms_rest_client: &KmsClient) -> KmsCliResult<()> {
-        #[cfg(feature = "non-fips")]
-        if self.x25519 {
-            return self.run_x25519(kms_rest_client).await;
+        if let Some(x25519) = self.x25519_derivation(kms_rest_client) {
+            return x25519.await;
         }
 
         let method = parse_derivation_method(&self.derivation_method)?;
         if method == DerivationMethod::NIST800_108C && self.is_hsm_distribution() {
             return self.run_nist800_108c(kms_rest_client).await;
+        }
+        if self.counter.is_some() || self.label.is_some() || self.wrapping_key_id.is_some() {
+            return Err(KmsCliError::Default(
+                "--counter, --label and --wrapping-key-id are only used with --derivation-method \
+                 NIST800-108-C"
+                    .to_owned(),
+            ));
         }
 
         // Validate that either key_id or password is provided
@@ -211,16 +217,18 @@ impl DeriveKeyAction {
             ));
         }
 
-        let decode = |name: &str, value: &Option<String>| {
+        let decode = |name: &str, value: Option<&str>| {
             value
-                .as_deref()
                 .map(hex::decode)
                 .transpose()
                 .map_err(|e| KmsCliError::Default(format!("Invalid {name} hex format: {e}")))
         };
-        let salt = decode("salt", &self.salt)?;
-        let initialization_vector = decode("initialization vector", &self.initialization_vector)?;
-        let derivation_data = decode("derivation data", &self.info)?.map(Zeroizing::new);
+        let salt = decode("salt", self.salt.as_deref())?;
+        let initialization_vector = decode(
+            "initialization vector",
+            self.initialization_vector.as_deref(),
+        )?;
+        let derivation_data = decode("derivation data", self.info.as_deref())?.map(Zeroizing::new);
 
         let base_key_id = self.resolve_base_key_id(kms_rest_client).await?;
         let derive_request = derive_key_request(&KeyDerivation {
@@ -228,7 +236,7 @@ impl DeriveKeyAction {
             method,
             salt: salt.as_deref(),
             iteration_count: self.iteration_count,
-            hashing_algorithm: self.digest_algorithm.clone().into(),
+            hashing_algorithm: self.digest_algorithm.into(),
             cmac_prf: self.cmac,
             block_cipher_mode: self.block_cipher_mode,
             initialization_vector: initialization_vector.as_deref(),
@@ -295,6 +303,24 @@ impl DeriveKeyAction {
         ))
         .write()?;
         Ok(())
+    }
+
+    /// The X25519 derivation when --x25519 is set.
+    #[cfg(feature = "non-fips")]
+    fn x25519_derivation<'a>(
+        &'a self,
+        kms_rest_client: &'a KmsClient,
+    ) -> Option<impl Future<Output = KmsCliResult<()>> + 'a> {
+        self.x25519.then(|| self.run_x25519(kms_rest_client))
+    }
+
+    /// No X25519 derivation without the `non-fips` feature.
+    #[cfg(not(feature = "non-fips"))]
+    const fn x25519_derivation(
+        &self,
+        _kms_rest_client: &KmsClient,
+    ) -> Option<std::future::Ready<KmsCliResult<()>>> {
+        None
     }
 
     /// Derive a non-exportable X25519 ECDH shared secret from a local private

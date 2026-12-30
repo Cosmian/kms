@@ -1788,6 +1788,7 @@ dependencies = [
  "pyo3",
  "pyo3-async-runtimes",
  "serde_json",
+ "strum 0.27.2",
 ]
 
 [[package]]

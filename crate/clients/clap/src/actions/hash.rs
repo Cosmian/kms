@@ -55,7 +55,7 @@ impl HashAction {
     /// Returns an error if there was a problem running the action.
     pub async fn run(&self, kms_rest_client: KmsClient) -> KmsCliResult<()> {
         let cryptographic_parameters = CryptographicParameters {
-            hashing_algorithm: Some(self.hashing_algorithm.clone().into()),
+            hashing_algorithm: Some(self.hashing_algorithm.into()),
             ..Default::default()
         };
 

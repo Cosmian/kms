@@ -10,8 +10,8 @@ use ckms::{
     reexport::cosmian_kms_cli_actions::reexport::{
         cosmian_kmip::{
             kmip_0::kmip_types::{
-                CryptographicUsageMask, HashingAlgorithm, PaddingMethod, RevocationReason,
-                RevocationReasonCode,
+                CryptographicUsageMask, ErrorReason, HashingAlgorithm, PaddingMethod,
+                RevocationReason, RevocationReasonCode,
             },
             kmip_2_1::{
                 extra::tagging::{VENDOR_ATTR_TAG, VENDOR_ID_COSMIAN},
@@ -298,7 +298,12 @@ fn get_unrevoked_pkcs8(client: &KmsClient, uid: &str) -> KspResult<Object> {
             uid,
             Some(KeyFormatType::PKCS8),
         ))
-        .map_err(|e| KspError::Backend(e.to_string()))
+        .map_err(|e| match e {
+            KmsClientError::KmipError(ErrorReason::Wrong_Key_Lifecycle_State, msg) => {
+                KspError::KeyRevoked(msg)
+            }
+            e => KspError::Backend(e.to_string()),
+        })
 }
 
 /// Import an RSA private key (PKCS#8 DER) into the KMS and return
@@ -365,8 +370,9 @@ pub fn import_rsa_private_key(
     })
 }
 
-/// KMIP 2.1 §4.16 signature parameters for a CNG hash and padding: the server derives
-/// RSASSA-PSS or RSASSA-PKCS1-v1_5 from the Padding Method, and ECDSA when there is none.
+/// KMIP 2.1 §4.16 signature parameters for a CNG hash and padding: the server picks the scheme
+/// from the key. For RSA, `PKCS1v15` gives RSASSA-PKCS1-v1_5 and PSS or no Padding Method gives
+/// RSASSA-PSS; an EC key signs ECDSA and the padding is ignored.
 fn signature_parameters(
     hash_alg: HashingAlgorithm,
     padding_scheme: Option<PaddingMethod>,
