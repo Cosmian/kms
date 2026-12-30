@@ -41,7 +41,7 @@
         "goHome": "Zur Startseite"
     },
     "login": {
-        "signUp": "Kostenlos registrieren und die Rechteverwaltung für mehrere Benutzer testen",
+        "signUp": "Kostenlos registrieren und die Delegation von Rechten an mehrere Benutzer ausprobieren",
         "certFailed": "Identitätsprüfung per Zertifikat fehlgeschlagen",
         "authFailed": "Authentifizierung fehlgeschlagen",
         "totpPlaceholder": "Einmalcode (TOTP)",
