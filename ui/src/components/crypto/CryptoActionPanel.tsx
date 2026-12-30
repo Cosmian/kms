@@ -10,7 +10,7 @@ import {
     SwapOutlined,
 } from "@ant-design/icons";
 import { Alert, Button, Input, Segmented, Select, Space, Switch, Upload, message } from "antd";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useOutletContext } from "react-router-dom";
 import { HEX_BYTES_PATTERN, type MacType, useMacOptions } from "../../actions/MAC/macParams";
@@ -33,6 +33,7 @@ import * as wasm from "../../wasm/pkg";
 
 interface CryptoActionPanelProps {
     object?: KmsObjectSummary;
+    keyId?: string;
     verb?: CryptoVerb;
     onVerbChange?: (verb: CryptoVerb) => void;
     onEnsureObject?: () => Promise<KmsObjectSummary | undefined>;
@@ -131,6 +132,7 @@ function decodeStrictUtf8(bytes: Uint8Array): string | null {
 
 const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
     object,
+    keyId,
     verb: controlledVerb,
     onVerbChange,
     onEnsureObject,
@@ -144,6 +146,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
     const isFips = useOutletContext<LayoutOutletContext | undefined>()?.isFips ?? true;
     const { macTypes, hashingAlgorithms: macHashingAlgorithms } = useMacOptions();
 
+    const currentKeyId = (keyId ?? object?.uid ?? "").trim();
     const caps = useMemo(() => (object ? getKeyCapabilities(object, isFips) : null), [isFips, object]);
     const availableVerbs: CryptoVerb[] = useMemo(() => {
         if (!object) return controlledVerb ? [controlledVerb] : ["hash"];
@@ -192,8 +195,33 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
     const [sharedSecretBytes, setSharedSecretBytes] = useState<Uint8Array | null>(null);
     const [revealSecret, setRevealSecret] = useState<boolean>(false);
     const [verifyResult, setVerifyResult] = useState<{ valid: boolean; label: string } | null>(null);
+    const [resultContext, setResultContext] = useState<{
+        keyId: string;
+        verb: CryptoVerb;
+        macSubMode: "compute" | "verify";
+    } | null>(null);
 
     const runIdRef = useRef<number>(0);
+    const latestContextRef = useRef<{
+        keyId: string;
+        verb: CryptoVerb;
+        macSubMode: "compute" | "verify";
+    }>({
+        keyId: currentKeyId,
+        verb: activeVerb,
+        macSubMode,
+    });
+
+    useLayoutEffect(() => {
+        const prev = latestContextRef.current;
+        const changed =
+            prev.verb !== activeVerb || prev.macSubMode !== macSubMode || (activeVerb !== "hash" && prev.keyId !== currentKeyId);
+        latestContextRef.current = { keyId: currentKeyId, verb: activeVerb, macSubMode };
+        if (changed) {
+            runIdRef.current += 1;
+            setRunning(false);
+        }
+    }, [activeVerb, currentKeyId, macSubMode]);
 
     useEffect(() => {
         try {
@@ -247,33 +275,26 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
         }
     }, [availableVerbs, controlledVerb, internalVerb]);
 
-    const [appliedContext, setAppliedContext] = useState<{
-        uid?: string;
-        verb: CryptoVerb;
-        macSubMode: "compute" | "verify";
-    }>({
-        uid: object?.uid,
-        verb: activeVerb,
-        macSubMode,
-    });
     const [appliedHandoffId, setAppliedHandoffId] = useState<number>(0);
 
-    // Adjust derived state synchronously during render so the first committed frame after a verb/handoff
-    // transition already holds the handoff payload and cleared outputs (no intermediate stale-payload frame).
-    const verbChanged = appliedContext.verb !== activeVerb || appliedContext.macSubMode !== macSubMode;
-    const keySwitched = Boolean(appliedContext.uid && object?.uid && appliedContext.uid !== object.uid);
-    if (verbChanged || keySwitched || appliedContext.uid !== object?.uid) {
-        setAppliedContext({ uid: object?.uid, verb: activeVerb, macSubMode });
-        if (verbChanged || keySwitched) {
-            setRunning(false);
-            setErrorMsg(null);
-            setOutputText(null);
-            setOutputBytes(null);
-            setOutputIsBinary(false);
-            setSharedSecretBytes(null);
-            setRevealSecret(false);
-            setVerifyResult(null);
-        }
+    // Clear previous outputs immediately during render as soon as the active key ID, verb, or MAC sub-mode
+    // no longer matches the context that produced the result.
+    const contextMatchesResult =
+        resultContext !== null &&
+        resultContext.verb === activeVerb &&
+        resultContext.macSubMode === macSubMode &&
+        (activeVerb === "hash" || resultContext.keyId === currentKeyId);
+
+    if (resultContext !== null && !contextMatchesResult) {
+        setResultContext(null);
+        setRunning(false);
+        setErrorMsg(null);
+        setOutputText(null);
+        setOutputBytes(null);
+        setOutputIsBinary(false);
+        setSharedSecretBytes(null);
+        setRevealSecret(false);
+        setVerifyResult(null);
     }
 
     if (handoff && handoff.id !== appliedHandoffId) {
@@ -329,6 +350,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
         setSharedSecretBytes(null);
         setRevealSecret(false);
         setVerifyResult(null);
+        setResultContext(null);
     };
 
     const isFpeFlow = caps?.family === "fpe" && (activeVerb === "encrypt" || activeVerb === "decrypt");
@@ -372,6 +394,18 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
 
     const handleRun = async () => {
         const thisRunId = ++runIdRef.current;
+        const startedVerb = activeVerb;
+        const startedMacSubMode = macSubMode;
+        const initialKeyId = currentKeyId;
+        const isStale = (expectedKeyId = initialKeyId) =>
+            thisRunId !== runIdRef.current ||
+            latestContextRef.current.verb !== startedVerb ||
+            latestContextRef.current.macSubMode !== startedMacSubMode ||
+            (startedVerb !== "hash" && expectedKeyId !== "" && latestContextRef.current.keyId !== expectedKeyId);
+        const markResult = (resolvedKeyId: string) => {
+            setResultContext({ keyId: resolvedKeyId, verb: startedVerb, macSubMode: startedMacSubMode });
+        };
+
         setErrorMsg(null);
         setOutputText(null);
         setOutputBytes(null);
@@ -379,18 +413,22 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
         setSharedSecretBytes(null);
         setRevealSecret(false);
         setVerifyResult(null);
+        setResultContext(null);
         setRunning(true);
+
+        let targetKeyId = initialKeyId;
 
         try {
             // 1. Keyless Hash
-            if (activeVerb === "hash") {
+            if (startedVerb === "hash") {
                 const { bytes } = readInputBytes({});
                 const req = wasm.hash_ttlv_request(bytes, hashAlgo);
                 const respStr = await sendKmipRequest(req, serverUrl);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale("")) return;
                 if (!respStr) throw new Error(t("cryptoStudio.emptyServerResponse"));
                 const resp = wasm.parse_hash_ttlv_response(respStr) as Record<string, unknown>;
                 const hashBytes = toUint8Array(resp.data ?? resp.Data);
+                markResult("");
                 setOutputBytes(hashBytes);
                 setOutputDownloadName(`digest-${hashAlgo.toLowerCase()}.txt`);
                 setOutputText(bytesToHex(hashBytes));
@@ -401,14 +439,17 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
             if (!resolvedObj) {
                 throw new Error(t("cryptoStudio.missingKeyId"));
             }
+            targetKeyId = resolvedObj.uid;
+            if (isStale(targetKeyId)) return;
+
             const resolvedCaps = getKeyCapabilities(resolvedObj, isFips);
             if (resolvedCaps.disabledReason) {
                 throw new Error(t(resolvedCaps.disabledReason.key, resolvedCaps.disabledReason.values));
             }
-            if (!resolvedCaps.verbs.includes(activeVerb)) {
+            if (!resolvedCaps.verbs.includes(startedVerb)) {
                 throw new Error(
                     t("cryptoStudio.incompatibleVerb", {
-                        verb: t(`cryptoStudio.verb.${activeVerb}`),
+                        verb: t(`cryptoStudio.verb.${startedVerb}`),
                         objectType: resolvedObj.objectType,
                         algorithm: resolvedObj.algorithm,
                     }),
@@ -419,7 +460,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
             const family = resolvedCaps.family;
 
             // 2. Symmetric Encrypt / Decrypt
-            if (family === "sym" && activeVerb === "encrypt") {
+            if (family === "sym" && startedVerb === "encrypt") {
                 const { bytes, baseName } = readInputBytes({ uid });
                 const unauth = UNAUTHENTICATED_SYM_MODES.has(symAlgo);
                 const callerChoosesNonce = !(isFips && symAlgo === "AesGcm") && !unauth;
@@ -435,10 +476,10 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
 
                 const req = wasm.encrypt_sym_ttlv_request(uid, undefined, bytes, nonceBytes, aadBytes, symAlgo);
                 const respStr = await sendKmipRequest(req, serverUrl);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
                 if (!respStr) throw new Error(t("cryptoStudio.emptyServerResponse"));
                 const resp = await wasm.parse_encrypt_ttlv_response(respStr);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
 
                 // Server omits IVCounterNonce when caller supplied it (KMIP 2.1 Table 215).
                 const iv = toUint8Array(resp.IVCounterNonce ?? nonceBytes);
@@ -449,25 +490,27 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                 combined.set(ct, iv.length);
                 combined.set(tag, iv.length + ct.length);
 
+                markResult(uid);
                 setOutputBytes(combined);
                 setOutputDownloadName(`${baseName}.enc`);
                 setOutputText(bytesToBase64(combined));
                 return;
             }
 
-            if (family === "sym" && activeVerb === "decrypt") {
+            if (family === "sym" && startedVerb === "decrypt") {
                 const { bytes, baseName } = readInputBytes({ expectBase64Text: true, uid });
                 const unauth = UNAUTHENTICATED_SYM_MODES.has(symAlgo);
                 const aadBytes = !unauth && symAad.trim() ? new TextEncoder().encode(symAad) : undefined;
 
                 const req = wasm.decrypt_sym_ttlv_request(uid, bytes, aadBytes, symAlgo);
                 const respStr = await sendKmipRequest(req, serverUrl);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
                 if (!respStr) throw new Error(t("cryptoStudio.emptyServerResponse"));
                 const resp = await wasm.parse_decrypt_ttlv_response(respStr);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
 
                 const plain = toUint8Array(resp.Data);
+                markResult(uid);
                 setOutputBytes(plain);
                 setOutputDownloadName(baseName.endsWith(".enc") ? baseName.slice(0, -4) : `${baseName}.plain`);
                 const decoded = decodeStrictUtf8(plain);
@@ -480,35 +523,37 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
             }
 
             // 3. RSA / Certificate Encrypt & RSA Decrypt
-            if ((family === "rsa" || family === "certificates") && activeVerb === "encrypt") {
+            if ((family === "rsa" || family === "certificates") && startedVerb === "encrypt") {
                 const { bytes, baseName } = readInputBytes({ uid });
                 const req =
                     family === "certificates"
                         ? wasm.encrypt_certificate_ttlv_request(uid, bytes, undefined, rsaAlgo)
                         : wasm.encrypt_rsa_ttlv_request(uid, bytes, rsaAlgo, rsaHash);
                 const respStr = await sendKmipRequest(req, serverUrl);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
                 if (!respStr) throw new Error(t("cryptoStudio.emptyServerResponse"));
                 const resp = await wasm.parse_encrypt_ttlv_response(respStr);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
 
                 const ct = toUint8Array(resp.Data);
+                markResult(uid);
                 setOutputBytes(ct);
                 setOutputDownloadName(`${baseName}.enc`);
                 setOutputText(bytesToBase64(ct));
                 return;
             }
 
-            if (family === "rsa" && activeVerb === "decrypt") {
+            if (family === "rsa" && startedVerb === "decrypt") {
                 const { bytes, baseName } = readInputBytes({ expectBase64Text: true, uid });
                 const req = wasm.decrypt_rsa_ttlv_request(uid, bytes, rsaAlgo, rsaHash);
                 const respStr = await sendKmipRequest(req, serverUrl);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
                 if (!respStr) throw new Error(t("cryptoStudio.emptyServerResponse"));
                 const resp = await wasm.parse_decrypt_ttlv_response(respStr);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
 
                 const plain = toUint8Array(resp.Data);
+                markResult(uid);
                 setOutputBytes(plain);
                 setOutputDownloadName(baseName.endsWith(".enc") ? baseName.slice(0, -4) : `${baseName}.plain`);
                 const decoded = decodeStrictUtf8(plain);
@@ -521,32 +566,34 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
             }
 
             // 4. EC Encrypt / Decrypt
-            if (family === "ec" && activeVerb === "encrypt") {
+            if (family === "ec" && startedVerb === "encrypt") {
                 const { bytes, baseName } = readInputBytes({ uid });
                 const req = wasm.encrypt_ec_ttlv_request(uid, bytes);
                 const respStr = await sendKmipRequest(req, serverUrl);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
                 if (!respStr) throw new Error(t("cryptoStudio.emptyServerResponse"));
                 const resp = await wasm.parse_encrypt_ttlv_response(respStr);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
 
                 const ct = toUint8Array(resp.Data);
+                markResult(uid);
                 setOutputBytes(ct);
                 setOutputDownloadName(`${baseName}.enc`);
                 setOutputText(bytesToBase64(ct));
                 return;
             }
 
-            if (family === "ec" && activeVerb === "decrypt") {
+            if (family === "ec" && startedVerb === "decrypt") {
                 const { bytes, baseName } = readInputBytes({ expectBase64Text: true, uid });
                 const req = wasm.decrypt_ec_ttlv_request(uid, bytes);
                 const respStr = await sendKmipRequest(req, serverUrl);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
                 if (!respStr) throw new Error(t("cryptoStudio.emptyServerResponse"));
                 const resp = await wasm.parse_decrypt_ttlv_response(respStr);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
 
                 const plain = toUint8Array(resp.Data);
+                markResult(uid);
                 setOutputBytes(plain);
                 setOutputDownloadName(baseName.endsWith(".enc") ? baseName.slice(0, -4) : `${baseName}.plain`);
                 const decoded = decodeStrictUtf8(plain);
@@ -559,32 +606,34 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
             }
 
             // 5. OpenPGP Encrypt / Decrypt (non-FIPS)
-            if (family === "pgp" && activeVerb === "encrypt") {
+            if (family === "pgp" && startedVerb === "encrypt") {
                 const { bytes, baseName } = readInputBytes({ uid });
                 const req = wasm.encrypt_pgp_ttlv_request(uid, bytes);
                 const respStr = await sendKmipRequest(req, serverUrl);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
                 if (!respStr) throw new Error(t("cryptoStudio.emptyServerResponse"));
                 const resp = await wasm.parse_encrypt_ttlv_response(respStr);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
 
                 const ct = toUint8Array(resp.Data);
+                markResult(uid);
                 setOutputBytes(ct);
                 setOutputDownloadName(`${baseName}.gpg`);
                 setOutputText(bytesToBase64(ct));
                 return;
             }
 
-            if (family === "pgp" && activeVerb === "decrypt") {
+            if (family === "pgp" && startedVerb === "decrypt") {
                 const { bytes, baseName } = readInputBytes({ expectBase64Text: true, uid });
                 const req = wasm.decrypt_pgp_ttlv_request(uid, bytes);
                 const respStr = await sendKmipRequest(req, serverUrl);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
                 if (!respStr) throw new Error(t("cryptoStudio.emptyServerResponse"));
                 const resp = await wasm.parse_decrypt_ttlv_response(respStr);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
 
                 const plain = toUint8Array(resp.Data);
+                markResult(uid);
                 setOutputBytes(plain);
                 setOutputDownloadName(baseName.endsWith(".gpg") ? baseName.slice(0, -4) : `${baseName}.plain`);
                 const decoded = decodeStrictUtf8(plain);
@@ -597,9 +646,9 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
             }
 
             // 6. FPE-FF1 Encrypt / Decrypt (non-FIPS)
-            if (family === "fpe" && (activeVerb === "encrypt" || activeVerb === "decrypt")) {
+            if (family === "fpe" && (startedVerb === "encrypt" || startedVerb === "decrypt")) {
                 if (!payload.trim()) throw new Error(t("cryptoStudio.enterDataFirst"));
-                const prefix = activeVerb === "encrypt" ? "fpeEncrypt" : "fpeDecrypt";
+                const prefix = startedVerb === "encrypt" ? "fpeEncrypt" : "fpeDecrypt";
                 const tweak = fpeTweak.trim()
                     ? parseFpeTweakHex(fpeTweak.trim(), {
                           evenHexError: t(`${prefix}.tweakEvenHexError`),
@@ -609,34 +658,35 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                 const inputBytes = new TextEncoder().encode(payload);
                 const authData = buildFpeAuthenticatedData(fpeDataType, fpeAlphabet);
                 const req =
-                    activeVerb === "encrypt"
+                    startedVerb === "encrypt"
                         ? wasm.encrypt_fpe_ttlv_request(uid, inputBytes, tweak, authData)
                         : wasm.decrypt_fpe_ttlv_request(uid, inputBytes, tweak, authData);
                 const respStr = await sendKmipRequest(req, serverUrl);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
                 if (!respStr) throw new Error(t("cryptoStudio.emptyServerResponse"));
                 const resp =
-                    activeVerb === "encrypt"
+                    startedVerb === "encrypt"
                         ? await wasm.parse_encrypt_ttlv_response(respStr)
                         : await wasm.parse_decrypt_ttlv_response(respStr);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
 
                 const outBytes = toUint8Array((resp as { Data?: unknown }).Data);
+                markResult(uid);
                 setOutputBytes(outBytes);
-                setOutputDownloadName(`${uid}-${activeVerb}.txt`);
+                setOutputDownloadName(`${uid}-${startedVerb}.txt`);
                 setOutputText(new TextDecoder().decode(outBytes));
                 return;
             }
 
             // 7. PQC Hybrid KEM-DEM Encrypt / Decrypt
-            if (family === "pqc" && activeVerb === "encrypt") {
+            if (family === "pqc" && startedVerb === "encrypt") {
                 const { bytes, baseName } = readInputBytes({ uid });
                 const req = wasm.encrypt_ec_ttlv_request(uid, new Uint8Array());
                 const respStr = await sendKmipRequest(req, serverUrl);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
                 if (!respStr) throw new Error(t("cryptoStudio.emptyServerResponse"));
                 const resp = (await wasm.parse_encrypt_ttlv_response(respStr)) as Record<string, unknown>;
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
                 const rawData = resp.Data as Uint8Array | number[] | undefined;
                 if (!rawData) throw new Error(t("pqcEncrypt.invalidResponse"));
 
@@ -648,13 +698,15 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                     kem.sharedSecret.fill(0);
                     rawData.fill(0);
                 }
+                if (isStale(uid)) return;
+                markResult(uid);
                 setOutputBytes(encrypted);
                 setOutputDownloadName(`${baseName}.enc`);
                 setOutputText(bytesToBase64(encrypted));
                 return;
             }
 
-            if (family === "pqc" && activeVerb === "decrypt") {
+            if (family === "pqc" && startedVerb === "decrypt") {
                 const { bytes, baseName } = readInputBytes({ expectBase64Text: true, uid });
                 let parsed;
                 try {
@@ -664,10 +716,10 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                 }
                 const req = wasm.decrypt_ec_ttlv_request(uid, parsed.encapsulation);
                 const respStr = await sendKmipRequest(req, serverUrl);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
                 if (!respStr) throw new Error(t("cryptoStudio.emptyServerResponse"));
                 const resp = (await wasm.parse_decrypt_ttlv_response(respStr)) as Record<string, unknown>;
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
                 const rawData = resp.Data as Uint8Array | number[] | undefined;
                 if (!rawData) throw new Error(t("pqcDecrypt.emptyData"));
 
@@ -681,6 +733,8 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                     secret.fill(0);
                     rawData.fill(0);
                 }
+                if (isStale(uid)) return;
+                markResult(uid);
                 setOutputBytes(plain);
                 setOutputDownloadName(baseName.endsWith(".enc") ? baseName.slice(0, -4) : `${baseName}.plain`);
                 const decoded = decodeStrictUtf8(plain);
@@ -693,17 +747,18 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
             }
 
             // 8. PQC Raw KEM Encapsulate / Decapsulate (distinct from Encrypt / Decrypt)
-            if (family === "pqc" && activeVerb === "encapsulate") {
+            if (family === "pqc" && startedVerb === "encapsulate") {
                 const req = wasm.encrypt_ec_ttlv_request(uid, new Uint8Array());
                 const respStr = await sendKmipRequest(req, serverUrl);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
                 if (!respStr) throw new Error(t("cryptoStudio.emptyServerResponse"));
                 const resp = (await wasm.parse_encrypt_ttlv_response(respStr)) as Record<string, unknown>;
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
                 const data = resp.Data as Uint8Array | number[] | undefined;
                 if (!data) throw new Error(t("pqcEncapsulate.invalidResponse"));
                 const unpacked = unpackKemEncapsulation(data);
 
+                markResult(uid);
                 setOutputBytes(unpacked.encapsulation);
                 setOutputDownloadName("encapsulation.bin");
                 setOutputText(bytesToBase64(unpacked.encapsulation));
@@ -711,39 +766,41 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                 return;
             }
 
-            if (family === "pqc" && activeVerb === "decapsulate") {
+            if (family === "pqc" && startedVerb === "decapsulate") {
                 const { bytes } = readInputBytes({ expectBase64Text: true, uid });
                 const req = wasm.decrypt_ec_ttlv_request(uid, bytes);
                 const respStr = await sendKmipRequest(req, serverUrl);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
                 if (!respStr) throw new Error(t("cryptoStudio.emptyServerResponse"));
                 const resp = (await wasm.parse_decrypt_ttlv_response(respStr)) as Record<string, unknown>;
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
                 const ssBytes = toUint8Array(resp.Data);
                 if (ssBytes.length === 0) throw new Error(t("pqcDecapsulate.emptyData"));
+                markResult(uid);
                 setSharedSecretBytes(ssBytes);
                 return;
             }
 
             // 9. Sign / Verify (RSA, EC, PQC, OpenPGP)
-            if (activeVerb === "sign") {
+            if (startedVerb === "sign") {
                 const { bytes, baseName } = readInputBytes({ uid });
                 const allowDigested = family === "rsa" || family === "ec";
                 const req = await wasm.sign_ttlv_request(uid, bytes, undefined, allowDigested ? digested : false);
                 const respStr = await sendKmipRequest(req, serverUrl);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
                 if (!respStr) throw new Error(t("cryptoStudio.emptyServerResponse"));
                 const resp = await wasm.parse_sign_ttlv_response(respStr);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
 
                 const sig = extractSignatureBytes(resp);
+                markResult(uid);
                 setOutputBytes(sig);
                 setOutputDownloadName(`${baseName}.sig`);
                 setOutputText(bytesToBase64(sig));
                 return;
             }
 
-            if (activeVerb === "verify") {
+            if (startedVerb === "verify") {
                 const { bytes: dataBuf } = readInputBytes({ uid });
                 let rawSig: Uint8Array | undefined;
                 if (sigInputMode === "file") {
@@ -758,13 +815,14 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                 const allowDigested = family === "rsa" || family === "ec";
                 const req = await wasm.signature_verify_ttlv_request(uid, dataBuf, sigBuf, undefined, allowDigested ? digested : false);
                 const respStr = await sendKmipRequest(req, serverUrl);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
                 if (!respStr) throw new Error(t("cryptoStudio.emptyServerResponse"));
                 const resp = (await wasm.parse_signature_verify_ttlv_response(respStr)) as Record<string, unknown>;
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
 
                 const rawValidity = resp.ValidityIndicator ?? resp.validity_indicator ?? resp.validityIndicator;
                 const isValid = rawValidity === "Valid" || rawValidity === true;
+                markResult(uid);
                 setVerifyResult({
                     valid: isValid,
                     label: isValid ? t("cryptoStudio.signatureValid") : t("cryptoStudio.signatureInvalid"),
@@ -773,18 +831,19 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
             }
 
             // 10. MAC Compute / Verify (SymmetricKey)
-            if (activeVerb === "mac") {
+            if (startedVerb === "mac") {
                 const { bytes } = readInputBytes({ expectHexText: macDataEncoding === "hex", uid });
                 const hashOpt = macType === "HMAC" ? macHash : undefined;
 
-                if (macSubMode === "compute") {
+                if (startedMacSubMode === "compute") {
                     const req = wasm.mac_ttlv_request(uid, bytes, macType, hashOpt);
                     const respStr = await sendKmipRequest(req, serverUrl);
-                    if (thisRunId !== runIdRef.current) return;
+                    if (isStale(uid)) return;
                     if (!respStr) throw new Error(t("cryptoStudio.emptyServerResponse"));
                     const parsed = JSON.parse(respStr) as { value?: Array<{ tag: string; value: string }> };
                     const macHex = parsed.value?.find((item) => item.tag === "MACData")?.value ?? "";
                     if (!macHex) throw new Error(t("cryptoStudio.emptyServerResponse"));
+                    markResult(uid);
                     setOutputBytes(hexToBytes(macHex));
                     setOutputDownloadName(`${uid}.mac`);
                     setOutputText(macHex);
@@ -797,21 +856,23 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                 }
                 const req = wasm.mac_verify_ttlv_request(uid, bytes, hexToBytes(cleanTag), macType, hashOpt);
                 const respStr = await sendKmipRequest(req, serverUrl);
-                if (thisRunId !== runIdRef.current) return;
+                if (isStale(uid)) return;
                 if (!respStr) throw new Error(t("cryptoStudio.emptyServerResponse"));
                 const parsed = JSON.parse(respStr) as { value?: Array<{ tag: string; value: unknown }> };
                 const validityVal = parsed.value?.find((item) => item.tag === "ValidityIndicator")?.value;
                 const isValid = validityVal === "Valid" || validityVal === true;
+                markResult(uid);
                 setVerifyResult({
                     valid: isValid,
                     label: isValid ? t("macVerify.valid") : t("macVerify.invalid"),
                 });
             }
         } catch (err) {
-            if (thisRunId !== runIdRef.current) return;
+            if (isStale(targetKeyId)) return;
+            markResult(targetKeyId);
             setErrorMsg(err instanceof Error ? err.message : String(err));
         } finally {
-            if (thisRunId === runIdRef.current) {
+            if (!isStale(targetKeyId)) {
                 setRunning(false);
             }
         }
@@ -867,21 +928,23 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
     return (
         <div className="space-y-4" data-testid="crypto-action-panel">
             {!hideVerbSelector && availableVerbs.length > 1 && (
-                <Segmented
-                    data-testid="panel-verb-segmented"
-                    className="max-w-full [&_.ant-segmented-group]:flex-wrap"
-                    size={compact ? "small" : "middle"}
-                    value={activeVerb}
-                    onChange={(val) => {
-                        const next = val as CryptoVerb;
-                        setInternalVerb(next);
-                        onVerbChange?.(next);
-                    }}
-                    options={availableVerbs.map((v) => ({
-                        value: v,
-                        label: <span data-testid={`panel-verb-${v}`}>{t(`cryptoStudio.verb.${v}`)}</span>,
-                    }))}
-                />
+                <div>
+                    <Segmented
+                        data-testid="panel-verb-segmented"
+                        className="max-w-full [&_.ant-segmented-group]:flex-wrap"
+                        size={compact ? "small" : "middle"}
+                        value={activeVerb}
+                        onChange={(val) => {
+                            const next = val as CryptoVerb;
+                            setInternalVerb(next);
+                            onVerbChange?.(next);
+                        }}
+                        options={availableVerbs.map((v) => ({
+                            value: v,
+                            label: <span data-testid={`panel-verb-${v}`}>{t(`cryptoStudio.verb.${v}`)}</span>,
+                        }))}
+                    />
+                </div>
             )}
 
             {caps?.disabledReason && activeVerb !== "hash" && (
@@ -1271,10 +1334,10 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
             </div>
 
             {/* Error display */}
-            {errorMsg && <Alert data-testid="studio-error-alert" type="error" showIcon message={errorMsg} />}
+            {contextMatchesResult && errorMsg && <Alert data-testid="studio-error-alert" type="error" showIcon message={errorMsg} />}
 
             {/* Signature / MAC verification verdict */}
-            {verifyResult && (
+            {contextMatchesResult && verifyResult && (
                 <Alert
                     data-testid="studio-verify-result"
                     type={verifyResult.valid ? "success" : "error"}
@@ -1285,7 +1348,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
             )}
 
             {/* Output display (ciphertext, plaintext, signature, digest, or KEM encapsulation) */}
-            {(outputText !== null || outputIsBinary) && (
+            {contextMatchesResult && (outputText !== null || outputIsBinary) && (
                 <div className="space-y-2 pt-2 border-t border-gray-200 dark:border-gray-700" data-testid="studio-output-section">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-sm font-medium">
@@ -1330,7 +1393,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
             )}
 
             {/* KEM shared secret output */}
-            {sharedSecretBytes && (
+            {contextMatchesResult && sharedSecretBytes && (
                 <div className="space-y-2 pt-2 border-t border-gray-200 dark:border-gray-700" data-testid="studio-secret-section">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-sm font-medium">{t("cryptoStudio.sharedSecretOutput")}</span>

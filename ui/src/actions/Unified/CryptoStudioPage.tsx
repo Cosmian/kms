@@ -51,10 +51,24 @@ const CryptoStudioPage: React.FC = () => {
     const [searchParams, setSearchParams] = useSearchParams();
 
     const rawVerb = searchParams.get("verb");
-    const activeVerb: CryptoVerb = rawVerb && (STUDIO_VERBS as readonly string[]).includes(rawVerb) ? (rawVerb as CryptoVerb) : "encrypt";
+    const urlVerb: CryptoVerb = rawVerb && (STUDIO_VERBS as readonly string[]).includes(rawVerb) ? (rawVerb as CryptoVerb) : "encrypt";
     const urlKey = searchParams.get("key") ?? "";
 
+    // Keep activeVerb in local state (mirrored to URL) so round-trip and verb switches commit
+    // in the exact same React render pass as input updates (no router transition lag).
+    const [activeVerb, setActiveVerb] = useState<CryptoVerb>(urlVerb);
+    const [prevUrlVerb, setPrevUrlVerb] = useState<CryptoVerb>(urlVerb);
+    if (urlVerb !== prevUrlVerb) {
+        setPrevUrlVerb(urlVerb);
+        setActiveVerb(urlVerb);
+    }
+
     const [keyInput, setKeyInput] = useState<string>(urlKey);
+    const [prevUrlKey, setPrevUrlKey] = useState<string>(urlKey);
+    if (urlKey !== prevUrlKey) {
+        setPrevUrlKey(urlKey);
+        setKeyInput(urlKey);
+    }
     const [resolvedObject, setResolvedObject] = useState<KmsObjectSummary | undefined>(undefined);
     const [resolving, setResolving] = useState<boolean>(false);
     const [manualFamily, setManualFamily] = useState<Exclude<CryptoFamily, "other">>(defaultManualFamilyForVerb(activeVerb));
@@ -99,7 +113,6 @@ const CryptoStudioPage: React.FC = () => {
     );
 
     useEffect(() => {
-        setKeyInput(urlKey);
         if (!urlKey || activeVerb === "hash") {
             if (!urlKey) setResolvedObject(undefined);
             return;
@@ -147,11 +160,12 @@ const CryptoStudioPage: React.FC = () => {
 
     const handleRoundTrip = useCallback(
         (nextVerb: CryptoVerb, nextHandoff: Omit<StudioHandoff, "id">, sourceObj?: KmsObjectSummary) => {
-            setHandoff((prev) => ({ ...nextHandoff, id: (prev?.id ?? 0) + 1 }));
             const currentObj = sourceObj ?? effectiveObject;
             const counterpartUid = currentObj ? findCounterpartKeyUid(currentObj, nextVerb) : undefined;
             const nextUid = counterpartUid ?? currentObj?.uid ?? keyInput.trim();
+            setActiveVerb(nextVerb);
             setKeyInput(nextUid);
+            setHandoff((prev) => ({ ...nextHandoff, id: (prev?.id ?? 0) + 1 }));
             syncUrl(nextVerb, nextUid);
         },
         [effectiveObject, keyInput, syncUrl],
@@ -164,19 +178,23 @@ const CryptoStudioPage: React.FC = () => {
                 <p className="text-gray-600 dark:text-gray-400 max-w-[72ch]">{t("cryptoStudio.subtitle")}</p>
             </div>
 
-            <Segmented
-                data-testid="studio-verb-segmented"
-                className="max-w-full [&_.ant-segmented-group]:flex-wrap"
-                value={activeVerb}
-                onChange={(val) => {
-                    setHandoff(null);
-                    syncUrl(val as CryptoVerb, keyInput);
-                }}
-                options={STUDIO_VERBS.map((v) => ({
-                    value: v,
-                    label: <span data-testid={`studio-verb-${v}`}>{t(`cryptoStudio.verb.${v}`)}</span>,
-                }))}
-            />
+            <div>
+                <Segmented
+                    data-testid="studio-verb-segmented"
+                    className="max-w-full [&_.ant-segmented-group]:flex-wrap"
+                    value={activeVerb}
+                    onChange={(val) => {
+                        const next = val as CryptoVerb;
+                        setActiveVerb(next);
+                        setHandoff(null);
+                        syncUrl(next, keyInput);
+                    }}
+                    options={STUDIO_VERBS.map((v) => ({
+                        value: v,
+                        label: <span data-testid={`studio-verb-${v}`}>{t(`cryptoStudio.verb.${v}`)}</span>,
+                    }))}
+                />
+            </div>
 
             <Card>
                 <div className="space-y-5">
@@ -248,6 +266,7 @@ const CryptoStudioPage: React.FC = () => {
 
                     <CryptoActionPanel
                         object={activeVerb === "hash" ? undefined : effectiveObject}
+                        keyId={keyInput}
                         verb={activeVerb}
                         hideVerbSelector
                         onEnsureObject={handleEnsureObject}

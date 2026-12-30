@@ -133,13 +133,15 @@ const CreateImportPage: React.FC = () => {
                             label: <span data-testid="create-import-tab-create">{t("createImport.tabCreate")}</span>,
                             children: (
                                 <div className="space-y-5">
-                                    <Segmented
-                                        data-testid="create-family-segmented"
-                                        className="max-w-full [&_.ant-segmented-group]:flex-wrap"
-                                        options={createOptions}
-                                        value={createFamily}
-                                        onChange={(val) => updateUrl("create", String(val))}
-                                    />
+                                    <div>
+                                        <Segmented
+                                            data-testid="create-family-segmented"
+                                            className="max-w-full [&_.ant-segmented-group]:flex-wrap"
+                                            options={createOptions}
+                                            value={createFamily}
+                                            onChange={(val) => updateUrl("create", String(val))}
+                                        />
+                                    </div>
                                     <div>
                                         {createFamily === "sym" && <SymKeyCreateForm embedded />}
                                         {createFamily === "rsa" && <RsaKeyCreateForm embedded />}
@@ -156,13 +158,15 @@ const CreateImportPage: React.FC = () => {
                             label: <span data-testid="create-import-tab-import">{t("createImport.tabImport")}</span>,
                             children: (
                                 <div className="space-y-5">
-                                    <Segmented
-                                        data-testid="import-family-segmented"
-                                        className="max-w-full [&_.ant-segmented-group]:flex-wrap"
-                                        options={importOptions}
-                                        value={importFamily}
-                                        onChange={(val) => updateUrl("import", String(val))}
-                                    />
+                                    <div>
+                                        <Segmented
+                                            data-testid="import-family-segmented"
+                                            className="max-w-full [&_.ant-segmented-group]:flex-wrap"
+                                            options={importOptions}
+                                            value={importFamily}
+                                            onChange={(val) => updateUrl("import", String(val))}
+                                        />
+                                    </div>
                                     <div>
                                         {importFamily === "certificate" ? (
                                             <CertificateImportForm embedded />
