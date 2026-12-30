@@ -385,8 +385,8 @@ field test, 12 keys acknowledged in one region were missing in the other while t
   first error, and resumes without loss once the cause is fixed and the subscription is enabled again
   (`spock.sub_enable`). Do not skip the failed transaction (`spock.alter_sub_skip_lsn`): that loses it.
 - Monitor `spock.exception_log` (any new row is an incident) and the subscription status. The monitoring stack of
-  the repository raises `SpockApplyError` for one hour after each new row (see `monitoring/README.md`,
-  "Multi-region monitoring").
+  the repository raises `SpockApplyError` for one hour after each new row, and `PostgresExporterScrapeError` when
+  the exporter cannot read the Spock tables (see [Multi-region monitoring](https://github.com/Cosmian/kms/blob/develop/monitoring/README.md#multi-region-monitoring)).
 
 ### Reconnection after a partition
 

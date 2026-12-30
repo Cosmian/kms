@@ -3223,7 +3223,7 @@
             "type": "prometheus",
             "uid": "P4169E866C3094E38"
           },
-          "description": "New rows of spock.exception_log in the last hour, per node (custom query monitoring/postgres-exporter-queries.yaml). With the default exception_behaviour (transdiscard) each one is a replicated transaction that was dropped while the slot and the lag looked healthy (alert SpockApplyError). Old rows kept in the table do not count.",
+          "description": "Rows added to spock.exception_log in the last hour, per node (custom query monitoring/postgres-exporter-queries.yaml). Each row is one replicated change (row) that the apply worker rejected; with the default exception_behaviour (transdiscard) its whole transaction was dropped while the slot and the lag looked healthy (alert SpockApplyError). Old rows kept in the table do not count. No data during the first hour of the series (the comparison needs a sample one hour back).",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -3276,7 +3276,7 @@
               "refId": "A"
             }
           ],
-          "title": "Spock apply errors (last hour)",
+          "title": "Spock failed changes (last hour)",
           "type": "stat"
         },
         {

@@ -50,6 +50,22 @@ groups:
             postgres_exporter of node {{ $labels.pg_node }} cannot query the database. The replication
             metrics of this node are not available.
 
+      - alert: PostgresExporterScrapeError
+        # The exporter reaches the database but one of its queries fails, typically the Spock queries of
+        # postgres-exporter-queries.yaml without their grants: pg_up stays 1 while the pg_spock_* series
+        # are missing, so SpockApplyError and SpockReplicationSetIncomplete cannot fire.
+        expr: pg_exporter_last_scrape_error == 1 and pg_up == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: postgres_exporter of node {{ $labels.pg_node }} fails a query
+          description: >-
+            A query of postgres_exporter on node {{ $labels.pg_node }} has failed for 10 minutes: some
+            replication metrics are missing, and the Spock alerts may not fire. Check the exporter log; for a
+            permission error on schema spock, grant the exporter role USAGE on schema spock and SELECT on
+            spock.exception_log and spock.replication_set_table (see monitoring/README.md).
+
       - alert: SpockReplicationLinkDown
         # A Spock slot has no consumer: the subscriber is disconnected. The provider notices it after
         # wal_sender_timeout (60 s by default) and the slot is then reported inactive.
@@ -100,7 +116,7 @@ groups:
         annotations:
           summary: Spock dropped a replicated transaction on node {{ $labels.pg_node }}
           description: >-
-            spock.exception_log of node {{ $labels.pg_node }} recorded an apply error in the last hour: rows
+            spock.exception_log of node {{ $labels.pg_node }} recorded an apply error in the last hour: changes
             written in the other region may be missing on this node. Read the new rows of spock.exception_log,
             fix the cause, then copy the missing rows (see "Operating Spock" in multi_region.md).
 
@@ -115,9 +131,9 @@ groups:
           summary: Node {{ $labels.pg_node }} does not replicate {{ $value }} table(s)
           description: >-
             {{ $value }} table(s) of schema public on node {{ $labels.pg_node }} are in no Spock replication set
-            for 5 minutes: their writes are not sent to the other region. Run
-            .mise/lib/multi_region_guards.sh (mr_guard_replication_set_complete) to list them, then
-            SELECT spock.repset_add_table('default', '<table>') for each.
+            for 5 minutes: their writes are not sent to the other region. List them on the node with the
+            pg_spock_replication_set query of monitoring/postgres-exporter-queries.yaml (with tablename
+            instead of count(*)), then run SELECT spock.repset_add_table('default', '<table>') for each.
 
   - name: galera
     rules:

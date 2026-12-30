@@ -292,8 +292,9 @@ GRANT USAGE ON SCHEMA spock TO exporter;
 GRANT SELECT ON spock.exception_log, spock.replication_set_table TO exporter;
 ```
 
-Without these grants, postgres_exporter logs a permission error for the two Spock queries and the alerts
-`SpockApplyError` and `SpockReplicationSetIncomplete` never fire.
+Without these grants, postgres_exporter logs a permission error for the two Spock queries, the alerts
+`SpockApplyError` and `SpockReplicationSetIncomplete` cannot fire, and `PostgresExporterScrapeError` warns
+after 10 minutes.
 
 ```bash
 # 3. Start the stack: the script connects the containers named in PG_NODE_n_URI to the
