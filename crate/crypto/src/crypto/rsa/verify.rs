@@ -12,13 +12,11 @@ use openssl::{
 
 use crate::{
     crypto::{
-        rsa::sign::{
-            map_kmip_hash_to_openssl, pss_saltlen, rsa_scheme_parts, sha1_signatures_allowed,
-        },
+        rsa::sign::{pss_saltlen, rsa_scheme_parts, sha1_signatures_allowed},
         signature_scheme::{KeyFamily, SignInput, resolve_signature_scheme},
     },
     error::result::CryptoResult,
-    openssl::hashing_algorithm_to_openssl_ref,
+    openssl::{hashing_algorithm_to_openssl, hashing_algorithm_to_openssl_ref},
 };
 
 /// Verify an RSA signature; the scheme follows [`resolve_signature_scheme`].
@@ -36,7 +34,7 @@ pub fn rsa_verify(
     };
     let scheme = resolve_signature_scheme(crypto_params, KeyFamily::Rsa, input)?;
     let (hash, pss) = rsa_scheme_parts(scheme)?;
-    let message_digest = map_kmip_hash_to_openssl(hash)?;
+    let message_digest = hashing_algorithm_to_openssl(hash)?;
 
     let is_valid = if let Some((mgf1_hash, salt_len)) = pss {
         // Try primary MGF1, then fallback to SHA-1
@@ -65,7 +63,7 @@ pub fn rsa_verify(
             } else {
                 let mut v = Verifier::new(message_digest, verification_key)?;
                 v.set_rsa_padding(Padding::PKCS1_PSS)?;
-                v.set_rsa_mgf1_md(map_kmip_hash_to_openssl(mgf)?)?;
+                v.set_rsa_mgf1_md(hashing_algorithm_to_openssl(mgf)?)?;
                 // No Salt Length: OpenSSL recovers it from the signature.
                 if let Some(s) = salt_len {
                     v.set_rsa_pss_saltlen(RsaPssSaltlen::custom(s))?;

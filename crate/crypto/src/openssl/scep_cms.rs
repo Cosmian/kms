@@ -35,20 +35,23 @@ use super::{
 };
 use crate::{crypto_bail, crypto_error, error::result::CryptoResult};
 
-/// Most `RecipientInfo`s accepted in an `EnvelopedData` to open: OpenSSL tries every one of them
-/// with the private key, so the count bounds the work of one request.
+/// Most `RecipientInfo`s of an `EnvelopedData` built or opened (SCEP `pkcsPKIEnvelope` and CMS
+/// `EnvelopedData` open): bounds the work of one request (OpenSSL tries every one when opening).
 pub const MAX_RECIPIENTS: usize = 64;
 
-/// Content-encryption algorithms accepted in a `pkcsPKIEnvelope`: the `AES` capability of
-/// RFC 8894 §3.5.2. DES, 3DES and RC2 are refused even when a loaded provider implements them.
+/// Content-encryption algorithms accepted in a SCEP `pkcsPKIEnvelope` and a CMS `EnvelopedData`
+/// open: the `AES` capability of RFC 8894 §3.5.2. DES, 3DES and RC2 are refused even when a
+/// loaded provider implements them.
 /// Protocol transport, outside the KMIP algorithm policy (like TLS): RFC 8894 defines only CBC
 /// content encryption.
 const ENVELOPE_CIPHERS: [Nid; 3] = [Nid::AES_128_CBC, Nid::AES_192_CBC, Nid::AES_256_CBC];
-/// Key-transport algorithms accepted for the (RSA) CA recipient: RSAES-OAEP only. PKCS#1 v1.5
+/// Key-transport algorithms accepted for the (RSA) recipient of a SCEP `pkcsPKIEnvelope` or a
+/// CMS `EnvelopedData` open: RSAES-OAEP only. PKCS#1 v1.5
 /// encryption is disallowed after 2023 (NIST SP 800-131A Rev. 2, Table 5).
 #[cfg(not(feature = "non-fips"))]
 const ENVELOPE_KEY_TRANSPORTS: [Nid; 1] = [Nid::RSAESOAEP];
-/// Key-transport algorithms accepted for the (RSA) CA recipient: PKCS#1 v1.5 and RSAES-OAEP.
+/// Key-transport algorithms accepted for the (RSA) recipient of a SCEP `pkcsPKIEnvelope` or a
+/// CMS `EnvelopedData` open: PKCS#1 v1.5 and RSAES-OAEP.
 #[cfg(feature = "non-fips")]
 const ENVELOPE_KEY_TRANSPORTS: [Nid; 2] = [Nid::RSAENCRYPTION, Nid::RSAESOAEP];
 /// Signer digest algorithms accepted on a `pkiMessage` (RFC 8894 §3.5.2 `SHA-256`/`SHA-512`,
@@ -210,8 +213,9 @@ pub(super) fn add_recipient(
 pub(super) fn seal(cms: &CmsContentInfo, plaintext: &[u8]) -> CryptoResult<Vec<u8>> {
     let data = MemBio::over(plaintext)?;
     // SAFETY: `cms` is a partial structure with its recipients added; `data` outlives the call.
-    let ok =
-        unsafe { super::cms_ffi::CMS_final(cms.as_ptr(), data.0, ptr::null_mut(), CMS_BINARY) };
+    let ok = unsafe {
+        super::cms_ffi::CMS_final(cms.as_ptr(), data.as_ptr(), ptr::null_mut(), CMS_BINARY)
+    };
     if ok != 1 {
         return Err(openssl::error::ErrorStack::get().into());
     }
@@ -571,8 +575,9 @@ pub fn build_signed_pkimessage(
 
     let data = MemBio::over(inner_der)?;
     // SAFETY: `cms` is a partial structure with its signer added; `data` outlives the call.
-    let ok =
-        unsafe { super::cms_ffi::CMS_final(cms.as_ptr(), data.0, ptr::null_mut(), CMS_BINARY) };
+    let ok = unsafe {
+        super::cms_ffi::CMS_final(cms.as_ptr(), data.as_ptr(), ptr::null_mut(), CMS_BINARY)
+    };
     if ok != 1 {
         return Err(openssl::error::ErrorStack::get().into());
     }
@@ -711,8 +716,12 @@ pub fn parse_signed_pkimessage(der: &[u8]) -> CryptoResult<ParsedPkiMessage> {
             cms.as_ptr(),
             ptr::null_mut(),
             ptr::null_mut(),
-            if detached { empty.0 } else { ptr::null_mut() },
-            out.0,
+            if detached {
+                empty.as_ptr()
+            } else {
+                ptr::null_mut()
+            },
+            out.as_ptr(),
             CMS_NO_SIGNER_CERT_VERIFY | CMS_BINARY,
         )
     };
@@ -1029,7 +1038,12 @@ mod tests {
         // SAFETY: `cms` partial structure, `data` live.
         assert_eq!(
             unsafe {
-                super::super::cms_ffi::CMS_final(cms.as_ptr(), data.0, ptr::null_mut(), CMS_BINARY)
+                super::super::cms_ffi::CMS_final(
+                    cms.as_ptr(),
+                    data.as_ptr(),
+                    ptr::null_mut(),
+                    CMS_BINARY,
+                )
             },
             1
         );
@@ -1071,7 +1085,7 @@ mod tests {
         let raw = unsafe {
             CMS_encrypt_ex(
                 certs.as_ptr(),
-                data.0,
+                data.as_ptr(),
                 Cipher::aes_128_cbc().as_ptr(),
                 CMS_BINARY,
                 ctx.ctx.as_ptr(),

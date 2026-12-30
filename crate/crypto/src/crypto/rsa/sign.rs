@@ -4,7 +4,6 @@ use cosmian_kmip::{
     kmip_2_1::{kmip_operations::Sign, kmip_types::CryptographicParameters},
 };
 use openssl::{
-    hash::MessageDigest,
     md::Md,
     pkey::{PKey, Private},
     pkey_ctx::PkeyCtx,
@@ -16,7 +15,7 @@ use crate::{
     CryptoError,
     crypto::signature_scheme::{KeyFamily, SignInput, SignatureScheme, resolve_signature_scheme},
     error::result::CryptoResult,
-    openssl::hashing_algorithm_to_openssl_ref,
+    openssl::{hashing_algorithm_to_openssl, hashing_algorithm_to_openssl_ref},
 };
 
 /// Whether an RSA signature may use SHA-1: never in a FIPS build (the provider forbids it).
@@ -149,16 +148,14 @@ pub fn sign_rsa_with_pkey(request: &Sign, private_key: &PKey<Private>) -> Crypto
             "RSA signing with SHA-1 is not supported in FIPS mode".to_owned(),
         ));
     }
-    // KMIP defaults the MGF1 hash to SHA-1, which the FIPS provider refuses: use the signature
-    // hash instead.
-    let pss = pss.map(|(mgf1_hash, salt_len)| {
-        if !sha1_signatures_allowed() && mgf1_hash == KmipHash::SHA1 {
-            (hash, salt_len)
-        } else {
-            (mgf1_hash, salt_len)
-        }
-    });
-    let digest = map_kmip_hash_to_openssl(hash)?;
+    // The MGF1 hash defaults to the signature hash: SHA-1 here was requested explicitly, and the
+    // FIPS provider refuses it.
+    if !sha1_signatures_allowed() && pss.is_some_and(|(mgf1_hash, _)| mgf1_hash == KmipHash::SHA1) {
+        return Err(CryptoError::NotSupported(
+            "RSASSA-PSS with MGF1-SHA-1 is not supported in FIPS mode".to_owned(),
+        ));
+    }
+    let digest = hashing_algorithm_to_openssl(hash)?;
 
     if let Some(digested_data) = &request.digested_data {
         let mut buffer = Vec::new();
@@ -194,7 +191,7 @@ pub fn sign_rsa_with_pkey(request: &Sign, private_key: &PKey<Private>) -> Crypto
     let mut signer = Signer::new(digest, private_key)?;
     if let Some((mgf1_hash, salt_len)) = pss {
         signer.set_rsa_padding(Padding::PKCS1_PSS)?;
-        signer.set_rsa_mgf1_md(map_kmip_hash_to_openssl(mgf1_hash)?)?;
+        signer.set_rsa_mgf1_md(hashing_algorithm_to_openssl(mgf1_hash)?)?;
         signer.set_rsa_pss_saltlen(pss_saltlen(salt_len))?;
     }
     if let Some(corr) = &request.correlation_value {
@@ -208,28 +205,10 @@ pub(crate) fn pss_saltlen(salt_len: Option<i32>) -> RsaPssSaltlen {
     salt_len.map_or(RsaPssSaltlen::DIGEST_LENGTH, RsaPssSaltlen::custom)
 }
 
-/// OpenSSL digest of an RSA signature hash.
-pub(crate) fn map_kmip_hash_to_openssl(kmip_hash: KmipHash) -> CryptoResult<MessageDigest> {
-    Ok(match kmip_hash {
-        KmipHash::SHA1 => MessageDigest::sha1(),
-        KmipHash::SHA224 => MessageDigest::sha224(),
-        KmipHash::SHA256 => MessageDigest::sha256(),
-        KmipHash::SHA384 => MessageDigest::sha384(),
-        KmipHash::SHA512 => MessageDigest::sha512(),
-        KmipHash::SHA3256 => MessageDigest::sha3_256(),
-        KmipHash::SHA3384 => MessageDigest::sha3_384(),
-        KmipHash::SHA3512 => MessageDigest::sha3_512(),
-        h => {
-            return Err(CryptoError::NotSupported(format!(
-                "unsupported hashing algorithm {h:?} for RSA signature"
-            )));
-        }
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use cosmian_kmip::kmip_2_1::kmip_types::DigitalSignatureAlgorithm;
+    use openssl::hash::MessageDigest;
 
     use super::*;
     use crate::crypto::rsa::verify::rsa_verify;
@@ -323,6 +302,24 @@ mod tests {
             cosmian_kmip::kmip_2_1::kmip_types::ValidityIndicator::Valid,
             "Signature must verify for prehashed PKCS#1 v1.5"
         );
+    }
+
+    #[test]
+    #[cfg(not(feature = "non-fips"))]
+    fn rsa_pss_explicit_mgf1_sha1_is_refused_in_fips() {
+        let pkey = PKey::from_rsa(Rsa::generate(2048).expect("rsa gen")).expect("pkey");
+        let req = Sign {
+            data: Some(b"pss mgf1 sha1".to_vec().into()),
+            cryptographic_parameters: Some(CryptographicParameters {
+                digital_signature_algorithm: Some(DigitalSignatureAlgorithm::RSASSAPSS),
+                hashing_algorithm: Some(KmipHash::SHA256),
+                mask_generator_hashing_algorithm: Some(KmipHash::SHA1),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let err = sign_rsa_with_pkey(&req, &pkey).expect_err("MGF1-SHA-1 must be refused");
+        assert!(matches!(err, CryptoError::NotSupported(_)), "{err}");
     }
 
     #[test]

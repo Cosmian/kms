@@ -133,7 +133,8 @@ fn failure(body_part_ids: Vec<u32>, rejection: &Rejection) -> StatusInfo {
         status: rejection.status,
         body_part_ids,
         message: Some(failure_text(rejection.fail_info).to_owned()),
-        fail_info: Some(rejection.fail_info),
+        // RFC 5272 §6.1.4: failInfo only accompanies a failed status
+        fail_info: (rejection.status == STATUS_FAILED).then_some(rejection.fail_info),
     }
 }
 
