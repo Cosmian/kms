@@ -8,6 +8,7 @@ import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
 import KeyIdInput from "../../components/common/KeyIdInput";
 import type { Dayjs } from "dayjs";
+import AdvancedCreateOptions from "../../components/common/AdvancedCreateOptions";
 import ValidityDateFields from "../../components/common/ValidityDateFields";
 import VendorAttributeFields from "../../components/common/VendorAttributeFields";
 import { RotationPolicyFields } from "../../components/common/RotationPolicyFields";
@@ -27,7 +28,7 @@ type CreateKeyPairResponse = {
     PublicKeyUniqueIdentifier: string;
 };
 
-const RsaKeyCreateForm: React.FC = () => {
+const RsaKeyCreateForm: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
     const [form] = Form.useForm<RsaKeyCreateFormData>();
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const { t } = useTranslation("actions");
@@ -58,10 +59,10 @@ const RsaKeyCreateForm: React.FC = () => {
     };
 
     return (
-        <div className="p-6">
-            <h1 className="text-2xl font-bold mb-6">{t("rsaKeysCreate.title")}</h1>
+        <div className={embedded ? "" : "p-6"}>
+            {!embedded && <h1 className="text-2xl font-bold mb-6">{t("rsaKeysCreate.title")}</h1>}
 
-            <div className="mb-8 space-y-2">
+            <div className="mb-6 space-y-2">
                 <p>{t("rsaKeysCreate.intro")}</p>
                 <ul className="list-disc pl-5 space-y-1">
                     <li>{t("rsaKeysCreate.introPublicKey")}</li>
@@ -81,12 +82,8 @@ const RsaKeyCreateForm: React.FC = () => {
                     enrollKeyset: false,
                 }}
             >
-                <Space direction="vertical" size="middle" style={{ display: "flex" }}>
+                <Space direction="vertical" size="middle" className="w-full">
                     <Card>
-                        <Form.Item name="privateKeyId" label={t("rsaKeysCreate.privateKeyId")} help={t("rsaKeysCreate.privateKeyIdHelp")}>
-                            <Input placeholder={t("rsaKeysCreate.enterPrivateKeyId")} />
-                        </Form.Item>
-
                         <Form.Item
                             name="sizeInBits"
                             label={t("rsaKeysCreate.sizeInBits")}
@@ -96,26 +93,32 @@ const RsaKeyCreateForm: React.FC = () => {
                             <InputNumber className="w-[200px]" min={1024} step={1024} max={8192} />
                         </Form.Item>
 
+                        <Form.Item name="privateKeyId" label={t("rsaKeysCreate.privateKeyId")} help={t("rsaKeysCreate.privateKeyIdHelp")}>
+                            <Input placeholder={t("rsaKeysCreate.enterPrivateKeyId")} />
+                        </Form.Item>
+
                         <Form.Item name="tags" label={t("common:tags")} help={t("rsaKeysCreate.tagsHelp")}>
                             <Select mode="tags" placeholder={t("common:enterTags")} open={false} />
                         </Form.Item>
 
-                        <KeyIdInput
-                            form={form}
-                            fieldName="wrappingKeyId"
-                            label={t("rsaKeysCreate.wrappingKeyId")}
-                            help={t("rsaKeysCreate.wrappingKeyIdHelp")}
-                            placeholder={t("rsaKeysCreate.enterWrappingKeyId")}
-                            objectType="SymmetricKey"
-                        />
+                        <AdvancedCreateOptions>
+                            <KeyIdInput
+                                form={form}
+                                fieldName="wrappingKeyId"
+                                label={t("rsaKeysCreate.wrappingKeyId")}
+                                help={t("rsaKeysCreate.wrappingKeyIdHelp")}
+                                placeholder={t("rsaKeysCreate.enterWrappingKeyId")}
+                                objectType="SymmetricKey"
+                            />
 
-                        <Form.Item name="sensitive" valuePropName="checked" help={t("rsaKeysCreate.sensitiveHelp")}>
-                            <Checkbox>{t("rsaKeysCreate.sensitive")}</Checkbox>
-                        </Form.Item>
-                        <ValidityDateFields />
-                        <VendorAttributeFields />
+                            <Form.Item name="sensitive" valuePropName="checked" help={t("rsaKeysCreate.sensitiveHelp")}>
+                                <Checkbox>{t("rsaKeysCreate.sensitive")}</Checkbox>
+                            </Form.Item>
+                            <ValidityDateFields />
+                            <VendorAttributeFields />
 
-                        <RotationPolicyFields i18nPrefix="rsaKeysCreate" testIdPrefix="rsa" />
+                            <RotationPolicyFields i18nPrefix="rsaKeysCreate" testIdPrefix="rsa" />
+                        </AdvancedCreateOptions>
                     </Card>
                     <Form.Item>
                         <Button

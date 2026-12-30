@@ -34,13 +34,14 @@ type KeyType = "rsa" | "ec" | "symmetric" | "fpe" | "covercrypt" | "pqc" | "pgp"
 
 interface KeyImportFormProps {
     key_type: KeyType;
+    embedded?: boolean;
 }
 
 type KeyImportResponse = {
     UniqueIdentifier: string;
 };
 
-const KeyImportForm: React.FC<KeyImportFormProps> = ({ key_type }) => {
+const KeyImportForm: React.FC<KeyImportFormProps> = ({ key_type, embedded = false }) => {
     const [form] = Form.useForm<ImportKeyFormData>();
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const { t } = useTranslation("actions");
@@ -165,10 +166,10 @@ const KeyImportForm: React.FC<KeyImportFormProps> = ({ key_type }) => {
           : t("keysImport.keyName", { keyType: key_type.toUpperCase() });
 
     return (
-        <div className="p-6">
-            <h1 className="text-2xl font-bold mb-6">{t("keysImport.title", { displayName })}</h1>
+        <div className={embedded ? "" : "p-6"}>
+            {!embedded && <h1 className="text-2xl font-bold mb-6">{t("keysImport.title", { displayName })}</h1>}
 
-            <div className="mb-8 space-y-2">
+            <div className="mb-6 space-y-2">
                 <p>{t("keysImport.intro", { displayName })}</p>
                 <p>{t("keysImport.introUuid")}</p>
             </div>
@@ -184,7 +185,7 @@ const KeyImportForm: React.FC<KeyImportFormProps> = ({ key_type }) => {
                     tags: [],
                 }}
             >
-                <Space direction="vertical" size="middle" style={{ display: "flex" }}>
+                <Space direction="vertical" size="middle" className="w-full">
                     <Card>
                         <Form.Item
                             name="keyFile"

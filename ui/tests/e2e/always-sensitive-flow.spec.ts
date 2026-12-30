@@ -19,6 +19,7 @@ async function createSymKey(page: import("@playwright/test").Page, sensitive: bo
     // The algorithm Select is populated by WASM; wait until it shows a value.
     await expect(page.locator(".ant-select-selection-item").first()).not.toHaveText("", { timeout: UI_READY_TIMEOUT });
     if (sensitive) {
+        await page.getByTestId("advanced-options-toggle").click();
         await page.locator('input[type="checkbox"]').first().check();
     }
     const text = await submitAndWaitForResponse(page);

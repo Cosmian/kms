@@ -8,6 +8,7 @@ import * as wasm from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
 import type { Dayjs } from "dayjs";
+import AdvancedCreateOptions from "../../components/common/AdvancedCreateOptions";
 import ValidityDateFields from "../../components/common/ValidityDateFields";
 import VendorAttributeFields from "../../components/common/VendorAttributeFields";
 
@@ -29,7 +30,7 @@ type CreateKeyPairResponse = {
     PublicKeyUniqueIdentifier: string;
 };
 
-const PqcKeysCreateForm: React.FC = () => {
+const PqcKeysCreateForm: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
     const [form] = Form.useForm<PqcKeyCreateFormData>();
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const { t } = useTranslation("actions");
@@ -74,9 +75,9 @@ const PqcKeysCreateForm: React.FC = () => {
     };
 
     return (
-        <div className="p-6">
-            <h1 className="text-2xl font-bold mb-6">{t("pqcKeysCreate.title")}</h1>
-            <div className="mb-8 space-y-2">
+        <div className={embedded ? "" : "p-6"}>
+            {!embedded && <h1 className="text-2xl font-bold mb-6">{t("pqcKeysCreate.title")}</h1>}
+            <div className="mb-6 space-y-2">
                 <p>{t("pqcKeysCreate.intro")}</p>
                 <ul className="list-disc pl-5 space-y-1">
                     <li>
@@ -109,7 +110,7 @@ const PqcKeysCreateForm: React.FC = () => {
                     enrollKeyset: false,
                 }}
             >
-                <Space direction="vertical" size="middle" style={{ display: "flex" }}>
+                <Space direction="vertical" size="middle" className="w-full">
                     <Card>
                         <Form.Item
                             name="algorithm"
@@ -124,7 +125,7 @@ const PqcKeysCreateForm: React.FC = () => {
                             <Select mode="tags" placeholder={t("common:enterTags")} open={false} />
                         </Form.Item>
 
-                        {isHssLms ? (
+                        {isHssLms && (
                             <>
                                 <Form.Item
                                     name="hsmPrivateKeyId"
@@ -146,45 +147,53 @@ const PqcKeysCreateForm: React.FC = () => {
                                     />
                                 </Form.Item>
                             </>
-                        ) : (
-                            <Form.Item name="sensitive" valuePropName="checked" help={t("pqcKeysCreate.sensitiveHelp")}>
-                                <Checkbox>{t("pqcKeysCreate.sensitive")}</Checkbox>
-                            </Form.Item>
                         )}
-                        <ValidityDateFields />
-                        <VendorAttributeFields />
 
-                        <Divider orientation="left" plain>
-                            {t("pqcKeysCreate.rotationPolicy")}
-                        </Divider>
+                        <AdvancedCreateOptions>
+                            {!isHssLms && (
+                                <Form.Item name="sensitive" valuePropName="checked" help={t("pqcKeysCreate.sensitiveHelp")}>
+                                    <Checkbox>{t("pqcKeysCreate.sensitive")}</Checkbox>
+                                </Form.Item>
+                            )}
+                            <ValidityDateFields />
+                            <VendorAttributeFields />
 
-                        <Form.Item name="rotateName" label={t("pqcKeysCreate.rotateName")} help={t("pqcKeysCreate.rotateNameHelp")}>
-                            <Input placeholder={t("pqcKeysCreate.rotateNamePlaceholder")} data-testid="pqc-rotation-name" />
-                        </Form.Item>
+                            <Divider orientation="left" plain>
+                                {t("pqcKeysCreate.rotationPolicy")}
+                            </Divider>
 
-                        <Form.Item
-                            name="rotateInterval"
-                            label={t("pqcKeysCreate.rotateInterval")}
-                            help={t("pqcKeysCreate.rotateIntervalHelp")}
-                        >
-                            <InputNumber
-                                className="w-[200px]"
-                                min={0}
-                                precision={0}
-                                placeholder={t("pqcKeysCreate.rotateIntervalPlaceholder")}
-                                data-testid="pqc-rotation-interval"
-                            />
-                        </Form.Item>
+                            <Form.Item name="rotateName" label={t("pqcKeysCreate.rotateName")} help={t("pqcKeysCreate.rotateNameHelp")}>
+                                <Input placeholder={t("pqcKeysCreate.rotateNamePlaceholder")} data-testid="pqc-rotation-name" />
+                            </Form.Item>
 
-                        <Form.Item name="rotateOffset" label={t("pqcKeysCreate.rotateOffset")} help={t("pqcKeysCreate.rotateOffsetHelp")}>
-                            <InputNumber
-                                className="w-[200px]"
-                                min={0}
-                                precision={0}
-                                placeholder={t("pqcKeysCreate.rotateOffsetPlaceholder")}
-                                data-testid="pqc-rotation-offset"
-                            />
-                        </Form.Item>
+                            <Form.Item
+                                name="rotateInterval"
+                                label={t("pqcKeysCreate.rotateInterval")}
+                                help={t("pqcKeysCreate.rotateIntervalHelp")}
+                            >
+                                <InputNumber
+                                    className="w-[200px]"
+                                    min={0}
+                                    precision={0}
+                                    placeholder={t("pqcKeysCreate.rotateIntervalPlaceholder")}
+                                    data-testid="pqc-rotation-interval"
+                                />
+                            </Form.Item>
+
+                            <Form.Item
+                                name="rotateOffset"
+                                label={t("pqcKeysCreate.rotateOffset")}
+                                help={t("pqcKeysCreate.rotateOffsetHelp")}
+                            >
+                                <InputNumber
+                                    className="w-[200px]"
+                                    min={0}
+                                    precision={0}
+                                    placeholder={t("pqcKeysCreate.rotateOffsetPlaceholder")}
+                                    data-testid="pqc-rotation-offset"
+                                />
+                            </Form.Item>
+                        </AdvancedCreateOptions>
                     </Card>
 
                     <Form.Item>

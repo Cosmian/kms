@@ -6,6 +6,7 @@ import * as wasm from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
 import type { Dayjs } from "dayjs";
+import AdvancedCreateOptions from "../../components/common/AdvancedCreateOptions";
 import ValidityDateFields from "../../components/common/ValidityDateFields";
 import VendorAttributeFields from "../../components/common/VendorAttributeFields";
 
@@ -26,7 +27,7 @@ type CreateResponse = {
     UniqueIdentifier: string;
 };
 
-const PgpKeyCreateForm: React.FC = () => {
+const PgpKeyCreateForm: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
     const [form] = Form.useForm<PgpKeyCreateFormData>();
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const [algoOptions, setAlgoOptions] = useState<{ value: string; label: string }[]>([]);
@@ -62,10 +63,10 @@ const PgpKeyCreateForm: React.FC = () => {
     };
 
     return (
-        <div className="p-6">
-            <h1 className="text-2xl font-bold mb-6">{t("pgpKeysCreate.title")}</h1>
+        <div className={embedded ? "" : "p-6"}>
+            {!embedded && <h1 className="text-2xl font-bold mb-6">{t("pgpKeysCreate.title")}</h1>}
 
-            <div className="mb-8 space-y-2">
+            <div className="mb-6 space-y-2">
                 <p>{t("pgpKeysCreate.intro")}</p>
             </div>
 
@@ -80,7 +81,7 @@ const PgpKeyCreateForm: React.FC = () => {
                     tags: [],
                 }}
             >
-                <Space direction="vertical" size="middle" style={{ display: "flex" }}>
+                <Space direction="vertical" size="middle" className="w-full">
                     <Card>
                         <Form.Item
                             name="algorithm"
@@ -100,7 +101,7 @@ const PgpKeyCreateForm: React.FC = () => {
                                         rules={[{ required: true, message: t("pgpKeysCreate.keySizeRequired") }]}
                                         help={t("pgpKeysCreate.keySizeHelp")}
                                     >
-                                        <InputNumber min={2048} max={4096} step={1024} style={{ width: "100%" }} />
+                                        <InputNumber min={2048} max={4096} step={1024} className="w-full" />
                                     </Form.Item>
                                 ) : null
                             }
@@ -115,22 +116,24 @@ const PgpKeyCreateForm: React.FC = () => {
                         </Form.Item>
 
                         <Form.Item name="tags" label={t("pgpKeysCreate.tags")} help={t("pgpKeysCreate.tagsHelp")}>
-                            <Select mode="tags" style={{ width: "100%" }} placeholder={t("pgpKeysCreate.tagsPlaceholder")} />
+                            <Select mode="tags" className="w-full" placeholder={t("pgpKeysCreate.tagsPlaceholder")} />
                         </Form.Item>
 
-                        <Form.Item name="sensitive" valuePropName="checked" help={t("pgpKeysCreate.sensitiveHelp")}>
-                            <Checkbox>{t("pgpKeysCreate.sensitive")}</Checkbox>
-                        </Form.Item>
-                        <ValidityDateFields />
-                        <VendorAttributeFields />
+                        <AdvancedCreateOptions>
+                            <Form.Item name="sensitive" valuePropName="checked" help={t("pgpKeysCreate.sensitiveHelp")}>
+                                <Checkbox>{t("pgpKeysCreate.sensitive")}</Checkbox>
+                            </Form.Item>
+                            <ValidityDateFields />
+                            <VendorAttributeFields />
 
-                        <Form.Item
-                            name="wrappingKeyId"
-                            label={t("pgpKeysCreate.wrappingKeyId")}
-                            help={t("pgpKeysCreate.wrappingKeyIdHelp")}
-                        >
-                            <Input placeholder={t("pgpKeysCreate.wrappingKeyIdPlaceholder")} />
-                        </Form.Item>
+                            <Form.Item
+                                name="wrappingKeyId"
+                                label={t("pgpKeysCreate.wrappingKeyId")}
+                                help={t("pgpKeysCreate.wrappingKeyIdHelp")}
+                            >
+                                <Input placeholder={t("pgpKeysCreate.wrappingKeyIdPlaceholder")} />
+                            </Form.Item>
+                        </AdvancedCreateOptions>
                     </Card>
 
                     <Form.Item>

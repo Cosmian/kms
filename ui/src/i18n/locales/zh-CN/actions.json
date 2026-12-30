@@ -2552,5 +2552,20 @@
             "safe": "安全",
             "unknown": "未知"
         }
+    },
+    "createImport": {
+        "title": "创建或导入对象",
+        "subtitle": "创建新的加密密钥，或导入现有的密钥材料与证书。",
+        "tabCreate": "创建密钥",
+        "tabImport": "导入现有对象",
+        "familySym": "对称密钥",
+        "familyRsa": "RSA",
+        "familyEc": "椭圆曲线",
+        "familyPqc": "PQC",
+        "familyPgp": "OpenPGP",
+        "familyFpe": "FPE (FF1)",
+        "familyCertificate": "证书",
+        "accessDeniedTitle": "需要创建权限",
+        "accessDeniedDescription": "您的账户在此服务器上没有 KMIP Create 权限。请联系管理员以创建或导入对象。"
     }
 }

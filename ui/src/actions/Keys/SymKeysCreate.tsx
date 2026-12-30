@@ -7,6 +7,7 @@ import * as wasm from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
 import type { Dayjs } from "dayjs";
+import AdvancedCreateOptions from "../../components/common/AdvancedCreateOptions";
 import ValidityDateFields from "../../components/common/ValidityDateFields";
 import VendorAttributeFields from "../../components/common/VendorAttributeFields";
 import { RotationPolicyFields } from "../../components/common/RotationPolicyFields";
@@ -29,7 +30,7 @@ type CreateResponse = {
     UniqueIdentifier: string;
 };
 
-const SymKeyCreateForm: React.FC = () => {
+const SymKeyCreateForm: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
     const [form] = Form.useForm<SymKeyCreateFormData>();
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const [algoOptions, setAlgoOptions] = useState<{ value: string; label: string }[]>([]);
@@ -77,10 +78,10 @@ const SymKeyCreateForm: React.FC = () => {
     };
 
     return (
-        <div className="p-6">
-            <h1 className="text-2xl font-bold mb-6">{t("symKeysCreate.title")}</h1>
+        <div className={embedded ? "" : "p-6"}>
+            {!embedded && <h1 className="text-2xl font-bold mb-6">{t("symKeysCreate.title")}</h1>}
 
-            <div className="mb-8 space-y-2">
+            <div className="mb-6 space-y-2">
                 <p>{t("symKeysCreate.intro")}</p>
                 <ul className="list-disc pl-5 space-y-1">
                     <li>{t("symKeysCreate.introBytes")}</li>
@@ -104,7 +105,7 @@ const SymKeyCreateForm: React.FC = () => {
                     enrollKeyset: false,
                 }}
             >
-                <Space direction="vertical" size="middle" style={{ display: "flex" }}>
+                <Space direction="vertical" size="middle" className="w-full">
                     <Card>
                         <Form.Item
                             name="algorithm"
@@ -118,10 +119,6 @@ const SymKeyCreateForm: React.FC = () => {
                             <InputNumber className="w-[200px]" {...bits} disabled={bits.min === bits.max} />
                         </Form.Item>
 
-                        <Form.Item name="bytesB64" label={t("symKeysCreate.keyBytes")} help={t("symKeysCreate.keyBytesHelp")}>
-                            <Input.TextArea placeholder={t("symKeysCreate.enterKeyBytes")} rows={4} />
-                        </Form.Item>
-
                         <Form.Item name="keyId" label={t("common:keyId")} help={t("symKeysCreate.keyIdHelp")}>
                             <Input placeholder={t("common:enterKeyId")} />
                         </Form.Item>
@@ -130,36 +127,42 @@ const SymKeyCreateForm: React.FC = () => {
                             <Select mode="tags" placeholder={t("common:enterTags")} open={false} />
                         </Form.Item>
 
-                        <Form.Item
-                            name="wrappingKeyId"
-                            label={t("symKeysCreate.wrappingKeyId")}
-                            help={t("symKeysCreate.wrappingKeyIdHelp")}
-                        >
-                            <Input placeholder={t("symKeysCreate.enterWrappingKeyId")} />
-                        </Form.Item>
+                        <AdvancedCreateOptions>
+                            <Form.Item name="bytesB64" label={t("symKeysCreate.keyBytes")} help={t("symKeysCreate.keyBytesHelp")}>
+                                <Input.TextArea placeholder={t("symKeysCreate.enterKeyBytes")} rows={4} />
+                            </Form.Item>
 
-                        <Form.Item name="keyUsage" label={t("symKeysCreate.keyUsage")} help={t("symKeysCreate.keyUsageHelp")}>
-                            <Select
-                                mode="multiple"
-                                data-testid="key-usage-select"
-                                placeholder={t("symKeysCreate.selectKeyUsage")}
-                                options={[
-                                    { label: t("symKeysCreate.usageEncrypt"), value: "Encrypt" },
-                                    { label: t("symKeysCreate.usageDecrypt"), value: "Decrypt" },
-                                    { label: t("symKeysCreate.usageWrapKey"), value: "WrapKey" },
-                                    { label: t("symKeysCreate.usageUnwrapKey"), value: "UnwrapKey" },
-                                    { label: t("symKeysCreate.usageDeriveKey"), value: "DeriveKey" },
-                                ]}
-                            />
-                        </Form.Item>
+                            <Form.Item
+                                name="wrappingKeyId"
+                                label={t("symKeysCreate.wrappingKeyId")}
+                                help={t("symKeysCreate.wrappingKeyIdHelp")}
+                            >
+                                <Input placeholder={t("symKeysCreate.enterWrappingKeyId")} />
+                            </Form.Item>
 
-                        <Form.Item name="sensitive" valuePropName="checked" help={t("symKeysCreate.sensitiveHelp")}>
-                            <Checkbox>{t("symKeysCreate.sensitive")}</Checkbox>
-                        </Form.Item>
-                        <ValidityDateFields />
-                        <VendorAttributeFields />
+                            <Form.Item name="keyUsage" label={t("symKeysCreate.keyUsage")} help={t("symKeysCreate.keyUsageHelp")}>
+                                <Select
+                                    mode="multiple"
+                                    data-testid="key-usage-select"
+                                    placeholder={t("symKeysCreate.selectKeyUsage")}
+                                    options={[
+                                        { label: t("symKeysCreate.usageEncrypt"), value: "Encrypt" },
+                                        { label: t("symKeysCreate.usageDecrypt"), value: "Decrypt" },
+                                        { label: t("symKeysCreate.usageWrapKey"), value: "WrapKey" },
+                                        { label: t("symKeysCreate.usageUnwrapKey"), value: "UnwrapKey" },
+                                        { label: t("symKeysCreate.usageDeriveKey"), value: "DeriveKey" },
+                                    ]}
+                                />
+                            </Form.Item>
 
-                        <RotationPolicyFields i18nPrefix="symKeysCreate" testIdPrefix="sym" />
+                            <Form.Item name="sensitive" valuePropName="checked" help={t("symKeysCreate.sensitiveHelp")}>
+                                <Checkbox>{t("symKeysCreate.sensitive")}</Checkbox>
+                            </Form.Item>
+                            <ValidityDateFields />
+                            <VendorAttributeFields />
+
+                            <RotationPolicyFields i18nPrefix="symKeysCreate" testIdPrefix="sym" />
+                        </AdvancedCreateOptions>
                     </Card>
 
                     <Form.Item>

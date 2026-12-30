@@ -50,5 +50,6 @@
     "fileTooLarge": "ファイルが大きすぎます（{{size}}）。許容される最大サイズは {{max}} です。",
     "errorPrefix": "エラー: ",
     "true": "はい",
-    "false": "いいえ"
+    "false": "いいえ",
+    "advancedOptions": "KMIP・ローテーションの詳細設定"
 }
