@@ -10,6 +10,7 @@
 
 - JOSE REST API: `alg` and `enc` are bound to the stored key. `/v1/crypto/sign` and `/v1/crypto/verify` refuse an `alg` that does not match the key (for example `ML-DSA-44` on an Ed25519 key, `ES384` on a P-256 key), and `alg: dir` encrypt/decrypt refuse an `enc` whose size differs from the AES key, with HTTP 400 `bad_request` instead of signing or encrypting with the key's own algorithm. Mismatches that the KMIP layer used to report as 422 `crypto_failure` (an AES key on `/sign`, an RSA key with `dir`) are now 400 `bad_request` ([#1886](https://github.com/Cosmian/kms/issues/1886)).
 - JOSE REST API: `POST /v1/crypto/keys` refuses `ES256`/`ES384`/`ES512` on a curve other than P-256/P-384/P-521, and `alg: MLDSA44` for every `kty` ([#1886](https://github.com/Cosmian/kms/issues/1886)).
+- JOSE REST API, keys stored in an HSM: because `alg`/`enc` are now checked against the stored key, a user who is not an administrator of the HSM needs an explicit `GetAttributes` grant on the key, besides the operation's own grant, to call `/v1/crypto/verify` and `alg: dir` encrypt/decrypt (`/v1/crypto/sign` already needed it); otherwise the request gets HTTP 403. Keys stored in the KMS database are not affected ([#1886](https://github.com/Cosmian/kms/issues/1886)).
 
 ## Security
 
