@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 /// crl_default_validity_days = 7
 /// crl_refresh_check_hours   = 1
 /// crl_refresh_overlap_hours = 24
-/// crl_revocation_check_minutes = 5
+/// # crl_revocation_check_minutes = 5   # unset: 5 in multi-region, 0 otherwise
 /// ```
 #[derive(Args, Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
@@ -88,20 +88,21 @@ pub struct CrlConfig {
     /// database that has not caught up with replication yet. A value above
     /// `crl_refresh_check_hours` is capped at it.
     ///
-    /// Set to 0 to disable both: the scheduler then runs at startup and every
+    /// 0 disables both: the scheduler then runs at startup and every
     /// `crl_refresh_check_hours` only.
     /// Has no effect when the scheduler itself is disabled (see
     /// `crl_refresh_check_hours`) or on a `follower` region.
     ///
     /// Valid range: 0–1440 when set via the CLI flag.
-    /// Default: 5.
+    /// Default when unset: 5 in a multi-region deployment (`region_role = "follower"`
+    /// or `region_id` set), 0 otherwise, so a single-region server keeps its
+    /// startup run and hourly schedule.
     #[clap(
         long,
-        default_value = "5",
         value_parser = clap::value_parser!(u32).range(0..=1440),
         verbatim_doc_comment
     )]
-    pub crl_revocation_check_minutes: u32,
+    pub crl_revocation_check_minutes: Option<u32>,
 }
 
 impl Default for CrlConfig {
@@ -110,7 +111,7 @@ impl Default for CrlConfig {
             crl_default_validity_days: 7,
             crl_refresh_check_hours: 1,
             crl_refresh_overlap_hours: 24,
-            crl_revocation_check_minutes: 5,
+            crl_revocation_check_minutes: None,
         }
     }
 }

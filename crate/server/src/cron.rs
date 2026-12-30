@@ -375,7 +375,12 @@ pub fn spawn_crl_refresh_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
             // A delay from an out-of-range TOML value must not overflow `Instant`.
             let start = now.checked_add(schedule.first_run).unwrap_or(now);
             let mut interval = tokio::time::interval_at(start, schedule.period);
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            // Without the revocation check (`first_run` zero) the interval keeps tokio's default
+            // catch-up behaviour, as before that check existed; with it, missed runs are not
+            // replayed back to back.
+            if !schedule.first_run.is_zero() {
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            }
             let mut shutdown_rx = shutdown_rx;
             let mut run: u64 = 0;
             loop {

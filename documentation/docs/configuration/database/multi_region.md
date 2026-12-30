@@ -532,13 +532,15 @@ run `ALTER ROLE <kms_user> SET work_mem = '256MB'` on every node (role settings 
   region uses it.
 - A certificate revoked on a follower does not regenerate the CRL (the follower's automatic regeneration is refused).
   The leader republishes it at the next run of its CRL revocation check (every `crl_revocation_check_minutes`,
-  default 5 min, when `kms_public_url` is set), which regenerates a stored CRL whose revoked certificates changed;
+  default 5 min when `region_id` is set or the role is `follower`, when `kms_public_url` is set), which regenerates a stored CRL whose revoked certificates changed;
   every `crl_refresh_check_hours` (default 1 h) it also regenerates a CRL near its `nextUpdate`
   (`crl_refresh_overlap_hours`, default 24 h). To publish a revocation at once, revoke on the leader region, or run
   `ckms certificates generate-crl` on the leader after revoking on a follower.
 - The same check repairs a CRL that misses a revocation after replication converges, such as one published by a
   second leader or by a leader that restarted on a database that had not caught up. To narrow the second case, the
   CRL scheduler does not run at startup: its first run comes one `crl_revocation_check_minutes` period later.
+  A leader without `region_id` keeps the single-region default (no check, a run at startup): set `region_id`,
+  or set `crl_revocation_check_minutes` explicitly.
 - The OCSP response cache is per KMS process: a revocation evicts the cached response of the node that served it
   only, and the other nodes of every region answer nonce-less requests from their cache until `ocsp_cache_ttl_secs`
   (default 86400 s) elapses. Keep `ocsp_cache_ttl_secs` low in a multi-region deployment.

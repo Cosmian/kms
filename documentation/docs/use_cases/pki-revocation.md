@@ -97,7 +97,8 @@ The generated CRL includes:
 crl_default_validity_days = 7   # default CRL validity in days (1–365)
 crl_refresh_check_hours   = 1   # background refresh check interval; 0 = disabled
 crl_refresh_overlap_hours = 24  # pre-regenerate this many hours before expiry
-crl_revocation_check_minutes = 5  # republish a CRL whose revoked set changed; 0 = disabled
+# crl_revocation_check_minutes = 5  # republish a CRL whose revoked set changed; 0 = disabled
+#                                   # unset: 5 in a multi-region deployment, 0 otherwise
 ```
 
 All four keys may also be set as CLI flags:
@@ -109,9 +110,11 @@ All four keys may also be set as CLI flags:
 --crl-revocation-check-minutes 5
 ```
 
-With `crl_revocation_check_minutes` above 0, the scheduler does not run at startup: its first run comes
-one period later, so that a restarted node does not regenerate CRLs from a database that replication has
-not caught up yet.
+When `crl_revocation_check_minutes` is unset, it is 5 in a multi-region deployment (`region_id` set or
+`region_role = "follower"`) and 0 otherwise, so a single-region server keeps its schedule: a run at
+startup, then every `crl_refresh_check_hours`. With a value above 0, the scheduler does not run at
+startup: its first run comes one period later, so that a restarted node does not regenerate CRLs from a
+database that replication has not caught up yet.
 
 ## Automatic CRL regeneration on revocation
 
@@ -151,10 +154,11 @@ relying parties from seeing an expired CRL during the window between the schedul
 expiry and the next revocation-triggered regeneration.
 
 Between two of these runs, the scheduler checks every `crl_revocation_check_minutes`
-(default: 5 min) that each stored CRL lists exactly the certificates revoked in the
+(default: 5 min in a multi-region deployment, off otherwise) that each stored CRL lists exactly the certificates revoked in the
 database, and regenerates one that does not. This republishes a revocation that reached
 the node without regenerating the CRL, such as one replicated from another region. Set
-`crl_revocation_check_minutes = 0` to keep only the `crl_refresh_check_hours` runs.
+`crl_revocation_check_minutes = 0` to keep only the `crl_refresh_check_hours` runs, or a value above
+0 to turn the check on in a single-region deployment.
 
 Set `crl_refresh_check_hours = 0` to disable the background scheduler entirely
 (CRLs will only be refreshed on explicit `generate-crl` calls or `Revoke` events).
@@ -244,7 +248,7 @@ is stored in the database.
     A certificate revoked on a follower does **not** regenerate the CRL: the leader gate refuses the
     follower's automatic regeneration (logged at `WARN`). The revocation replicates to the leader, which
     republishes the stored CRL at the next run of its revocation check (every
-    `crl_revocation_check_minutes`, default 5 min, when `kms_public_url` is set), which regenerates a CRL
+    `crl_revocation_check_minutes`, default 5 min in a multi-region deployment, when `kms_public_url` is set), which regenerates a CRL
     whose list of revoked certificates has changed. Every `crl_refresh_check_hours` (default 1 h), the
     scheduler also regenerates a CRL whose `nextUpdate` is within `crl_refresh_overlap_hours`
     (default 24 h).

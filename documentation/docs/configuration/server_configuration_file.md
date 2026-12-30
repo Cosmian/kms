@@ -805,14 +805,16 @@ crl_refresh_overlap_hours = 24
 # database that has not caught up with replication yet. A value above
 # `crl_refresh_check_hours` is capped at it.
 #
-# Set to 0 to disable both: the scheduler then runs at startup and every
+# 0 disables both: the scheduler then runs at startup and every
 # `crl_refresh_check_hours` only.
 # Has no effect when the scheduler itself is disabled (see
 # `crl_refresh_check_hours`) or on a `follower` region.
 #
 # Valid range: 0–1440 when set via the CLI flag.
-# Default: 5.
-crl_revocation_check_minutes = 5
+# Default when unset: 5 in a multi-region deployment (`region_role = "follower"`
+# or `region_id` set), 0 otherwise, so a single-region server keeps its
+# startup run and hourly schedule.
+# crl_revocation_check_minutes = 5
 
 
 [ocsp]

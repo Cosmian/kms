@@ -1767,4 +1767,46 @@ mod tests {
             }
         });
     }
+
+    /// `--crl-revocation-check-minutes` is unset by default (the server then picks 5 or 0 from
+    /// the region settings), accepts 0 to 1440, and rejects values out of range, negative or
+    /// not numeric.
+    #[test]
+    fn crl_revocation_check_minutes_command_line() {
+        with_clean_env(|| {
+            let parse = |args: &[&str]| {
+                ClapConfig::load_from_args(args.iter().copied())
+                    .expect("load from args")
+                    .crl
+                    .crl_revocation_check_minutes
+            };
+            assert_eq!(parse(&["kms"]), None);
+            for valid in ["0", "1", "1440"] {
+                assert_eq!(
+                    parse(&["kms", "--crl-revocation-check-minutes", valid]),
+                    Some(valid.parse().expect("number")),
+                    "{valid}"
+                );
+            }
+            for invalid in ["1441", "-1", "abc", ""] {
+                let error = <ClapConfig as clap::Parser>::try_parse_from([
+                    "kms",
+                    "--crl-revocation-check-minutes",
+                    invalid,
+                ])
+                .map(|_| ())
+                .expect_err(invalid);
+                assert!(
+                    matches!(
+                        error.kind(),
+                        clap::error::ErrorKind::InvalidValue
+                            | clap::error::ErrorKind::ValueValidation
+                            | clap::error::ErrorKind::UnknownArgument
+                    ),
+                    "{invalid}: {:?}",
+                    error.kind()
+                );
+            }
+        });
+    }
 }

@@ -572,7 +572,8 @@ pub struct ServerParams {
 
     /// Interval in minutes of the scheduler's check that each stored CRL lists the
     /// certificates revoked now; also the delay before the scheduler's first run.
-    /// 0 = no such check and a first run at startup.
+    /// 0 = no such check and a first run at startup. Resolved from the configured value,
+    /// or from [`default_crl_revocation_check_minutes`] when unset.
     pub crl_revocation_check_minutes: u32,
 
     /// OCSP responder parameters.
@@ -964,6 +965,10 @@ impl ServerParams {
         if let Some(region_id) = region_id.as_deref() {
             crate::core::region_leader::validate_region_id(region_id)?;
         }
+        let crl_revocation_check_minutes =
+            conf.crl.crl_revocation_check_minutes.unwrap_or_else(|| {
+                default_crl_revocation_check_minutes(conf.region_role, region_id.is_some())
+            });
         // A config file bypasses the clap range: a TTL of 0 would turn the second-leader check off.
         crate::core::region_leader::validate_claim_ttl_minutes(
             conf.region_leader_claim_ttl_minutes,
@@ -1435,7 +1440,7 @@ impl ServerParams {
             crl_default_validity_days: conf.crl.crl_default_validity_days,
             crl_refresh_check_hours: conf.crl.crl_refresh_check_hours,
             crl_refresh_overlap_hours: conf.crl.crl_refresh_overlap_hours,
-            crl_revocation_check_minutes: conf.crl.crl_revocation_check_minutes,
+            crl_revocation_check_minutes,
             ocsp: OcspParams {
                 enabled: conf.ocsp.ocsp_enabled,
                 ca_uid: conf.ocsp.ocsp_ca_uid,
@@ -1638,6 +1643,20 @@ fn parse_default_unwrap_types(types: Option<Vec<String>>) -> KResult<Option<Vec<
 
 /// Resolve the KV mount name. An empty value (what a TOML generated from `Default` contains)
 /// means the documented default `kv`. Collisions are only an error when KV is enabled.
+/// Value of `crl_revocation_check_minutes` when the configuration leaves it unset.
+///
+/// The check only matters when another region can write revocations or CRLs to the same
+/// database, so it is on (5 minutes) for a `follower` region or a region with a `region_id`, and
+/// off otherwise: a single-region server keeps its CRL run at startup and its hourly schedule.
+/// A leader of a multi-region deployment without `region_id` must set the value explicitly.
+const fn default_crl_revocation_check_minutes(role: RegionRole, has_region_id: bool) -> u32 {
+    if has_region_id || matches!(role, RegionRole::Follower) {
+        5
+    } else {
+        0
+    }
+}
+
 fn resolve_kv_mount(
     kv_enabled: bool,
     kv_mount: &str,
@@ -2282,10 +2301,10 @@ mod tests {
 
     use super::{
         AuditBackendParams, BlockCipherMode, CertTemplate, CryptographicAlgorithm,
-        HashingAlgorithm, OpaMode, PaddingMethod, ServerParams, derive_ceremony_keys,
-        ensure_providers_have_audience, issuers_without_audience, normalized_pg_authority,
-        parse_hsm_transport_key, parse_kek_wrapping_algorithm, parse_previous_kek,
-        resolve_kv_mount, resolve_opa_params,
+        HashingAlgorithm, OpaMode, PaddingMethod, ServerParams,
+        default_crl_revocation_check_minutes, derive_ceremony_keys, ensure_providers_have_audience,
+        issuers_without_audience, normalized_pg_authority, parse_hsm_transport_key,
+        parse_kek_wrapping_algorithm, parse_previous_kek, resolve_kv_mount, resolve_opa_params,
     };
     use crate::{
         config::{ClapConfig, HttpConfig, IdpAuthConfig, IdpConfig, command_line::MainDBConfig},
@@ -2450,6 +2469,59 @@ mod tests {
                 .contains("region_role = follower requires a multi-region database"),
             "{err}"
         );
+    }
+
+    /// Unset `crl_revocation_check_minutes` turns the revocation check on only when another
+    /// region can write to the database: a single-region server keeps its startup run and hourly
+    /// schedule (value 0), a region with a `region_id` checks every 5 minutes.
+    #[test]
+    fn crl_revocation_check_defaults_to_multi_region_only() {
+        let tmp = TempDir::new().expect("temp dir");
+        let single = ServerParams::try_from(minimal_config(&tmp)).expect("single region starts");
+        assert_eq!(single.crl_revocation_check_minutes, 0);
+
+        let mut conf = minimal_config(&tmp);
+        conf.region_id = Some("eu-west".to_owned());
+        let multi = ServerParams::try_from(conf).expect("leader with region_id starts");
+        assert_eq!(multi.crl_revocation_check_minutes, 5);
+
+        // A follower region is multi-region even without `region_id` (it needs a replicated
+        // database, so it is checked on the resolver directly).
+        assert_eq!(
+            default_crl_revocation_check_minutes(crate::config::RegionRole::Follower, false),
+            5
+        );
+        assert_eq!(
+            default_crl_revocation_check_minutes(crate::config::RegionRole::Leader, false),
+            0
+        );
+        assert_eq!(
+            default_crl_revocation_check_minutes(crate::config::RegionRole::Leader, true),
+            5
+        );
+    }
+
+    /// An explicit `crl_revocation_check_minutes` wins over the default, in both directions:
+    /// a single-region server can opt in, a multi-region one can opt out with 0, and the upper
+    /// bound 1440 is kept as given.
+    #[test]
+    fn crl_revocation_check_explicit_value_is_kept() {
+        let tmp = TempDir::new().expect("temp dir");
+        for (region_id, configured) in [
+            (None, 7),
+            (None, 1440),
+            (Some("eu-west"), 0),
+            (Some("eu-west"), 30),
+        ] {
+            let mut conf = minimal_config(&tmp);
+            conf.region_id = region_id.map(str::to_owned);
+            conf.crl.crl_revocation_check_minutes = Some(configured);
+            let params = ServerParams::try_from(conf).expect("server starts");
+            assert_eq!(
+                params.crl_revocation_check_minutes, configured,
+                "region_id {region_id:?}"
+            );
+        }
     }
 
     /// `cmc_enabled = true` needs the issuing CA and an existing issuance template: an absent
