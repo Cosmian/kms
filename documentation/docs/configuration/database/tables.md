@@ -332,7 +332,9 @@ PostgreSQL only. Insert-only lifecycle log from which `objects.state` is derived
 
 Applying a lifecycle event or a tombstone locally also advances `objects.version`: conditional writes using a snapshot from before that transition fail with a conflict.
 
-**Replication.** Both tables are insert-only and replicated. The apply triggers advance `objects.version` on local writes; in replication apply sessions the `_rederive` constraint triggers re-derive `objects.state` without changing the version or `objects.written_at`, and rewrite the row only when the derived state changes or is Destroyed. An object created with the same UID in two regions before either creation replicated converges on the later commit in every region, and on the later write when either region writes it again before replication settles (see `objects.written_at` and [Multi-region active-active deployment](./multi_region.md#operating-notes)).
+**Replication.** Both tables are insert-only and replicated. The apply triggers advance `objects.version` on local writes; in replication apply sessions the `_rederive` constraint triggers re-derive `objects.state` without changing the version or `objects.written_at`, and rewrite the row only when the derived state changes, is Destroyed, or its `attributes` need the conflict rebuild below. The deferred `trg_objects_attributes_remerge` trigger re-checks that rebuild at the commit of every replicated `objects` write, including writes without a state event.
+
+**Attribute rebuild (#1933).** In a replication apply session, when a row's `State` attribute contradicts the merged end-of-life state and another end-of-life write was concurrent with the deciding one, the trigger rebuilds `objects.attributes` from the event snapshots and marks the `object_attributes` rows of the object stale (they are rebuilt at the next start or write). The rebuild never removes keys: an attribute deleted between two snapshots can come back. Single-region deployments only pay for the snapshot stored with each `Deactivated`, `Compromised`, `Destroyed` and `Destroyed_Compromised` event. An object created with the same UID in two regions before either creation replicated converges on the later commit in every region, and on the later write when either region writes it again before replication settles (see `objects.written_at` and [Multi-region active-active deployment](./multi_region.md#operating-notes)).
 
 **Downgrade.** DEGRADED. Release 5.29.0 predates the migration runner's newer-version check: it starts on this database. A binary with that check refuses startup only when the recorded database version exceeds its own version.
 
@@ -342,7 +344,7 @@ With the lifecycle triggers installed, older nodes' direct state writes are repl
 
 Stop all older nodes before starting this release. Do not use mixed-version rolling restarts. Repeat lifecycle operations served by older nodes after the cutover; startup cannot reconstruct transitions that the trigger suppressed.
 
-Older releases ignore `object_state_events.attributes` and write their events without it; the merge trigger keeps last-update-wins `attributes` for a conflict whose deciding event has no snapshot.
+Older releases ignore `object_state_events.attributes` and write their events without it; the merge trigger keeps last-update-wins `attributes` for a conflict whose deciding event has no snapshot. They also leave `trg_objects_attributes_remerge` installed, which only rewrites rows without changing them under their trigger batch: drop it with the statement above when downgrading.
 
 Older releases' deletes and `clear_database` leave events and tombstones behind. Startup purges these orphans and adds baseline events for event-less objects.
 
@@ -362,6 +364,7 @@ This procedure addresses the lifecycle triggers only; it does not establish comp
     DROP TRIGGER IF EXISTS trg_object_state_event_tombstones_apply ON object_state_event_tombstones;
     DROP TRIGGER IF EXISTS trg_object_state_events_rederive ON object_state_events;
     DROP TRIGGER IF EXISTS trg_object_state_event_tombstones_rederive ON object_state_event_tombstones;
+    DROP TRIGGER IF EXISTS trg_objects_attributes_remerge ON objects;
     COMMIT;
     ```
 

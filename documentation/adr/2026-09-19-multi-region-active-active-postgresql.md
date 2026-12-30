@@ -258,6 +258,14 @@ leader region and leaves it on a follower.
   same-origin updates without last-update-wins. The derive trigger settles those updates with the replicated
   `objects.written_at` wall clock (#1799): it assumes the two-node topology, compares write times rather than commit
   times, and adding the column needs an operator `ALTER TABLE` on every node before the first region upgrades.
+- **NEG-011**: After a concurrent end-of-life conflict, `objects.attributes` is rebuilt from per-event attribute
+  snapshots (`object_state_events.attributes`, #1933) only in replication apply sessions, and only when the row's
+  `State` attribute contradicts the merged state and another end-of-life write is concurrent with the deciding one
+  (its state date is missing from the deciding snapshot). A row whose last-update-wins winner already carries the
+  merged state is kept as is, so the losing region's dates can be dropped. The rebuild never removes keys, so an
+  attribute deleted between two snapshots can come back. The Locate index of a rebuilt object lags until the next
+  start or write. A region still running an earlier release never rebuilds: upgrade every region before relying on
+  attribute convergence. Every PostgreSQL deployment stores one attributes snapshot per end-of-life event.
 
 ## Alternatives Considered
 

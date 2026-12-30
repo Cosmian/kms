@@ -213,11 +213,24 @@ The end-of-life events (`Deactivated`, `Compromised`, `Destroyed`, `Destroyed_Co
 the stored attributes written in the same transaction. Last-update-wins keeps the `attributes` of one
 region's row, which can be those of the state that lost; when replication brings the conflicting events
 together, the trigger rebuilds `attributes` from these snapshots so that they describe the merged state:
-the snapshot of the event that gives the state wins, the others fill the attributes it lacks, and `State`
-is the merged state. A merged `Destroyed_Compromised` thus keeps both the destroy date and the
-compromise. The Locate index of such an object (`object_attributes`) is rebuilt at the next start of a KMS
-node or at the next write of the object; until then a Locate on its dates can still see the attributes of
-the region whose row last-update-wins kept.
+the snapshot of the event that gives the state wins, the others fill the attributes it lacks, the
+compromise reason and dates of a compromised state come last, and `State` is the merged state. A merged
+`Destroyed_Compromised` thus keeps both the destroy date and the compromise. A later write of the object by
+the region whose state lost is merged the same way when it replicates.
+
+Limits:
+
+- The rebuild runs only for a real conflict: the row's `State` attribute contradicts the merged state and
+  another end-of-life write did not know the deciding one (its state date is missing from the deciding
+  snapshot). A state-only change (expiry, destroy after use) keeps its stored attributes, as before.
+- When the row kept by last-update-wins already carries the merged state, it is kept as is, and the other
+  region's dates and revocation reason are not added.
+- The rebuild never removes attributes: one deleted between two lifecycle events can come back.
+- The Locate index of a rebuilt object (`object_attributes`) is rebuilt at the next start of a KMS node or at
+  the next write of the object; until then a Locate on its dates can still see the attributes of the region
+  whose row last-update-wins kept.
+- A region still running an earlier release never rebuilds the attributes. Upgrade every region before
+  relying on attribute convergence after a conflict.
 
 ### Backward transitions
 

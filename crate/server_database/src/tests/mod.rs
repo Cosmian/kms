@@ -1026,6 +1026,243 @@ pub(crate) async fn test_db_postgresql_state_event_merge() -> DbResult<()> {
     Ok(())
 }
 
+/// Rules of `kms_merged_attributes` (#1933), called directly on hand-written lifecycle events:
+/// the merge only rebuilds the attributes of an end-of-life row whose `State` attribute names the
+/// consistent snapshot of another live event (the region whose state lost), and leaves every other
+/// row to last-update-wins.
+#[ignore = "Requires a running PostgreSQL instance"]
+#[tokio::test]
+pub(crate) async fn test_db_postgresql_attribute_merge_rules() -> DbResult<()> {
+    use std::collections::HashSet;
+
+    use cosmian_kmip::kmip_2_1::{
+        extra::tagging::VENDOR_ID_COSMIAN, kmip_attributes::Attributes,
+        kmip_types::CryptographicAlgorithm, requests::create_symmetric_key_kmip_object,
+    };
+    use cosmian_kms_interfaces::{ObjectsStore, UserId};
+    use serde_json::{Value, json};
+
+    log_init(option_env!("RUST_LOG"));
+    let pg = get_pgsql().await?;
+    let owner = UserId::from("attribute_merge_test_user");
+    let key_obj = create_symmetric_key_kmip_object(
+        VENDOR_ID_COSMIAN,
+        &[0_u8; 32],
+        &Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            ..Default::default()
+        },
+    )
+    .map_err(|e| DbError::DatabaseError(e.to_string()))?;
+    let client = pg.raw_pool().get().await.map_err(DbError::from)?;
+
+    // A fresh object with the given events: (state, snapshot, seconds after now, tombstoned).
+    let object_with = |events: Vec<(&'static str, Option<Value>, i32, bool)>| {
+        let (pg, owner, key_obj, client) = (&pg, &owner, &key_obj, &client);
+        async move {
+            let uid = pg
+                .create(
+                    None,
+                    owner,
+                    key_obj,
+                    &Attributes::default(),
+                    &HashSet::new(),
+                    "",
+                )
+                .await?;
+            for (state, snapshot, offset, tombstoned) in events {
+                let snapshot = snapshot.map(|s| s.to_string());
+                let event_id: uuid::Uuid = client
+                    .query_one(
+                        "INSERT INTO object_state_events \
+                         (event_id, object_id, state, object, attributes, recorded_at) \
+                         VALUES (gen_random_uuid(), $1, $2::varchar, \
+                         CASE WHEN $2::varchar LIKE 'Destroyed%' THEN '{}' END, \
+                         $3::text::jsonb, now() + make_interval(secs => $4)) RETURNING event_id;",
+                        &[&uid, &state, &snapshot, &f64::from(offset)],
+                    )
+                    .await
+                    .map_err(DbError::from)?
+                    .get(0);
+                if tombstoned {
+                    client
+                        .execute(
+                            "INSERT INTO object_state_event_tombstones (event_id) VALUES ($1);",
+                            &[&event_id],
+                        )
+                        .await
+                        .map_err(DbError::from)?;
+                }
+            }
+            Ok::<_, DbError>(uid)
+        }
+    };
+    let merge = |uid: String, eff: &'static str, cur: Value| {
+        let client = &client;
+        async move {
+            let merged: Option<String> = client
+                .query_one(
+                    "SELECT kms_merged_attributes($1, $2, $3::text::jsonb)::text;",
+                    &[&uid, &eff, &cur.to_string()],
+                )
+                .await
+                .map_err(DbError::from)?
+                .get(0);
+            merged
+                .map(|m| serde_json::from_str::<Value>(&m))
+                .transpose()
+                .map_err(DbError::from)
+        }
+    };
+    let deactivated =
+        json!({"State": "Deactivated", "DeactivationDate": "d1", "RevocationReason": "cessation"});
+    let compromised = json!({"State": "Compromised", "CompromiseDate": "c1", "RevocationReason": "key-compromise"});
+    let destroyed =
+        json!({"State": "Destroyed", "DestroyDate": "x1", "RevocationReason": "cessation"});
+
+    // Positive: Destroy in one region, Revoke in the other, the row kept the Revoke attributes.
+    let uid = object_with(vec![
+        ("Deactivated", Some(deactivated.clone()), 0, false),
+        ("Destroyed", Some(destroyed.clone()), 1, false),
+    ])
+    .await?;
+    let cur = json!({"State": "Deactivated", "DeactivationDate": "d1", "RevocationReason": "cessation", "Name": "later"});
+    let merged = merge(uid, "Destroyed", cur).await?;
+    if merged
+        != Some(
+            json!({"State": "Destroyed", "DeactivationDate": "d1", "DestroyDate": "x1",
+            "RevocationReason": "cessation", "Name": "later"}),
+        )
+    {
+        return Err(DbError::ServerError(format!(
+            "Destroyed merge: got {merged:?}"
+        )));
+    }
+
+    // Positive: a merged Destroyed_Compromised keeps the destroy date and the compromise, and the
+    // compromise reason wins over the reason the Destroy snapshot carried.
+    let uid = object_with(vec![
+        ("Destroyed", Some(destroyed.clone()), 0, false),
+        ("Compromised", Some(compromised.clone()), 1, false),
+    ])
+    .await?;
+    let merged = merge(uid, "Destroyed_Compromised", compromised.clone()).await?;
+    if merged
+        != Some(
+            json!({"State": "Destroyed_Compromised", "DestroyDate": "x1", "CompromiseDate": "c1",
+            "RevocationReason": "key-compromise"}),
+        )
+    {
+        return Err(DbError::ServerError(format!(
+            "Destroyed_Compromised merge: got {merged:?}"
+        )));
+    }
+
+    // Negative and edge cases: each returns NULL (last-update-wins row kept).
+    let cases: Vec<(
+        &str,
+        Vec<(&'static str, Option<Value>, i32, bool)>,
+        &'static str,
+        Value,
+    )> = vec![
+        (
+            "row already in the merged state",
+            vec![
+                ("Deactivated", Some(deactivated.clone()), 0, false),
+                ("Destroyed", Some(destroyed.clone()), 1, false),
+            ],
+            "Destroyed",
+            destroyed.clone(),
+        ),
+        (
+            "row without a State attribute",
+            vec![
+                ("Deactivated", Some(deactivated.clone()), 0, false),
+                ("Destroyed", Some(destroyed.clone()), 1, false),
+            ],
+            "Destroyed",
+            json!({"DeactivationDate": "d1"}),
+        ),
+        (
+            "state before end of life",
+            vec![("Active", None, 0, false)],
+            "Active",
+            json!({"State": "PreActive"}),
+        ),
+        (
+            "deciding event without snapshot (older KMS)",
+            vec![
+                ("Deactivated", Some(deactivated.clone()), 0, false),
+                ("Destroyed", None, 1, false),
+            ],
+            "Destroyed",
+            deactivated.clone(),
+        ),
+        (
+            "deciding event from a state-only write",
+            vec![
+                ("Deactivated", Some(deactivated.clone()), 0, false),
+                ("Destroyed", Some(deactivated.clone()), 1, false),
+            ],
+            "Destroyed",
+            deactivated.clone(),
+        ),
+        (
+            "row State not recorded by another event (state-only drift)",
+            vec![("Destroyed", Some(destroyed.clone()), 0, false)],
+            "Destroyed_Compromised",
+            destroyed.clone(),
+        ),
+        (
+            "sequential Revoke then Destroy in one region, then a state-only compromise",
+            vec![
+                ("Deactivated", Some(deactivated.clone()), 0, false),
+                (
+                    "Destroyed",
+                    Some(
+                        json!({"State": "Destroyed", "DestroyDate": "x1", "DeactivationDate": "d1",
+                        "RevocationReason": "cessation"}),
+                    ),
+                    1,
+                    false,
+                ),
+                ("Destroyed_Compromised", Some(destroyed.clone()), 2, false),
+            ],
+            "Destroyed_Compromised",
+            json!({"State": "Destroyed", "DestroyDate": "x1", "DeactivationDate": "d1",
+                "RevocationReason": "cessation"}),
+        ),
+        (
+            "tombstoned deciding event",
+            vec![
+                ("Deactivated", Some(deactivated.clone()), 0, false),
+                ("Destroyed", Some(destroyed.clone()), 1, true),
+            ],
+            "Destroyed",
+            deactivated.clone(),
+        ),
+        (
+            "empty attributes",
+            vec![
+                ("Deactivated", Some(deactivated.clone()), 0, false),
+                ("Destroyed", Some(destroyed.clone()), 1, false),
+            ],
+            "Destroyed",
+            json!({}),
+        ),
+    ];
+    for (label, events, eff, cur) in cases {
+        let uid = object_with(events).await?;
+        let merged = merge(uid, eff, cur).await?;
+        if merged.is_some() {
+            return Err(DbError::ServerError(format!(
+                "{label}: expected no merge, got {merged:?}"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// `PostgreSQL` failover retry test.
 ///
 /// Verifies that when one node in a multi-host `PostgreSQL` cluster goes down, the
@@ -1303,6 +1540,30 @@ async fn expect_merged_attributes(
         )));
     }
     Ok(())
+}
+
+/// The stored `attributes -> name` of `uid` on `pg`, as JSON.
+async fn stored_attribute(
+    pg: &PgPool,
+    uid: &str,
+    name: &str,
+) -> DbResult<Option<serde_json::Value>> {
+    let value: Option<String> = pg
+        .raw_pool()
+        .get()
+        .await
+        .map_err(DbError::from)?
+        .query_one(
+            "SELECT (attributes::jsonb -> $2)::text FROM objects WHERE id = $1;",
+            &[&uid, &name],
+        )
+        .await
+        .map_err(DbError::from)?
+        .get(0);
+    value
+        .map(|v| serde_json::from_str(&v))
+        .transpose()
+        .map_err(DbError::from)
 }
 
 /// Fail unless `name` is indexed in `object_attributes` for `uid` on `pg`.
@@ -1739,8 +2000,14 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
     ] {
         let uid = new_object(true).await?;
         set_replication(&pg1, &pg2, false).await?;
+        let mut compromise_reason = None;
         for (offset_secs, (node, state)) in [(0, (node_a, state_a)), (1, (node_b, state_b))] {
             let (object, attributes) = lifecycle_write(state, offset_secs)?;
+            if state == State::Compromised {
+                compromise_reason = serde_json::to_value(&attributes)?
+                    .get("RevocationReason")
+                    .cloned();
+            }
             node.atomic(
                 &owner,
                 &[
@@ -1778,6 +2045,17 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
         // #1933: the converged attributes describe the merged state, not the losing region's.
         expect_merged_attributes(label, &pg1, &uid, merged).await?;
         expect_merged_attributes(label, &pg2, &uid, merged).await?;
+        // A merged compromise keeps the compromise reason, not the one the Destroy carried.
+        if compromise_reason.is_some() {
+            for pg in [&pg1, &pg2] {
+                let stored = stored_attribute(pg, &uid, "RevocationReason").await?;
+                if stored != compromise_reason {
+                    return Err(DbError::ServerError(format!(
+                        "{label}: RevocationReason {stored:?}, expected {compromise_reason:?}"
+                    )));
+                }
+            }
+        }
         // The merge marks the attribute index stale; the reindex at the next start rebuilds it
         // from the merged attributes, in both regions.
         pg1.reconcile_attribute_index().await?;
@@ -1788,6 +2066,73 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
         expect_indexed(label, &pg1, &uid, "DestroyDate").await?;
         expect_indexed(label, &pg2, &uid, "DestroyDate").await?;
     }
+
+    // S17e: the region whose state lost writes the object again (attribute change, no state
+    // event) after its Revoke. Replicating that write must not bring its attributes back on the
+    // region that already merged: both regions re-merge and keep the later DeactivationDate.
+    let uid = new_object(true).await?;
+    set_replication(&pg1, &pg2, false).await?;
+    for (node, state, offset_secs) in [(&pg1, State::Destroyed, 0), (&pg2, State::Deactivated, 1)] {
+        let (object, attributes) = lifecycle_write(state, offset_secs)?;
+        node.atomic(
+            &owner,
+            &[
+                AtomicOperation::UpdateObject((uid.clone(), object, attributes, None)),
+                AtomicOperation::UpdateState((uid.clone(), state)),
+            ],
+        )
+        .await?;
+    }
+    let (object, attributes) = lifecycle_write(State::Deactivated, 2)?;
+    pg2.update_object(&uid, &object, &attributes, None).await?;
+    let later_deactivation = serde_json::to_value(&attributes)?
+        .get("DeactivationDate")
+        .cloned();
+    set_replication(&pg1, &pg2, true).await?;
+    sync_both(&pg1, &pg2).await?;
+    for (name, pg) in [("pg1", &pg1), ("pg2", &pg2)] {
+        let label = format!("S17e {name}");
+        expect(&label, state_on(pg, &uid).await?, State::Destroyed)?;
+        expect_merged_attributes(&label, pg, &uid, State::Destroyed).await?;
+        let stored = stored_attribute(pg, &uid, "DeactivationDate").await?;
+        if stored != later_deactivation || stored.is_none() {
+            return Err(DbError::ServerError(format!(
+                "{label}: DeactivationDate {stored:?}, expected {later_deactivation:?}"
+            )));
+        }
+    }
+    expect_identical_objects_row("S17e", &pg1, &pg2, &uid).await?;
+
+    // S18: a state-only write (destroy after use, expiry) leaves the stored attributes as they
+    // were, in every region: it is not a conflict, so nothing is merged and the rows stay equal.
+    let uid = new_object(true).await?;
+    let (object, attributes) = lifecycle_write(State::Destroyed, 0)?;
+    pg1.atomic(
+        &owner,
+        &[
+            AtomicOperation::UpdateObject((uid.clone(), object, attributes, None)),
+            AtomicOperation::UpdateState((uid.clone(), State::Destroyed)),
+        ],
+    )
+    .await?;
+    sync_both(&pg1, &pg2).await?;
+    pg1.update_state(&uid, State::Destroyed_Compromised).await?;
+    sync_both(&pg1, &pg2).await?;
+    for (name, pg) in [("pg1", &pg1), ("pg2", &pg2)] {
+        let label = format!("S18 {name}");
+        expect(
+            &label,
+            state_on(pg, &uid).await?,
+            State::Destroyed_Compromised,
+        )?;
+        let stored = stored_attribute(pg, &uid, "State").await?;
+        if stored != Some(serde_json::json!("Destroyed")) {
+            return Err(DbError::ServerError(format!(
+                "{label}: a state-only write must keep the stored State, got {stored:?}"
+            )));
+        }
+    }
+    expect_identical_objects_row("S18", &pg1, &pg2, &uid).await?;
 
     // S4: a concurrent payload write must not bring key material back on a Destroyed row.
     let uid = new_object(false).await?;

@@ -51,40 +51,76 @@ BEGIN
 END;
 $f$;
 
+-- The date attribute an end-of-life operation records with a state.
+CREATE OR REPLACE FUNCTION kms_state_date_attribute(s text) RETURNS text
+LANGUAGE sql IMMUTABLE AS $f$
+  SELECT CASE s WHEN 'Deactivated' THEN 'DeactivationDate' WHEN 'Compromised' THEN 'CompromiseDate'
+    WHEN 'Destroyed' THEN 'DestroyDate' WHEN 'Destroyed_Compromised' THEN 'DestroyDate' END
+$f$;
+
 -- Attributes of a row whose effective state merges events of several regions (#1933): last-update-wins
--- keeps the `attributes` of one region's row, which can belong to the state that lost. Rebuilt
--- from the end-of-life snapshots of the live events: the row's attributes, then the other
--- snapshots in event order, then the snapshot of the event that gives the effective state (the
--- earliest Destroyed one, which also gives `object`, or the latest one in that state), then `State`.
--- So a merged Destroyed_Compromised keeps both the destroy date and the compromise. Inputs are
--- replicated rows only, so every region computes the same value. Unchanged when that event has
--- no snapshot (written by an older KMS).
+-- keeps the `attributes` of one region's row, which can belong to the state that lost. Returns the
+-- rebuilt attributes, or NULL when the row needs no rebuild. A rebuild needs:
+--   * an end-of-life effective state that the row's `State` attribute contradicts;
+--   * a deciding event (the earliest Destroyed one, which also gives `object`, or the latest one in
+--     the effective state) whose snapshot carries its own state, i.e. written by an operation that
+--     wrote the attributes with the state (Revoke, Destroy). A state-only write (expiry, destroy
+--     after use, ...) leaves a stale `State` in both its snapshot and the row, in every region.
+--   * another live end-of-life event concurrent with the deciding one: its snapshot carries its own
+--     state and a date of that state (DeactivationDate, CompromiseDate, DestroyDate) that the
+--     deciding snapshot lacks or holds with another value. A later write of the same region carries
+--     the dates it read, so sequential writes and state-only drifts are never merged.
+-- The result is the other snapshots in event order, then the row's attributes (a later write wins
+-- over an older snapshot), then the deciding snapshot, then (compromised state) the compromise attributes of the latest Compromised snapshot,
+-- then `State`. So a merged Destroyed_Compromised keeps the destroy date and the compromise reason.
+-- Inputs are replicated rows only, so every region computes the same value.
 CREATE OR REPLACE FUNCTION kms_merged_attributes(p_object_id varchar, eff text, cur jsonb)
 RETURNS jsonb
 LANGUAGE plpgsql STABLE AS $f$
 DECLARE
   main_id uuid;
+  main_state text;
   main_attrs jsonb;
-  acc jsonb := cur;
+  compromise jsonb;
+  acc jsonb := '{}'::jsonb;
   snapshot jsonb;
 BEGIN
+  IF kms_state_phase(eff) < 3 OR cur IS NULL OR NOT cur ? 'State'
+     OR cur ->> 'State' IS NOT DISTINCT FROM eff THEN
+    RETURN NULL;
+  END IF;
   IF eff IN ('Destroyed', 'Destroyed_Compromised') THEN
-    SELECT e.event_id, e.attributes INTO main_id, main_attrs
+    SELECT e.event_id, e.state, e.attributes INTO main_id, main_state, main_attrs
     FROM object_state_events e
     WHERE e.object_id = p_object_id AND e.object IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM object_state_event_tombstones t WHERE t.event_id = e.event_id)
     ORDER BY e.recorded_at, e.event_id
     LIMIT 1;
   ELSE
-    SELECT e.event_id, e.attributes INTO main_id, main_attrs
+    SELECT e.event_id, e.state, e.attributes INTO main_id, main_state, main_attrs
     FROM object_state_events e
     WHERE e.object_id = p_object_id AND e.state = eff
       AND NOT EXISTS (SELECT 1 FROM object_state_event_tombstones t WHERE t.event_id = e.event_id)
     ORDER BY e.recorded_at DESC, e.event_id DESC
     LIMIT 1;
   END IF;
-  IF main_attrs IS NULL THEN
-    RETURN cur;
+  IF main_attrs IS NULL OR main_attrs ->> 'State' IS DISTINCT FROM main_state THEN
+    RETURN NULL;
+  END IF;
+  -- A conflict needs another end-of-life write made without knowledge of the deciding one: a live
+  -- event whose snapshot carries its own state and a date of that state that the deciding snapshot
+  -- does not hold. A later write in the same region starts from the attributes it read, so it
+  -- carries the earlier dates; a state-only drift has no consistent snapshot.
+  IF NOT EXISTS (
+    SELECT 1 FROM object_state_events e
+    WHERE e.object_id = p_object_id AND e.event_id <> main_id AND kms_state_phase(e.state) >= 3
+      AND e.attributes ->> 'State' = e.state
+      AND e.attributes -> kms_state_date_attribute(e.state) IS NOT NULL
+      AND e.attributes -> kms_state_date_attribute(e.state)
+          IS DISTINCT FROM main_attrs -> kms_state_date_attribute(e.state)
+      AND NOT EXISTS (SELECT 1 FROM object_state_event_tombstones t WHERE t.event_id = e.event_id))
+  THEN
+    RETURN NULL;
   END IF;
   FOR snapshot IN
     SELECT e.attributes FROM object_state_events e
@@ -94,15 +130,32 @@ BEGIN
   LOOP
     acc := acc || snapshot;
   END LOOP;
-  RETURN acc || main_attrs || jsonb_build_object('State', eff);
+  acc := acc || cur || main_attrs;
+  IF eff IN ('Compromised', 'Destroyed_Compromised') THEN
+    SELECT jsonb_strip_nulls(jsonb_build_object(
+             'RevocationReason', e.attributes -> 'RevocationReason',
+             'CompromiseDate', e.attributes -> 'CompromiseDate',
+             'CompromiseOccurrenceDate', e.attributes -> 'CompromiseOccurrenceDate'))
+      INTO compromise
+    FROM object_state_events e
+    WHERE e.object_id = p_object_id AND e.state IN ('Compromised', 'Destroyed_Compromised')
+      AND e.attributes ->> 'State' = e.state
+      AND NOT EXISTS (SELECT 1 FROM object_state_event_tombstones t WHERE t.event_id = e.event_id)
+    ORDER BY e.recorded_at DESC, e.event_id DESC
+    LIMIT 1;
+    IF compromise IS NOT NULL THEN
+      acc := acc || compromise;
+    END IF;
+  END IF;
+  acc := acc || jsonb_build_object('State', eff);
+  IF acc = cur THEN
+    RETURN NULL;
+  END IF;
+  RETURN acc;
 END;
 $f$;
 
--- Whether a row's `attributes` state disagrees with its effective end-of-life state.
-CREATE OR REPLACE FUNCTION kms_attributes_need_merge(attrs jsonb, eff text) RETURNS boolean
-LANGUAGE sql IMMUTABLE AS $f$
-  SELECT kms_state_phase(eff) >= 3 AND attrs ? 'State' AND attrs ->> 'State' IS DISTINCT FROM eff
-$f$;
+DROP FUNCTION IF EXISTS kms_attributes_need_merge(jsonb, text);
 
 -- `written_at` is the time of the last local write of the row and replicates with it. A replicated
 -- update carries its origin's clock; it is applied without last-update-wins when the local row was
@@ -116,6 +169,7 @@ CREATE OR REPLACE FUNCTION objects_state_derive() RETURNS trigger
 LANGUAGE plpgsql AS $f$
 DECLARE
   eff text;
+  merged jsonb;
   destroyed record;
   old_xmin xid;
   rewritten boolean;
@@ -156,8 +210,9 @@ BEGIN
   -- present: a local transaction writes `attributes` before the state event that matches them.
   -- `attributes` is `json` on databases created by old releases: compare and merge as `jsonb`.
   IF current_setting('kms.rederive', true) = 'on' THEN
-    IF kms_attributes_need_merge(NEW.attributes::jsonb, eff) THEN
-      NEW.attributes := kms_merged_attributes(NEW.id, eff, NEW.attributes::jsonb);
+    merged := kms_merged_attributes(NEW.id, eff, NEW.attributes::jsonb);
+    IF merged IS NOT NULL THEN
+      NEW.attributes := merged;
       -- `object_attributes` is derived by the KMS: mark it stale so that the next start re-indexes.
       DELETE FROM object_attributes WHERE id = NEW.id AND name = '_version';
     END IF;
@@ -207,7 +262,7 @@ BEGIN
   UPDATE objects SET state = state
   WHERE id = p_object_id AND eff IS NOT NULL
     AND (state IS DISTINCT FROM eff OR eff IN ('Destroyed', 'Destroyed_Compromised')
-         OR kms_attributes_need_merge(attributes::jsonb, eff));
+         OR kms_merged_attributes(id, eff, attributes::jsonb) IS NOT NULL);
   PERFORM set_config('kms.rederive', 'off', true);
 END;
 $f$;
@@ -227,6 +282,43 @@ CREATE CONSTRAINT TRIGGER trg_object_state_events_rederive
   FOR EACH ROW WHEN (current_setting('session_replication_role') = 'replica')
   EXECUTE FUNCTION object_state_events_rederive();
 ALTER TABLE object_state_events ENABLE ALWAYS TRIGGER trg_object_state_events_rederive;
+
+-- A replicated `objects` write without a state event (for example a later attribute change of the
+-- region whose state lost) brings back that region's `attributes` after the merge above: re-merge
+-- them at commit too, or the regions keep different rows. Only the attributes are re-merged (the
+-- state is derived by `objects_state_derive` on the write itself), and only a change is written. The
+-- rewrite of `kms_remerge_attributes` sets `kms.rederive`, so it does not queue this trigger again.
+CREATE OR REPLACE FUNCTION kms_remerge_attributes(p_object_id varchar) RETURNS void
+LANGUAGE plpgsql AS $f$
+DECLARE
+  eff text := kms_effective_state(p_object_id);
+BEGIN
+  IF eff IS NULL THEN
+    RETURN;
+  END IF;
+  PERFORM set_config('kms.rederive', 'on', true);
+  UPDATE objects SET state = state
+  WHERE id = p_object_id AND kms_merged_attributes(id, eff, attributes::jsonb) IS NOT NULL;
+  PERFORM set_config('kms.rederive', 'off', true);
+END;
+$f$;
+
+CREATE OR REPLACE FUNCTION objects_attributes_remerge() RETURNS trigger
+LANGUAGE plpgsql AS $f$
+BEGIN
+  PERFORM kms_remerge_attributes(NEW.id);
+  RETURN NULL;
+END;
+$f$;
+
+DROP TRIGGER IF EXISTS trg_objects_attributes_remerge ON objects;
+CREATE CONSTRAINT TRIGGER trg_objects_attributes_remerge
+  AFTER INSERT OR UPDATE ON objects
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW WHEN (current_setting('session_replication_role') = 'replica'
+                     AND current_setting('kms.rederive', true) IS DISTINCT FROM 'on')
+  EXECUTE FUNCTION objects_attributes_remerge();
+ALTER TABLE objects ENABLE ALWAYS TRIGGER trg_objects_attributes_remerge;
 
 CREATE OR REPLACE FUNCTION object_state_event_tombstones_apply() RETURNS trigger
 LANGUAGE plpgsql AS $f$
