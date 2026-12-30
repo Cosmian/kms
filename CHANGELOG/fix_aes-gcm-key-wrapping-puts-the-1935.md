@@ -8,6 +8,10 @@
 
 - `ckms … keys export --wrapping-algorithm aes-gcm` with `--key-format raw` or `base64`, and `ckms google key-pairs create`, still write `IV ‖ ciphertext ‖ tag`: these outputs cannot carry the Key Wrapping Data, so the IV goes in front of the wrapped bytes ([#1935](https://github.com/Cosmian/kms/issues/1935)).
 
+### Web UI
+
+- The Raw and Base64 exports of an AES-GCM wrapped key still write `IV ‖ ciphertext ‖ tag` ([#1935](https://github.com/Cosmian/kms/issues/1935)).
+
 ## Documentation
 
 - The Cryptographic Algorithms page lists AES-GCM key wrapping (NIST SP 800-38D, KMIP 2.1 §3.3) and where its IV goes on the wire, at rest and in byte-only exports.
