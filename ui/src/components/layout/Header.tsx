@@ -12,7 +12,8 @@ const Header: React.FC<HeaderProps> = ({ isDarkMode }) => {
     const branding = useBranding();
     const { t } = useTranslation("layout");
     const logoUrl = isDarkMode ? branding.logoDarkUrl : branding.logoLightUrl;
-    const shortTitle = branding.shortTitle ?? (branding.logoAlt === DEFAULT_LOGO_ALT ? t("header.shortTitle") : branding.logoAlt);
+    // `||`: an empty `shortTitle` in branding.json counts as unset.
+    const shortTitle = branding.shortTitle || (branding.logoAlt === DEFAULT_LOGO_ALT ? t("header.shortTitle") : branding.logoAlt);
 
     return (
         <div className="flex min-w-0 items-center h-full">

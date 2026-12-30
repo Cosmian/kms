@@ -30,6 +30,8 @@ test("renders the compact KMS title next to the full product name, left to CSS t
 test.each([
     [{ logoAlt: "Acme Vault" }, "Acme Vault", "Acme Vault — go to Locate"],
     [{ logoAlt: "Acme Vault", shortTitle: "AV" }, "AV", "AV — Acme Vault — go to Locate"],
+    [{ logoAlt: "Acme Vault", shortTitle: "" }, "Acme Vault", "Acme Vault — go to Locate"],
+    [{ logoAlt: "Key Management System", shortTitle: "" }, "KMS", "KMS — Key Management System — go to Locate"],
 ])("white-label branding %j shows %j below 1920 px", (overrides, short, label) => {
     const branding: Branding = {
         title: "",

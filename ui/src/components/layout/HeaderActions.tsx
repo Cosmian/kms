@@ -24,6 +24,7 @@ import {
     isCryptoOfficerStatus,
     isPrivilegedUser,
     resolveCoRoleState,
+    SESSION_AUTH_METHODS,
     userButtonLabel,
     userInitials,
     type CryptoOfficerStatus,
@@ -45,8 +46,6 @@ export interface HeaderActionsProps {
     onStartTour: () => void;
     onRefreshAccess?: () => void;
 }
-
-const SESSION_AUTH_METHODS: ReadonlySet<AuthMethod> = new Set(["JWT", "AUTH_VERIFIER", "AUTH_VERIFIER_SAML", "SPIFFE"]);
 
 const ICON_BTN_CLASS = "flex! h-9! w-9! items-center! justify-center! text-base! text-inherit!";
 

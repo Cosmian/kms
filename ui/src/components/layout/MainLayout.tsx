@@ -13,6 +13,7 @@ import UiTour, { type TourStepId } from "./UiTour";
 import type { LayoutOutletContext } from "./NonFipsRoute";
 import { fetchUiConfig, type UiFeatures } from "../../utils/uiConfig";
 import { AuthMethod, getNoTTLVRequest } from "../../utils/utils";
+import { SESSION_AUTH_METHODS } from "../../utils/userMenu";
 import { fetchHealth, healthMarker } from "../../utils/health";
 
 interface ServerInfo {
@@ -161,9 +162,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
         setAccessRefreshKey((n) => n + 1);
     }, []);
 
-    const isSessionAuth =
-        authMethod === "JWT" || authMethod === "AUTH_VERIFIER" || authMethod === "AUTH_VERIFIER_SAML" || authMethod === "SPIFFE";
-    const hasUserMenu = isSessionAuth || Boolean(currentUser) || Boolean(onCertLogout);
+    const hasUserMenu = SESSION_AUTH_METHODS.has(authMethod) || Boolean(currentUser) || Boolean(onCertLogout);
     const hasHsm = (serverInfo?.hsm_instances?.length ?? 0) > 0;
     const showTourHsmPreview = tourOpen && !hasHsm && tourStepId === "hsm";
 

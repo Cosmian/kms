@@ -94,6 +94,26 @@ describe("UiTour", () => {
         expect(screen.getByText(/Hover to inspect slots/i)).toBeInTheDocument();
     });
 
+    it("keeps Tab and Shift+Tab focus inside the tour panel", async () => {
+        smokeRender(<TourHarness hasHsm={false} />);
+        const next = await screen.findByTestId("tour-next-btn");
+        await waitFor(() => expect(next).toHaveFocus());
+
+        // Tab from the last control wraps to the first one in the panel, never to the page behind.
+        fireEvent.keyDown(next, { key: "Tab" });
+        const first = document.activeElement as HTMLElement;
+        expect(first).not.toBe(next);
+        expect(first.closest(".ant-tour")).not.toBeNull();
+
+        fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
+        expect(next).toHaveFocus();
+
+        // Focus that escaped to the page is pulled back into the panel.
+        screen.getByTestId("quick-jump-trigger").focus();
+        fireEvent.keyDown(screen.getByTestId("quick-jump-trigger"), { key: "Tab" });
+        expect(document.activeElement?.closest(".ant-tour")).not.toBeNull();
+    });
+
     it("closes on Escape, blocks Ctrl+K while open, and keeps the HSM step stable if hasUserMenu arrives late", async () => {
         const onClose = vi.fn();
         const ctrlKListener = vi.fn();
