@@ -540,6 +540,7 @@ async fn disable_reaches_another_instance_sharing_the_database() -> KResult<()> 
     // Warm the cache of instance A, then freeze the key through instance B.
     instance_a.encrypt(encrypt_request(&key), &owner).await?;
     set_disabled(&instance_b, &key, true, OWNER).await?;
+    // Outlast instance A's object-cache DEFAULT_REVALIDATION_INTERVAL (2 s) so it re-reads the state.
     tokio::time::sleep(std::time::Duration::from_millis(2_200)).await;
     assert!(is_disabled_error(
         &instance_a.encrypt(encrypt_request(&key), &owner).await
