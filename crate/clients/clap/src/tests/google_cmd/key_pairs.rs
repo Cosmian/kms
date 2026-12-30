@@ -223,7 +223,7 @@ async fn create_google_key_pair_and_sign_with_private_key() -> KmsCliResult<()> 
         wrapped_private_key
             .key_block()
             .unwrap()
-            .wrapped_key_bytes()
+            .wrapped_key_bytes_with_iv()
             .unwrap(),
     );
     info!(
