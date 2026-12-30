@@ -38,6 +38,23 @@ HSM_USER_PASSWORD="12345678" cargo test \
   ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
   -- --nocapture tests::test_hsm_utimaco_all --ignored --exact
 
+# The loader steps test_hsm_utimaco_all leaves out because, chained in one session, they abort
+# the simulator (see its comment): each one alone, in its own process.
+utimaco_loader_test() {
+  HSM_USER_PASSWORD="12345678" cargo test \
+    -p utimaco_pkcs11_loader \
+    --features utimaco \
+    ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
+    -- --nocapture --ignored --exact "$@"
+}
+utimaco_loader_test tests::test_hsm_utimaco_generate_ec_keypair
+utimaco_loader_test tests::test_hsm_utimaco_aes_cbc_encrypt
+utimaco_loader_test tests::test_hsm_utimaco_aes_cbc_multi_round_encrypt
+utimaco_loader_test tests::test_hsm_utimaco_rsa_pss_sign_all_algorithms
+utimaco_loader_test tests::test_hsm_utimaco_ecdsa_sign_all_curves_and_hashes
+utimaco_loader_test tests::test_hsm_utimaco_eddsa_sign_all_curves
+utimaco_loader_test tests::test_hsm_utimaco_concurrent_sign_does_not_degrade
+
 # Server-level keyset rotation against the simulator: re-key of AES keys and key pairs on the
 # slot, retirement of old generations and, because the simulator stores CKA_START_DATE /
 # CKA_END_DATE, the auto-rotation scheduler. No HSM_MODEL: the server tests default to the
@@ -61,5 +78,21 @@ HSM_USER_PASSWORD="12345678" cargo test \
   ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
   --lib \
   -- --ignored --exact hsm_startup_tests::test_startup_with_hsm_kek_utimaco
+
+# ckms commands against a KMS backed by the simulator (hsm_test.toml).
+HSM_USER_PASSWORD="12345678" cargo test \
+  -p ckms \
+  ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
+  --lib \
+  -- --ignored --exact tests::hsm::test_all_hsm_cli
+
+# Google CSE key pairs created from a simulator-held key (dry run: no Google endpoint); non-FIPS only.
+if [ "${VARIANT:-}" = "non-fips" ]; then
+  HSM_USER_PASSWORD="12345678" cargo test \
+    -p cosmian_kms_cli_actions \
+    ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
+    --lib \
+    -- --ignored --exact tests::google_cmd::using_hsm::hsm_google_cse_create_key_pair
+fi
 
 print_success "Utimaco HSM tests completed"

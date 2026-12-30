@@ -156,6 +156,18 @@ run_db_softhsm2_tests "postgresql_softhsm2"
 cargo test -p cosmian_kms_server_database --lib "${FEATURES_FLAG[@]}" \
   -- --ignored --nocapture test_db_postgresql_state_event_merge
 
+# Live-server error classification: SQLSTATE mapping, a terminated backend, and a pooled
+# connection released during the retry backoff (KMS_POSTGRES_URL at build time, else :5432).
+cargo test -p cosmian_kms_server_database --lib "${FEATURES_FLAG[@]}" \
+  -- --ignored --exact \
+  error::db_error::characterization_tests::transient_and_permanent_sqlstates \
+  error::db_error::characterization_tests::terminated_backend_is_retryable \
+  stores::sql::pgsql::tests::pg_connection_released_during_backoff
+
+# Client-certificate (mTLS) connection to postgres-mtls (127.0.0.1:5433, slot 0).
+cargo test -p cosmian_kms_server --lib "${FEATURES_FLAG[@]}" \
+  -- --ignored --exact tests::mtls_db::test_db_postgresql_mtls_connection
+
 _run_postgresql_failover_test
 
 print_success "PostgreSQL tests completed"

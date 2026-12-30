@@ -44,16 +44,23 @@ require_cmd cargo
 # RUST_LOG makes the composite log each completed step (info! markers of tests_shared, no secrets):
 # a CKR_FUNCTION_FAILED on the shared network HSM (CI runs 45951017126 and 46799526557) otherwise
 # reports no step name.
-env -u LD_PRELOAD -u LD_LIBRARY_PATH -u OPENSSL_CONF -u OPENSSL_MODULES \
-  PROTECCIO_PKCS11_LIB=/lib/libnethsm.so \
-  RUST_LOG="${RUST_LOG:-cosmian_kms_base_hsm=info}" \
-  HSM_USER_PASSWORD="${PROTECCIO_PASSWORD}" \
-  HSM_SLOT_ID="${PROTECCIO_SLOT}" \
-  cargo test \
-  -p proteccio_pkcs11_loader \
-  --features proteccio \
-  ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
-  -- --nocapture tests::test_hsm_proteccio_all --ignored --exact
+proteccio_loader_test() {
+  env -u LD_PRELOAD -u LD_LIBRARY_PATH -u OPENSSL_CONF -u OPENSSL_MODULES \
+    PROTECCIO_PKCS11_LIB=/lib/libnethsm.so \
+    RUST_LOG="${RUST_LOG:-cosmian_kms_base_hsm=info}" \
+    HSM_USER_PASSWORD="${PROTECCIO_PASSWORD}" \
+    HSM_SLOT_ID="${PROTECCIO_SLOT}" \
+    cargo test \
+    -p proteccio_pkcs11_loader \
+    --features proteccio \
+    ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
+    -- --nocapture --ignored --exact "$@"
+}
+proteccio_loader_test tests::test_hsm_proteccio_all
+# Not steps of the composite: EdDSA (#1157) and the raw C_Initialize/C_Finalize cycle, each in its
+# own process (libnethsm.so is not safely re-initializable within one process).
+proteccio_loader_test tests::test_hsm_proteccio_eddsa_sign_all_curves
+proteccio_loader_test tests::test_hsm_proteccio_low_level_test
 
 # Proteccio's embedded OpenSSL rejects the Nix FIPS config from OPENSSL_CONF. Run the KMS
 # startup test in the official FIPS image so it uses the image's built-in config path.

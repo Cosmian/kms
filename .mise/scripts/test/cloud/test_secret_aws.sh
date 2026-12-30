@@ -59,7 +59,7 @@ cargo build ${FEATURES_FLAG[@]+${FEATURES_FLAG[@]}} -p cosmian_kms_server
 echo "Running AWS SSM integration test..."
 KMS_TEST_AWS_SSM_URI="aws-ssm://${AWS_REGION}${PARAM_NAME}" \
   KMS_TEST_AWS_SSM_EXPECTED="${SECRET_VALUE}" \
-  cargo test ${FEATURES_FLAG[@]+${FEATURES_FLAG[@]}} -p cosmian_kms_server --lib -- \
-  --ignored --nocapture test_secret_aws_ssm
+  cargo test -p cosmian_kms_secret_backends --lib -- \
+  --ignored --exact --nocapture tests::test_secret_aws_ssm
 
 echo "AWS SSM secret backend test completed successfully."

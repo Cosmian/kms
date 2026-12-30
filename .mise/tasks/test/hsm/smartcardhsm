@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Run SmartcardHSM tests (requires a physical smart card reader, Linux only)"
+#CI local-only: needs a physical SmartcardHSM reader and an initialized token
 #USAGE flag "-v --variant <variant>" env="VARIANT" help="FIPS variant" default="fips" {
 #USAGE   choices "fips" "non-fips"
 #USAGE }

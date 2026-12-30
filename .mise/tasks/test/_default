@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Run every test that can run here (skips print why)"
+#CI local-only: aggregates every group; CI runs each .github/ci-paths.toml unit as its own leg
 #USAGE flag "-v --variant <variant>" env="VARIANT" help="FIPS variant" default="fips" {
 #USAGE   choices "fips" "non-fips"
 #USAGE }

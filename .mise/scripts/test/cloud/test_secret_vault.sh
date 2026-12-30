@@ -83,7 +83,7 @@ VAULT_ADDR="${VAULT_ADDR}" \
   VAULT_TOKEN="${VAULT_TOKEN}" \
   KMS_TEST_VAULT_URI="vault://${VAULT_MOUNT}/${VAULT_PATH}#${VAULT_FIELD}" \
   KMS_TEST_VAULT_EXPECTED="${SECRET_VALUE}" \
-  cargo test ${FEATURES_FLAG[@]+${FEATURES_FLAG[@]}} -p cosmian_kms_server --lib -- \
-  --ignored --nocapture test_secret_vault
+  cargo test -p cosmian_kms_secret_backends --lib -- \
+  --ignored --exact --nocapture tests::test_secret_vault
 
 echo "Vault secret backend test completed successfully."

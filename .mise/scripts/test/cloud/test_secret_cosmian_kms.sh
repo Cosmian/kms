@@ -154,10 +154,9 @@ echo "Registered SecretData with ID: ${OBJECT_ID}"
 
 # ── Run the integration test ──────────────────────────────────────────────────
 echo "Running Cosmian KMS secret backend integration test..."
-# shellcheck disable=SC2068
 KMS_TEST_COSMIAN_KMS_URI="cosmian-kms://${KMS_HOST}:${KMS_PORT}/${OBJECT_ID}" \
   KMS_TEST_COSMIAN_KMS_EXPECTED="${SECRET_VALUE}" \
-  cargo test ${FEATURES_FLAG[@]+${FEATURES_FLAG[@]}} -p cosmian_kms_server --lib -- \
-  --ignored --nocapture test_secret_cosmian_kms
+  cargo test -p cosmian_kms_secret_backends --lib -- \
+  --ignored --exact --nocapture tests::test_secret_cosmian_kms
 
 echo "Cosmian KMS secret backend test completed successfully."

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Run Thales Luna HSM tests (Linux only)"
+#CI local-only: no Luna HSM partition is reachable from CI (.github/ci-paths.toml)
 #USAGE flag "-v --variant <variant>" env="VARIANT" help="FIPS variant" default="fips" {
 #USAGE   choices "fips" "non-fips"
 #USAGE }
