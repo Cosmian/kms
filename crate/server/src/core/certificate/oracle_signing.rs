@@ -16,7 +16,7 @@ use cosmian_kms_server_database::reexport::{
             UniqueIdentifier,
         },
     },
-    cosmian_kms_crypto::openssl::x509_signing_digest,
+    cosmian_kms_crypto::openssl::{drain_error_queue, x509_signing_digest},
 };
 use openssl::{
     bn::BigNum,
@@ -382,7 +382,7 @@ pub(crate) async fn sign_certificate_with_oracle(
     let placeholder_der = draft.to_der()?;
     let der = sign_with_oracle::<Certificate>(kms, key, &placeholder_der).await?;
     let certificate = X509::from_der(&der)?;
-    if !certificate.verify(&key.public_key)? {
+    if !drain_error_queue(certificate.verify(&key.public_key))? {
         return Err(KmsError::InvalidRequest(
             "HSM signature over the certificate does not verify with the issuer certificate \
              public key: the HSM private key does not match the issuer certificate"
@@ -401,7 +401,7 @@ pub(crate) async fn sign_crl_with_oracle(
     let placeholder_der = draft.to_der()?;
     let der = sign_with_oracle::<CertificateList>(kms, key, &placeholder_der).await?;
     let crl = X509Crl::from_der(&der)?;
-    if !crl.verify(&key.public_key)? {
+    if !drain_error_queue(crl.verify(&key.public_key))? {
         return Err(KmsError::InvalidRequest(
             "HSM signature over the CRL does not verify with the issuer certificate public key: \
              the HSM private key does not match the issuer certificate"

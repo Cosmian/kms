@@ -603,6 +603,10 @@ async fn guard_hsm_key_type(
                 KeyType::AesKey => ObjectType::SymmetricKey,
                 KeyType::RsaPrivateKey | KeyType::EcPrivateKey => ObjectType::PrivateKey,
                 KeyType::RsaPublicKey | KeyType::EcPublicKey => ObjectType::PublicKey,
+                #[cfg(feature = "non-fips")]
+                KeyType::HssPrivateKey => ObjectType::PrivateKey,
+                #[cfg(feature = "non-fips")]
+                KeyType::HssPublicKey => ObjectType::PublicKey,
             };
             if actual_object_type != *expected_type {
                 return Err(KmsError::Kmip21Error(

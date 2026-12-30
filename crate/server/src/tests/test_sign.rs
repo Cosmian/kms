@@ -21,7 +21,10 @@ use cosmian_kms_server_database::reexport::{
             extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
             kmip_operations::{Get, Sign, SignResponse, SignatureVerify},
             kmip_types::{CryptographicParameters, DigitalSignatureAlgorithm, ValidityIndicator},
-            requests::{EcKeyUsage, create_ec_key_pair_request, create_rsa_key_pair_request},
+            requests::{
+                EcKeyUsage, create_ec_key_pair_request, create_pqc_key_pair_request,
+                create_rsa_key_pair_request,
+            },
         },
     },
     cosmian_kms_crypto::openssl::kmip_public_key_to_openssl,
@@ -850,4 +853,316 @@ async fn test_sign_dsa_transparent_private_key() -> KResult<()> {
         Some(ValidityIndicator::Valid)
     );
     Ok(())
+}
+
+/// Creates the key pair of `request`; returns its private and public key ids.
+async fn key_pair(
+    kms: &KMS,
+    owner: &UserId,
+    request: CreateKeyPair,
+) -> KResult<(UniqueIdentifier, UniqueIdentifier)> {
+    let response = kms.create_key_pair(request, owner).await?;
+    Ok((
+        response.private_key_unique_identifier,
+        response.public_key_unique_identifier,
+    ))
+}
+
+fn ec_key_pair_request(curve: RecommendedCurve) -> KResult<CreateKeyPair> {
+    Ok(create_ec_key_pair_request(
+        VENDOR_ID_COSMIAN,
+        None,
+        EMPTY_TAGS,
+        curve,
+        EcKeyUsage::SignAndKeyAgreement,
+        false,
+        None,
+    )?)
+}
+
+fn algorithm_params(algorithm: CryptographicAlgorithm) -> CryptographicParameters {
+    CryptographicParameters {
+        cryptographic_algorithm: Some(algorithm),
+        ..Default::default()
+    }
+}
+
+/// Signs then verifies `TEST_DATA` with `params` on both requests.
+async fn sign_and_verify(
+    kms: &KMS,
+    owner: &UserId,
+    (private_key_id, public_key_id): &(UniqueIdentifier, UniqueIdentifier),
+    params: CryptographicParameters,
+) -> KResult<()> {
+    let signature = kms
+        .sign(
+            Sign {
+                unique_identifier: Some(private_key_id.clone()),
+                cryptographic_parameters: Some(params.clone()),
+                data: Some(TEST_DATA.to_vec().into()),
+                ..Default::default()
+            },
+            owner,
+        )
+        .await?
+        .signature_data;
+    let verify = kms
+        .signature_verify(
+            SignatureVerify {
+                unique_identifier: Some(public_key_id.clone()),
+                cryptographic_parameters: Some(params.clone()),
+                data: Some(TEST_DATA.to_vec()),
+                signature_data: signature,
+                ..Default::default()
+            },
+            owner,
+        )
+        .await?;
+    assert_eq!(
+        verify.validity_indicator,
+        Some(ValidityIndicator::Valid),
+        "{params:?}"
+    );
+    Ok(())
+}
+
+/// Sign and `SignatureVerify` both refuse `params` with `Bad_Cryptographic_Parameters`.
+async fn assert_refused(
+    kms: &KMS,
+    owner: &UserId,
+    (private_key_id, public_key_id): &(UniqueIdentifier, UniqueIdentifier),
+    params: CryptographicParameters,
+) {
+    let sign = kms
+        .sign(
+            Sign {
+                unique_identifier: Some(private_key_id.clone()),
+                cryptographic_parameters: Some(params.clone()),
+                data: Some(TEST_DATA.to_vec().into()),
+                ..Default::default()
+            },
+            owner,
+        )
+        .await
+        .map(|_| ());
+    let verify = kms
+        .signature_verify(
+            SignatureVerify {
+                unique_identifier: Some(public_key_id.clone()),
+                cryptographic_parameters: Some(params.clone()),
+                data: Some(TEST_DATA.to_vec()),
+                signature_data: Some(vec![0; 64]),
+                ..Default::default()
+            },
+            owner,
+        )
+        .await
+        .map(|_| ());
+    for result in [sign, verify] {
+        assert!(
+            matches!(
+                result,
+                Err(KmsError::Kmip21Error(
+                    ErrorReason::Bad_Cryptographic_Parameters,
+                    _
+                ))
+            ),
+            "{params:?}: {result:?}"
+        );
+    }
+}
+
+/// #1887: a request `Cryptographic Algorithm` of another family than the RSA or EC key is
+/// refused instead of being ignored; the key's own family (and EC's aliases) is accepted.
+#[tokio::test]
+async fn test_sign_refuses_algorithm_contradicting_rsa_and_ec_keys() -> KResult<()> {
+    log_init(None);
+    let kms = test_kms().await?;
+    let owner = UserId::from("test_user_sign_algorithm_contradicts_rsa_ec");
+
+    let ec = key_pair(&kms, &owner, ec_key_pair_request(RecommendedCurve::P256)?).await?;
+    assert_refused(
+        &kms,
+        &owner,
+        &ec,
+        algorithm_params(CryptographicAlgorithm::RSA),
+    )
+    .await;
+    for accepted in [
+        CryptographicAlgorithm::ECDSA,
+        CryptographicAlgorithm::EC,
+        CryptographicAlgorithm::ECDH,
+    ] {
+        sign_and_verify(&kms, &owner, &ec, algorithm_params(accepted)).await?;
+    }
+    sign_and_verify(&kms, &owner, &ec, CryptographicParameters::default()).await?;
+
+    let rsa = key_pair(
+        &kms,
+        &owner,
+        create_rsa_key_pair_request(VENDOR_ID_COSMIAN, None, EMPTY_TAGS, 2048, false, None)?,
+    )
+    .await?;
+    for refused in [CryptographicAlgorithm::EC, CryptographicAlgorithm::ECDSA] {
+        assert_refused(&kms, &owner, &rsa, algorithm_params(refused)).await;
+    }
+    sign_and_verify(
+        &kms,
+        &owner,
+        &rsa,
+        algorithm_params(CryptographicAlgorithm::RSA),
+    )
+    .await?;
+
+    // Multi-part: the initial part's parameters are checked when the final part signs.
+    let init = kms
+        .sign(
+            Sign {
+                unique_identifier: Some(ec.0.clone()),
+                cryptographic_parameters: Some(algorithm_params(CryptographicAlgorithm::RSA)),
+                data: Some(TEST_DATA.to_vec().into()),
+                init_indicator: Some(true),
+                ..Default::default()
+            },
+            &owner,
+        )
+        .await?;
+    let error = kms
+        .sign(
+            Sign {
+                unique_identifier: Some(ec.0.clone()),
+                data: Some(TEST_DATA.to_vec().into()),
+                correlation_value: init.correlation_value,
+                final_indicator: Some(true),
+                ..Default::default()
+            },
+            &owner,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            KmsError::Kmip21Error(ErrorReason::Bad_Cryptographic_Parameters, _)
+        ),
+        "{error:?}"
+    );
+    Ok(())
+}
+
+/// #1887: `EdDSA` keys refuse another curve's algorithm, `ECDSA` and any Digital Signature
+/// Algorithm; a Hashing Algorithm is ignored by pure `EdDSA` and tolerated.
+#[tokio::test]
+async fn test_sign_refuses_parameters_contradicting_eddsa_keys() -> KResult<()> {
+    log_init(None);
+    let kms = test_kms().await?;
+    let owner = UserId::from("test_user_sign_algorithm_contradicts_eddsa");
+
+    let ed25519 = key_pair(
+        &kms,
+        &owner,
+        ec_key_pair_request(RecommendedCurve::CURVEED25519)?,
+    )
+    .await?;
+    for refused in [
+        CryptographicAlgorithm::Ed448,
+        CryptographicAlgorithm::ECDSA,
+        CryptographicAlgorithm::AES,
+    ] {
+        assert_refused(&kms, &owner, &ed25519, algorithm_params(refused)).await;
+    }
+    assert_refused(
+        &kms,
+        &owner,
+        &ed25519,
+        sign_params(None, None, Some(DigitalSignatureAlgorithm::ECDSAWithSHA256)),
+    )
+    .await;
+    for accepted in [CryptographicAlgorithm::Ed25519, CryptographicAlgorithm::EC] {
+        sign_and_verify(&kms, &owner, &ed25519, algorithm_params(accepted)).await?;
+    }
+    sign_and_verify(
+        &kms,
+        &owner,
+        &ed25519,
+        sign_params(None, Some(HashingAlgorithm::SHA256), None),
+    )
+    .await?;
+
+    let ed448 = key_pair(
+        &kms,
+        &owner,
+        ec_key_pair_request(RecommendedCurve::CURVEED448)?,
+    )
+    .await?;
+    assert_refused(
+        &kms,
+        &owner,
+        &ed448,
+        algorithm_params(CryptographicAlgorithm::Ed25519),
+    )
+    .await;
+    sign_and_verify(
+        &kms,
+        &owner,
+        &ed448,
+        algorithm_params(CryptographicAlgorithm::Ed448),
+    )
+    .await
+}
+
+/// #1887: ML-DSA and SLH-DSA keys accept only their own parameter set and no Digital
+/// Signature Algorithm; a Hashing Algorithm (sent by audit checkpoints) is tolerated.
+#[tokio::test]
+async fn test_sign_refuses_parameters_contradicting_pqc_keys() -> KResult<()> {
+    log_init(None);
+    let kms = test_kms().await?;
+    let owner = UserId::from("test_user_sign_algorithm_contradicts_pqc");
+    let pqc =
+        |algorithm| create_pqc_key_pair_request(VENDOR_ID_COSMIAN, EMPTY_TAGS, algorithm, false);
+
+    let ml_dsa_44 = key_pair(&kms, &owner, pqc(CryptographicAlgorithm::MLDSA_44)?).await?;
+    for refused in [
+        CryptographicAlgorithm::MLDSA_87,
+        CryptographicAlgorithm::SLHDSA_SHA2_128s,
+    ] {
+        assert_refused(&kms, &owner, &ml_dsa_44, algorithm_params(refused)).await;
+    }
+    assert_refused(
+        &kms,
+        &owner,
+        &ml_dsa_44,
+        sign_params(None, None, Some(DigitalSignatureAlgorithm::ECDSAWithSHA256)),
+    )
+    .await;
+    sign_and_verify(
+        &kms,
+        &owner,
+        &ml_dsa_44,
+        algorithm_params(CryptographicAlgorithm::MLDSA_44),
+    )
+    .await?;
+    sign_and_verify(
+        &kms,
+        &owner,
+        &ml_dsa_44,
+        sign_params(None, Some(HashingAlgorithm::SHA256), None),
+    )
+    .await?;
+
+    let slh_dsa = key_pair(&kms, &owner, pqc(CryptographicAlgorithm::SLHDSA_SHA2_128s)?).await?;
+    assert_refused(
+        &kms,
+        &owner,
+        &slh_dsa,
+        algorithm_params(CryptographicAlgorithm::SLHDSA_SHA2_128f),
+    )
+    .await;
+    sign_and_verify(
+        &kms,
+        &owner,
+        &slh_dsa,
+        algorithm_params(CryptographicAlgorithm::SLHDSA_SHA2_128s),
+    )
+    .await
 }

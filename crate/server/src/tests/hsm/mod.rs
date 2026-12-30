@@ -53,6 +53,8 @@ mod ec_dek;
 mod eddsa_sign;
 mod export_key_bytes;
 mod fake_hsm_authz;
+#[cfg(feature = "non-fips")]
+mod fake_hsm_hss;
 mod fake_hsm_rotation;
 mod hybrid_kem_dek;
 mod issues;

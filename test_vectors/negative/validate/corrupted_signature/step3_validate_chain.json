@@ -1,0 +1,15 @@
+{
+  "tag": "Validate",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "vector-1888-rsa-ca"
+    },
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "vector-1888-leaf"
+    }
+  ]
+}

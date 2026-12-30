@@ -5,6 +5,7 @@
   - [Severity Rating](#severity-rating)
   - [Known Vulnerabilities](#known-vulnerabilities)
     - [2026](#2026)
+      - [COSMIAN-2026-094 — A failed signature or certificate verification left errors on the OpenSSL error queue](#cosmian-2026-094--a-failed-signature-or-certificate-verification-left-errors-on-the-openssl-error-queue)
       - [COSMIAN-2026-093 — JOSE `MLDSA44` keys were Ed25519 keys and `alg` was not bound to the signing key](#cosmian-2026-093--jose-mldsa44-keys-were-ed25519-keys-and-alg-was-not-bound-to-the-signing-key)
       - [COSMIAN-2026-092 — `ckms` wrote outputs in place: symbolic links followed, partial plaintext left by a failed decryption](#cosmian-2026-092--ckms-wrote-outputs-in-place-symbolic-links-followed-partial-plaintext-left-by-a-failed-decryption)
       - [COSMIAN-2026-090 — Same UID created concurrently in two PostgreSQL multi-region regions kept different key material](#cosmian-2026-090--same-uid-created-concurrently-in-two-postgresql-multi-region-regions-kept-different-key-material)
@@ -152,6 +153,23 @@ We take the security of Cosmian KMS seriously. If you discover a security vulner
 ## Known Vulnerabilities
 
 ### 2026
+
+#### COSMIAN-2026-094 — A failed signature or certificate verification left errors on the OpenSSL error queue
+
+| Field      | Value |
+| ---------- | ----- |
+| Severity   | Low |
+| Published  | Pending |
+| Affected   | from 4.17.0 before 5.32.0 |
+| Fixed in   | 5.32.0 |
+| Found by   | Code review, December 2026 |
+| References | [#1888](https://github.com/Cosmian/kms/issues/1888), [Branch changelog](CHANGELOG/fix_drain-openssl-error-queue-after-1888.md) |
+
+**Summary:** When a certificate, CSR, CRL or prehashed ECDSA signature did not verify, the KMS answered correctly (`Invalid`, or a refused request) but left the errors OpenSSL raised on the error queue of the worker thread: rust-openssl reports these failures as `Ok(false)` without reading the queue. Affected: KMIP Validate (chain, self-signature and CRL signature checks), SignatureVerify with an EC key on digested data, Certify with a PKCS#10 request, PKI mount, EST and ACME CSR checks, enrollment and certificate lookup by issuer, CMC proof of possession, and the KMS's own checks of CSRs and HSM-signed certificates and CRLs.
+
+**Impact:** Errors left on the queue could make a later, unrelated OpenSSL operation on the same thread that inspects the queue fail or report a misleading error, for example a TLS operation of another client served by that worker. Any authenticated user able to call Validate, SignatureVerify or Certify with a bad signature could repeat it (CWE-459, availability only). No key material or verification result was affected.
+
+**Mitigation:** Upgrade to 5.32.0: the error queue is cleared right after each of these verifications. Until then, restricting who may call Validate, SignatureVerify and Certify limits who can trigger it.
 
 #### COSMIAN-2026-093 — JOSE `MLDSA44` keys were Ed25519 keys and `alg` was not bound to the signing key
 
@@ -2165,6 +2183,7 @@ This is a separate code path from COSMIAN-2026-009 (Google CSE `original_kacls_u
 
 | ID                  | Severity | Affected                                                                | Fixed in | Title                                                                                               |
 | ------------------- | -------- | ----------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------- |
+| COSMIAN-2026-094    | Low | from 4.17.0 before 5.32.0 | 5.32.0 | A failed signature or certificate verification left errors on the OpenSSL error queue |
 | COSMIAN-2026-093    | Low | from 5.23.0 before 5.32.0 | 5.32.0 | JOSE `MLDSA44` keys were Ed25519 keys and `alg` was not bound to the signing key |
 | COSMIAN-2026-092    | Low | before 5.32.0 | 5.32.0 | `ckms` wrote outputs in place: symbolic links followed, partial plaintext left by a failed decryption |
 | COSMIAN-2026-090    | Moderate | from 5.30.0 before 5.32.0 | 5.32.0 | Same UID created concurrently in two PostgreSQL multi-region regions kept different key material |

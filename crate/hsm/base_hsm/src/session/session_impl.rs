@@ -36,7 +36,7 @@ use pkcs11_sys::{
     CKM_SHA256_RSA_PKCS, CKM_SHA256_RSA_PKCS_PSS, CKM_SHA384, CKM_SHA384_HMAC, CKM_SHA384_RSA_PKCS,
     CKM_SHA384_RSA_PKCS_PSS, CKM_SHA512, CKM_SHA512_HMAC, CKM_SHA512_RSA_PKCS,
     CKM_SHA512_RSA_PKCS_PSS, CKO_PRIVATE_KEY, CKO_PUBLIC_KEY, CKO_SECRET_KEY, CKO_VENDOR_DEFINED,
-    CKR_ATTRIBUTE_SENSITIVE, CKR_ATTRIBUTE_TYPE_INVALID, CKR_BUFFER_TOO_SMALL,
+    CKR_ATTRIBUTE_SENSITIVE, CKR_ATTRIBUTE_TYPE_INVALID, CKR_BUFFER_TOO_SMALL, CKR_KEY_EXHAUSTED,
     CKR_MECHANISM_INVALID, CKR_MECHANISM_PARAM_INVALID, CKR_OBJECT_HANDLE_INVALID, CKR_OK,
     CKR_SIGNATURE_INVALID, CKR_SIGNATURE_LEN_RANGE, CKZ_DATA_SPECIFIED,
 };
@@ -198,6 +198,10 @@ pub enum HsmSigningAlgorithm {
     /// `base_hsm`-internal callers and tests until the KMIP integration phase wires it
     /// up. Requires a key generated with `Session::generate_eddsa_key_pair`.
     Eddsa,
+    /// `CKM_HSS` (PKCS#11 3.1): stateful HSS/LMS over the message itself, single-part
+    /// `C_Sign` only.
+    #[cfg(feature = "non-fips")]
+    Hss,
 }
 
 impl From<SigningAlgorithm> for HsmSigningAlgorithm {
@@ -231,6 +235,8 @@ impl From<SigningAlgorithm> for HsmSigningAlgorithm {
             },
             SigningAlgorithm::Ed25519 => Self::Ed25519,
             SigningAlgorithm::Ed448 => Self::Ed448,
+            #[cfg(feature = "non-fips")]
+            SigningAlgorithm::Hss => Self::Hss,
         }
     }
 }
@@ -1939,6 +1945,8 @@ impl Session {
                 // string or the prehash flag is actually required.
                 self.sign_with_simple_mechanism(key_handle, CKM_EDDSA, data)
             }
+            #[cfg(feature = "non-fips")]
+            HsmSigningAlgorithm::Hss => self.sign_hss(key_handle, data),
         }
     }
 
@@ -2154,6 +2162,11 @@ impl Session {
             };
             Ok(rv)
         })?;
+        if rv == CKR_KEY_EXHAUSTED {
+            return Err(HError::KeyExhausted(
+                "the HSM key has no signature left (CKR_KEY_EXHAUSTED)".to_owned(),
+            ));
+        }
         if rv != CKR_OK {
             return Err(HError::Default(format!(
                 "Failed to sign data. Return code: {rv}"
@@ -2178,7 +2191,7 @@ impl Session {
     ///
     /// Required for mechanisms whose parameter must change per operation (AES-GMAC's IV): a
     /// message context binds its mechanism parameter at init and would replay it.
-    fn sign_with_classic_mechanism(
+    pub(super) fn sign_with_classic_mechanism(
         &self,
         key_handle: CK_OBJECT_HANDLE,
         mechanism: &mut CK_MECHANISM,
@@ -2208,7 +2221,11 @@ impl Session {
             // undefined behavior (rejected by rustc as `E0793` on targets where the
             // field's natural alignment exceeds the struct's 1-byte packing).
             let mechanism_type = mechanism.mechanism;
-            return if is_mechanism_unsupported_rv(init_rv) {
+            return if init_rv == CKR_KEY_EXHAUSTED {
+                Err(HError::KeyExhausted(
+                    "the HSM key has no signature left (CKR_KEY_EXHAUSTED)".to_owned(),
+                ))
+            } else if is_mechanism_unsupported_rv(init_rv) {
                 Err(HError::Default(format!(
                     "The loaded PKCS#11 library does not support mechanism {mechanism_type}. \
                      Return code: {init_rv}"
@@ -2324,6 +2341,8 @@ impl Session {
                 // request the pure Ed25519 variant (RFC 8032), not `Ed25519ctx`.
                 self.verify_with_simple_mechanism(key_handle, CKM_EDDSA, data, signature)
             }
+            #[cfg(feature = "non-fips")]
+            HsmSigningAlgorithm::Hss => self.verify_hss(key_handle, data, signature),
         }
     }
 
@@ -2449,7 +2468,7 @@ impl Session {
     }
 
     /// Verify using a mechanism with no parameters (`pParameter = NULL`).
-    fn verify_with_simple_mechanism(
+    pub(super) fn verify_with_simple_mechanism(
         &self,
         key_handle: CK_OBJECT_HANDLE,
         mechanism_type: CK_MECHANISM_TYPE,
@@ -2871,6 +2890,14 @@ impl Session {
                     KeyType::EcPublicKey
                 }
             }
+            #[cfg(feature = "non-fips")]
+            pkcs11_sys::CKK_HSS => {
+                if class == CKO_PRIVATE_KEY {
+                    KeyType::HssPrivateKey
+                } else {
+                    KeyType::HssPublicKey
+                }
+            }
             x => {
                 return Err(HError::Default(format!(
                     "Export: unsupported key type: {x}"
@@ -2884,6 +2911,13 @@ impl Session {
             KeyType::RsaPublicKey => self.export_rsa_public_key(key_handle),
             KeyType::EcPrivateKey => self.export_ec_private_key(key_handle),
             KeyType::EcPublicKey => self.export_ec_public_key(key_handle),
+            // the stateful private key never leaves the HSM
+            #[cfg(feature = "non-fips")]
+            KeyType::HssPrivateKey => Err(HError::Sensitive(
+                "an HSS/LMS private key cannot be exported from the HSM".to_owned(),
+            )),
+            #[cfg(feature = "non-fips")]
+            KeyType::HssPublicKey => self.export_hss_public_key(key_handle),
         }
     }
 
@@ -3455,7 +3489,7 @@ impl Session {
     /// Read `CKA_START_DATE` and `CKA_END_DATE` from a key handle.
     /// Returns `(start_date, end_date)`. Attributes that are absent or empty
     /// (zeroed) are returned as `None`.
-    fn get_key_dates(
+    pub(super) fn get_key_dates(
         &self,
         key_handle: CK_OBJECT_HANDLE,
     ) -> HResult<(Option<time::Date>, Option<time::Date>)> {
@@ -3540,6 +3574,8 @@ impl Session {
                 (CKA_WRAP, KeyUsageFlags::WRAP),
             ],
             EcPrivateKey | EcPublicKey => return Ok(None),
+            #[cfg(feature = "non-fips")]
+            KeyType::HssPrivateKey | KeyType::HssPublicKey => return Ok(None),
         };
         let mut values: Vec<CK_BBOOL> = vec![CK_FALSE; attributes.len()];
         let mut template = Vec::with_capacity(attributes.len());
@@ -3888,6 +3924,7 @@ impl Session {
                     rotate_name,
                     rotate_generation,
                     usage,
+                    hss: None,
                 }))
             }
             KeyType::RsaPrivateKey | KeyType::RsaPublicKey => {
@@ -3971,6 +4008,7 @@ impl Session {
                     rotate_name,
                     rotate_generation,
                     usage,
+                    hss: None,
                 }))
             }
             KeyType::EcPrivateKey | KeyType::EcPublicKey => {
@@ -4054,7 +4092,12 @@ impl Session {
                     rotate_name,
                     rotate_generation,
                     usage: None,
+                    hss: None,
                 }))
+            }
+            #[cfg(feature = "non-fips")]
+            KeyType::HssPrivateKey | KeyType::HssPublicKey => {
+                self.get_hss_key_metadata(key_handle, key_type)
             }
         }
     }
@@ -4137,6 +4180,15 @@ impl Session {
                 };
                 (key_type, Some(curve))
             }
+            #[cfg(feature = "non-fips")]
+            pkcs11_sys::CKK_HSS => (
+                if class == CKO_PRIVATE_KEY {
+                    KeyType::HssPrivateKey
+                } else {
+                    KeyType::HssPublicKey
+                },
+                None,
+            ),
             key_type => {
                 return Err(HError::Default(format!(
                     "Export: unsupported key type: {key_type}"
@@ -4180,10 +4232,9 @@ impl Session {
     /// fall back to `CKA_LABEL`. For public keys read via `CKA_LABEL`, the `_pk` suffix is
     /// appended if missing.
     pub fn get_object_id(&self, object_handle: CK_OBJECT_HANDLE) -> HResult<Option<Vec<u8>>> {
-        let is_public_key = matches!(
-            self.get_key_type(object_handle)?,
-            Some(KeyType::RsaPublicKey | KeyType::EcPublicKey)
-        );
+        let is_public_key = self
+            .get_key_type(object_handle)?
+            .is_some_and(|key_type| key_type.is_public_key());
         // (attribute, accepted only when it ends with `_pk`)
         let attempts = if is_public_key {
             vec![(CKA_ID, true), (CKA_LABEL, false), (CKA_ID, false)]
