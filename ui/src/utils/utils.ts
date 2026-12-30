@@ -97,27 +97,6 @@ export const fetchWhoAmI = async (serverUrl: string): Promise<{ user_id: string 
     }
 };
 
-export const fetchAuthMethod = async (serverUrl: string): Promise<AuthMethod> => {
-    // Completely skip the fetch if we're in dev mode to avoid unnecessary friction.
-    if (import.meta.env.VITE_DEV_MODE === "true") {
-        return "None";
-    }
-    try {
-        const kmsUrl = serverUrl + "/ui/auth_method";
-        const response = await fetch(kmsUrl, {
-            method: "GET",
-            credentials: "include",
-        });
-        if (!response.ok) throw new Error("Failed to fetch auth method");
-
-        const data: { auth_method: AuthMethod } = await response.json();
-        return data.auth_method;
-    } catch (error) {
-        console.error(error);
-        return undefined;
-    }
-};
-
 /** Result of `GET /ui/auth_method` — ordered method list plus optional realm list. */
 type AuthConfig = {
     methods: AuthMethod[];

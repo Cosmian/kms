@@ -1,3 +1,8 @@
+import type { AuthMethod } from "./utils";
+
+/** Methods whose identity comes from the UI session (`userId`) and that always offer Logout. */
+export const SESSION_AUTH_METHODS: ReadonlySet<AuthMethod> = new Set(["JWT", "AUTH_VERIFIER", "AUTH_VERIFIER_SAML", "SPIFFE"]);
+
 export interface CryptoOfficerStatus {
     enabled: boolean;
     users: string[];

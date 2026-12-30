@@ -57,6 +57,18 @@ test("follows the server answer, in both directions, for an authenticated user",
     await waitFor(() => expect(result.current).toBe(false));
 });
 
+test("asks the server again when the refresh key changes", async () => {
+    let allowed = false;
+    const fetchStub = stubServer(() => json({ has_create_permission: allowed }));
+    const { result, rerender } = renderHook(({ key }) => useCreateAccess("http://kms", "JWT", key), { initialProps: { key: 0 } });
+    await waitFor(() => expect(result.current).toBe(false));
+
+    allowed = true;
+    rerender({ key: 1 });
+    await waitFor(() => expect(result.current).toBe(true));
+    expect(fetchStub.mock.calls.filter(([input]) => String(input).endsWith("/access/create"))).toHaveLength(2);
+});
+
 test("fails closed when the permissions API errors", async () => {
     stubServer(() => new Response("denied", { status: 403 }));
     const { result } = renderHook(() => useCreateAccess("http://kms", "JWT"));

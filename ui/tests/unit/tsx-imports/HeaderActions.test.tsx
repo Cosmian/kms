@@ -192,6 +192,36 @@ describe("HeaderActions", () => {
         expect(screen.getByTestId("user-menu-privileged-perm")).toBeInTheDocument();
     });
 
+    it("refreshes create access on every open and hides the Crypto Officer rows when the status request fails", async () => {
+        const getSpy = vi.spyOn(utils, "getNoTTLVRequest").mockRejectedValue(new Error("401: Unauthorized"));
+        const onRefreshAccess = vi.fn();
+        smokeRender(
+            <HeaderActions
+                {...baseProps({
+                    authMethod: "JWT",
+                    userId: "alice",
+                    serverUrl: "http://127.0.0.1:9998",
+                    hasCreateAccess: false,
+                    onRefreshAccess,
+                })}
+            />,
+        );
+        const trigger = screen.getByTestId("user-menu-trigger");
+
+        fireEvent.click(trigger);
+        await waitFor(() => expect(getSpy).toHaveBeenCalledTimes(1));
+        expect(onRefreshAccess).toHaveBeenCalledTimes(1);
+        expect(screen.getByTestId("user-menu-create-perm")).toHaveTextContent("Cannot create objects");
+        expect(screen.queryByTestId("user-menu-co-status")).not.toBeInTheDocument();
+        expect(screen.queryByTestId("user-menu-privileged-perm")).not.toBeInTheDocument();
+
+        fireEvent.click(trigger);
+        await waitFor(() => expect(trigger).toHaveAttribute("aria-expanded", "false"));
+        expect(onRefreshAccess).toHaveBeenCalledTimes(1);
+        fireEvent.click(trigger);
+        await waitFor(() => expect(onRefreshAccess).toHaveBeenCalledTimes(2));
+    });
+
     it("omits Crypto Officer and Privileged rows when CO is disabled on the server, and shows non-CO state when enabled", async () => {
         const getSpy = vi.spyOn(utils, "getNoTTLVRequest").mockResolvedValueOnce({
             enabled: false,

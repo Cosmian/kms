@@ -7,7 +7,7 @@ export type Branding = {
     faviconUrl?: string;
 
     logoAlt: string;
-    /** Compact header label shown below 1920 px. When omitted, defaults to "KMS" for the
+    /** Compact header label shown below 1920 px. When omitted or empty, defaults to "KMS" for the
      *  default branding or falls back to `logoAlt` for custom white-label deployments. */
     shortTitle?: string;
     logoLightUrl: string;
