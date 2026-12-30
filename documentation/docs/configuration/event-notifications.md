@@ -170,7 +170,7 @@ pipeline, whether or not a webhook is configured.
 ### List the certificates by expiry window
 
 `GET /certificates` lists the certificates the caller owns or holds a grant on (all of them for a
-[Crypto Officer](./authorization.md)), soonest expiry first. It does not need `--events-enable`
+[Crypto Officer](./authorization/key_ceremony.md)), soonest expiry first. It does not need `--events-enable`
 and never returns the certificate or any key material.
 
 ```bash
