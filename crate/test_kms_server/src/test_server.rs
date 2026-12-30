@@ -34,6 +34,7 @@ use cosmian_kms_client::{
 };
 use cosmian_kms_server::{
     config::{ClapConfig, ServerParams},
+    error::KmsError,
     start_kms_server::start_kms_server,
 };
 use cosmian_logger::{error, info, trace, warn};
@@ -1506,12 +1507,19 @@ fn start_server_from_config(
         // instantiation attempt is done.
         let _db_clear_lock = acquire_shared_test_db_clear_lock(&mut config);
 
-        let server_params = ServerParams::try_from(config).map_err(|e| {
+        let mut server_params = ServerParams::try_from(config).map_err(|e| {
             KmsClientError::UnexpectedError(format!(
                 "Failed to create ServerParams from TOML config {}: {e}",
                 config_path.display()
             ))
         })?;
+        // `POST /hsm/reload` reads the fixture again (only its HSM part is applied)
+        let fixture = config_path.to_path_buf();
+        server_params.config_loader = Some(Arc::new(move || {
+            load_test_config_from_toml(&fixture)
+                .map(|(config, _listeners)| config)
+                .map_err(|e| KmsError::ServerError(e.to_string()))
+        }));
 
         start_from_server_params(server_params, listeners).await
     })

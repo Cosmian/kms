@@ -5,16 +5,17 @@ End-to-end tests validating the UI → WASM → KMIP → KMS pipeline.
 ## FIPS mode
 
 Run `mise run test:ui --variant fips` to execute the suite
-against a FIPS-mode KMS server. Four spec files are automatically skipped in
+against a FIPS-mode KMS server. Six spec files are automatically skipped in
 FIPS mode because they exercise algorithms that are not NIST-approved:
 
-| Skipped spec          | Reason                                              |
-| --------------------- | --------------------------------------------------- |
-| `covercrypt-flow`     | Covercrypt is a non-FIPS algorithm                  |
-| `fpe`                 | FPE-FF1 is a non-FIPS algorithm                     |
-| `tokenize`            | Anonymization endpoints are non-FIPS only           |
-| `pgp-key-flow`        | OpenPGP is not available in FIPS mode               |
-| `non-fips-algorithms` | Camellia, ARIA, SM4 and Brainpool are non-FIPS only |
+| Skipped spec          | Reason                                                                            |
+| --------------------- | --------------------------------------------------------------------------------- |
+| `covercrypt-flow`     | Covercrypt is a non-FIPS algorithm                                                |
+| `fpe`                 | FPE-FF1 is a non-FIPS algorithm                                                   |
+| `tokenize`            | Anonymization endpoints are non-FIPS only                                         |
+| `pgp-key-flow`        | OpenPGP is not available in FIPS mode                                             |
+| `non-fips-algorithms` | Camellia, ARIA, SM4 and Brainpool are non-FIPS only                               |
+| `pqc-hss-lms-verify`  | HSS/LMS verification is non-FIPS only (no LMS in the OpenSSL FIPS provider 3.5.9) |
 
 In addition, specific individual tests inside otherwise-FIPS-compatible spec files
 are skipped because the underlying algorithm is not FIPS 140-3 approved:
@@ -637,6 +638,23 @@ Covers:
 - SLH-DSA-SHA2-128s sign → verify (signatures > 1 000 bytes)
 - Configurable hybrid KEMs (ML-KEM-512-P256, ML-KEM-768-P256, ML-KEM-512-Curve25519, ML-KEM-768-Curve25519) key creation with mocked `branding.json`
 
+### pqc-hss-lms-verify
+
+```mermaid
+graph LR
+    A[Import RFC 8554 TC1<br/>public key<br/>format hss-lms-pub] --> B[Verify TC1 signature]
+    B --> C{Valid}
+    A --> D[Verify tampered signature]
+    D --> E{Invalid}
+    F[Import a non-HSS file] --> G[Error]
+```
+
+Covers HSS/LMS (NIST SP 800-208) verification with the RFC 8554 Appendix F Test Case 1 fixtures
+(`fixtures/hss-lms-rfc8554-tc1.{pub,msg,sig}`): import in the `hss-lms-pub` format, `Valid` for the RFC
+signature, `Invalid` for a signature with one flipped bit, and refusal of a file that is not an HSS
+public key. On Windows the Valid and Invalid tests are skipped: the vcpkg OpenSSL of Windows builds has
+no LMS, so the server refuses the import.
+
 ## Cloud Integrations
 
 ### google-cmek-wrap-flow
@@ -911,6 +929,20 @@ graph LR
     M[Auto-refresh period] --> N["Polls at chosen period<br/>until set to Manual"]
     I[Hostile server text] --> J[Rendered as inert text]
     K["Proxy 503, own body"] --> L["Red marker<br/>Layout still renders"]
+```
+
+### hsm-reload
+
+Tests the **Reload configuration** button of the HSM Status page (`/ui/hsm-status`, `POST /hsm/reload`).
+`/ui/config` is mocked (HSM configured, Crypto Officer or not) and `/hsm/reload` is mocked to reach
+answers the test server cannot produce on demand; the server-side reload is covered by Rust tests.
+
+```mermaid
+graph LR
+    A[Crypto Officer, changes] --> B["Added, removed and<br/>changed prefixes listed"]
+    C[Crypto Officer, no change] --> D["Configuration<br/>unchanged"]
+    E["Refused, HTTP 422"] --> F["Not reloaded message<br/>server text inert"]
+    G[Not a Crypto Officer] --> H[No reload button]
 ```
 
 ### inventory-flow
