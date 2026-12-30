@@ -105,12 +105,6 @@ export async function changeAppLocale(locale: SupportedLocale): Promise<boolean>
  * the very first paint.
  */
 export async function initActiveLocale(): Promise<void> {
-    const existing = loadedBundles.get(initialDetectedLocale);
-    if (existing) {
-        dayjs.locale(existing.dayjsLocale);
-        persistLocalePreference(initialDetectedLocale);
-        return;
-    }
     await changeAppLocale(initialDetectedLocale);
 }
 
@@ -144,10 +138,6 @@ i18n.use(LanguageDetector)
         interpolation: {
             // React already escapes values; i18next must not double-escape.
             escapeValue: false,
-        },
-        react: {
-            bindI18n: "languageChanged",
-            bindI18nStore: "added",
         },
         returnNull: false,
     });
