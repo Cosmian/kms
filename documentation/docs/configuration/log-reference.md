@@ -504,7 +504,7 @@ Crate path: `crate/server`
 | `trace` | `POST vault transit keys/{}/config (no-op)` | `src/routes/spire/transit.rs` | - | - |
 | `trace` | `POST/PUT vault pki root/sign-intermediate` | `src/routes/spire/pki.rs` | - | - |
 | `trace` | `Session Authentication...` | `src/middlewares/session_auth.rs` | - | - |
-| `trace` | `Session: no user_id in session, passing through` | `src/middlewares/session_auth.rs` | - | ×2 in this file |
+| `trace` | `Session: no user_id in session, passing through` | `src/middlewares/session_auth.rs` | - | - |
 | `trace` | `{log_prefix}: missing X-Vault-Token header` | `src/middlewares/spire_token.rs` | `log_prefix` | - |
 | `trace` | `{log_prefix}: no X-Vault-Token; deferring to native auth` | `src/middlewares/spire_token.rs` | `log_prefix` | - |
 | `trace` | `{} vault transit keys/{name} type={}` | `src/routes/spire/transit.rs` | `name` | - |
@@ -556,7 +556,6 @@ Crate path: `crate/server`
 | `warn` | `[crl-refresh-cron] CRL refresh failed for '{issuer_id}': {e}` | `src/cron.rs` | `issuer_id`, `e` | - |
 | `warn` | `[crl-refresh-cron] Failed to build runtime: {e}` | `src/cron.rs` | `e` | - |
 | `warn` | `[crl-refresh-cron] Failed to list CRL issuers from DB: {e}` | `src/cron.rs` | `e` | - |
-| `debug` | `[crl-refresh-cron] Running scheduled CRL refresh check` | `src/cron.rs` | - | - |
 | `debug` | `[crl-refresh-cron] Shutdown signal received; stopping` | `src/cron.rs` | - | - |
 | `debug` | `[kms-init] Failed to read max CRL number from DB: {e};                          using unix timestamp as CRL counter seed` | `src/core/kms/mod.rs` | `e` | - |
 | `warn` | `OPA request failed (fail-closed deny): {e}` | `src/core/opa/client.rs` | `e` | - |
@@ -790,7 +789,6 @@ Crate path: `crate/server`
 | `trace` | `{} vault transit decrypt/{name}` | `src/routes/spire/transit_encryption.rs` | `name` | - |
 | `trace` | `{} vault transit encrypt/{name}` | `src/routes/spire/transit_encryption.rs` | `name` | - |
 | `trace` | `{} vault transit keys/{name}/rotate` | `src/routes/spire/transit_encryption.rs` | `name` | - |
-| `warn` | `OPA is enabled with the Redis-Findex backend, which does not store the per-object domain: the DomainAdmin, CryptoOfficer, Auditor and User roles can never act on other users' objects (only SuperAdmins can). Use SQLite, PostgreSQL or MySQL for domain-based RBAC.` | `src/config/params/server_params.rs` | - | Logged once at startup when an OPA mode is combined with the Redis-Findex backend, which does not persist the per-object domain. Use a SQL backend for domain-based RBAC. |
 | `warn` | `OPA_DENIED: request denied by the OPA policy, or OPA was unavailable (fail-closed)` | `src/core/retrieve_object_utils.rs` | Structured fields: `user`, `roles`, `user_domain`, `operation`, `object_id`, `object_domain`, `mode` | Audit event on the `audit` log target, emitted only when `RUST_LOG` enables it (for example `audit=warn`). Also raised when OPA is unreachable (fail-closed). Identity and domain fields use `Debug` formatting, so control characters are escaped. |
 | `warn` | `` SECURITY: `--opa-url` uses cleartext http:// to a non-loopback host. Authorization decisions travel unauthenticated and unencrypted: keep OPA on the KMS host's loopback or a trusted private network, or put it behind a TLS-terminating proxy and use https://. `` | `src/config/params/server_params.rs` | - | Logged once at startup. Cleartext HTTP is acceptable only on a trusted private network such as the Compose network of `deploy/rbac_rego`: the KMS has no OPA-specific authentication and cannot authenticate its answers. |
 | `debug` | `JWT Access granted to {email:?}!` | `src/middlewares/jwt/jwt_token_auth.rs` | `email`: email claim used as the authenticated username | Escaped with `Debug` formatting; emitted on successful OIDC JWT authentication. |
@@ -813,7 +811,7 @@ Crate path: `crate/server`
 | `warn` | `SECURITY: audit logging is disabled: KMIP (HTTP and socket) and provider requests are not recorded. Enable it with --audit-enable (KMS_AUDIT_ENABLE) for production deployments.` | `src/start_kms_server.rs` | - | Enable audit logging for production deployments, see [Audit logging](./audit-logs.md). |
 | `debug` | `KACLS migration token validation skipped: {e}` | `src/routes/google_cse/jwt.rs` | `e` | - |
 | `trace` | `authentication token validated for {email}` | `src/routes/google_cse/jwt.rs` | `email` | - |
-| `warn` | `HSM instance '{}': hsm_admin "*" grants HSM administration to every authenticated user` | `src/core/kms/mod.rs` | - | - |
+| `warn` | `HSM instance '{}': hsm_admin "*" grants HSM administration to every authenticated user` | `src/core/kms/hsm_reload.rs` | - | - |
 | `warn` | `secret passed on the command line via {flag}: it is visible in the process list; use the KMS_* environment variable or the config file` | `src/startup.rs` | `flag` | - |
 | `warn` | `log_to_syslog is ignored on Windows: logs go to stdout and the rolling log files` | `src/startup.rs` | - | - |
 | `error` | `[audit-checkpoint] cannot write the checkpoint at id={}: {e}` | `src/core/audit/checkpoint.rs` | `e` | - |
@@ -830,6 +828,24 @@ Crate path: `crate/server`
 | `info` | `bound {bound} stored objects to their row ({failed} failed)` | `src/core/wrapping/wrap.rs` | `bound`, `failed` | - |
 | `info` | `stored objects already bound for KEK {kek}: skipping the scan` | `src/core/wrapping/wrap.rs` | `kek` | - |
 | `debug` | `Azure EKM: key '{key_name}' resolved to '{}' for user {user}` | `src/routes/azure_ekm/handlers.rs` | `key_name`, `user` | - |
+| `warn` | `[events] cannot build an event: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
+| `warn` | `[events] cannot build the runtime, events are NOT delivered: {e}` | `src/core/events/mod.rs` | `e` | - |
+| `warn` | `[events] cannot derive the signing keys, events are NOT delivered: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
+| `warn` | `[events] cannot load the subscriptions: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
+| `warn` | `[events] cannot store a dead letter: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
+| `warn` | `[events] event {} not delivered to {} after {attempts} attempt(s): {last_error}` | `src/core/events/dispatcher.rs` | `attempts`, `last_error` | - |
+| `warn` | `[events] ignoring subscription {}: bad definition: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
+| `warn` | `[events] queue full or closed: {} event(s) dropped so far` | `src/core/events/mod.rs` | - | - |
+| `info` | `DELETE /events/subscriptions` | `src/routes/events.rs` | - | - |
+| `info` | `POST /events/subscriptions` | `src/routes/events.rs` | - | - |
+| `debug` | `[events] {} delivered to {}` | `src/core/events/dispatcher.rs` | - | - |
+| `warn` | `[certificate-expiry] Failed to build runtime, no expiry scan: {e}` | `src/cron.rs` | `e` | - |
+| `warn` | `[certificate-expiry] scan failed: {e}` | `src/core/operations/certificate_expiry.rs` | `e` | - |
+| `info` | `GET /certificates` | `src/routes/certificates.rs` | - | - |
+| `debug` | `[certificate-expiry] Shutdown signal received; stopping` | `src/cron.rs` | - | - |
+| `debug` | `[certificate-expiry] skipping '{uid}': not a parsable X.509 certificate` | `src/core/operations/certificate_expiry.rs` | `uid` | - |
+| `debug` | `[certificate-expiry] Skipping the scan on follower region` | `src/cron.rs` | - | - |
+| `info` | `certificate.expiry.warning: {} expires within {threshold_days} day(s)` | `src/core/operations/certificate_expiry.rs` | `threshold_days` | - |
 | `info` | `GET /support/bundle {user}` | `src/routes/support_bundle.rs` | `user` | - |
 | `warn` | `` vault pki: mount `{}` refused a CSR from `{user}`: {reason} `` | `src/routes/spire/pki.rs` | `user`, `reason` | - |
 | `info` | `Vault-compatible API enabled: transit at {transit_scope_path}, PKI at {}, auth proxy at /v1/auth` | `src/start_kms_server.rs` | `transit_scope_path` | - |
@@ -875,6 +891,8 @@ Crate path: `crate/server`
 | `warn` | `` JWT provider `{issuer}` has no audience: any token it issued for another application is accepted. Append the expected audience to `jwt_auth_provider` (`issuer,jwks_uri,audience`). `` | `src/config/params/server_params.rs` | `issuer` | - |
 | `warn` | `rolling log retention is not running: {e}` | `src/startup.rs` | `e` | - |
 | `info` | `deleted {n} rolling log file(s) older than the newest {keep}` | `src/startup.rs` | `n`, `keep` | - |
+| `warn` | `[auto-rotate] Cannot record the renewal warning of {uid}: {e}` | `src/core/operations/auto_rotate.rs` | `uid`: key whose rotation is due; `e`: database error | The `expiring` warning is not sent this run; the next scheduled run retries it. |
+| `warn` | `[events] event {} not delivered to {}: {SATURATED}` | `src/core/events/dispatcher.rs` | event id, webhook URL, `SATURATED`: fixed reason text | The webhook already has 8 deliveries in flight (slow or unreachable receiver); the event is stored as a dead letter at once. |
 | `debug` | `alternative names not reported: {e}` | `src/core/operations/attributes/get.rs` | `e` | - |
 | `debug` | `certificate metadata of {} not derived: {e}` | `src/core/operations/attributes/get.rs` | `e` | - |
 | `debug` | `Created Key Pair with cryptographic algorithm {:?}` | `src/core/operations/create_key_pair.rs` | - | - |
@@ -897,6 +915,8 @@ Crate path: `crate/server`
 | `debug` | `CMS open: no certificate for the key: {e}` | `src/core/operations/cms.rs` | `e` | - |
 | `debug` | `CMS verify: invalid message: {e}` | `src/core/operations/cms.rs` | `e` | - |
 | `debug` | `original KACLS is this KACLS: unwrapping locally` | `src/routes/google_cse/operations.rs` | - | - |
+| `error` | `certify audit: the profile refusal event could not be queued` | `src/core/operations/certify/build_certificate.rs` | - | - |
+| `warn` | `` certify audit: `{user}` refused by the issuance profile `{}` of issuer {}: {reason} `` | `src/core/operations/certify/build_certificate.rs` | `user`, `reason` | - |
 | `warn` | `JWT for subject {sub} rejected: missing or empty 'aud' claim` | `src/middlewares/jwt/jwt_token_auth.rs` | `sub` = `sub` claim of the token | `--jwt-subject-auth`: the token carries no usable audience; mint it for the KMS audience (e.g. a projected ServiceAccount token with `audience: cosmian-kms`). |
 | `debug` | `JWT subject access granted to {sub}` | `src/middlewares/jwt/jwt_token_auth.rs` | `sub` = `sub` claim of the token | - |
 | `debug` | `POST /cmc from {user}: {} byte request` | `src/routes/cmc/mod.rs` | `user` | - |
@@ -905,8 +925,6 @@ Crate path: `crate/server`
 | `trace` | `POST /v1/cms/sign` | `src/routes/cms/mod.rs` | - | - |
 | `trace` | `POST /v1/cms/verify` | `src/routes/cms/mod.rs` | - | - |
 | `warn` | `CMC: cannot delete the public key {key_uid}: {e}` | `src/core/operations/cmc.rs` | `key_uid`, `e` | - |
-| `error` | `certify audit: the profile refusal event could not be queued` | `src/core/operations/certify/build_certificate.rs` | - | - |
-| `warn` | `` certify audit: `{user}` refused by the issuance profile `{}` of issuer {}: {reason} `` | `src/core/operations/certify/build_certificate.rs` | `user`, `reason` | - |
 | `info` | `CRL {crl_number} for issuer '{issuer_certificate_id}' not stored: the database holds a CRL with a CRL Number greater than or equal to it` | `src/core/operations/generate_crl.rs` | `crl_number`, `issuer_certificate_id` | - |
 | `warn` | `` AWS XKS create: could not stamp `{AWS_XKS_SYSTEM_TAG}` on {uid}: {err} `` | `src/routes/aws_xks/key_metadata.rs` | `AWS_XKS_SYSTEM_TAG`, `uid`, `err` | - |
 | `warn` | `` AWS XKS create: key {uid} already exists with a direct `{AWS_XKS_SERVICE_USER}` grant; stamping `{AWS_XKS_SYSTEM_TAG}` and preserving existing grants. `` | `src/routes/aws_xks/key_metadata.rs` | `uid`, `AWS_XKS_SERVICE_USER`, `AWS_XKS_SYSTEM_TAG` | - |
@@ -914,11 +932,27 @@ Crate path: `crate/server`
 | `warn` | `` AWS XKS: found {} object(s) with mutable legacy tag `{AWS_XKS_LEGACY_TAG}` and no direct `{AWS_XKS_SERVICE_USER}` grant ({}); no ACLs were changed automatically. Verify provenance and grant `{AWS_XKS_SERVICE_USER}` explicitly if any UID is a genuine legacy XKS key. `` | `src/start_kms_server.rs` | `AWS_XKS_LEGACY_TAG`, `AWS_XKS_SERVICE_USER` | - |
 | `warn` | `` AWS XKS: skipping reconcile for key `{uid}` (grant check failed: {error}) `` | `src/start_kms_server.rs` | `uid`, `error` | - |
 | `warn` | `` AWS XKS: skipping reconcile for key `{uid}` (object lookup failed: {error}) `` | `src/start_kms_server.rs` | `uid`, `error` | - |
+| `warn` | `cannot listen to SIGHUP, the HSM configuration can only be reloaded with POST /hsm/reload: {e}` | `src/core/kms/hsm_reload.rs` | `e`: signal registration error | Startup; `SIGHUP` then keeps its default action (terminate) |
+| `warn` | `HSM configuration reload refused ({}), the previous configuration is kept: {e}` | `src/core/kms/hsm_reload.rs` | `{}`: trigger (`sighup` or `api`); `e`: refusal reason | Never contains a PIN; nothing changed |
+| `warn` | `HSM configuration reload refused: its audit intent cannot be recorded` | `src/core/kms/hsm_reload.rs` | - | Fail-closed audit: the `SIGHUP` reload is not applied |
+| `warn` | `HSM configuration reload: cannot load the configuration: {e}` | `src/core/kms/hsm_reload.rs` | `e`: load or parse error, with its line, values redacted | The API answer only says the configuration cannot be loaded |
+| `warn` | `HSM configuration reload: failed to write its audit event` | `src/core/kms/hsm_reload.rs` | - | The reload result stands; check the audit backend |
+| `warn` | `HSM configuration reload: restoring HSM slots failed: {undo_error}` | `src/core/kms/hsm_reload.rs` | `undo_error`: HSM error while restoring the previous slots | Security: an HSM instance may run with a partial configuration; restart the KMS |
+| `warn` | `HSM configuration reload: restoring the previous configuration failed: {restore_error}` | `src/core/kms/hsm_reload.rs` | `restore_error`: error of the rollback after failed wrapping checks | Security: restart the KMS |
+| `warn` | `HSM instance '{}': the PIN of slot(s) {:?} could not be checked: another session keeps the token logged in` | `src/core/kms/hsm_reload.rs` | `{}`: HSM instance prefix; `{:?}`: slot ids | The reload is applied; check the PIN with an operation on the slot |
 | `info` | `` AWS XKS: backfilled `{AWS_XKS_SYSTEM_TAG}` on {stamped} existing key(s) already granted to `{AWS_XKS_SERVICE_USER}` `` | `src/start_kms_server.rs` | `AWS_XKS_SYSTEM_TAG`, `stamped`, `AWS_XKS_SERVICE_USER` | - |
+| `info` | `HSM configuration reloaded ({}): added {:?}, removed {:?}, changed {:?}; every other setting keeps its startup value` | `src/core/kms/hsm_reload.rs` | `{}`: trigger; then the added, removed and changed HSM instance prefixes | Never contains a PIN |
 | `info` | `KMIP Set Defaults from user {user:?}: {} object default(s)` | `src/core/operations/defaults.rs` | `user` | - |
+| `info` | `POST /hsm/reload {user}` | `src/routes/mod.rs` | `user`: authenticated caller | - |
+| `info` | `SIGHUP received: reloading the HSM configuration` | `src/core/kms/hsm_reload.rs` | - | - |
 | `debug` | `Certify: no issuer link on the certificate request, signing with the default CA '{uid}'` | `src/core/operations/certify/resolve_issuer.rs` | `uid`: the `[kmip] certify_default_ca_uid` certificate UID | A Certify of a PKCS#10 request without issuer link uses the configured default CA; the requester's `certify` rights are still checked |
 | `info` | `unwrapped a KMS <= 4.18 RFC 5649 wrapped key for resource_name {:?}` | `src/routes/google_cse/operations.rs` | - | - |
 | `trace` | `state {state} does not allow operation {operation_type}` | `src/core/retrieve_object_utils.rs` | `state`, `operation_type` | - |
+| `debug` | `[crl-refresh-cron] Running scheduled CRL check (expiry: {full_check})` | `src/cron.rs` | `full_check` | - |
+| `debug` | `ignoring authorization claims from an issuer not listed in --jwt-trust-authorization-claims: roles={:?} domain={:?}` | `src/middlewares/jwt/jwt_token_auth.rs` | - | - |
+| `trace` | `ApplicationSpecificInformation: {asi}` | `src/core/operations/attributes/add.rs` | `asi` | - |
+| `trace` | `ModifyAttribute: ApplicationSpecificInformation: {}` | `src/core/operations/attributes/modify.rs` | - | - |
+| `trace` | `Set Attribute: ApplicationSpecificInformation: {}` | `src/core/operations/attributes/set.rs` | - | - |
 
 ### `cosmian_kms_server_database`
 
@@ -992,6 +1026,10 @@ Crate path: `crate/server_database`
 | `warn` | `state sync: skipping object with an invalid state column` | `src/stores/migrate.rs` | `uid` (object uid), `error` (state parse error) | One-time 5.30.0 startup state sync; the row keeps its stored JSON unchanged. |
 | `warn` | `state sync: skipping object with unparsable attributes` | `src/stores/sql/sqlite.rs` | `uid` (object uid) | One-time 5.30.0 startup state sync; the row keeps its stored JSON unchanged. |
 | `info` | `Database written by a newer compatible KMS: leaving its schema untouched` | `src/stores/migrate.rs` | - | - |
+| `warn` | `Failed to purge an old event dead letter: {e}` | `src/stores/redis/redis_with_findex.rs` | `e` | - |
+| `warn` | `Failed to purge old event dead letters: {e}` | `src/stores/redis/redis_with_findex.rs` | `e` | - |
+| `warn` | `Failed to purge old event dead letters: {e}` | `src/stores/sql/mysql.rs` | `e` | - |
+| `warn` | `Failed to purge old event dead letters: {e}` | `src/stores/sql/pgsql.rs` | `e` | - |
 | `warn` | `attribute index: object '{uid_for_log}' not indexed: {e}` | `src/stores/sql/sqlite.rs` | `uid_for_log`, `e` | The startup reconciliation could not rewrite the `object_attributes` rows of this object; Locate by attribute may miss it until the next startup. |
 | `warn` | `attribute index: object '{uid}' not indexed: {e}` | `src/stores/sql/mysql.rs` | `uid`, `e` | The startup reconciliation could not rewrite the `object_attributes` rows of this object; Locate by attribute may miss it until the next startup. |
 | `warn` | `attribute index: object '{uid}' not indexed: {e}` | `src/stores/sql/pgsql.rs` | `uid`, `e` | The startup reconciliation could not rewrite the `object_attributes` rows of this object; Locate by attribute may miss it until the next startup. |
@@ -1012,6 +1050,10 @@ Crate path: `crate/server_database`
 | `info` | `PostgreSQL lifecycle triggers up to date` | `src/stores/sql/pgsql.rs` | `elapsed` | The lifecycle triggers already match this release: startup skipped their re-creation. |
 | `info` | `PostgreSQL schema ensured` | `src/stores/sql/pgsql.rs` | `elapsed` | Total duration of the PostgreSQL schema check and startup reconcile. |
 | `info` | `PostgreSQL startup step done` | `src/stores/sql/pgsql.rs` | `step`, `elapsed` | Duration of one startup step whose cost grows with the data (orphan purges, state backfill, index creation): use it to see where a slow start goes. |
+| `warn` | `Failed to purge an old expiry warning: {e}` | `src/stores/redis/redis_with_findex.rs` | `e`: Redis error | Records of sent `expiring` warnings older than 31 days stay until a later purge succeeds; no event is lost or duplicated. |
+| `warn` | `Failed to purge old expiry warnings: {e}` | `src/stores/sql/mysql.rs` | `e`: database error | Same as above, table `event_expiry_warnings`. |
+| `warn` | `Failed to purge old expiry warnings: {e}` | `src/stores/sql/pgsql.rs` | `e`: database error | Same as above, table `event_expiry_warnings`. |
+| `warn` | `Skipping unreadable entry {field} of {key}: {e}` | `src/stores/redis/redis_with_findex.rs` | `field`: entry id; `key`: hash (`events:subscriptions`, `events:dead_letters`, `events:expiry_warnings`); `e`: decryption or JSON error | The entry cannot be decrypted with the database key (written with another key, or altered) and is left out of the listing. Security: investigate an unexpected occurrence. |
 
 ### `cosmian_kms_crypto`
 

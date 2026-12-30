@@ -15,7 +15,7 @@ async function waitForKmsServer(): Promise<void> {
 
     while (Date.now() < deadline) {
         try {
-            await getNoTTLVRequest("/version", null, KMS_URL);
+            await getNoTTLVRequest("/version", KMS_URL);
             return;
         } catch (e) {
             lastError = e;
@@ -43,7 +43,7 @@ const toUint8 = (value: unknown): Uint8Array => {
 const base64UrlEncode = (bytes: Uint8Array): string =>
     Buffer.from(bytes).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 
-describe.sequential("Azure BYOK flow (import KEK → export .byok)", () => {
+describe("Azure BYOK flow (import KEK → export .byok)", () => {
     beforeAll(async () => {
         await waitForKmsServer();
         const wasmBytes = await readFile(new URL("../../src/wasm/pkg/cosmian_kms_client_wasm_bg.wasm", import.meta.url));
@@ -76,14 +76,14 @@ describe.sequential("Azure BYOK flow (import KEK → export .byok)", () => {
             key_usage: kekKeyUsage,
         });
 
-        const importKekStr = await sendKmipRequest(importKekReq, null, KMS_URL);
+        const importKekStr = await sendKmipRequest(importKekReq, KMS_URL);
         const importKekResp = (await wasm.parse_import_ttlv_response(importKekStr)) as { UniqueIdentifier: string };
         const kekId = importKekResp.UniqueIdentifier;
 
         // 2) Create a private key to be exported in wrapped form.
         const wrappedKeyTags = ["vitest", "azure-byok", `run-${run}`];
         const createReq = wasm.create_rsa_key_pair_ttlv_request(undefined, wrappedKeyTags, 2048, false, undefined);
-        const createStr = await sendKmipRequest(createReq, null, KMS_URL);
+        const createStr = await sendKmipRequest(createReq, KMS_URL);
         const createResp = (await wasm.parse_create_keypair_ttlv_response(createStr)) as {
             PrivateKeyUniqueIdentifier: string;
             PublicKeyUniqueIdentifier: string;
@@ -94,7 +94,7 @@ describe.sequential("Azure BYOK flow (import KEK → export .byok)", () => {
         try {
             // 3) Export the wrapped key using the imported Azure KEK.
             const exportReq = wasm.export_ttlv_request(wrappedPrivId, false, "raw", kekId, "rsa-aes-key-wrap-sha1", false);
-            const exportStr = await sendKmipRequest(exportReq, null, KMS_URL);
+            const exportStr = await sendKmipRequest(exportReq, KMS_URL);
             const wrappedKeyData = await wasm.parse_export_ttlv_response(exportStr, "raw");
 
             const wrappedKeyBytes =
@@ -131,48 +131,48 @@ describe.sequential("Azure BYOK flow (import KEK → export .byok)", () => {
 
             // 5) Cleanup.
             const revokeReq = wasmClient.revoke_ttlv_request(wrappedPrivId, "vitest revoke");
-            const revokeStr = await sendKmipRequest(revokeReq, null, KMS_URL);
+            const revokeStr = await sendKmipRequest(revokeReq, KMS_URL);
             await wasmClient.parse_revoke_ttlv_response(revokeStr);
 
             // The export forms refuse a non-Active key from this State (same calls as AzureExportByok.tsx).
-            const stateStr = await sendKmipRequest(wasm.get_attributes_ttlv_request_with_options(wrappedPrivId, false), null, KMS_URL);
+            const stateStr = await sendKmipRequest(wasm.get_attributes_ttlv_request_with_options(wrappedPrivId, false), KMS_URL);
             const attrs = (await wasm.parse_get_attributes_ttlv_response(stateStr, ["state"])) as Map<string, unknown>;
             expect(attrs.get("state")).toBe("Deactivated");
 
             const destroyReq = wasmClient.destroy_ttlv_request(wrappedPrivId, true);
-            const destroyStr = await sendKmipRequest(destroyReq, null, KMS_URL);
+            const destroyStr = await sendKmipRequest(destroyReq, KMS_URL);
             await wasmClient.parse_destroy_ttlv_response(destroyStr);
 
             const revokeKekReq = wasmClient.revoke_ttlv_request(kekId, "vitest revoke");
-            const revokeKekStr = await sendKmipRequest(revokeKekReq, null, KMS_URL);
+            const revokeKekStr = await sendKmipRequest(revokeKekReq, KMS_URL);
             await wasmClient.parse_revoke_ttlv_response(revokeKekStr);
 
             const destroyKekReq = wasmClient.destroy_ttlv_request(kekId, true);
-            const destroyKekStr = await sendKmipRequest(destroyKekReq, null, KMS_URL);
+            const destroyKekStr = await sendKmipRequest(destroyKekReq, KMS_URL);
             await wasmClient.parse_destroy_ttlv_response(destroyKekStr);
         } catch (e) {
             // Best-effort cleanup.
             try {
                 const revokeReq = wasmClient.revoke_ttlv_request(wrappedPrivId, "vitest cleanup revoke");
-                await sendKmipRequest(revokeReq, null, KMS_URL);
+                await sendKmipRequest(revokeReq, KMS_URL);
             } catch {
                 // ignore
             }
             try {
                 const destroyReq = wasmClient.destroy_ttlv_request(wrappedPrivId, true);
-                await sendKmipRequest(destroyReq, null, KMS_URL);
+                await sendKmipRequest(destroyReq, KMS_URL);
             } catch {
                 // ignore
             }
             try {
                 const revokeKekReq = wasmClient.revoke_ttlv_request(kekId, "vitest cleanup revoke");
-                await sendKmipRequest(revokeKekReq, null, KMS_URL);
+                await sendKmipRequest(revokeKekReq, KMS_URL);
             } catch {
                 // ignore
             }
             try {
                 const destroyKekReq = wasmClient.destroy_ttlv_request(kekId, true);
-                await sendKmipRequest(destroyKekReq, null, KMS_URL);
+                await sendKmipRequest(destroyKekReq, KMS_URL);
             } catch {
                 // ignore
             }

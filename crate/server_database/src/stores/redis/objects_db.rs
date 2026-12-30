@@ -77,11 +77,11 @@ pub(crate) fn keywords_from_attributes(attributes: &Attributes) -> HashSet<Keywo
     if let Some(object_group) = &attributes.object_group {
         keywords.insert(Keyword::from(object_group.as_bytes()));
     }
-    // Index Application Specific Information as a single structure to allow Locate by it
-    if let Some(asi) = &attributes.application_specific_information
-        && let Ok(bytes) = serde_json::to_vec(asi)
-    {
-        keywords.insert(Keyword::from(bytes.as_slice()));
+    // Index each Application Specific Information instance as a structure to allow Locate by it
+    for asi in attributes.application_specific_information.iter().flatten() {
+        if let Ok(bytes) = serde_json::to_vec(asi) {
+            keywords.insert(Keyword::from(bytes.as_slice()));
+        }
     }
     if let Some(links) = &attributes.link {
         for link in links {
@@ -214,7 +214,7 @@ impl ObjectsDB {
     }
 
     /// AES-256-GCM under the database key: `nonce || ciphertext || tag`, bound to `aad`.
-    fn seal(&self, aad: &[u8], plaintext: &[u8]) -> DbResult<Vec<u8>> {
+    pub(crate) fn seal(&self, aad: &[u8], plaintext: &[u8]) -> DbResult<Vec<u8>> {
         let nonce = {
             let mut nonce_bytes = [0_u8; Aes256Gcm::NONCE_LENGTH];
             KmsRng::new()
@@ -230,7 +230,7 @@ impl ObjectsDB {
     }
 
     /// Inverse of [`Self::seal`].
-    fn open(&self, aad: &[u8], ciphertext: &[u8]) -> DbResult<Zeroizing<Vec<u8>>> {
+    pub(crate) fn open(&self, aad: &[u8], ciphertext: &[u8]) -> DbResult<Zeroizing<Vec<u8>>> {
         let Some((nonce_bytes, ct)) = ciphertext
             .split_at_checked(Aes256Gcm::NONCE_LENGTH)
             .filter(|(_, ct)| !ct.is_empty())

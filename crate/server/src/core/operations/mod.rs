@@ -3,6 +3,7 @@ mod archive;
 mod attributes;
 mod auto_rotate;
 pub(crate) mod batch_undo;
+pub(crate) mod certificate_expiry;
 pub(crate) mod certify;
 mod check;
 pub(crate) mod cmc;
@@ -82,7 +83,7 @@ pub(crate) use hash::hash_operation;
 pub(crate) use import::import;
 pub(crate) use join_split_key::{join_split_key, perform_crypto_officer_ceremony_activation};
 pub(crate) use locate::{hsm_admin_prefixes, hsm_visibility, locate};
-pub(crate) use mac::{mac, mac_verify};
+pub(crate) use mac::{compute_hmac, mac, mac_verify};
 #[cfg(test)]
 pub(crate) use message::message;
 pub(crate) use message::{

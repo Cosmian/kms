@@ -19,6 +19,9 @@ Proposed | **Accepted** | Rejected | Superseded | Deprecated
 > CO-guard removal, DB-backed CRL Number monotonicity, auto-refresh on `Revoke`,
 > corrected scheduler defaults, RFC 5280 compliance fixes, `CrlConfig` grouping,
 > and comprehensive test suite.
+>
+> **Amended 2026-12-30** (#1904): revocation check of the scheduler in multi-region deployments
+> (Tier 3, NEG-005).
 
 ## Context
 
@@ -111,6 +114,15 @@ falls within `crl_refresh_overlap_hours` (default: **24 h**) of the current time
 This models the *CRL overlap window* pattern (EJBCA "CRL Overlap Time", AWS PCA 1-day overlap):
 the new CRL is signed before the old one expires, so relying parties always have a valid CRL
 even if no revocation event triggered a manual regeneration.
+
+In a multi-region deployment (`region_id` set or `region_role = "follower"`), the scheduler also checks,
+every `crl_revocation_check_minutes` (default there: **5 min**; 0 elsewhere), that each stored CRL lists
+exactly the certificates revoked in the database, and regenerates a CRL that does not. Its first run then
+comes one such period after startup instead of at startup, so that a restarted node does not publish from
+a database that replication has not caught up yet. This bounds how long a CRL published by a stale or
+second leader region, or not regenerated after a revocation served by a follower, misses a revocation.
+Single-region servers keep the startup run and the `crl_refresh_check_hours` schedule unless the setting
+is set explicitly.
 
 The cron runs in its own OS thread with a single-threaded Tokio runtime to avoid contention
 with the main Actix-web executor. It is shut down cleanly via a `oneshot::Sender<()>` held by
@@ -206,6 +218,11 @@ The three CRL lifecycle parameters are grouped in a dedicated `CrlConfig` struct
   require a schema migration before upgrading.
 - **NEG-004**: CRL generation requires the issuer's private key to be accessible in the KMS
   key store at request time. HSM-backed keys add latency on each `generate-crl` call.
+- **NEG-005**: In a multi-region deployment, a stale or second leader can still publish a CRL that misses a
+  revocation already published by the other region (no CRL is merged across regions); the revocation check
+  republishes a complete CRL one `crl_revocation_check_minutes` period after replication converges. A
+  multi-region leader without `region_id` keeps the single-region default (no check) unless the setting is
+  set.
 
 ## Alternatives Considered
 

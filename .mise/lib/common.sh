@@ -407,7 +407,7 @@ _run_workspace_tests() {
   if [ "$db" = "sqlite" ]; then
     # sqlite runs the whole workspace once per variant (DB-agnostic tests included).
     cargo test --workspace --lib --all-targets "${FEATURES_FLAG[@]}" --bench benches --no-run
-    cargo test --workspace --lib --bins "${FEATURES_FLAG[@]}" -- --nocapture
+    cargo test --workspace --lib --bins --tests "${FEATURES_FLAG[@]}" -- --nocapture
   else
     cargo test -p cosmian_kms_server_database --lib "${FEATURES_FLAG[@]}" \
       -- --ignored --nocapture "test_db_${db}" test_certificate_validate

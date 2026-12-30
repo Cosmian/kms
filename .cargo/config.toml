@@ -7,8 +7,8 @@ build-all = "build --workspace --all-targets --all-features --bins"
 build-all-release = "build --release --workspace --all-targets --all-features --bins"
 
 # Test FIPS and non-FIPS builds
-test-fips = "test --lib --workspace"
-test-non-fips = "test --lib --workspace --features non-fips"
+test-fips = "test --lib --tests --workspace"
+test-non-fips = "test --lib --tests --workspace --features non-fips"
 
 # Run Clippy on all code paths
 clippy-all = "clippy --workspace --all-targets --all-features -- -D warnings"

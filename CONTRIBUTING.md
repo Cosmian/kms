@@ -222,7 +222,7 @@ Reference: [`supply-chain/config.toml`](supply-chain/config.toml), [`.github/dep
 
 Before submitting a pull request, please ensure that:
 
-• All existing tests pass: `cargo test --workspace --lib`
+• All existing tests pass: `cargo test --workspace --lib --tests`
 • Your code is properly formatted: `cargo fmt --check`
 • Your code has zero clippy warnings: `cargo clippy-all`
 • New or changed behavior ships positive, negative and edge tests, and a bug fix ships a test that fails before the fix (`.github/instructions/rust.instructions.md` § Testing)

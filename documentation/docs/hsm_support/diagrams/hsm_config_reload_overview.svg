@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="420" viewBox="0 0 820 420" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">Eviden KMS reloads its HSM configuration without a restart</title>
+  <desc id="d">An operator sends SIGHUP to the server process (systemctl reload, docker kill) or calls POST /hsm/reload with ckms, the Web UI or a REST client. The Eviden KMS reads kms.toml and its secret backend again, validates the configuration, drains the changed slots, checks the new PINs and swaps the HSM instances; the PKCS#11 libraries stay loaded. Every attempt writes one hsm:config-reload audit event.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <clipPath id="c-kms">
+      <rect x="372" y="180" width="184" height="144" rx="10"/>
+    </clipPath>
+    <clipPath id="c-hsm">
+      <rect x="648" y="204" width="160" height="96" rx="10"/>
+    </clipPath>
+    <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.5" y="4" width="17" height="16" rx="2"/>
+        <path d="M3.5 9h17"/>
+        <circle cx="6.5" cy="6.5" r=".6"/>
+        <circle cx="9" cy="6.5" r=".6"/>
+        <rect x="7" y="12" width="4" height="4" rx=".8"/>
+        <path d="M14 12.5h3M14 15.5h3"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+  </defs>
+  <g id="zones">
+    <rect class="zone" x="8" y="8" width="188" height="384" rx="14" fill="#e8f0fb" stroke="#1565c0"/>
+    <text class="zl" x="20" y="28" fill="#1565c0">OPERATOR</text>
+  </g>
+  <g id="edges">
+    <path class="edge hot" d="M180 76L456 76Q464 76 464 84L464 180" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M180 164L204 164Q212 164 212 172L212 244Q212 252 220 252L372 252" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M180 252L372 252" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M180 340L204 340Q212 340 212 332L212 260Q212 252 220 252L372 252" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M648 88L536 88Q528 88 528 96L528 180" marker-end="url(#ah)"/>
+    <path class="edge hot" d="M556 252L648 252" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M464 324L464 356Q464 364 472 364L648 364" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="24" y="40" width="156" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-terminal" x="92" y="48" width="20" height="20"/>
+    <text class="t" x="102" y="86" text-anchor="middle">systemctl reload</text>
+    <text class="s" x="102" y="102" text-anchor="middle">docker kill -s HUP</text>
+    <rect x="24" y="128" width="156" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-terminal" x="92" y="136" width="20" height="20"/>
+    <text class="t" x="102" y="174" text-anchor="middle">ckms</text>
+    <text class="s" x="102" y="190" text-anchor="middle">server hsm-reload</text>
+    <rect x="24" y="216" width="156" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="92" y="224" width="20" height="20"/>
+    <text class="t" x="102" y="262" text-anchor="middle">Web UI</text>
+    <text class="s" x="102" y="278" text-anchor="middle">HSM Status page</text>
+    <rect x="24" y="304" width="156" height="72" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-app" x="92" y="312" width="20" height="20"/>
+    <text class="t" x="102" y="350" text-anchor="middle">REST client</text>
+    <text class="s" x="102" y="366" text-anchor="middle">curl</text>
+    <rect x="372" y="180" width="184" height="144" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="372" y="180" width="184" height="4" fill="#f14611" clip-path="url(#c-kms)"/>
+    <use href="#i-kms" x="454" y="196" width="20" height="20"/>
+    <text class="t" x="464" y="236" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="464" y="256" text-anchor="middle">re-reads, validates</text>
+    <text class="s" x="464" y="272" text-anchor="middle">drains, checks PINs</text>
+    <text class="s" x="464" y="288" text-anchor="middle">swaps HSM instances</text>
+    <rect x="648" y="32" width="160" height="112" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="718" y="42" width="20" height="20"/>
+    <text class="t" x="728" y="80" text-anchor="middle">kms.toml</text>
+    <text class="s" x="728" y="96" text-anchor="middle">hsm_* keys</text>
+    <text class="s" x="728" y="112" text-anchor="middle">[[hsm_instances]]</text>
+    <text class="s" x="728" y="128" text-anchor="middle">secret:// backend</text>
+    <rect x="648" y="204" width="160" height="96" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="648" y="204" width="160" height="4" fill="#37474f" clip-path="url(#c-hsm)"/>
+    <use href="#i-hsm" x="718" y="218" width="20" height="20"/>
+    <text class="t" x="728" y="256" text-anchor="middle">HSM slots</text>
+    <text class="s" x="728" y="272" text-anchor="middle">PKCS#11 library</text>
+    <text class="s" x="728" y="288" text-anchor="middle">stays loaded</text>
+    <rect x="648" y="324" width="160" height="80" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <use href="#i-doc" x="718" y="334" width="20" height="20"/>
+    <text class="t" x="728" y="372" text-anchor="middle">Audit trail</text>
+    <text class="s" x="728" y="388" text-anchor="middle">hsm:config-reload</text>
+  </g>
+  <g id="labels">
+    <rect class="pill" x="264" y="66" width="108" height="20" rx="9"/>
+    <text class="lbl" x="318" y="81" text-anchor="middle">SIGHUP (Unix)</text>
+    <rect class="pill" x="233" y="242" width="126" height="20" rx="9"/>
+    <text class="lbl" x="296" y="257" text-anchor="middle">POST /hsm/reload</text>
+    <rect class="pill" x="546" y="78" width="84" height="20" rx="9"/>
+    <text class="lbl" x="588" y="93" text-anchor="middle">read again</text>
+    <rect class="pill" x="570" y="242" width="64" height="20" rx="9"/>
+    <text class="lbl" x="602" y="257" text-anchor="middle">PKCS#11</text>
+    <rect class="pill" x="512" y="354" width="96" height="20" rx="9"/>
+    <text class="lbl" x="560" y="369" text-anchor="middle">audit event</text>
+  </g>
+</svg>

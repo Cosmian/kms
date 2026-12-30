@@ -44,7 +44,8 @@ explicit `SetAttribute` grant. A `Get` grant is not enough: the refusal is `Perm
 ### Other rules
 
 - `ActivationDate` can be set only on a Pre-Active object, else `Wrong_Key_Lifecycle_State` (`Permission_Denied` for KMIP 2.0 clients).
-- Set `Name` replaces the single instance; with more than one instance it returns `Multi_Valued_Attribute`.
+- Set `Name` or `ApplicationSpecificInformation` replaces the single instance; with more than one instance it returns `Multi_Valued_Attribute`.
+- `AddAttribute` of `ApplicationSpecificInformation` adds one more instance (KMIP 2.1 §4.4 permits several).
 - Every successful Set updates the `LastChangeDate`.
 
 ## Example - A symmetric key

@@ -14,6 +14,8 @@ readme = "../../../../README.md"
 [[bin]]
 name = "cosmian-kms-csi-provider"
 path = "src/main.rs"
+# Unix-only (Unix socket server) and holds no tests: keep `cargo test --tests` from compiling it on Windows.
+test = false
 
 [lints]
 workspace = true

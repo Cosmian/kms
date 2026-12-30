@@ -34,3 +34,45 @@ pg_walsender:
     - replay_lag_seconds:
         usage: GAUGE
         description: Time between a local WAL flush and the receiver acknowledging that it applied it
+
+# Silent Spock failures. In each of these cases the slot stays active and the lag stays low, so the
+# alerts above do not fire, while rows are missing in the other region. These tables are not readable
+# by pg_monitor: the role of the exporter also needs
+#   GRANT USAGE ON SCHEMA spock TO <role>;
+#   GRANT SELECT ON spock.exception_log, spock.replication_set_table TO <role>;
+
+pg_spock_exception_log:
+  # With the default exception_behaviour (transdiscard), a transaction that the apply worker rejects
+  # is dropped: its only trace is a row of spock.exception_log, the subscription stays `replicating`.
+  # The table keeps old rows until an operator purges them, so the alert uses the time of the last
+  # error rather than the row count. The epoch is 0 when the table is empty.
+  query: >-
+    SELECT count(*) AS rows,
+           COALESCE(EXTRACT(EPOCH FROM max(retry_errored_at)), 0) AS last_error_timestamp_seconds
+    FROM spock.exception_log
+  metrics:
+    - rows:
+        usage: GAUGE
+        description: Rows of spock.exception_log (apply errors not purged yet)
+    - last_error_timestamp_seconds:
+        usage: GAUGE
+        description: Unix time of the last apply error logged in spock.exception_log, 0 when there is none
+
+pg_spock_replication_set:
+  # repset_add_all_tables only adds the tables that exist when it runs, and it can fail quietly
+  # (deadlock with the apply worker of a node that has just been synchronized): a table missing from
+  # every replication set is written locally and never sent to the other region. Same query as
+  # mr_guard_replication_set_complete in .mise/lib/multi_region_guards.sh; cluster_nodes is node-local.
+  query: >-
+    SELECT count(*) AS missing_tables
+    FROM pg_tables t
+    WHERE t.schemaname = 'public'
+      AND t.tablename <> 'cluster_nodes'
+      AND NOT EXISTS (
+        SELECT 1 FROM spock.replication_set_table r
+        WHERE r.set_reloid = format('public.%I', t.tablename)::regclass
+      )
+  metrics:
+    - missing_tables:
+        usage: GAUGE
+        description: Tables of schema public, other than cluster_nodes, that are in no Spock replication set

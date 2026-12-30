@@ -4,14 +4,17 @@ use std::{
     time::Instant,
 };
 
-use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::{CertificateType, ErrorReason, State},
-    kmip_2_1::{
-        KmipOperation,
-        kmip_objects::{Certificate, Object},
-        kmip_operations::{Validate, ValidateResponse},
-        kmip_types::{UniqueIdentifier, ValidityIndicator},
+use cosmian_kms_server_database::reexport::{
+    cosmian_kmip::{
+        kmip_0::kmip_types::{CertificateType, ErrorReason, State},
+        kmip_2_1::{
+            KmipOperation,
+            kmip_objects::{Certificate, Object},
+            kmip_operations::{Validate, ValidateResponse},
+            kmip_types::{UniqueIdentifier, ValidityIndicator},
+        },
     },
+    cosmian_kms_crypto::openssl::drain_error_queue,
 };
 use cosmian_logger::{debug, trace, warn};
 use openssl::{
@@ -573,12 +576,12 @@ fn verify_chain_signature(certificates: &[X509]) -> KResult<ValidityIndicator> {
 
     // Create a store context for verification
     let mut context = X509StoreContext::new()?;
-    let result = context.init(
+    let result = drain_error_queue(context.init(
         &store,
         leaf,
         Stack::new()?.as_ref(),
         openssl::x509::X509StoreContextRef::verify_cert,
-    )?;
+    ))?;
 
     if !result {
         // Get the last error message from the context
@@ -596,7 +599,7 @@ fn verify_chain_signature(certificates: &[X509]) -> KResult<ValidityIndicator> {
         })?
         .public_key()?;
     for cert in certificates {
-        if !cert.verify(&issuer_public_key)? {
+        if !drain_error_queue(cert.verify(&issuer_public_key))? {
             return Err(KmsError::Certificate(format!(
                 "Failed to verify the certificate: {:?}",
                 cert.subject_name()
@@ -1062,7 +1065,7 @@ pub(crate) async fn verify_crls(
                     })?;
                     if cand_subject_der.as_slice() == crl_issuer_der.as_slice() {
                         let key = cand.public_key()?;
-                        if crl.verify(&key)? {
+                        if drain_error_queue(crl.verify(&key))? {
                             verified = true;
                             break;
                         }
@@ -1339,7 +1342,13 @@ mod tests {
     };
 
     use super::*;
-    use crate::core::certificate::validate_crl_url;
+    use crate::{
+        core::certificate::validate_crl_url,
+        tests::x509_fixtures::{
+            assert_error_queue_empty, certificate, clear_error_queue, p256_key, rsa_key,
+            with_bad_signature,
+        },
+    };
 
     // ── validate_crl_url unit tests ─────────────────────────────────────────────
 
@@ -1741,6 +1750,74 @@ mod tests {
             cache.weighted_size()
         );
         assert!(cache.entry_count() > 0);
+    }
+
+    // ── OpenSSL error queue (#1888) ─────────────────────────────────────────────
+
+    /// A chain whose leaf signature does not verify is rejected and leaves no error on the
+    /// thread's OpenSSL error queue.
+    #[test]
+    fn bad_chain_signature_drains_the_error_queue() {
+        for ca_key in [rsa_key(), p256_key()] {
+            let ca = certificate("CA", &ca_key, None, None);
+            let leaf = certificate("leaf", &rsa_key(), Some((&ca, &ca_key)), None);
+            clear_error_queue();
+            assert_eq!(
+                verify_chain_signature(&[ca.clone(), leaf.clone()]).unwrap(),
+                ValidityIndicator::Valid
+            );
+            assert_error_queue_empty();
+
+            verify_chain_signature(&[ca, with_bad_signature(&leaf)]).unwrap_err();
+            assert_error_queue_empty();
+
+            // issuer missing
+            verify_chain_signature(&[leaf]).unwrap_err();
+            assert_error_queue_empty();
+        }
+    }
+
+    /// `X509_verify_cert` trusts an anchor without checking its self-signature: the cascade
+    /// `cert.verify` rejects it, and leaves no error on the queue.
+    #[test]
+    fn bad_self_signature_drains_the_error_queue() {
+        for key in [rsa_key(), p256_key()] {
+            let corrupted = with_bad_signature(&certificate("self", &key, None, None));
+            clear_error_queue();
+            let error = verify_chain_signature(&[corrupted]).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("Failed to verify the certificate"),
+                "{error}"
+            );
+            assert_error_queue_empty();
+        }
+    }
+
+    /// A local CRL signed by another key than its issuer's is only logged, and leaves no error
+    /// on the queue.
+    #[actix_web::test]
+    async fn crl_with_bad_signature_drains_the_error_queue() {
+        use std::io::Write as _;
+
+        use cosmian_kms_server_database::reexport::cosmian_kms_crypto::openssl::crl::build_crl;
+
+        let ca_key = rsa_key();
+        let ca = certificate("CA", &ca_key, None, None);
+        for signer in [ca_key.clone(), rsa_key()] {
+            let crl = build_crl(&ca, &signer, &[], 1, 1).unwrap();
+            let mut file = tempfile::NamedTempFile::new().unwrap();
+            file.write_all(&crl.to_der().unwrap()).unwrap();
+            let uri = url::Url::from_file_path(file.path()).unwrap().to_string();
+            let leaf = certificate("leaf", &rsa_key(), Some((&ca, &ca_key)), Some(&uri));
+            clear_error_queue();
+            let verdict = verify_crls(vec![ca.clone(), leaf], None, None, false)
+                .await
+                .unwrap();
+            assert_eq!(verdict, CrlVerdict::NotRevoked);
+            assert_error_queue_empty();
+        }
     }
 }
 

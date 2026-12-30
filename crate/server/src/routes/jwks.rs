@@ -18,6 +18,7 @@ use cosmian_kms_server_database::reexport::{
         kmip_2_1::{
             kmip_attributes::Attributes,
             kmip_objects::{Object, ObjectType},
+            kmip_types::CryptographicAlgorithm,
         },
     },
     cosmian_kms_crypto::openssl::kmip_public_key_to_openssl,
@@ -216,6 +217,16 @@ pub(crate) fn object_to_jwk(
     })?;
 
     let usage_mask = attributes.cryptographic_usage_mask;
+
+    // OpenSSL has no stable `Id` for ML-DSA: dispatch on the KMIP algorithm.
+    let key_algorithm = object
+        .key_block()
+        .ok()
+        .and_then(|kb| kb.cryptographic_algorithm().copied())
+        .or(attributes.cryptographic_algorithm);
+    if key_algorithm == Some(CryptographicAlgorithm::MLDSA_44) {
+        return ml_dsa_44_to_jwk(uid, &pkey).map(Some);
+    }
 
     match pkey.id() {
         Id::RSA => rsa_to_jwk(uid, &pkey, usage_mask).map(|jwk| to_json_value(uid, &jwk)),
@@ -426,6 +437,24 @@ fn eddsa_to_jwk(uid: &str, pkey: &PKey<Public>) -> KResult<Option<Jwk>> {
             curve: EllipticCurve::Ed25519,
             x: URL_SAFE_NO_PAD.encode(&x_bytes),
         }),
+    }))
+}
+
+/// Serialize an ML-DSA-44 public key to a raw AKP JWK (RFC 9964 §4): the raw public key in
+/// `pub` and the required `alg`. Hand-built: `jsonwebtoken` has no AKP key type.
+fn ml_dsa_44_to_jwk(uid: &str, pkey: &PKey<Public>) -> KResult<serde_json::Value> {
+    let pub_bytes = pkey.raw_public_key().map_err(|e| {
+        KmsError::ServerError(format!(
+            "Failed to extract ML-DSA-44 raw public key uid={uid}: {e}"
+        ))
+    })?;
+
+    Ok(serde_json::json!({
+        "kty": "AKP",
+        "alg": "ML-DSA-44",
+        "use": "sig",
+        "kid": uid,
+        "pub": URL_SAFE_NO_PAD.encode(&pub_bytes),
     }))
 }
 

@@ -51,7 +51,7 @@ async function waitForKmsServer(): Promise<void> {
     while (Date.now() < deadline) {
         try {
             // /version is used by the UI and is lightweight.
-            await getNoTTLVRequest("/version", null, KMS_URL);
+            await getNoTTLVRequest("/version", KMS_URL);
             return;
         } catch (e) {
             lastError = e;
@@ -65,7 +65,7 @@ async function waitForKmsServer(): Promise<void> {
     );
 }
 
-describe.sequential("KMS key flows (create → use → revoke → destroy)", () => {
+describe("KMS key flows (create → use → revoke → destroy)", () => {
     beforeAll(async () => {
         await waitForKmsServer();
         const wasmBytes = await readFile(new URL("../../src/wasm/pkg/cosmian_kms_client_wasm_bg.wasm", import.meta.url));
@@ -80,19 +80,19 @@ describe.sequential("KMS key flows (create → use → revoke → destroy)", () 
         const tags = ["vitest", "symmetric", `run-${uniqueTagSuffix()}`];
 
         const createReq = wasm.create_sym_key_ttlv_request(undefined, tags, 256, "Aes", false, undefined, undefined);
-        const createStr = await sendKmipRequest(createReq, null, KMS_URL);
+        const createStr = await sendKmipRequest(createReq, KMS_URL);
         const createResp = (await wasm.parse_create_ttlv_response(createStr)) as { UniqueIdentifier: string };
         const keyId = createResp.UniqueIdentifier;
 
         try {
             const locateReq = wasm.locate_ttlv_request({ tags });
-            const locateStr = await sendKmipRequest(locateReq, null, KMS_URL);
+            const locateStr = await sendKmipRequest(locateReq, KMS_URL);
             const locateResp = await wasm.parse_locate_ttlv_response(locateStr);
             const located = getStringArrayField(locateResp, "UniqueIdentifier", "UniqueIdentifiers");
             expect(located).toContain(keyId);
 
             const encReq = wasm.encrypt_sym_ttlv_request(keyId, undefined, plaintext, undefined, undefined, "AesGcm");
-            const encStr = await sendKmipRequest(encReq, null, KMS_URL);
+            const encStr = await sendKmipRequest(encReq, KMS_URL);
             const encResp = await wasm.parse_encrypt_ttlv_response(encStr);
 
             const nonce = getBytesField(encResp, "IVCounterNonce");
@@ -105,30 +105,30 @@ describe.sequential("KMS key flows (create → use → revoke → destroy)", () 
             combined.set(tag, nonce.length + data.length);
 
             const decReq = wasm.decrypt_sym_ttlv_request(keyId, combined, undefined, "AesGcm");
-            const decStr = await sendKmipRequest(decReq, null, KMS_URL);
+            const decStr = await sendKmipRequest(decReq, KMS_URL);
             const decResp = await wasm.parse_decrypt_ttlv_response(decStr);
             const out = getBytesField(decResp, "Data");
 
             expect(out).toEqual(plaintext);
 
             const revokeReq = wasmClient.revoke_ttlv_request(keyId, "vitest revoke");
-            const revokeStr = await sendKmipRequest(revokeReq, null, KMS_URL);
+            const revokeStr = await sendKmipRequest(revokeReq, KMS_URL);
             await wasmClient.parse_revoke_ttlv_response(revokeStr);
 
             const destroyReq = wasmClient.destroy_ttlv_request(keyId, true);
-            const destroyStr = await sendKmipRequest(destroyReq, null, KMS_URL);
+            const destroyStr = await sendKmipRequest(destroyReq, KMS_URL);
             await wasmClient.parse_destroy_ttlv_response(destroyStr);
         } catch (e) {
             // Best-effort cleanup if we got far enough to create the key
             try {
                 const revokeReq = wasmClient.revoke_ttlv_request(keyId, "vitest cleanup revoke");
-                await sendKmipRequest(revokeReq, null, KMS_URL);
+                await sendKmipRequest(revokeReq, KMS_URL);
             } catch {
                 // ignore
             }
             try {
                 const destroyReq = wasmClient.destroy_ttlv_request(keyId, true);
-                await sendKmipRequest(destroyReq, null, KMS_URL);
+                await sendKmipRequest(destroyReq, KMS_URL);
             } catch {
                 // ignore
             }
@@ -142,7 +142,7 @@ describe.sequential("KMS key flows (create → use → revoke → destroy)", () 
         const tags = ["vitest", "rsa", `run-${uniqueTagSuffix()}`];
 
         const createReq = wasm.create_rsa_key_pair_ttlv_request(undefined, tags, 2048, false, undefined);
-        const createStr = await sendKmipRequest(createReq, null, KMS_URL);
+        const createStr = await sendKmipRequest(createReq, KMS_URL);
         const createResp = (await wasm.parse_create_keypair_ttlv_response(createStr)) as {
             PrivateKeyUniqueIdentifier: string;
             PublicKeyUniqueIdentifier: string;
@@ -153,40 +153,40 @@ describe.sequential("KMS key flows (create → use → revoke → destroy)", () 
 
         try {
             const locateReq = wasm.locate_ttlv_request({ tags });
-            const locateStr = await sendKmipRequest(locateReq, null, KMS_URL);
+            const locateStr = await sendKmipRequest(locateReq, KMS_URL);
             const locateResp = await wasm.parse_locate_ttlv_response(locateStr);
             const located = getStringArrayField(locateResp, "UniqueIdentifier", "UniqueIdentifiers");
             expect(located).toEqual(expect.arrayContaining([privId, pubId]));
 
             const encReq = wasm.encrypt_rsa_ttlv_request(pubId, plaintext, "CkmRsaPkcsOaep", "Sha256");
-            const encStr = await sendKmipRequest(encReq, null, KMS_URL);
+            const encStr = await sendKmipRequest(encReq, KMS_URL);
             const encResp = await wasm.parse_encrypt_ttlv_response(encStr);
             const cipher = getBytesField(encResp, "Data");
 
             const decReq = wasm.decrypt_rsa_ttlv_request(privId, cipher, "CkmRsaPkcsOaep", "Sha256");
-            const decStr = await sendKmipRequest(decReq, null, KMS_URL);
+            const decStr = await sendKmipRequest(decReq, KMS_URL);
             const decResp = await wasm.parse_decrypt_ttlv_response(decStr);
             const out = getBytesField(decResp, "Data");
 
             expect(out).toEqual(plaintext);
 
             const revokeReq = wasmClient.revoke_ttlv_request(privId, "vitest revoke");
-            const revokeStr = await sendKmipRequest(revokeReq, null, KMS_URL);
+            const revokeStr = await sendKmipRequest(revokeReq, KMS_URL);
             await wasmClient.parse_revoke_ttlv_response(revokeStr);
 
             const destroyReq = wasmClient.destroy_ttlv_request(privId, true);
-            const destroyStr = await sendKmipRequest(destroyReq, null, KMS_URL);
+            const destroyStr = await sendKmipRequest(destroyReq, KMS_URL);
             await wasmClient.parse_destroy_ttlv_response(destroyStr);
         } catch (e) {
             try {
                 const revokeReq = wasmClient.revoke_ttlv_request(privId, "vitest cleanup revoke");
-                await sendKmipRequest(revokeReq, null, KMS_URL);
+                await sendKmipRequest(revokeReq, KMS_URL);
             } catch {
                 // ignore
             }
             try {
                 const destroyReq = wasmClient.destroy_ttlv_request(privId, true);
-                await sendKmipRequest(destroyReq, null, KMS_URL);
+                await sendKmipRequest(destroyReq, KMS_URL);
             } catch {
                 // ignore
             }
@@ -203,7 +203,7 @@ describe.sequential("KMS key flows (create → use → revoke → destroy)", () 
         const tags = ["vitest", "ec", `run-${uniqueTagSuffix()}`];
 
         const createReq = wasm.create_ec_key_pair_ttlv_request(undefined, tags, curve, "sign-and-key-agreement", false, undefined);
-        const createStr = await sendKmipRequest(createReq, null, KMS_URL);
+        const createStr = await sendKmipRequest(createReq, KMS_URL);
         const createResp = (await wasm.parse_create_keypair_ttlv_response(createStr)) as {
             PrivateKeyUniqueIdentifier: string;
             PublicKeyUniqueIdentifier: string;
@@ -214,39 +214,39 @@ describe.sequential("KMS key flows (create → use → revoke → destroy)", () 
 
         try {
             const locateReq = wasm.locate_ttlv_request({ tags });
-            const locateStr = await sendKmipRequest(locateReq, null, KMS_URL);
+            const locateStr = await sendKmipRequest(locateReq, KMS_URL);
             const locateResp = await wasm.parse_locate_ttlv_response(locateStr);
             const located = getStringArrayField(locateResp, "UniqueIdentifier", "UniqueIdentifiers");
             expect(located).toEqual(expect.arrayContaining([privId, pubId]));
 
             const signReq = await wasmClient.sign_ttlv_request(privId, data, undefined, false);
-            const signStr = await sendKmipRequest(signReq, null, KMS_URL);
+            const signStr = await sendKmipRequest(signReq, KMS_URL);
             const signResp = await wasmClient.parse_sign_ttlv_response(signStr);
             const signature = getBytesField(signResp, "SignatureData", "signature_data", "signatureData");
 
             const verifyReq = wasmClient.signature_verify_ttlv_request(pubId, data, signature, undefined, false);
-            const verifyStr = await sendKmipRequest(verifyReq, null, KMS_URL);
+            const verifyStr = await sendKmipRequest(verifyReq, KMS_URL);
             const verifyResp = await wasmClient.parse_signature_verify_ttlv_response(verifyStr);
             const validity = String((verifyResp as unknown as Record<string, unknown>).ValidityIndicator ?? "");
             expect(validity.toLowerCase()).toContain("valid");
 
             const revokeReq = wasmClient.revoke_ttlv_request(privId, "vitest revoke");
-            const revokeStr = await sendKmipRequest(revokeReq, null, KMS_URL);
+            const revokeStr = await sendKmipRequest(revokeReq, KMS_URL);
             await wasmClient.parse_revoke_ttlv_response(revokeStr);
 
             const destroyReq = wasmClient.destroy_ttlv_request(privId, true);
-            const destroyStr = await sendKmipRequest(destroyReq, null, KMS_URL);
+            const destroyStr = await sendKmipRequest(destroyReq, KMS_URL);
             await wasmClient.parse_destroy_ttlv_response(destroyStr);
         } catch (e) {
             try {
                 const revokeReq = wasmClient.revoke_ttlv_request(privId, "vitest cleanup revoke");
-                await sendKmipRequest(revokeReq, null, KMS_URL);
+                await sendKmipRequest(revokeReq, KMS_URL);
             } catch {
                 // ignore
             }
             try {
                 const destroyReq = wasmClient.destroy_ttlv_request(privId, true);
-                await sendKmipRequest(destroyReq, null, KMS_URL);
+                await sendKmipRequest(destroyReq, KMS_URL);
             } catch {
                 // ignore
             }
@@ -273,7 +273,7 @@ describe.sequential("KMS key flows (create → use → revoke → destroy)", () 
 
         try {
             const createMasterReq = wasm.create_cc_master_keypair_ttlv_request(specification, masterTags, false, undefined);
-            const createMasterStr = await sendKmipRequest(createMasterReq, null, KMS_URL);
+            const createMasterStr = await sendKmipRequest(createMasterReq, KMS_URL);
             const createMasterResp = (await wasm.parse_create_keypair_ttlv_response(createMasterStr)) as {
                 PrivateKeyUniqueIdentifier: string;
                 PublicKeyUniqueIdentifier: string;
@@ -283,29 +283,29 @@ describe.sequential("KMS key flows (create → use → revoke → destroy)", () 
             masterPubId = createMasterResp.PublicKeyUniqueIdentifier;
 
             const locateMasterReq = wasm.locate_ttlv_request({ tags: masterTags });
-            const locateMasterStr = await sendKmipRequest(locateMasterReq, null, KMS_URL);
+            const locateMasterStr = await sendKmipRequest(locateMasterReq, KMS_URL);
             const locateMasterResp = await wasm.parse_locate_ttlv_response(locateMasterStr);
             const locatedMaster = getStringArrayField(locateMasterResp, "UniqueIdentifier", "UniqueIdentifiers");
             expect(locatedMaster).toEqual(expect.arrayContaining([masterPrivId, masterPubId]));
 
             const createUserReq = wasm.create_cc_user_key_ttlv_request(masterPrivId, accessPolicy, userTags, false, undefined);
-            const createUserStr = await sendKmipRequest(createUserReq, null, KMS_URL);
+            const createUserStr = await sendKmipRequest(createUserReq, KMS_URL);
             const createUserResp = (await wasm.parse_create_ttlv_response(createUserStr)) as { UniqueIdentifier: string };
             userKeyId = createUserResp.UniqueIdentifier;
 
             const locateUserReq = wasm.locate_ttlv_request({ tags: userTags });
-            const locateUserStr = await sendKmipRequest(locateUserReq, null, KMS_URL);
+            const locateUserStr = await sendKmipRequest(locateUserReq, KMS_URL);
             const locateUserResp = await wasm.parse_locate_ttlv_response(locateUserStr);
             const locatedUser = getStringArrayField(locateUserResp, "UniqueIdentifier", "UniqueIdentifiers");
             expect(locatedUser).toContain(userKeyId);
 
             const encReq = wasm.encrypt_cc_ttlv_request(masterPubId, encryptionPolicy, plaintext, undefined);
-            const encStr = await sendKmipRequest(encReq, null, KMS_URL);
+            const encStr = await sendKmipRequest(encReq, KMS_URL);
             const encResp = await wasm.parse_encrypt_ttlv_response(encStr);
             const cipher = getBytesField(encResp, "Data");
 
             const decReq = wasm.decrypt_cc_ttlv_request(userKeyId, cipher, undefined);
-            const decStr = await sendKmipRequest(decReq, null, KMS_URL);
+            const decStr = await sendKmipRequest(decReq, KMS_URL);
             const decResp = await wasm.parse_decrypt_ttlv_response(decStr);
             const out = getBytesField(decResp, "Data");
 
@@ -313,14 +313,14 @@ describe.sequential("KMS key flows (create → use → revoke → destroy)", () 
 
             // Revoke/destroy user key, then master private key (pair)
             const revokeUserReq = wasmClient.revoke_ttlv_request(userKeyId, "vitest revoke");
-            await wasmClient.parse_revoke_ttlv_response(await sendKmipRequest(revokeUserReq, null, KMS_URL));
+            await wasmClient.parse_revoke_ttlv_response(await sendKmipRequest(revokeUserReq, KMS_URL));
             const destroyUserReq = wasmClient.destroy_ttlv_request(userKeyId, true);
-            await wasmClient.parse_destroy_ttlv_response(await sendKmipRequest(destroyUserReq, null, KMS_URL));
+            await wasmClient.parse_destroy_ttlv_response(await sendKmipRequest(destroyUserReq, KMS_URL));
 
             const revokeMasterReq = wasmClient.revoke_ttlv_request(masterPrivId, "vitest revoke");
-            await wasmClient.parse_revoke_ttlv_response(await sendKmipRequest(revokeMasterReq, null, KMS_URL));
+            await wasmClient.parse_revoke_ttlv_response(await sendKmipRequest(revokeMasterReq, KMS_URL));
             const destroyMasterReq = wasmClient.destroy_ttlv_request(masterPrivId, true);
-            await wasmClient.parse_destroy_ttlv_response(await sendKmipRequest(destroyMasterReq, null, KMS_URL));
+            await wasmClient.parse_destroy_ttlv_response(await sendKmipRequest(destroyMasterReq, KMS_URL));
         } catch (e) {
             const msg = String(e);
             // If Covercrypt is disabled (e.g., FIPS-only server), skip instead of failing the whole UI suite.
@@ -333,12 +333,12 @@ describe.sequential("KMS key flows (create → use → revoke → destroy)", () 
             // Best-effort cleanup
             for (const id of [userKeyId, masterPrivId].filter(Boolean) as string[]) {
                 try {
-                    await sendKmipRequest(wasmClient.revoke_ttlv_request(id, "vitest cleanup revoke"), null, KMS_URL);
+                    await sendKmipRequest(wasmClient.revoke_ttlv_request(id, "vitest cleanup revoke"), KMS_URL);
                 } catch {
                     // ignore
                 }
                 try {
-                    await sendKmipRequest(wasmClient.destroy_ttlv_request(id, true), null, KMS_URL);
+                    await sendKmipRequest(wasmClient.destroy_ttlv_request(id, true), KMS_URL);
                 } catch {
                     // ignore
                 }

@@ -188,6 +188,8 @@ mise test:obs --suite filebeat      # Filebeat → Elasticsearch
 | `dev:vectors-rekey` | Generate ReKey and ReKeyKeyPair test vectors into `test_data/` |
 | `dev:ci-uncovered-tasks` | Inventory the mise tasks no CI workflow runs, directly or through another task (`--strict` exits 1 if any) |
 | `dev:ci-ignored-tests` | Inventory the `#[ignore]` Rust tests no `cargo test --ignored` in any MISE task, script or lib runs (`--ci`: only those a CI workflow reaches; `--strict` exits 1 if any) |
+| `dev:ci-orphan-suites` | Inventory the test suites no CI job runs: Rust integration targets (`tests/*.rs`), UI Vitest configs, Python unittest/pytest files (`--strict` exits 1 if any; run by `main.yml`) |
+| `dev:python-tests` | Run the stdlib-only unit tests of the MISE helper scripts (`kmip_json`, k8s HSM image loading, test-data migration, the CI coverage guard); run by `main.yml` |
 | `test` / `test:_default` | Run all tests sequentially |
 
 ---
@@ -263,6 +265,7 @@ mise test:obs --suite filebeat      # Filebeat → Elasticsearch
 | Task | Description |
 |------|-------------|
 | `sbom:generate` | Generate SBOM (Software Bill of Materials) |
+| `sbom:test` | Run the regression tests of the SBOM, CBOM and PSIRT generators (`.mise/scripts/test/pkg/test_*.py`) in a venv installed from the hash-locked `requirements-sbom.txt`; run by the `release-security` job of `supply-chain.yml` |
 
 ---
 

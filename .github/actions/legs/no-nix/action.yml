@@ -1,7 +1,7 @@
 ---
 name: Leg no-nix
 description: >
-  Plain cargo test of the workspace libraries, no Nix dev shell.
+  Plain cargo test of the workspace (lib, bin and integration test targets), no Nix dev shell.
 
 inputs:
   variant:
@@ -29,4 +29,4 @@ runs:
           export FEATURES_FLAG="";
         fi
         # shellcheck disable=SC2086 # FEATURES_FLAG is an optional cargo flag
-        cargo test --workspace --lib $FEATURES_FLAG -- --nocapture
+        cargo test --workspace --lib --tests $FEATURES_FLAG -- --nocapture

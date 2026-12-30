@@ -1771,7 +1771,7 @@ fn retain_kmip1_response_attributes(
 fn perform_request_tweaks(request: &mut DecodedRequestMessage, major: i32, minor: i32) {
     if major == 1 && minor <= 3 {
         for batch_item in &mut request.batch_item {
-            let BatchItemInput::Item(item) = batch_item else {
+            let BatchItemInput::Item(item, _) = batch_item else {
                 continue;
             };
             let RequestMessageBatchItemVersioned::V14(item) = &mut **item else {

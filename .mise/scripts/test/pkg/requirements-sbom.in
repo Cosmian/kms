@@ -1,0 +1,5 @@
+# Python dependencies of the SBOM, CBOM and PSIRT regression tests
+# (.mise/scripts/test/pkg/test_enrich_psirt.py, test_enrich_sbom_authors.py, test_generate_cbom.py),
+# run by `mise run dev:python-tests`. The scripts they test (.mise/scripts/sbom/) use the standard library
+# only; the tests validate the generated documents against the vendored CycloneDX 1.6 JSON schema.
+jsonschema==4.26.0

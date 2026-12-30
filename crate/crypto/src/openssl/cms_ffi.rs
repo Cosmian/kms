@@ -164,7 +164,7 @@ pub(crate) unsafe fn attribute_string_bytes(attr: *mut X509_ATTRIBUTE) -> Option
             let len = openssl_sys::ASN1_STRING_length(s);
             let data = openssl_sys::ASN1_STRING_get0_data(s);
             if data.is_null() || len < 0 {
-                return None;
+                return super::drain_error_queue(None);
             }
             std::slice::from_raw_parts(data, usize::try_from(len).ok()?).to_vec()
         };

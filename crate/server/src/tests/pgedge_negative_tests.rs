@@ -652,6 +652,86 @@ async fn test_pgedge_partition_negative() -> KResult<()> {
     })
     .await?;
 
+    // A14 (#1904): two leaders publish CRLs during a partition, each missing the other's
+    // revocation (a second leader, or a leader that restarted on a stale database). The `crls`
+    // row is resolved by last-update-wins, so the converged CRL misses one revocation until the
+    // leader's revocation check (`crl_revocation_check_minutes`) republishes it.
+    let (ca_id, ca_sk_id) =
+        certify(&kms_a, &owner, "PGEdge Two Leaders CA", None, None, CA_EXT).await?;
+    let mut leaves = Vec::new();
+    for name in ["pgedge-two-leaders-x", "pgedge-two-leaders-y"] {
+        let (leaf_id, _) = certify(
+            &kms_a,
+            &owner,
+            name,
+            Some(&ca_id),
+            Some(&ca_sk_id),
+            LEAF_EXT,
+        )
+        .await?;
+        let serial = cert_serial(&get_cert_der(&kms_a, &owner, &leaf_id).await);
+        leaves.push((leaf_id, serial));
+    }
+    let [(leaf_x, serial_x), (leaf_y, serial_y)] = leaves.as_slice() else {
+        return Err(server_err("A14: expected two leaves"));
+    };
+    generate_crl(&kms_a, &ca_id, None, CrlRequester::User(&owner)).await?;
+    sync_spock_both(&c1, &c2).await?;
+    let second_leader = make_region_kms(&url2, RegionRole::Leader).await?;
+
+    partition(&c1, &c2, true).await?;
+    revoke_cert(&kms_a, &owner, leaf_x, RevocationReasonCode::KeyCompromise).await?;
+    generate_crl(&kms_a, &ca_id, None, CrlRequester::User(&owner)).await?;
+    revoke_cert(
+        &second_leader,
+        &owner,
+        leaf_y,
+        RevocationReasonCode::KeyCompromise,
+    )
+    .await?;
+    generate_crl(&second_leader, &ca_id, None, CrlRequester::User(&owner)).await?;
+    heal(&c1, &c2).await?;
+
+    let stored_crl = |kms: Arc<KMS>, issuer: String| async move {
+        kms.database
+            .get_crl(&issuer)
+            .await
+            .ok()
+            .flatten()
+            .map(|(der, _)| der)
+    };
+    let (ka, kb, ca) = (&kms_a, &kms_b, &ca_id);
+    eventually("A14: both regions store the same CRL", || async move {
+        let (a, b) = (
+            stored_crl(ka.clone(), ca.clone()).await,
+            stored_crl(kb.clone(), ca.clone()).await,
+        );
+        a.is_some() && a == b
+    })
+    .await?;
+    let converged = stored_crl(kms_a.clone(), ca_id.clone())
+        .await
+        .ok_or_else(|| server_err("A14: no stored CRL"))?;
+    let listed = revoked_serials(&converged);
+    assert!(
+        !(listed.contains(serial_x) && listed.contains(serial_y)),
+        "A14: precondition: the last-update-wins CRL misses one of the two revocations"
+    );
+
+    crate::cron::refresh_crls_with_changed_revocations(&kms_a).await;
+    sync_spock_both(&c1, &c2).await?;
+    for (name, kms) in [("a", &kms_a), ("b", &kms_b)] {
+        let der = stored_crl(kms.clone(), ca_id.clone())
+            .await
+            .ok_or_else(|| server_err(format!("A14: no stored CRL on {name}")))?;
+        let listed = revoked_serials(&der);
+        assert!(
+            listed.contains(serial_x) && listed.contains(serial_y),
+            "A14: after one revocation check, the CRL on {name} must list both revocations"
+        );
+    }
+    drop(second_leader);
+
     // Leave the cluster wired and replicating.
     heal(&c1, &c2).await?;
     Ok(())

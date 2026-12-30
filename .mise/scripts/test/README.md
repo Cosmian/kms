@@ -17,7 +17,7 @@ The task documentation (scenarios, diagrams) lives in [`.mise/tasks/test/README.
 |`authz/`|`test:authz`|OPA RBAC end-to-end scenario (OPA policy checks, KMIP requests against OPA, Authentication Verifier test vectors)|
 |`spire/`|`test:spire`|SPIRE PKI grant helper|
 |`ui/`|`test:ui`|Web UI Playwright harnesses (standard, Auth Verifier, OIDC, SAML) and the `saml_sso/` Keycloak stack|
-|`pkg/`|`test:pkg`|Docker image smoke, scan and Oracle tests, Alpine musl test, load-balancer shutdown test, CBOM and SBOM tests|
+|`pkg/`|`test:pkg`|Docker image smoke, scan and Oracle tests, Alpine musl test, load-balancer shutdown test, CBOM and SBOM tests (run by `sbom:test`); `requirements-sbom.*`|
 |`k8s/`|`test:k8s`|Kubernetes HSM image checks|
 |`db/`|`test:db`, `test:db:upgrade`|Database upgrade gate, seed/verify tool and its KMIP JSON client, migration fixture generator|
 |`vectors/`|`dev:vectors-*`|Test vector maintenance tools (rekey vector generator, unused JSON finder)|

@@ -6,9 +6,9 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::extra::taggin
 use serde::{Deserialize, Serialize};
 
 use super::{
-    AuditConfig, AuthVerifierConfig, CmcConfig, CrlConfig, EstConfig, GoogleCseConfig, HsmConfig,
-    HttpConfig, IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig, MainDBConfig, OcspConfig,
-    OpaConfig, RolesConfig, ScepConfig, TspConfig, WorkspaceConfig,
+    AuditConfig, AuthVerifierConfig, CmcConfig, CrlConfig, EstConfig, EventsConfig,
+    GoogleCseConfig, HsmConfig, HttpConfig, IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig,
+    MainDBConfig, OcspConfig, OpaConfig, RolesConfig, ScepConfig, TspConfig, WorkspaceConfig,
     kv_config::KvConfig,
     logging::LoggingConfig,
     ui_config::UiConfig,
@@ -165,6 +165,7 @@ impl Default for ClapConfig {
             kv: KvConfig::default(),
             audit: AuditConfig::default(),
             crl: CrlConfig::default(),
+            events: EventsConfig::default(),
             ocsp: OcspConfig::default(),
             est: EstConfig::default(),
             scep: ScepConfig::default(),
@@ -495,6 +496,11 @@ pub struct ClapConfig {
     #[serde(rename = "audit")]
     pub audit: AuditConfig,
 
+    /// Key lifecycle event notifications (webhooks).
+    #[clap(flatten)]
+    #[serde(rename = "events")]
+    pub events: EventsConfig,
+
     /// CRL (Certificate Revocation List) lifecycle settings.
     #[command(flatten)]
     #[serde(default)]
@@ -768,10 +774,17 @@ impl ClapConfig {
                     p.display()
                 ))
             })?;
+            // Never `{e:?}`: the debug form of a TOML error holds the whole file, secrets
+            // included, and an HSM configuration reload logs this error.
             let mut config_value: toml::Value = toml::from_str(&conf_content).map_err(|e| {
+                let line = e
+                    .span()
+                    .and_then(|span| conf_content.get(..span.start))
+                    .map_or(0, |before| before.matches('\n').count() + 1);
                 KmsError::ServerError(format!(
-                    "Cannot parse kms server config at: {} - {e:?}",
-                    p.display()
+                    "Cannot parse kms server config at: {} - line {line}: {}",
+                    p.display(),
+                    redact_quoted(e.message())
                 ))
             })?;
             cosmian_kms_secret_backends::resolve_config(
@@ -786,8 +799,9 @@ impl ClapConfig {
             })
             .map_err(|e| {
                 KmsError::ServerError(format!(
-                    "Cannot deserialize KMS server config at: {} - {e:?}",
-                    p.display()
+                    "Cannot deserialize KMS server config at: {} - {}",
+                    p.display(),
+                    redact_quoted(e.message())
                 ))
             })?;
 
@@ -1060,6 +1074,7 @@ impl fmt::Debug for ClapConfig {
             x
         };
         let x = x.field("audit", &self.audit);
+        let x = x.field("events", &self.events);
 
         x.finish_non_exhaustive()
     }
@@ -1067,7 +1082,8 @@ impl fmt::Debug for ClapConfig {
 
 /// Command-line flags that carry a secret; the same value is available from the matching
 /// `KMS_*` environment variable and from the configuration file, which `ps` does not show.
-const SECRET_FLAGS: [&str; 11] = [
+const SECRET_FLAGS: [&str; 12] = [
+    "--events-signing-secret",
     "--hsm-password",
     "--ceremony-secret",
     "--proxy-basic-auth-password",
@@ -1110,6 +1126,38 @@ pub fn secret_flags_on_command_line(
         }
     }
     found
+}
+
+/// `message` with every quoted value replaced by `***`: TOML and serde errors quote the offending
+/// value, which can be a PIN or a password, and these errors are logged when an HSM configuration
+/// reload reads the file. Values are quoted with `"…"` or `'…'`, or with backticks after their
+/// serde type (`` integer `1234` ``); other backtick runs are key names and stay.
+fn redact_quoted(message: &str) -> String {
+    const VALUE_TYPES: [&str; 4] = ["integer ", "floating point ", "character ", "boolean "];
+    let mut redacted = String::with_capacity(message.len());
+    let mut quote = None;
+    for c in message.chars() {
+        match quote {
+            Some(open) if c == open => {
+                redacted.push_str("***");
+                redacted.push(c);
+                quote = None;
+            }
+            Some(_) => {}
+            None => {
+                let opens_value = matches!(c, '"' | '\'')
+                    || (c == '`' && VALUE_TYPES.iter().any(|t| redacted.ends_with(t)));
+                redacted.push(c);
+                if opens_value {
+                    quote = Some(c);
+                }
+            }
+        }
+    }
+    if quote.is_some() {
+        redacted.push_str("***");
+    }
+    redacted
 }
 
 #[cfg(test)]
@@ -1495,6 +1543,59 @@ mod tests {
             assert!(err_msg.contains("Cannot parse kms server config"));
             cleanup_temp(&invalid_file);
         });
+    }
+
+    /// A parse error names the line, never the file content: an HSM configuration reload logs
+    /// it, and the file holds secrets.
+    #[test]
+    fn invalid_toml_error_does_not_quote_the_file() {
+        with_clean_env(|| {
+            let invalid_file = write_temp(
+                "hsm_model = \"softhsm2\"\nhsm_password = [\"secret-pin-1794\"]\n[[[broken\n",
+            );
+            let args = vec!["kms", "-c", invalid_file.to_str().unwrap()];
+            let err_msg = ClapConfig::load_from_args(args).unwrap_err().to_string();
+            cleanup_temp(&invalid_file);
+            assert!(err_msg.contains("line 3"), "{err_msg}");
+            assert!(!err_msg.contains("secret-pin-1794"), "{err_msg}");
+        });
+    }
+
+    /// A type error names the expected type, never the value it found.
+    #[test]
+    fn type_error_does_not_quote_the_value() {
+        with_clean_env(|| {
+            let file = write_temp(
+                "hsm_model = \"softhsm2\"\nhsm_slot = [1]\nhsm_password = \"secret-pin-1794\"\n",
+            );
+            let args = vec!["kms", "-c", file.to_str().unwrap()];
+            let err_msg = ClapConfig::load_from_args(args).unwrap_err().to_string();
+            cleanup_temp(&file);
+            assert!(err_msg.contains("Cannot deserialize"), "{err_msg}");
+            assert!(!err_msg.contains("secret-pin-1794"), "{err_msg}");
+        });
+    }
+
+    #[test]
+    fn quoted_runs_are_redacted() {
+        assert_eq!(
+            super::redact_quoted(r#"invalid type: string "1234", expected `a sequence`"#),
+            r#"invalid type: string "***", expected `a sequence`"#
+        );
+        assert_eq!(
+            super::redact_quoted("invalid type: integer `12345678`, expected a string"),
+            "invalid type: integer `***`, expected a string"
+        );
+        assert_eq!(
+            super::redact_quoted("unknown field `hsm_password`, expected `hsm_password`"),
+            "unknown field `hsm_password`, expected `hsm_password`"
+        );
+        assert_eq!(super::redact_quoted("no quote"), "no quote");
+        assert_eq!(
+            super::redact_quoted("unterminated 'abc"),
+            "unterminated '***"
+        );
+        assert_eq!(super::redact_quoted(""), "");
     }
 
     #[test]

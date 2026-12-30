@@ -7,6 +7,8 @@ After=multi-user.target
 Type=simple
 User=root
 ExecStart=/usr/sbin/cosmian_kms
+# `systemctl reload cosmian_kms` reloads the HSM configuration without a restart
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=3s
 Environment="COSMIAN_KMS_CONF=/etc/cosmian/kms.toml"

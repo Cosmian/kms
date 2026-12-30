@@ -1,5 +1,5 @@
 {
-  "_comment": "Sign with algorithm-key mismatch: ES256 alg with RSA key must fail with crypto error",
+  "_comment": "Sign with algorithm-key mismatch: ES256 alg with an RSA key must return 400 — the alg is checked against the stored key before signing (#1886)",
   "type": "expect_error",
   "endpoint": "/v1/crypto/sign",
   "setup_key": {
@@ -11,6 +11,6 @@
     "alg": "ES256",
     "data": "dGVzdA"
   },
-  "expected_status": 422,
-  "expected_error": "crypto_failure"
+  "expected_status": 400,
+  "expected_error": "bad_request"
 }

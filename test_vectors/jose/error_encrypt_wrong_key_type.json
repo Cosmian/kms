@@ -1,5 +1,5 @@
 {
-  "_comment": "Encrypt with wrong key type (RSA key for direct AES-GCM) must fail — the caller owns the key, so the server reports Invalid_Object_Type, mapped to 422 crypto_failure",
+  "_comment": "Encrypt with wrong key type (RSA key for direct AES-GCM) must return 400 — dir requires an AES key whose size matches enc, checked before encrypting (#1886)",
   "type": "expect_error",
   "endpoint": "/v1/crypto/encrypt",
   "setup_key": {
@@ -12,6 +12,6 @@
     "enc": "A256GCM",
     "data": "dGVzdA"
   },
-  "expected_status": 422,
-  "expected_error": "crypto_failure"
+  "expected_status": 400,
+  "expected_error": "bad_request"
 }

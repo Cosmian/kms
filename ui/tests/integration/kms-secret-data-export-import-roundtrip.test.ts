@@ -15,7 +15,7 @@ async function waitForKmsServer(): Promise<void> {
 
     while (Date.now() < deadline) {
         try {
-            await getNoTTLVRequest("/version", null, KMS_URL);
+            await getNoTTLVRequest("/version", KMS_URL);
             return;
         } catch (e) {
             lastError = e;
@@ -42,7 +42,7 @@ const recordFromParsed = (value: unknown): Record<string, unknown> => {
     return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 };
 
-describe.sequential("KMS secret data export/import roundtrip", () => {
+describe("KMS secret data export/import roundtrip", () => {
     beforeAll(async () => {
         await waitForKmsServer();
         const wasmBytes = await readFile(new URL("../../src/wasm/pkg/cosmian_kms_client_wasm_bg.wasm", import.meta.url));
@@ -56,7 +56,7 @@ describe.sequential("KMS secret data export/import roundtrip", () => {
         const secretValue = `vitest-secret-${randomUUID()}`;
 
         const createReq = wasm.create_secret_data_ttlv_request("Password", secretValue, undefined, baseTags, false, undefined);
-        const createStr = await sendKmipRequest(createReq, null, KMS_URL);
+        const createStr = await sendKmipRequest(createReq, KMS_URL);
         const createResp = (await wasm.parse_import_ttlv_response(createStr)) as { UniqueIdentifier: string };
         const secretId = createResp.UniqueIdentifier;
 
@@ -65,12 +65,12 @@ describe.sequential("KMS secret data export/import roundtrip", () => {
         const cleanup = async (): Promise<void> => {
             for (const id of [importedId, secretId]) {
                 try {
-                    await sendKmipRequest(wasmClient.revoke_ttlv_request(id, "vitest cleanup revoke"), null, KMS_URL);
+                    await sendKmipRequest(wasmClient.revoke_ttlv_request(id, "vitest cleanup revoke"), KMS_URL);
                 } catch {
                     // ignore
                 }
                 try {
-                    await sendKmipRequest(wasmClient.destroy_ttlv_request(id, true), null, KMS_URL);
+                    await sendKmipRequest(wasmClient.destroy_ttlv_request(id, true), KMS_URL);
                 } catch {
                     // ignore
                 }
@@ -79,7 +79,7 @@ describe.sequential("KMS secret data export/import roundtrip", () => {
 
         try {
             const locateReq = wasm.locate_ttlv_request({ tags: baseTags });
-            const locateStr = await sendKmipRequest(locateReq, null, KMS_URL);
+            const locateStr = await sendKmipRequest(locateReq, KMS_URL);
             const locateResp = await wasm.parse_locate_ttlv_response(locateStr);
             const locatedIds = Array.isArray((locateResp as { UniqueIdentifier?: string[] }).UniqueIdentifier)
                 ? ((locateResp as { UniqueIdentifier?: string[] }).UniqueIdentifier as string[])
@@ -87,7 +87,7 @@ describe.sequential("KMS secret data export/import roundtrip", () => {
             expect(locatedIds).toContain(secretId);
 
             const exportReq = wasm.export_ttlv_request(secretId, false, "json-ttlv", undefined, undefined, false);
-            const exportStr = await sendKmipRequest(exportReq, null, KMS_URL);
+            const exportStr = await sendKmipRequest(exportReq, KMS_URL);
             const exported = await wasm.parse_export_ttlv_response(exportStr, "json-ttlv");
             const exportedBytes = toBytes(exported);
             expect(exportedBytes.byteLength).toBeGreaterThan(0);
@@ -99,12 +99,12 @@ describe.sequential("KMS secret data export/import roundtrip", () => {
                 replace_existing: true,
                 tags: importedTags,
             });
-            const importStr = await sendKmipRequest(importReq, null, KMS_URL);
+            const importStr = await sendKmipRequest(importReq, KMS_URL);
             const importResp = (await wasm.parse_import_ttlv_response(importStr)) as { UniqueIdentifier: string };
             expect(importResp.UniqueIdentifier).toBeTruthy();
 
             const locateImportedReq = wasm.locate_ttlv_request({ tags: importedTags });
-            const locateImportedStr = await sendKmipRequest(locateImportedReq, null, KMS_URL);
+            const locateImportedStr = await sendKmipRequest(locateImportedReq, KMS_URL);
             const locateImportedResp = await wasm.parse_locate_ttlv_response(locateImportedStr);
             const importedLocatedIds = Array.isArray((locateImportedResp as { UniqueIdentifier?: string[] }).UniqueIdentifier)
                 ? ((locateImportedResp as { UniqueIdentifier?: string[] }).UniqueIdentifier as string[])
@@ -112,23 +112,19 @@ describe.sequential("KMS secret data export/import roundtrip", () => {
             expect(importedLocatedIds).toContain(importedId);
 
             // Sanity-check object type via GetAttributes.
-            const attrsStr = await sendKmipRequest(wasm.get_attributes_ttlv_request(importedId), null, KMS_URL);
+            const attrsStr = await sendKmipRequest(wasm.get_attributes_ttlv_request(importedId), KMS_URL);
             const parsedAttrs = await wasm.parse_get_attributes_ttlv_response(attrsStr, ["object_type"]);
             const meta = recordFromParsed(parsedAttrs);
             expect(String(meta.object_type ?? "")).toMatch(/secret/i);
 
             await wasmClient.parse_revoke_ttlv_response(
-                await sendKmipRequest(wasmClient.revoke_ttlv_request(secretId, "vitest revoke"), null, KMS_URL),
+                await sendKmipRequest(wasmClient.revoke_ttlv_request(secretId, "vitest revoke"), KMS_URL),
             );
-            await wasmClient.parse_destroy_ttlv_response(
-                await sendKmipRequest(wasmClient.destroy_ttlv_request(secretId, true), null, KMS_URL),
-            );
+            await wasmClient.parse_destroy_ttlv_response(await sendKmipRequest(wasmClient.destroy_ttlv_request(secretId, true), KMS_URL));
             await wasmClient.parse_revoke_ttlv_response(
-                await sendKmipRequest(wasmClient.revoke_ttlv_request(importedId, "vitest revoke imported"), null, KMS_URL),
+                await sendKmipRequest(wasmClient.revoke_ttlv_request(importedId, "vitest revoke imported"), KMS_URL),
             );
-            await wasmClient.parse_destroy_ttlv_response(
-                await sendKmipRequest(wasmClient.destroy_ttlv_request(importedId, true), null, KMS_URL),
-            );
+            await wasmClient.parse_destroy_ttlv_response(await sendKmipRequest(wasmClient.destroy_ttlv_request(importedId, true), KMS_URL));
         } catch (e) {
             await cleanup();
             throw e;

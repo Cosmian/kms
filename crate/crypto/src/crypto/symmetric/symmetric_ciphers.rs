@@ -1314,7 +1314,11 @@ fn read_generated_iv(ctx: &CipherCtxRef) -> Option<Vec<u8>> {
     let ok = unsafe {
         EVP_CIPHER_CTX_get_original_iv(ctx.as_ptr(), iv.as_mut_ptr().cast::<c_void>(), iv.len())
     };
-    (ok == 1).then_some(iv)
+    if ok == 1 {
+        Some(iv)
+    } else {
+        crate::openssl::drain_error_queue(None)
+    }
 }
 
 /// A stream cipher for encryption or decryption.

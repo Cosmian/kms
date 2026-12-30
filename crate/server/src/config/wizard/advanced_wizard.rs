@@ -25,11 +25,11 @@ use strum::{IntoEnumIterator, VariantArray as _};
 use super::PromptResultExt;
 use crate::{
     config::{
-        AzureEkmConfig, CmcConfig, EstConfig, GoogleCseConfig, KmipPolicyConfig, KmipPolicyId,
-        KvConfig, PkiMountConfig, ScepConfig, TlsConfig, TspConfig, UiConfig, VaultConfig,
-        VaultPkiConfig, WorkspaceConfig,
+        AzureEkmConfig, CmcConfig, EstConfig, EventsConfig, GoogleCseConfig, KmipPolicyConfig,
+        KmipPolicyId, KvConfig, PkiMountConfig, ScepConfig, TlsConfig, TspConfig, UiConfig,
+        VaultConfig, VaultPkiConfig, WorkspaceConfig,
     },
-    core::operations::certify::template::CertTemplate,
+    core::{events::MAX_EXPIRY_WARNING_DAYS, operations::certify::template::CertTemplate},
     error::KmsError,
     result::KResult,
     routes::aws_xks::AwsXksConfig,
@@ -65,6 +65,7 @@ pub struct AdvancedConfig {
     pub azure_ekm_config: AzureEkmConfig,
     pub aws_xks_config: AwsXksConfig,
     pub kv_config: KvConfig,
+    pub events: EventsConfig,
     pub vault: VaultConfig,
     pub vault_pki: VaultPkiConfig,
     pub est: EstConfig,
@@ -329,6 +330,9 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
     let tsp = configure_tsp(&theme)?;
     let (cmc, cmc_template) = configure_cmc(&theme)?;
 
+    // ── Key lifecycle events ──────────────────────────────────────────────────
+    let events = configure_events(&theme)?;
+
     // ── Vault-compatible API (transit + PKI mounts) ──────────────────────────
     let (vault, vault_pki) = configure_vault(&theme)?;
 
@@ -378,6 +382,7 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         azure_ekm_config,
         aws_xks_config,
         kv_config,
+        events,
         vault,
         vault_pki,
         est,
@@ -388,6 +393,68 @@ pub fn configure_advanced(mut ui: UiConfig, tls: &TlsConfig) -> KResult<Advanced
         issuer_profiles,
         ui_config: ui,
     })
+}
+
+fn configure_events(theme: &ColorfulTheme) -> KResult<EventsConfig> {
+    let enabled = Confirm::with_theme(theme)
+        .with_prompt("Push key lifecycle events (CloudEvents) to HTTPS webhooks?")
+        .default(false)
+        .interact()
+        .prompt_err()?;
+
+    if !enabled {
+        return Ok(EventsConfig::default());
+    }
+
+    let secret: String = dialoguer::Password::with_theme(theme)
+        .with_prompt("Events signing secret: >=32 random bytes as hex, e.g. `openssl rand -hex 32`")
+        .interact()
+        .prompt_err()?;
+    let webhook: String = Input::with_theme(theme)
+        .with_prompt("Webhook URL receiving every event (blank: use `ckms events` subscriptions)")
+        .allow_empty(true)
+        .interact_text()
+        .prompt_err()?;
+    let webhook = webhook.trim();
+    let defaults = EventsConfig::default();
+    let warning_days: String = Input::with_theme(theme)
+        .with_prompt("Days before expiry at which a certificate warning is sent (comma-separated)")
+        .default("30,7,1".to_owned())
+        .validate_with(|days: &String| parse_warning_days(days).map(drop))
+        .interact_text()
+        .prompt_err()?;
+    let scan_hours: u32 = Input::with_theme(theme)
+        .with_prompt("Hours between two certificate expiry scans (0 disables the scan)")
+        .default(defaults.events_certificate_expiry_scan_hours)
+        .interact_text()
+        .prompt_err()?;
+
+    Ok(EventsConfig {
+        events_enable: true,
+        events_signing_secret: Some(secret.trim().to_owned()),
+        events_webhook_urls: if webhook.is_empty() {
+            Vec::new()
+        } else {
+            vec![webhook.to_owned()]
+        },
+        events_certificate_expiry_warning_days: parse_warning_days(&warning_days)
+            .map_err(KmsError::InvalidRequest)?,
+        events_certificate_expiry_scan_hours: scan_hours,
+        ..defaults
+    })
+}
+
+/// Parse the comma-separated certificate expiry thresholds, each a number of days the server
+/// accepts, so the wizard never writes a configuration the server refuses at startup.
+fn parse_warning_days(days: &str) -> Result<Vec<u32>, String> {
+    days.split(',')
+        .map(|d| match d.trim().parse::<u32>() {
+            Ok(d) if (1..=MAX_EXPIRY_WARNING_DAYS).contains(&d) => Ok(d),
+            _ => Err(format!(
+                "expected whole days between 1 and {MAX_EXPIRY_WARNING_DAYS}, comma-separated"
+            )),
+        })
+        .collect()
 }
 
 /// Bind certificate issuance profiles to CA key tags: every `Certify` / `ReCertify` signed by an
@@ -1015,4 +1082,21 @@ fn default_tmp_path(_root: &Path) -> String {
 #[cfg(windows)]
 fn default_tmp_path(root: &Path) -> String {
     root.join("tmp").display().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_EXPIRY_WARNING_DAYS, parse_warning_days};
+
+    #[test]
+    fn warning_days_accept_only_what_the_server_accepts() {
+        assert_eq!(parse_warning_days(" 30, 7,1"), Ok(vec![30, 7, 1]));
+        assert_eq!(
+            parse_warning_days(&MAX_EXPIRY_WARNING_DAYS.to_string()),
+            Ok(vec![MAX_EXPIRY_WARNING_DAYS])
+        );
+        for bad in ["", "30,,7", "0", "30,0", "-1", "7d", "3651"] {
+            assert!(parse_warning_days(bad).is_err(), "{bad:?} must be refused");
+        }
+    }
 }

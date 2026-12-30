@@ -3217,6 +3217,128 @@
           ],
           "title": "Spock replication links",
           "type": "stat"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "P4169E866C3094E38"
+          },
+          "description": "Rows added to spock.exception_log in the last hour, per node (custom query monitoring/postgres-exporter-queries.yaml). Each row is one replicated change (row) that the apply worker rejected; with the default exception_behaviour (transdiscard) its whole transaction was dropped while the slot and the lag looked healthy (alert SpockApplyError). Old rows kept in the table do not count. No data during the first hour of the series (the comparison needs a sample one hour back).",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 99,
+            "w": 12,
+            "h": 5
+          },
+          "id": 54,
+          "options": {
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "auto",
+            "orientation": "auto",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value_and_name",
+            "wideLayout": true
+          },
+          "targets": [
+            {
+              "expr": "clamp_min(pg_spock_exception_log_rows - (pg_spock_exception_log_rows offset 1h), 0)",
+              "legendFormat": "node {{pg_node}}",
+              "range": true,
+              "refId": "A"
+            }
+          ],
+          "title": "Spock failed changes (last hour)",
+          "type": "stat"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "P4169E866C3094E38"
+          },
+          "description": "Tables of schema public, other than the node-local cluster_nodes, that are in no Spock replication set, per node: their writes never reach the other region (alert SpockReplicationSetIncomplete). Expected 0.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "thresholds"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "x": 12,
+            "y": 99,
+            "w": 12,
+            "h": 5
+          },
+          "id": 55,
+          "options": {
+            "colorMode": "background",
+            "graphMode": "none",
+            "justifyMode": "auto",
+            "orientation": "auto",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "textMode": "value_and_name",
+            "wideLayout": true
+          },
+          "targets": [
+            {
+              "expr": "pg_spock_replication_set_missing_tables",
+              "legendFormat": "node {{pg_node}}",
+              "range": true,
+              "refId": "A"
+            }
+          ],
+          "title": "Tables outside the Spock replication set",
+          "type": "stat"
         }
       ]
     },

@@ -81,8 +81,8 @@ struct JweProtectedHeader<'a> {
 use super::{
     CryptoApiError, CryptoResult, DecryptRequest, DecryptResponse as CryptoDecryptResponse,
     JoseAlgorithm, JoseEncAlgorithm, aes_gcm::aes_gcm_decrypt, b64_decode, b64_encode, cek_cache,
-    cek_size_bytes, encrypt::build_jwe_aad, ensure_json_object, jose_oaep_hashes,
-    jose_to_kmip_params, keys::nid_from_crv,
+    cek_size_bytes, encrypt::build_jwe_aad, ensure_dir_key_matches_enc, ensure_json_object,
+    jose_oaep_hashes, jose_to_kmip_params, keys::nid_from_crv, stored_key,
 };
 use crate::{
     core::{
@@ -218,6 +218,9 @@ async fn decrypt_dir(
         &Operation::Decrypt(Box::new(decrypt_req.clone())),
     )
     .map_err(CryptoApiError::from)?;
+    // KMIP picks AES-128/192/256 from the key length: the header `enc` must name that size
+    // (#1886).
+    ensure_dir_key_matches_enc(enc, &*stored_key(kms, user, &kid).await?)?;
     let resp = kms
         .decrypt(decrypt_req, user)
         .await
