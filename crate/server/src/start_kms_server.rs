@@ -1935,6 +1935,8 @@ pub async fn prepare_kms_server(
             let spa_routes = [
                 "/login",
                 "/locate",
+                "/create-import{_:.*}",
+                "/crypto-studio{_:.*}",
                 "/archive",
                 "/recover",
                 "/sym{_:.*}",
