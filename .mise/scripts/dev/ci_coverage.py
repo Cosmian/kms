@@ -180,11 +180,8 @@ def reachable(tasks: dict[str, dict]) -> tuple[set[str], set[Path]]:
     todo = sorted(ci_roots(tasks))
     seen: set[str] = set()
     files: set[Path] = set()
-    for (
-        f
-    ) in (
-        ci_files()
-    ):  # the workflow or action file, and the scripts its steps run directly
+    # the workflow or action file, and the scripts its steps run directly
+    for f in ci_files():
         referenced_scripts(f, files)
     while todo:
         tid = todo.pop()
@@ -200,7 +197,7 @@ def reachable(tasks: dict[str, dict]) -> tuple[set[str], set[Path]]:
 # ── 1. tasks not called in CI ────────────────────────────────────────────────────────────────────
 
 # A task meant to run outside CI (hardware, cloud account, interactive, heavy local stack) says why in a header line.
-LOCAL_ONLY_TASK = re.compile(r'^#CI local-only:\s*(\S.*)$', re.M)
+LOCAL_ONLY_TASK = re.compile(r'^#CI local-only:[ \t]*(\S.*)$', re.M)
 
 
 def task_local_only(task: dict) -> str | None:
@@ -572,6 +569,15 @@ def crate_packages() -> dict[Path, str]:
 
 # `local-only: <why>`: needs hardware, a cloud account or a person. `child of <test>`: spawned by that parent test.
 DECLARED_IGNORE = ('local-only:', 'child of ')
+
+
+def declares_ignore(reason: str) -> bool:
+    """Whether an `#[ignore]` reason is a DECLARED_IGNORE prefix followed by a non-blank explanation."""
+    return any(
+        reason.startswith(p) and reason[len(p) :].strip() for p in DECLARED_IGNORE
+    )
+
+
 IGNORE_HINT = re.compile(r'#\s*\[\s*ignore')
 
 
@@ -605,7 +611,7 @@ def uncovered_ignored_tests(
     uncovered, total, declared = defaultdict(list), 0, 0
     for loc, pkg, kind, qualified, reason in ignored_tests():
         total += 1
-        if reason.startswith(DECLARED_IGNORE):
+        if declares_ignore(reason):
             declared += 1
         elif not any(r.covers(pkg, kind, qualified) for r in runs):
             uncovered[reason or '(no reason)'].append(f"{loc}  {pkg}  {qualified}")

@@ -263,6 +263,13 @@ class LocalOnlyTasksTest(unittest.TestCase):
             'needs a Luna HSM',
         )
         self.assertIsNone(cov.task_local_only(self.task('b', '#CI local-only:\n')))
+        # an empty marker must not take the next line as its reason
+        self.assertIsNone(
+            cov.task_local_only(
+                self.task('d', '#CI local-only:\n#USAGE flag "-v --variant <v>"\n')
+            )
+        )
+        self.assertIsNone(cov.task_local_only(self.task('e', '#CI local-only:   \t\n')))
         self.assertIsNone(
             cov.task_local_only(self.task('c', 'echo "#CI local-only: no"\n'))
         )
@@ -309,6 +316,20 @@ class IgnoredTestsTest(RepoTest):
             },
             {'needs a database': ['tests::plain']},
         )
+
+    def test_a_declared_prefix_needs_an_explanation(self):
+        self.assertTrue(cov.declares_ignore('local-only: needs a Luna HSM'))
+        self.assertTrue(cov.declares_ignore('child of tests::parent'))
+        for reason in (
+            'local-only:',
+            'local-only:   ',
+            'child of ',
+            'child of  ',
+            '',
+            'needs a database',
+            'Local-only: x',
+        ):
+            self.assertFalse(cov.declares_ignore(reason), reason)
 
     def test_prose_mentioning_ignored_is_not_a_run(self):
         script = write(

@@ -83,8 +83,11 @@ print_status "SoftHSM2 KMS server tests completed"
 print_header "Running SoftHSM2 multi-token and issue #933 tests"
 softhsm2_cargo_test -p cosmian_kms_server ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} --lib -- \
   --ignored --exact tests::hsm::multi_hsm::test_multi_hsm_routing
-softhsm2_cargo_test -p cosmian_kms_server ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} --lib -- \
-  --ignored --exact tests::ttlv_tests::integrations::synology_dsm::test_issue_933_modify_attribute_kmip12_payload
+# `ttlv_tests` is compiled with the `non-fips` feature only.
+if [ "${VARIANT:-}" = "non-fips" ]; then
+  softhsm2_cargo_test -p cosmian_kms_server ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} --lib -- \
+    --ignored --exact tests::ttlv_tests::integrations::synology_dsm::test_issue_933_modify_attribute_kmip12_payload
+fi
 softhsm2_cargo_test -p ckms ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} --lib -- \
   --ignored --exact tests::hsm::multi_softhsm2::test_multi_hsm_key_creation_test
 print_status "SoftHSM2 multi-token and issue #933 tests completed"

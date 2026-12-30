@@ -224,10 +224,7 @@ show_next_steps() {
   echo "   ./.mise/scripts/pykmip/test_pykmip.sh query"
   echo "   ./.mise/scripts/pykmip/test_pykmip.sh all"
   echo
-  echo "5. Run Rust integration tests:"
-  echo "   cargo test test_pykmip --package cosmian_kms_server"
-  echo
-  echo "6. For more details, see:"
+  echo "5. For more details, see:"
   echo "   .mise/scripts/pykmip/README_PYKMIP.md"
   echo
   print_warning "Note: Remember to activate the virtual environment (.venv) before running PyKMIP commands!"

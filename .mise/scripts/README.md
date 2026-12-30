@@ -188,8 +188,8 @@ mise test:obs --suite filebeat      # Filebeat → Elasticsearch
 | `dev:vectors-rekey` | Generate ReKey and ReKeyKeyPair test vectors into `test_data/` |
 | `dev:ci-uncovered-tasks` | Inventory the mise tasks no CI workflow runs, directly or through another task (`--strict` exits 1 if any) |
 | `dev:ci-ignored-tests` | Inventory the `#[ignore]` Rust tests no `cargo test --ignored` in any MISE task, script or lib runs (`--ci`: only those a CI workflow reaches; `--strict` exits 1 if any) |
-| `dev:ci-orphan-suites` | Inventory the test suites no CI job runs: Rust integration targets (`tests/*.rs`), UI Vitest configs, Python unittest/pytest files, and shell scripts under `.mise/scripts/test/` that no other file names (`--strict` exits 1 if any; run by `main.yml`) |
-| `dev:python-tests` | Run the stdlib-only unit tests of the MISE helper scripts (`kmip_json`, k8s HSM image loading, test-data migration, the CI coverage guard); run by `main.yml` |
+| `dev:ci-orphan-suites` | Inventory the test suites no CI job runs: Rust integration targets (`tests/*.rs`), UI Vitest configs, Python unittest/pytest files, shell scripts under `.mise/scripts/test/` that no other file names, `test:*` tasks no CI job runs (unless `#CI local-only: <reason>`) and `#[ignore]` tests no CI `cargo test --ignored` runs (unless `local-only: <why>` or `child of <test>`) (`--strict` exits 1 if any; run by `main.yml`) |
+| `dev:python-tests` | Run the stdlib-only unit tests of the MISE helper scripts (`kmip_json`, k8s HSM image loading, test-data migration, the CI coverage guard, the PKCS#11 library checker); run by `main.yml` |
 | `test` / `test:_default` | Run all tests sequentially |
 
 ---
