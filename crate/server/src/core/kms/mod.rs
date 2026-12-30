@@ -283,7 +283,8 @@ impl KMS {
         let hsm_instances = Self::instantiate_hsms(&server_params)?;
 
         // Build object-store and crypto-oracle maps, one entry per HSM instance.
-        if hsm_instances.len() != server_params.hsm_instances.len() {
+        // Fewer loaded than configured is allowed (paired in order); more cannot be mapped.
+        if hsm_instances.len() > server_params.hsm_instances.len() {
             kms_bail!(KmsError::InvalidRequest(format!(
                 "{} HSM instances loaded, the configuration has {}",
                 hsm_instances.len(),
