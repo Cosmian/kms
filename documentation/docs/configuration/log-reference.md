@@ -504,7 +504,7 @@ Crate path: `crate/server`
 | `trace` | `POST vault transit keys/{}/config (no-op)` | `src/routes/spire/transit.rs` | - | - |
 | `trace` | `POST/PUT vault pki root/sign-intermediate` | `src/routes/spire/pki.rs` | - | - |
 | `trace` | `Session Authentication...` | `src/middlewares/session_auth.rs` | - | - |
-| `trace` | `Session: no user_id in session, passing through` | `src/middlewares/session_auth.rs` | - | ×2 in this file |
+| `trace` | `Session: no user_id in session, passing through` | `src/middlewares/session_auth.rs` | - | - |
 | `trace` | `{log_prefix}: missing X-Vault-Token header` | `src/middlewares/spire_token.rs` | `log_prefix` | - |
 | `trace` | `{log_prefix}: no X-Vault-Token; deferring to native auth` | `src/middlewares/spire_token.rs` | `log_prefix` | - |
 | `trace` | `{} vault transit keys/{name} type={}` | `src/routes/spire/transit.rs` | `name` | - |
@@ -790,7 +790,6 @@ Crate path: `crate/server`
 | `trace` | `{} vault transit decrypt/{name}` | `src/routes/spire/transit_encryption.rs` | `name` | - |
 | `trace` | `{} vault transit encrypt/{name}` | `src/routes/spire/transit_encryption.rs` | `name` | - |
 | `trace` | `{} vault transit keys/{name}/rotate` | `src/routes/spire/transit_encryption.rs` | `name` | - |
-| `warn` | `OPA is enabled with the Redis-Findex backend, which does not store the per-object domain: the DomainAdmin, CryptoOfficer, Auditor and User roles can never act on other users' objects (only SuperAdmins can). Use SQLite, PostgreSQL or MySQL for domain-based RBAC.` | `src/config/params/server_params.rs` | - | Logged once at startup when an OPA mode is combined with the Redis-Findex backend, which does not persist the per-object domain. Use a SQL backend for domain-based RBAC. |
 | `warn` | `OPA_DENIED: request denied by the OPA policy, or OPA was unavailable (fail-closed)` | `src/core/retrieve_object_utils.rs` | Structured fields: `user`, `roles`, `user_domain`, `operation`, `object_id`, `object_domain`, `mode` | Audit event on the `audit` log target, emitted only when `RUST_LOG` enables it (for example `audit=warn`). Also raised when OPA is unreachable (fail-closed). Identity and domain fields use `Debug` formatting, so control characters are escaped. |
 | `warn` | `` SECURITY: `--opa-url` uses cleartext http:// to a non-loopback host. Authorization decisions travel unauthenticated and unencrypted: keep OPA on the KMS host's loopback or a trusted private network, or put it behind a TLS-terminating proxy and use https://. `` | `src/config/params/server_params.rs` | - | Logged once at startup. Cleartext HTTP is acceptable only on a trusted private network such as the Compose network of `deploy/rbac_rego`: the KMS has no OPA-specific authentication and cannot authenticate its answers. |
 | `debug` | `JWT Access granted to {email:?}!` | `src/middlewares/jwt/jwt_token_auth.rs` | `email`: email claim used as the authenticated username | Escaped with `Debug` formatting; emitted on successful OIDC JWT authentication. |
@@ -919,6 +918,10 @@ Crate path: `crate/server`
 | `debug` | `Certify: no issuer link on the certificate request, signing with the default CA '{uid}'` | `src/core/operations/certify/resolve_issuer.rs` | `uid`: the `[kmip] certify_default_ca_uid` certificate UID | A Certify of a PKCS#10 request without issuer link uses the configured default CA; the requester's `certify` rights are still checked |
 | `info` | `unwrapped a KMS <= 4.18 RFC 5649 wrapped key for resource_name {:?}` | `src/routes/google_cse/operations.rs` | - | - |
 | `trace` | `state {state} does not allow operation {operation_type}` | `src/core/retrieve_object_utils.rs` | `state`, `operation_type` | - |
+| `debug` | `ignoring authorization claims from an issuer not listed in --jwt-trust-authorization-claims: roles={:?} domain={:?}` | `src/middlewares/jwt/jwt_token_auth.rs` | - | - |
+| `trace` | `ApplicationSpecificInformation: {asi}` | `src/core/operations/attributes/add.rs` | `asi` | - |
+| `trace` | `ModifyAttribute: ApplicationSpecificInformation: {}` | `src/core/operations/attributes/modify.rs` | - | - |
+| `trace` | `Set Attribute: ApplicationSpecificInformation: {}` | `src/core/operations/attributes/set.rs` | - | - |
 
 ### `cosmian_kms_server_database`
 

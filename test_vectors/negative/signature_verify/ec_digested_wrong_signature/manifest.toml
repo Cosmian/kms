@@ -1,0 +1,52 @@
+name = "Negative: SignatureVerify - wrong ECDSA signature over digested data"
+description = """
+P-384 ECDSA over a SHA-384 digest (DigestedData): the key's own signature is Valid; a signature \
+made by another key and a well-formed signature whose s equals the group order are Invalid, not \
+an error. The server keeps serving requests afterwards (issue #1888).
+"""
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_keypair.json"
+assert_success = true
+
+[steps.capture]
+private_key_id = "PrivateKeyUniqueIdentifier"
+public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Sign"
+request = "step2_sign_digest.json"
+assert_success = true
+
+[steps.capture]
+signature = "SignatureData"
+
+[[steps]]
+operation = "SignatureVerify"
+request = "step3_verify_signature.json"
+assert_success = true
+
+[steps.assert_fields]
+ValidityIndicator = "Valid"
+
+[[steps]]
+operation = "SignatureVerify"
+request = "step4_verify_other_key_signature.json"
+assert_success = true
+
+[steps.assert_fields]
+ValidityIndicator = "Invalid"
+
+[[steps]]
+operation = "SignatureVerify"
+request = "step5_verify_out_of_range_signature.json"
+assert_success = true
+
+[steps.assert_fields]
+ValidityIndicator = "Invalid"
+
+[[steps]]
+operation = "DiscoverVersions"
+request = "step6_liveness.json"
+assert_success = true

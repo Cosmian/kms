@@ -25,7 +25,6 @@ macro_rules! with_common_simple_attributes {
                 X509CertificateSubject => x_509_certificate_subject,
                 X509CertificateIssuer => x_509_certificate_issuer,
                 AlternativeName => alternative_name,
-                ApplicationSpecificInformation => application_specific_information,
                 ArchiveDate => archive_date,
                 AttributeIndex => attribute_index,
                 CertificateAttributes => certificate_attributes,

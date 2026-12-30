@@ -28,11 +28,14 @@ use crate::{
 
 /// KMIP 2.1 §6.1.34: only existing attributes may be modified; with several instances the
 /// Current Attribute must select one. Attributes the server defaults or schedules are exempt.
+///
+/// Returns the index of the selected instance of a multi-instance attribute (`Name`,
+/// `ApplicationSpecificInformation`), if any.
 fn check_modify_target(
     attributes: &Attributes,
     new: &Attribute,
     current: Option<&Attribute>,
-) -> KResult<()> {
+) -> KResult<Option<usize>> {
     let exists = match new {
         // Name: Synology DSM sets the first Name through Modify (see test_modify_attribute).
         Attribute::Name(_)
@@ -60,28 +63,64 @@ fn check_modify_target(
             format!("ModifyAttribute: attribute {new} is not set on the object"),
         ));
     }
-    if let Attribute::Name(_) = new {
-        let count = attributes.name.as_ref().map_or(0, Vec::len);
-        match current {
-            Some(Attribute::Name(c)) => {
-                if !attributes.name.as_ref().is_some_and(|n| n.contains(c)) {
-                    return Err(KmsError::Kmip21Error(
-                        ErrorReason::Attribute_Instance_Not_Found,
-                        "ModifyAttribute: Current Attribute matches no Name instance".to_owned(),
-                    ));
-                }
-            }
-            _ if count > 1 => {
-                return Err(KmsError::Kmip21Error(
-                    ErrorReason::Invalid_Field,
-                    "ModifyAttribute: Name has several instances; a Current Attribute is required"
-                        .to_owned(),
-                ));
-            }
-            _ => {}
-        }
+    match new {
+        Attribute::Name(_) => select_instance(
+            attributes.name.as_deref(),
+            match current {
+                Some(Attribute::Name(c)) => Some(c),
+                _ => None,
+            },
+            "Name",
+        ),
+        Attribute::ApplicationSpecificInformation(_) => select_instance(
+            attributes.application_specific_information.as_deref(),
+            match current {
+                Some(Attribute::ApplicationSpecificInformation(c)) => Some(c),
+                _ => None,
+            },
+            "ApplicationSpecificInformation",
+        ),
+        _ => Ok(None),
     }
-    Ok(())
+}
+
+/// The instance a Modify Attribute targets: the one equal to the Current Attribute, otherwise
+/// the only instance. Several instances without a Current Attribute are `Invalid_Field`.
+fn select_instance<T: PartialEq>(
+    instances: Option<&[T]>,
+    current: Option<&T>,
+    attribute: &str,
+) -> KResult<Option<usize>> {
+    let instances = instances.unwrap_or_default();
+    match current {
+        Some(c) => instances
+            .iter()
+            .position(|i| i == c)
+            .map(Some)
+            .ok_or_else(|| {
+                KmsError::Kmip21Error(
+                    ErrorReason::Attribute_Instance_Not_Found,
+                    format!("ModifyAttribute: Current Attribute matches no {attribute} instance"),
+                )
+            }),
+        None if instances.len() > 1 => Err(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Field,
+            format!(
+                "ModifyAttribute: {attribute} has several instances; a Current Attribute is \
+                 required"
+            ),
+        )),
+        None => Ok((instances.len() == 1).then_some(0)),
+    }
+}
+
+/// Replaces the selected instance, or adds the value when none is selected.
+fn replace_instance<T>(instances: &mut Option<Vec<T>>, target: Option<usize>, value: T) {
+    let instances = instances.get_or_insert_with(Vec::new);
+    match target.and_then(|i| instances.get_mut(i)) {
+        Some(instance) => *instance = value,
+        None => instances.push(value),
+    }
 }
 
 /// KMIP 2.1 `ModifyAttribute` operation.
@@ -219,7 +258,7 @@ pub(crate) async fn modify_attribute(
     let validity_attribute = validity_date_attribute(&request.new_attribute);
     let (id, mut object, mut attributes) = Arc::unwrap_or_clone(owm).into_parts();
     let iv_length_pin = chacha20_iv_length_pin(&object, &attributes);
-    check_modify_target(
+    let target = check_modify_target(
         &attributes,
         &request.new_attribute,
         request.current_attribute.as_ref(),
@@ -272,15 +311,11 @@ pub(crate) async fn modify_attribute(
             }
             Attribute::Name(name) => {
                 trace!("ModifyAttribute: Name: {}", name);
-                let names = attributes.name.get_or_insert_with(Vec::new);
-                let target = match request.current_attribute {
-                    Some(Attribute::Name(current)) => names.iter().position(|n| *n == current),
-                    _ => (names.len() == 1).then_some(0),
-                };
-                match target.and_then(|i| names.get_mut(i)) {
-                    Some(instance) => *instance = name,
-                    None => names.push(name),
-                }
+                replace_instance(&mut attributes.name, target, name);
+            }
+            Attribute::ApplicationSpecificInformation(asi) => {
+                trace!("ModifyAttribute: ApplicationSpecificInformation: {}", asi);
+                replace_instance(&mut attributes.application_specific_information, target, asi);
             }
         }
     }

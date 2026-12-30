@@ -1111,6 +1111,7 @@ k21::CryptographicAlgorithm 0x88800004 CoverCrypt
 k21::CryptographicAlgorithm 0x88800005 CoverCryptBulk
 k21::CryptographicAlgorithm 0x88800006 X25519MLKEM768
 k21::CryptographicAlgorithm 0x88800007 X448MLKEM1024
+k21::CryptographicAlgorithm 0x8880000a HSS_LMS
 k21::LinkType 0x00000101 CertificateLink
 k21::LinkType 0x00000102 PublicKeyLink
 k21::LinkType 0x00000103 PrivateKeyLink

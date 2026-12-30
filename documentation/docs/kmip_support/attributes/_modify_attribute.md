@@ -17,7 +17,7 @@ This operation can be applied to all [supported objects](../objects.md).
 
 - The attribute must already exist, else `Attribute_Not_Found`. Exempt: `Name`, `Sensitive`, `Extractable`, `ActivationDate`, `AttributeIndex` and the rotation attributes.
 - A Current Attribute is honoured; one that matches no instance returns `Attribute_Instance_Not_Found`.
-- Without a Current Attribute, the single `Name` instance is replaced; several instances return `Invalid_Field`; none adds it.
+- Without a Current Attribute, the single `Name` or `ApplicationSpecificInformation` instance is replaced; several instances return `Invalid_Field`; no `Name` adds it.
 - Every successful Modify updates the `LastChangeDate`.
 
 ### Supported attributes
@@ -27,6 +27,7 @@ The following KMIP attributes can be modified:
 | Attribute | Notes |
 |---|---|
 | `ActivationDate` | **Pre-Active objects only.** If the new date ≤ now the object automatically transitions to **Active** (KMIP spec §3.22). |
+| `ApplicationSpecificInformation` | Replaces the instance the Current Attribute selects; without one, the single instance (several: `Invalid_Field`). |
 | `CryptographicParameters` | Replaces the cryptographic parameters structure. |
 | `CryptographicUsageMask` | Replaces the bitmask of allowed cryptographic usages. |
 | `DeactivationDate` | Sets or replaces the deactivation date. |

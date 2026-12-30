@@ -382,6 +382,7 @@ The `Sign` operation is used to perform digital signature operations on provided
 | EdDSA      | Ed25519, Ed448                                   | Yes       | FIPS 186-5                                | Edwards-curve signatures.                                                                         |
 | ML-DSA     | ML-DSA-44, ML-DSA-65, ML-DSA-87                  | Yes       | FIPS 204                                  | Lattice-based signatures. Supersedes CRYSTALS-Dilithium.                                          |
 | SLH-DSA    | SLH-DSA-SHA2/SHAKE-128/192/256-s/f (12 variants) | Yes       | FIPS 205                                  | Hash-based signatures. Supersedes SPHINCS+.                                                       |
+| HSS/LMS    | HSS/LMS public key only (verification)           | No        | NIST SP 800-208, RFC 8554                 | Stateful hash-based signatures, verify-only. See [HSS/LMS](#hsslms--stateful-hash-based-signature-verification). |
 
 ### Digital Signature Operations
 
@@ -453,6 +454,45 @@ Variants follow the naming convention `SLH-DSA-<hash>-<level><speed>` where:
 | SLH-DSA-SHAKE-256f | SHAKE | ~256 bit | Large          | Fast          |
 
 Key generation, signing, and verification are exposed via the KMS CLI under `ckms pqc keys create`, `ckms pqc sign` and `ckms pqc sign-verify`.
+
+### HSS/LMS — stateful hash-based signature verification
+
+HSS/LMS ([RFC 8554](https://www.rfc-editor.org/rfc/rfc8554), approved by
+[NIST SP 800-208](https://csrc.nist.gov/pubs/sp/800/208/final)) signs with one-time keys whose
+counter must never be reused. The KMS **verifies only**: it stores HSS/LMS public keys and answers
+`SignatureVerify`, but refuses HSS/LMS private keys (`Feature_Not_Supported`), key generation and
+`Sign` in software. A replicated KMS cannot guarantee that a one-time key is used once.
+
+Keys generated and kept in an HSM are the exception (non-FIPS builds): `CreateKeyPair` with an
+`hsm::<slot>::<id>` private key id and the `hss-parameters` vendor attribute generates the key pair
+with PKCS#11 3.1 `CKM_HSS_KEY_PAIR_GEN` (sensitive, non-extractable, non-copyable), and `Sign` runs
+in the HSM with `CKM_HSS`. The HSM keeps the one-time-key counter, reported as KMIP `Usage Limits`;
+an exhausted key is refused with `Permission_Denied`. `Sign` is refused with an HSS key whose
+`CKA_EXTRACTABLE` or `CKA_COPYABLE` is not false. The HSM key must not be cloned or restored on
+another HSM.
+
+![HSS/LMS SignatureVerify: one OpenSSL LMS verification per HSS level](diagrams/algorithms_hss-lms-verify.svg)
+
+- **Builds**: non-FIPS only. OpenSSL 3.6 verifies LMS in its default provider (configured with
+  `enable-lms`); the pinned OpenSSL FIPS provider 3.5.9 has no LMS. Windows builds, whose OpenSSL
+  comes from vcpkg without `enable-lms`, refuse HSS/LMS keys (`Feature_Not_Supported`).
+- **Parameter sets**: every LMS and LM-OTS type of SP 800-208 §4: SHA-256/192, SHA-256/256,
+  SHAKE256/192 and SHAKE256/256, tree heights H5 to H25, Winternitz W1 to W8; the LMS and LM-OTS
+  types of one key, and every level of an HSS key, use the hash function of the top-level tree.
+  HSS keys have 1 to 8 levels.
+- **KMIP mapping**: `Cryptographic Algorithm` extension value `HSS_LMS` (`0x8880000A`), Key Format
+  Type `Raw`. The Key Material is the HSS public key, RFC 8554 §6.1 encoding
+  `u32str(L) || pub[0]`. The server sets the `Cryptographic Length` to the top-level node size
+  (192 or 256 bits) and, when the request has none, the `Cryptographic Usage Mask` to `Verify`.
+- **Signatures**: `Signature Data` is the HSS signature, RFC 8554 §6.2 encoding. A plain LMS key or
+  signature (for example from NIST ACVP) is HSS with `L = 1`: prefix the public key with `00000001`
+  and the signature with `00000000`.
+- **Requests**: `Data` only; `Digested Data` is refused (`Invalid_Field`) because LMS hashes the
+  message itself. Multi-part `SignatureVerify` is supported. Cryptographic parameters are ignored.
+  A malformed signature returns `Invalid`; a malformed public key is refused at import
+  (`Invalid_Field`).
+- **Not supported**: SubjectPublicKeyInfo / PEM keys (RFC 9708) and X.509 certificates with HSS/LMS
+  keys, XMSS.
 
 ## Key derivation (KMIP DeriveKey)
 
@@ -588,6 +628,8 @@ NIST Special Publications:
 - NIST.SP.800-135r1, Recommendation for Existing Application-Specific Key Derivation Functions, *December 2011*
 - NIST.SP.800-186, Recommendations for Discrete Logarithm-based Cryptography: Elliptic Curve Domain Parameters, *February 2023*
     - Recommended curves for specific usage (ECDH, ECDSA, EdDSA, ...) and associated security strength. Describes each curve's parameters in detail.
+- NIST.SP.800-208, Recommendation for Stateful Hash-Based Signature Schemes, *October 2020*
+    - Approves LMS/HSS and XMSS/XMSS^MT, adds the SHA-256/192 and SHAKE256 parameter sets. The KMS verifies HSS/LMS signatures only.
 
 IETF RFCs:
 
@@ -619,6 +661,8 @@ IETF RFCs:
     - ChaCha20 (12-byte nonce) and ChaCha20-Poly1305.
 - RFC 8452, AES-GCM-SIV: Nonce Misuse-Resistant Authenticated Encryption
     - AES-GCM-SIV (non-FIPS builds).
+- RFC 8554, Leighton-Micali Hash-Based Signatures, *April 2019*
+    - LMS, LM-OTS and HSS algorithms and encodings; Appendix F test cases are used as KMS test vectors.
 - RFC 8998, ShangMi (SM) Cipher Suites for TLS 1.3
     - Describes SM4, defined by GB/T 32907-2016 (non-FIPS).
 

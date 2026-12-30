@@ -1332,6 +1332,7 @@ const fn is_pqc_algorithm(algo: Option<CryptographicAlgorithm>) -> bool {
                 | CryptographicAlgorithm::ConfigurableKEM
                 | CryptographicAlgorithm::X25519MLKEM768
                 | CryptographicAlgorithm::X448MLKEM1024
+                | CryptographicAlgorithm::HSS_LMS
                 | CryptographicAlgorithm::SLHDSA_SHA2_128s
                 | CryptographicAlgorithm::SLHDSA_SHA2_128f
                 | CryptographicAlgorithm::SLHDSA_SHA2_192s

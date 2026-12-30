@@ -1,0 +1,17 @@
+{
+  "_comment": "Sign with alg=ES384 on a P-256 key must return 400 — ES384 requires P-384 (RFC 7518 §3.4)",
+  "type": "expect_error",
+  "endpoint": "/v1/crypto/sign",
+  "setup_key": {
+    "kty": "EC",
+    "crv": "P-256",
+    "alg": "ES256"
+  },
+  "body": {
+    "kid": "$KID",
+    "alg": "ES384",
+    "data": "dGVzdA"
+  },
+  "expected_status": 400,
+  "expected_error": "bad_request"
+}

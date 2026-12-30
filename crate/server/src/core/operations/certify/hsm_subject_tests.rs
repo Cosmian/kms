@@ -203,6 +203,7 @@ impl HSM for KeyPairHsm {
                 rotate_name: None,
                 rotate_generation: None,
                 usage: None,
+                hss: None,
             }),
         )
     }
