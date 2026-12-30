@@ -7,9 +7,10 @@
 #USAGE flag "-m --mode <m>" env="BENCH_MODE" default="encrypt" help="bench:load mode" { choices "all" "encrypt" "key-creation" "sign-verify" "batch" }
 #USAGE flag "--criterion" env="BENCH_CRITERION" help="Also run the Criterion micro-benchmarks in every arm"
 #USAGE flag "-d --dir <d>" env="BENCH_AB_DIR" default="" help="Work directory outside the repository, kept between runs to reuse the base build (default: ~/.cache/kms-bench-ab)"
+#USAGE flag "--arms <list>" env="BENCH_AB_ARMS" default="" help="Comma-separated subset of deb,debnix,base,head (default: all of them with --deb, else base,head)"
+#USAGE flag "--reverse" env="BENCH_AB_REVERSE" help="Reverse the arm order in round 1 (and every odd round)"
 set -euo pipefail
 source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
-source "${MISE_CONFIG_ROOT}/.mise/lib/kms_server.sh"
 
 ROOT="${MISE_CONFIG_ROOT}"
 BASE="${usage_base_ref:?base_ref required}"
@@ -24,6 +25,29 @@ LOAD_ARGS=(--variant "${VARIANT}" --mode "${usage_mode:-encrypt}")
 [ "${usage_criterion:-}" = "true" ] && LOAD_ARGS+=(--criterion)
 
 [[ "${ROUNDS}" =~ ^[1-9][0-9]*$ ]] || print_error "--rounds must be a positive integer, got '${ROUNDS}'"
+
+# ── Arm selection (validated before any build) ───────────────────────────────
+ARM_LIST="${usage_arms:-}"
+if [ -z "${ARM_LIST}" ]; then
+  if [ -n "${DEB}" ]; then ARM_LIST="deb,debnix,base,head"; else ARM_LIST="base,head"; fi
+fi
+SELECTED=""
+has() { [[ " ${SELECTED} " == *" $1 "* ]]; }
+IFS=',' read -ra ARM_NAMES <<<"${ARM_LIST}"
+for a in "${ARM_NAMES[@]}"; do
+  case "${a}" in
+    deb | debnix) [ -n "${DEB}" ] || print_error "--arms ${a} needs --deb <version>" ;;
+    base | head) ;;
+    *) print_error "--arms: unknown arm '${a}' (expected deb, debnix, base or head)" ;;
+  esac
+  has "${a}" || SELECTED+=" ${a}"
+done
+read -ra SELECTED_ARMS <<<"${SELECTED}"
+((${#SELECTED_ARMS[@]} >= 2)) || print_error "--arms needs at least two distinct arms, got '${ARM_LIST}'"
+# Round 1 runs the arms in ARMS order (deb, debnix, base, head), every even round reversed; --reverse swaps the two.
+FLIP=0
+[ "${usage_reverse:-}" = "true" ] && FLIP=1
+
 require_cmd git
 require_cmd nix-shell "bench:load builds from source inside nix-shell (see perf-benchmark.yml)."
 require_cmd python3
@@ -55,8 +79,11 @@ B="src-${BASE//\//_}"
 N="src-HEAD"
 D="deb-${DEB}"
 DN="deb-${DEB}-nixclient"
-ARMS=("${B}|${WT}|src" "${N}|${ROOT}|src")
-if [ -n "${DEB}" ]; then ARMS=("${D}|${WT}|deb" "${DN}|${WT}|debnix" "${ARMS[@]}"); fi
+ARMS=()
+if has deb; then ARMS+=("${D}|${WT}|deb"); fi
+if has debnix; then ARMS+=("${DN}|${WT}|debnix"); fi
+if has base; then ARMS+=("${B}|${WT}|src"); fi
+if has head; then ARMS+=("${N}|${ROOT}|src"); fi
 
 run_arm() {
   local round="$1" label="$2" tree="$3" kind="$4"
@@ -79,7 +106,7 @@ run_arm() {
 
 for ((r = 1; r <= ROUNDS; r++)); do
   order=("${ARMS[@]}")
-  if ((r % 2 == 0)); then
+  if ((r % 2 == FLIP)); then
     order=()
     for ((i = ${#ARMS[@]} - 1; i >= 0; i--)); do order+=("${ARMS[i]}"); done
   fi
@@ -89,17 +116,10 @@ for ((r = 1; r <= ROUNDS; r++)); do
   done
 done
 
-# ── Pairwise reports: regression_report.py reads the folders over HTTP like package.cosmian.com ──
-PORT="$(kms_pick_free_port)"
-python3 -m http.server --bind 127.0.0.1 --directory "${AB}/www" "${PORT}" >/dev/null 2>&1 &
-HTTP_PID=$!
-trap 'kill "${HTTP_PID}" 2>/dev/null || true' EXIT
-wait_for_port 127.0.0.1 "${PORT}" 15 || print_error "report server did not start"
-
+# ── Pairwise reports, read from ${AB}/www by bench:compare --root ──
 compare() {
   local f="${OUT}/${1}_vs_${2}.md"
-  python3 "${ROOT}/.mise/scripts/bench/regression_report.py" "$1" "$2" \
-    --base-url "http://127.0.0.1:${PORT}" --threshold 5 --all --output "${f}" >/dev/null
+  mise run bench:compare "$1" "$2" 5 --root "${AB}/www" --all --output "${f}" >/dev/null
   {
     echo "### ${1} -> ${2}"
     grep -E 'compared 1 to 1' "${f}"
@@ -114,13 +134,11 @@ compare() {
   echo
 } >"${OUT}/summary.md"
 for ((r = 1; r <= ROUNDS; r++)); do
-  compare "${B}-r${r}" "${N}-r${r}" # code
-  if [ -n "${DEB}" ]; then
-    compare "${D}-r${r}" "${DN}-r${r}" # ckms build only (system OpenSSL -> nix-shell)
-    compare "${DN}-r${r}" "${B}-r${r}" # server packaging only (published package -> cargo build)
-    compare "${D}-r${r}" "${B}-r${r}"  # whole build pipeline
-    compare "${D}-r${r}" "${N}-r${r}"  # what the CI compare job measures
-  fi
+  if has base && has head; then compare "${B}-r${r}" "${N}-r${r}"; fi    # code
+  if has deb && has debnix; then compare "${D}-r${r}" "${DN}-r${r}"; fi  # ckms build only (system OpenSSL -> nix-shell)
+  if has debnix && has base; then compare "${DN}-r${r}" "${B}-r${r}"; fi # server packaging only (published package -> cargo build)
+  if has deb && has base; then compare "${D}-r${r}" "${B}-r${r}"; fi     # whole build pipeline
+  if has deb && has head; then compare "${D}-r${r}" "${N}-r${r}"; fi     # what the CI compare job measures
 done
 if ((ROUNDS > 1)); then
   for arm in "${ARMS[@]}"; do
