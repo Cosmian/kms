@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="820" height="404" viewBox="0 0 820 404" role="img" aria-labelledby="t d" class="d">
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="420" viewBox="0 0 820 420" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
-  <title id="t">Attribute extensions: Covercrypt values added to KMIP 2.1 attributes</title>
-  <desc id="d">The KMIP 2.1 specification defines 63 attributes and allows extensions with the 0x8880 prefix. The Eviden KMS extends the Key Format Type and Cryptographic Algorithm enumerations for Covercrypt and carries Covercrypt policies in vendor attributes.</desc>
+  <title id="t">Attribute extensions: Covercrypt and HSS/LMS values added to KMIP 2.1 attributes</title>
+  <desc id="d">The KMIP 2.1 specification defines 63 attributes and allows extensions with the 0x8880 prefix. The Eviden KMS extends the Key Format Type and Cryptographic Algorithm enumerations for Covercrypt, adds the HSS_LMS Cryptographic Algorithm for verify-only HSS/LMS public keys, and carries Covercrypt policies in vendor attributes.</desc>
   <defs>
     <style>
       .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
@@ -30,10 +30,10 @@
       <rect x="350" y="80" width="430" height="72" rx="10"/>
     </clipPath>
     <clipPath id="c2">
-      <rect x="350" y="176" width="430" height="56" rx="10"/>
+      <rect x="350" y="176" width="430" height="72" rx="10"/>
     </clipPath>
     <clipPath id="c3">
-      <rect x="350" y="256" width="430" height="104" rx="10"/>
+      <rect x="350" y="272" width="430" height="104" rx="10"/>
     </clipPath>
     <symbol id="i-doc" viewBox="0 0 24 24">
       <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -63,15 +63,15 @@
     </symbol>
   </defs>
   <g id="zones">
-    <rect class="zone" x="20" y="40" width="270" height="344" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
+    <rect class="zone" x="20" y="40" width="270" height="360" rx="14" fill="#f6f8fa" stroke="#6e7781"/>
     <text class="zl" x="32" y="60" fill="#6e7781">KMIP 2.1 SPECIFICATION</text>
-    <rect class="zone" x="330" y="40" width="470" height="344" rx="14" fill="#fff1ec" stroke="#f14611"/>
+    <rect class="zone" x="330" y="40" width="470" height="360" rx="14" fill="#fff1ec" stroke="#f14611"/>
     <text class="zl" x="342" y="60" fill="#f14611">EVIDEN KMS EXTENSIONS</text>
   </g>
   <g id="edges">
     <path class="edge hot" d="M274 108L350 108" marker-end="url(#ah-hot)"/>
     <path class="edge hot" d="M274 108H298Q306 108 306 116V196Q306 204 314 204H350" marker-end="url(#ah-hot)"/>
-    <path class="edge hot" d="M274 108H298Q306 108 306 116V276Q306 284 314 284H350" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M274 108H298Q306 108 306 116V292Q306 300 314 300H350" marker-end="url(#ah-hot)"/>
   </g>
   <g id="nodes">
     <rect x="36" y="80" width="238" height="104" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
@@ -86,19 +86,20 @@
     <text class="t" x="392" y="104">Key Format Type</text>
     <text class="s" x="392" y="122">CoverCryptSecretKey = 0x8880_000C</text>
     <text class="s" x="392" y="138">CoverCryptPublicKey = 0x8880_000D</text>
-    <rect x="350" y="176" width="430" height="56" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="350" y="176" width="430" height="72" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
     <rect x="350" y="176" width="430" height="4" fill="#f14611" clip-path="url(#c2)"/>
     <use href="#i-gear" x="364" y="184" width="20" height="20"/>
     <text class="t" x="392" y="200">Cryptographic Algorithm</text>
     <text class="s" x="392" y="218">CoverCrypt = 0x8880_0004</text>
-    <rect x="350" y="256" width="430" height="104" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
-    <rect x="350" y="256" width="430" height="4" fill="#f14611" clip-path="url(#c3)"/>
-    <use href="#i-lock" x="364" y="264" width="20" height="20"/>
-    <text class="t" x="392" y="280">Vendor Attributes</text>
-    <text class="s" x="392" y="298">Vendor Identification (default cosmian), name, value</text>
-    <text class="s" x="392" y="314">cover_crypt_policy: policy of the master keys</text>
-    <text class="s" x="392" y="330">cover_crypt_access_policy: access policy of a user key</text>
-    <text class="s" x="392" y="346">cover_crypt_attributes: used in Locate requests</text>
+    <text class="s" x="392" y="234">HSS_LMS = 0x8880_000A (verify-only, non-FIPS)</text>
+    <rect x="350" y="272" width="430" height="104" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="350" y="272" width="430" height="4" fill="#f14611" clip-path="url(#c3)"/>
+    <use href="#i-lock" x="364" y="280" width="20" height="20"/>
+    <text class="t" x="392" y="296">Vendor Attributes</text>
+    <text class="s" x="392" y="314">Vendor Identification (default cosmian), name, value</text>
+    <text class="s" x="392" y="330">cover_crypt_policy: policy of the master keys</text>
+    <text class="s" x="392" y="346">cover_crypt_access_policy: access policy of a user key</text>
+    <text class="s" x="392" y="362">cover_crypt_attributes: used in Locate requests</text>
   </g>
   <g id="labels">
   </g>

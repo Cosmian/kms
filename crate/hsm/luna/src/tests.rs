@@ -82,6 +82,14 @@ fn test_hsm_luna_all() -> HResult<()> {
     })
 }
 
+/// HSS/LMS needs a partition whose firmware implements `CKM_HSS` (PKCS#11 3.1); skipped otherwise.
+#[cfg(feature = "non-fips")]
+#[test]
+#[ignore = "Requires Linux, the Thales Luna Client and a Luna HSM partition"]
+fn test_hsm_luna_hss_sign_verify() -> HResult<()> {
+    scoped(shared::hss_sign_verify)
+}
+
 #[test]
 #[ignore = "Requires Linux, the Thales Luna Client and a Luna HSM partition"]
 fn test_hsm_luna_low_level_test() -> HResult<()> {

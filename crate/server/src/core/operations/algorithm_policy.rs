@@ -1067,8 +1067,11 @@ fn validate_algorithm(
             // If an allowlist is configured, they must still be explicitly allowed.
         }
         #[cfg(feature = "non-fips")]
-        CryptographicAlgorithm::ConfigurableKEM | CryptographicAlgorithm::X448MLKEM1024 => {
-            // Configurable KEM and X448MLKEM1024 are in-scope in non-FIPS mode only.
+        CryptographicAlgorithm::ConfigurableKEM
+        | CryptographicAlgorithm::X448MLKEM1024
+        | CryptographicAlgorithm::HSS_LMS => {
+            // Configurable KEM, X448MLKEM1024 and HSS/LMS (verify-only) are in-scope in
+            // non-FIPS mode only.
         }
         _ => {
             return deny(

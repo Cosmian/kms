@@ -36,7 +36,9 @@ use super::{
         signer_certificate, signer_infos,
     },
     cms_ffi::{CMS_BINARY, CMS_NOSMIMECAP},
-    scep_cms::{MemBio, SIGNER_DIGESTS, signer_digest},
+    drain_error_queue,
+    ffi::MemBio,
+    scep_cms::{SIGNER_DIGESTS, signer_digest},
 };
 use crate::{crypto_bail, crypto_error, error::result::CryptoResult};
 
@@ -569,8 +571,7 @@ pub fn verified_pkcs10(der: &[u8]) -> Result<Vec<u8>, Rejection> {
     let key = request
         .public_key()
         .map_err(|e| Rejection::bad_request(format!("PKCS#10 request public key: {e}")))?;
-    let valid = request
-        .verify(&key)
+    let valid = drain_error_queue(request.verify(&key))
         .map_err(|e| Rejection::new(STATUS_FAILED, FAIL_POP_FAILED, format!("POP: {e}")))?;
     if !valid {
         return Err(Rejection::new(
@@ -945,6 +946,7 @@ mod tests {
     use openssl::{
         asn1::Asn1Time,
         ec::{EcGroup, EcKey},
+        error::ErrorStack,
         rsa::Rsa,
         sign::Signer,
         x509::{X509Name, X509NameBuilder},
@@ -1110,6 +1112,27 @@ mod tests {
         let rejection = verified_pkcs10(&pkcs10("device", &key, &rsa_key())).unwrap_err();
         assert_eq!(rejection.status, STATUS_FAILED);
         assert_eq!(rejection.fail_info, FAIL_POP_FAILED);
+    }
+
+    /// A failed proof of possession leaves no error on the thread's OpenSSL error queue (#1888).
+    #[test]
+    fn pkcs10_pop_check_drains_the_error_queue() {
+        let key = rsa_key();
+        let valid = pkcs10("device", &key, &key);
+        let mut flipped = valid.clone();
+        *flipped.last_mut().unwrap() ^= 0x01;
+
+        drop(ErrorStack::get());
+        verified_pkcs10(&valid).unwrap();
+        assert!(ErrorStack::get().errors().is_empty());
+
+        let rejection = verified_pkcs10(&flipped).unwrap_err();
+        assert_eq!(rejection.fail_info, FAIL_POP_FAILED);
+        assert!(ErrorStack::get().errors().is_empty());
+
+        let rejection = verified_pkcs10(&valid[..valid.len() / 2]).unwrap_err();
+        assert_eq!(rejection.fail_info, FAIL_BAD_REQUEST);
+        assert!(ErrorStack::get().errors().is_empty());
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! Generates one `#[tokio::test]` per test vector (`manifest.toml` directory under `test_vectors`) into
 //! `$OUT_DIR/vector_tests.rs`, included by `vector_runner::tests`: adding a vector touches no shared file.
 //! The test name is `test_vec_<path under test_vectors, every non-alphanumeric character replaced by _>`;
-//! gating comes from the manifest (`non_fips`, `fips_only`, `ignore`, `custom_test`, see `TestManifest`).
+//! gating comes from the manifest (`non_fips`, `fips_only`, `ignore`, `custom_test`, `skip_windows`,
+//! see `TestManifest`).
 
 use std::{
     collections::BTreeMap,
@@ -26,6 +27,8 @@ struct Gating {
     ignore: Option<String>,
     #[serde(default)]
     custom_test: bool,
+    #[serde(default)]
+    skip_windows: Option<String>,
 }
 
 /// Vector directories under `dir`, keyed by their `/`-separated path relative to `root`.
@@ -95,6 +98,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         if gating.fips_only {
             code.push_str("#[cfg(not(feature = \"non-fips\"))]\n");
+        }
+        if let Some(reason) = gating.skip_windows {
+            writeln!(code, "// not on Windows: {reason}")?;
+            code.push_str("#[cfg(not(target_os = \"windows\"))]\n");
         }
         if let Some(reason) = gating.ignore {
             writeln!(code, "#[ignore = {reason:?}]")?;
