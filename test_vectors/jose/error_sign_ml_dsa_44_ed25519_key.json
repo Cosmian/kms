@@ -1,0 +1,17 @@
+{
+  "_comment": "Sign with alg=ML-DSA-44 on an Ed25519 key must return 400 — it used to return an Ed25519 signature labelled ML-DSA-44 (#1886)",
+  "type": "expect_error",
+  "endpoint": "/v1/crypto/sign",
+  "setup_key": {
+    "kty": "OKP",
+    "crv": "Ed25519",
+    "alg": "EdDSA"
+  },
+  "body": {
+    "kid": "$KID",
+    "alg": "ML-DSA-44",
+    "data": "dGVzdA"
+  },
+  "expected_status": 400,
+  "expected_error": "bad_request"
+}

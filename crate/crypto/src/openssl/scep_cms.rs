@@ -8,7 +8,6 @@
 
 use std::{
     ffi::{c_int, c_void},
-    marker::PhantomData,
     ptr,
 };
 
@@ -31,6 +30,7 @@ use super::{
         CMS_BINARY, CMS_NO_SIGNER_CERT_VERIFY, CMS_NOSMIMECAP, CMS_SignerInfo,
         attribute_string_bytes,
     },
+    ffi::{MemBio, ffi_error},
     oid::nid_of,
 };
 use crate::{crypto_bail, crypto_error, error::result::CryptoResult};
@@ -466,62 +466,6 @@ fn ensure_allowed(kind: &str, nid: Nid, allowed: &[Nid]) -> CryptoResult<()> {
     Ok(())
 }
 
-/// Owned memory BIO; `'a` is the lifetime of the buffer a read-only BIO reads from.
-pub(super) struct MemBio<'a>(pub(super) *mut openssl_sys::BIO, PhantomData<&'a [u8]>);
-
-impl MemBio<'static> {
-    #[expect(unsafe_code, reason = "OpenSSL CMS FFI for SCEP PKCS#7 handling")] // SAFETY: OpenSSL FFI; justified at each unsafe block
-    fn new() -> CryptoResult<Self> {
-        // SAFETY: `BIO_s_mem` returns a static method table; `BIO_new` takes it by pointer.
-        let p = unsafe { openssl_sys::BIO_new(openssl_sys::BIO_s_mem()) };
-        if p.is_null() {
-            crypto_bail!("BIO_new failed");
-        }
-        Ok(Self(p, PhantomData))
-    }
-}
-
-impl<'a> MemBio<'a> {
-    /// A read-only BIO over `data`.
-    #[expect(unsafe_code, reason = "OpenSSL CMS FFI for SCEP PKCS#7 handling")] // SAFETY: OpenSSL FFI; justified at each unsafe block
-    pub(super) fn over(data: &'a [u8]) -> CryptoResult<Self> {
-        let len = c_int::try_from(data.len())?;
-        // SAFETY: the BIO only reads `len` bytes from `data`, which outlives it (enforced by `'a`).
-        let p = unsafe { openssl_sys::BIO_new_mem_buf(data.as_ptr().cast::<c_void>(), len) };
-        if p.is_null() {
-            crypto_bail!("BIO_new_mem_buf failed");
-        }
-        Ok(Self(p, PhantomData))
-    }
-
-    #[expect(unsafe_code, reason = "OpenSSL CMS FFI for SCEP PKCS#7 handling")] // SAFETY: OpenSSL FFI; justified at each unsafe block
-    fn read_all(&self) -> Vec<u8> {
-        let mut out = Vec::new();
-        let mut buf = [0_u8; 4096];
-        loop {
-            // SAFETY: `self.0` is a valid BIO and `buf` is writable for `buf.len()` bytes.
-            let n =
-                unsafe { openssl_sys::BIO_read(self.0, buf.as_mut_ptr().cast::<c_void>(), 4096) };
-            let Ok(n) = usize::try_from(n) else { break };
-            if n == 0 {
-                break;
-            }
-            if let Some(chunk) = buf.get(..n) {
-                out.extend_from_slice(chunk);
-            }
-        }
-        out
-    }
-}
-
-impl Drop for MemBio<'_> {
-    #[expect(unsafe_code, reason = "OpenSSL CMS FFI for SCEP PKCS#7 handling")] // SAFETY: OpenSSL FFI; justified at each unsafe block
-    fn drop(&mut self) {
-        // SAFETY: pointer came from `BIO_new`/`BIO_new_mem_buf` and is freed exactly once.
-        unsafe { openssl_sys::BIO_free_all(self.0) };
-    }
-}
-
 /// Add a string-typed signed attribute.
 #[expect(unsafe_code, reason = "OpenSSL CMS FFI for SCEP PKCS#7 handling")] // SAFETY: OpenSSL FFI; justified at each unsafe block
 fn add_attr(
@@ -544,7 +488,9 @@ fn add_attr(
         )
     };
     if ok != 1 {
-        crypto_bail!("CMS_signed_add1_attr_by_OBJ failed for {oid}");
+        return Err(ffi_error(format_args!(
+            "CMS_signed_add1_attr_by_OBJ failed for {oid}"
+        )));
     }
     Ok(())
 }
@@ -731,7 +677,7 @@ pub fn parse_signed_pkimessage(der: &[u8]) -> CryptoResult<ParsedPkiMessage> {
     // SAFETY: `cms` is live; the returned stack is owned by it.
     let stack = unsafe { super::cms_ffi::CMS_get0_SignerInfos(cms.as_ptr()) };
     if stack.is_null() {
-        crypto_bail!("SCEP pkiMessage is not a CMS SignedData");
+        return Err(ffi_error("SCEP pkiMessage is not a CMS SignedData"));
     }
     // SAFETY: `stack` is a valid stack owned by `cms`.
     let count = unsafe { openssl_sys::OPENSSL_sk_num(stack) };
@@ -841,6 +787,7 @@ mod tests {
     use openssl_sys::CMS_PARTIAL;
 
     use super::*;
+    use crate::openssl::assert_leaves_error_queue_empty;
 
     #[test]
     fn oaep_without_parameters_means_sha1() {
@@ -919,6 +866,27 @@ mod tests {
         assert_eq!(parsed.content, envelope);
         let decrypted = decrypt_envelope(&parsed.content, &ca_key, &ca_cert).unwrap();
         assert_eq!(decrypted, csr_der);
+    }
+
+    #[test]
+    fn parse_drains_the_error_queue() {
+        let (cert, key) = self_signed("client");
+        let msg = build_signed_pkimessage(&cert, &key, b"payload", &request_attrs()).unwrap();
+        assert_leaves_error_queue_empty(|| parse_signed_pkimessage(&msg)).unwrap();
+
+        // ContentInfo { id-data, OCTET STRING "AB" }
+        let data = [
+            0x30, 0x11, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01, 0xa0,
+            0x04, 0x04, 0x02, 0x41, 0x42,
+        ];
+        let envelope = envelope_for_recipient(&cert, b"csr").unwrap();
+        for not_signed in [data.as_slice(), envelope.as_slice()] {
+            let err = assert_leaves_error_queue_empty(|| parse_signed_pkimessage(not_signed))
+                .unwrap_err();
+            assert!(err.to_string().contains("not a CMS SignedData"), "{err}");
+        }
+        let (_, truncated) = data.split_last().unwrap();
+        assert_leaves_error_queue_empty(|| parse_signed_pkimessage(truncated)).unwrap_err();
     }
 
     #[test]

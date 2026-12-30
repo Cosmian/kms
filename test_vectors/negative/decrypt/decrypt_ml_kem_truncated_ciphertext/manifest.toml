@@ -1,0 +1,35 @@
+name = "Negative: ML-KEM-768 Decrypt with a truncated ciphertext"
+description = "Decapsulating a 32-byte ciphertext with an ML-KEM-768 private key fails with Cryptographic_Failure; the same key then encapsulates and decapsulates normally"
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_keypair.json"
+assert_success = true
+
+[steps.capture]
+private_key_id = "PrivateKeyUniqueIdentifier"
+public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Decrypt"
+request = "step2_decrypt_truncated.json"
+assert_success = false
+assert_error_reason = "Cryptographic_Failure"
+assert_error_contains = "ML-KEM decapsulate"
+
+[[steps]]
+operation = "Encrypt"
+request = "step3_encapsulate.json"
+assert_success = true
+
+[steps.capture]
+shared_secret = "Data:kem_shared_secret"
+ciphertext = "Data:kem_encapsulation"
+
+[[steps]]
+operation = "Decrypt"
+request = "step4_decapsulate.json"
+assert_success = true
+
+[steps.assert_fields]
+Data = "{{shared_secret}}"

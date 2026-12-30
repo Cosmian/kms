@@ -1147,6 +1147,11 @@ Signing is always performed server-side.
 | `DELETE` | `/v1/{mount}/keys/{name}`        | `Revoke` (cascade) + `Destroy` (cascade, `remove=true`) | Every owned `PrivateKey` (+ linked `PublicKey`) and `SymmetricKey` **permanently deleted** | `_vault_transit:{name}` or `vault_transit:{name}`                                 | —                                                                                                            |
 | `POST`   | `/v1/{mount}/sign/{name}/{alg}`  | `Sign`                                                  | `PrivateKey` **used** (never exported); signature prefixed `vault:v1:`                     | `_vault_transit:{name}` (fallback `vault_transit:{name}`)                         | —                                                                                                            |
 
+`{alg}` (`hash_alg`) is `sha2-256`, `sha2-384` or `sha2-512` (aliases `sha-256`, `sha-384`, `sha-512`); any other
+value returns `400 Bad Request`. `GET` and `POST /v1/{mount}/keys/{name}` report the real key type, read from the
+public key: a P-521 or RSA-3072 key tagged as a transit key through KMIP is reported as `ecdsa-p521` or `rsa-3072`,
+and a key with no Vault type (another curve or RSA size) returns `400 Bad Request`.
+
 **Eviden KMS — PKI engine** (mount: `{vault_pki_mount}`, default `pki`):
 
 The PKI CA key is a server-level resource owned by the server admin (`default_username`).

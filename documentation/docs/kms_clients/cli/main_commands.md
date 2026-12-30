@@ -1915,7 +1915,7 @@ Manage post-quantum keys (ML-KEM, ML-DSA)
 
 **`enable`** [[10.1.3]](#1013-ckms-pqc-keys-enable)  Enable an object frozen by `disable`: it can be used again
 
-**`create`** [[10.1.4]](#1014-ckms-pqc-keys-create)  Create a new post-quantum key pair (ML-KEM or ML-DSA).
+**`create`** [[10.1.4]](#1014-ckms-pqc-keys-create)  Create a new post-quantum key pair (ML-KEM, ML-DSA, SLH-DSA, or HSS/LMS on an HSM).
 
 **`export`** [[10.1.5]](#1015-ckms-pqc-keys-export)  Export a key or secret data from the KMS
 
@@ -1984,20 +1984,25 @@ Enable an object frozen by `disable`: it can be used again
 
 ## 10.1.4 ckms pqc keys create
 
-Create a new post-quantum key pair (ML-KEM or ML-DSA).
+Create a new post-quantum key pair (ML-KEM, ML-DSA, SLH-DSA, or HSS/LMS on an HSM).
 
 ### Usage
-`ckms pqc keys create [options]`
+`ckms pqc keys create [options] [PRIVATE_KEY_ID]
+`
 ### Arguments
 `--algorithm [-a] <ALGORITHM>` The PQC algorithm to use
 
-Possible values:  `"ml-kem-512", "ml-kem-768", "ml-kem-1024", "ml-dsa-44", "ml-dsa-65", "ml-dsa-87", "x25519-ml-kem-768", "x448-ml-kem-1024", "slh-dsa-sha2-128s", "slh-dsa-sha2-128f", "slh-dsa-sha2-192s", "slh-dsa-sha2-192f", "slh-dsa-sha2-256s", "slh-dsa-sha2-256f", "slh-dsa-shake-128s", "slh-dsa-shake-128f", "slh-dsa-shake-192s", "slh-dsa-shake-192f", "slh-dsa-shake-256s", "slh-dsa-shake-256f", "ml-kem-512-p256", "ml-kem-768-p256", "ml-kem-512-curve25519", "ml-kem-768-curve25519"`
+Possible values:  `"ml-kem-512", "ml-kem-768", "ml-kem-1024", "ml-dsa-44", "ml-dsa-65", "ml-dsa-87", "x25519-ml-kem-768", "x448-ml-kem-1024", "slh-dsa-sha2-128s", "slh-dsa-sha2-128f", "slh-dsa-sha2-192s", "slh-dsa-sha2-192f", "slh-dsa-sha2-256s", "slh-dsa-sha2-256f", "slh-dsa-shake-128s", "slh-dsa-shake-128f", "slh-dsa-shake-192s", "slh-dsa-shake-192f", "slh-dsa-shake-256s", "slh-dsa-shake-256f", "ml-kem-512-p256", "ml-kem-768-p256", "ml-kem-512-curve25519", "ml-kem-768-curve25519", "hss-lms"`
 
 `--tag [-t] <TAG>` Tag to associate with the key pair. To specify multiple tags, use the option multiple times
 
 `--sensitive <SENSITIVE>` Sensitive: if set, the private key will not be exportable
 
 Possible values:  `"true", "false"` [default: `"false"`]
+
+`--hss-parameters <LEVELS>` HSS/LMS parameter set, required with `hss-lms`: the levels from top to bottom, comma-separated, each `<LMS type>/<LM-OTS type>` (IANA names), e.g. `LMS_SHA256_M32_H10/LMOTS_SHA256_N32_W4,LMS_SHA256_M32_H5/LMOTS_SHA256_N32_W8`
+
+` <PRIVATE_KEY_ID>` The HSM private key id `hsm::<slot>::<key id>`, required with `hss-lms` (HSS/LMS keys are only created on an HSM)
 
 `--enroll-keyset [-n] <ENROLL_KEYSET>` Enroll this key in a keyset so it can be addressed via `name@latest`,
 `name@first`, `name@N` syntax. The keyset name is set automatically to
@@ -4494,6 +4499,13 @@ where the bounds are Unix timestamps in seconds.
 `NAME` is a KMIP Date attribute, e.g. `ActivationDate`, `InitialDate`, `DeactivationDate`,
 `LastChangeDate` or `RotateDate` (case insensitive).
 To restrict several dates, use the option multiple times.
+
+`--maximum-items <N>` Return at most this many identifiers (KMIP `MaximumItems`).
+The server returns at most 1000 identifiers per request, whatever the value.
+When more objects may match, a hint with the next `--offset-items` is printed on stderr.
+
+`--offset-items <N>` Skip this many matching objects before the first returned one (KMIP `OffsetItems`).
+Use it with `--maximum-items` to page through the results.
 
 
 

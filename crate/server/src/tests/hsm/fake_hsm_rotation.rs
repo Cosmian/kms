@@ -195,6 +195,7 @@ fn metadata_of(key: &FakeKey) -> KeyMetadata {
         rotate_name,
         rotate_generation,
         usage: None,
+        hss: None,
     }
 }
 

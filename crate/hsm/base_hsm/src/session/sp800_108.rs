@@ -373,7 +373,7 @@ impl Session {
     }
 
     /// Read one boolean attribute; `None` when the token does not return it.
-    fn read_bool_attribute(
+    pub(super) fn read_bool_attribute(
         &self,
         handle: CK_OBJECT_HANDLE,
         type_: CK_ATTRIBUTE_TYPE,

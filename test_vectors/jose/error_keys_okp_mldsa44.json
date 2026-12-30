@@ -1,0 +1,11 @@
+{
+  "_comment": "Generate kty=OKP with alg=MLDSA44 must return 400 — it used to create an Ed25519 key labelled MLDSA44 (#1886, GHSA-h38w-xmr3-6vpw); ML-DSA-44 keys use kty=AKP (RFC 9964)",
+  "type": "expect_error",
+  "endpoint": "/v1/crypto/keys",
+  "body": {
+    "kty": "OKP",
+    "alg": "MLDSA44"
+  },
+  "expected_status": 400,
+  "expected_error": "bad_request"
+}

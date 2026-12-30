@@ -10,7 +10,9 @@
 //!   mac             — HS256 compute + correct/wrong MAC verify
 //!   `error_cases`    — unknown alg (422), bad key id (4xx), wrong key type
 //!   `rfc_vectors`    — RFC 7515 known-answer and known-key tests
+//!   `alg_key_binding` — `alg`/`enc` ↔ stored key binding, AKP ML-DSA-44 keys
 
+mod alg_key_binding;
 mod cek_kid;
 mod common;
 mod ecdh;

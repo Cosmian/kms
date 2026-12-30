@@ -2142,12 +2142,12 @@ configuration	table	row	expected
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Locate by Rotate Name and Rotate Latest	FAIL
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Locate by Rotate Name and Rotate Latest	FAIL
 2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Locate by Rotate Name and Rotate Latest	FAIL
-2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Batch: Decrypt with Ephemeral, then Encrypt of its output	FAIL
-2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Batch: Decrypt with Ephemeral, then Encrypt of its output	FAIL
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Batch: Decrypt with Ephemeral, then Encrypt of its output	FAIL
-2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Batch: Decrypt with Ephemeral, then Encrypt of its output	FAIL
-2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Batch: Decrypt with Ephemeral, then Encrypt of its output	FAIL
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Batch: Decrypt with Ephemeral, then Encrypt of its output	FAIL
+2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Batch: Decrypt with Ephemeral, then Encrypt of its output	OK
+2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Batch: Decrypt with Ephemeral, then Encrypt of its output	OK
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Batch: Decrypt with Ephemeral, then Encrypt of its output	OK
+2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Batch: Decrypt with Ephemeral, then Encrypt of its output	OK
+2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Batch: Decrypt with Ephemeral, then Encrypt of its output	OK
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Batch: Decrypt with Ephemeral, then Encrypt of its output	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Replacement links written by the client	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Replacement links written by the client	OK
 2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Replacement links written by the client	OK
@@ -2184,12 +2184,12 @@ configuration	table	row	expected
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Set Constraints: a Create outside them is refused	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Set Constraints: a Create outside them is refused	OK
 2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Set Constraints: a Create outside them is refused	OK
-2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Application Specific Information: two instances in one Create	FAIL
-2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: two instances in one Create	FAIL
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: two instances in one Create	FAIL
-2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Application Specific Information: two instances in one Create	FAIL
-2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: two instances in one Create	FAIL
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: two instances in one Create	FAIL
+2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Application Specific Information: two instances in one Create	OK
+2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: two instances in one Create	OK
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: two instances in one Create	OK
+2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Application Specific Information: two instances in one Create	OK
+2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: two instances in one Create	OK
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: two instances in one Create	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Application Specific Information: 1024 characters of Application Data	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: 1024 characters of Application Data	OK
 2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Application Specific Information: 1024 characters of Application Data	OK
@@ -2292,12 +2292,12 @@ configuration	table	row	expected
 2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: a key migrated to what the recipe says now	OK
 2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key migrated to what the recipe says now	OK
 2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: a key migrated to what the recipe says now	OK
-2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again inside the server	FAIL
-2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again inside the server	FAIL
-2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again inside the server	FAIL
-2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again inside the server	FAIL
-2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again inside the server	FAIL
-2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again inside the server	FAIL
+2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again inside the server	OK
+2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again inside the server	OK
+2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again inside the server	OK
+2.1 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again inside the server	OK
+2.1 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again inside the server	OK
+2.1 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again inside the server	OK
 2.0 TTLV/TLS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again through the program	OK
 2.0 TTLV/HTTPS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again through the program	OK
 2.0 JSON/HTTPS	Crypto-agility: changing keys and algorithms	Policy: data encrypted again through the program	OK

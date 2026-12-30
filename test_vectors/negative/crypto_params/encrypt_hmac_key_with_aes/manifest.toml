@@ -1,0 +1,24 @@
+name = "Negative: AES Encrypt and Decrypt Under An HMAC Key"
+description = "An HMAC-SHA256 key created with the Encrypt and Decrypt usage mask is still bound to HMAC: Encrypt and Decrypt naming AES-GCM are refused with Bad_Cryptographic_Parameters instead of running AES under the HMAC key (#1887, key separation)"
+
+[[steps]]
+operation = "Create"
+request = "step1_create_hmac_key.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Encrypt"
+request = "step2_encrypt_aes_gcm.json"
+assert_success = false
+assert_error_reason = "Bad_Cryptographic_Parameters"
+assert_error_contains = "a HMACSHA256 key cannot be used with the AES algorithm"
+
+[[steps]]
+operation = "Decrypt"
+request = "step3_decrypt_aes_gcm.json"
+assert_success = false
+assert_error_reason = "Bad_Cryptographic_Parameters"
+assert_error_contains = "a HMACSHA256 key cannot be used with the AES algorithm"

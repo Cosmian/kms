@@ -32,7 +32,7 @@ use cosmian_kms_server_database::reexport::{
         time_normalize,
     },
     cosmian_kms_crypto::openssl::{
-        kmip_certificate_to_openssl, kmip_private_key_to_openssl, oid::nid_of,
+        drain_error_queue, kmip_certificate_to_openssl, kmip_private_key_to_openssl, oid::nid_of,
     },
     cosmian_kms_interfaces::{ObjectHandle, ObjectWithMetadata},
 };
@@ -478,7 +478,7 @@ pub(crate) fn is_issued_by(cert: &X509, ca_cert: &X509) -> KResult<bool> {
     let ca_public_key = ca_cert.public_key()?;
     Ok(
         cert.issuer_name().to_der()? == ca_cert.subject_name().to_der()?
-            && cert.verify(&ca_public_key)?,
+            && drain_error_queue(cert.verify(&ca_public_key))?,
     )
 }
 
@@ -659,7 +659,29 @@ pub(crate) fn csr_matches_certificate_identity(csr: &X509Req, cert: &X509) -> KR
 
 #[cfg(test)]
 mod tests {
-    use super::san_entries;
+    use super::{is_issued_by, san_entries};
+    use crate::tests::x509_fixtures::{
+        assert_error_queue_empty, certificate, clear_error_queue, rsa_key,
+    };
+
+    /// A signature that does not verify is not the CA's, and leaves no error on the thread's
+    /// OpenSSL error queue (#1888).
+    #[test]
+    fn is_issued_by_drains_the_error_queue() {
+        let ca_key = rsa_key();
+        let ca = certificate("CA", &ca_key, None, None);
+        let other_ca = certificate("other CA", &ca_key, None, None);
+        let issued = certificate("leaf", &rsa_key(), Some((&ca, &ca_key)), None);
+        let forged = certificate("leaf", &rsa_key(), Some((&ca, &rsa_key())), None);
+
+        clear_error_queue();
+        assert!(is_issued_by(&issued, &ca).unwrap());
+        assert!(!is_issued_by(&forged, &ca).unwrap());
+        assert_error_queue_empty();
+        // another issuer name: no signature check
+        assert!(!is_issued_by(&issued, &other_ca).unwrap());
+        assert_error_queue_empty();
+    }
 
     // SAN = SEQUENCE { dNSName "a", dNSName "b" } and the same names in the other order
     const AB: [u8; 8] = [0x30, 0x06, 0x82, 0x01, b'a', 0x82, 0x01, b'b'];

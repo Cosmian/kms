@@ -72,9 +72,11 @@ ckms pqc keys create --algorithm slh-dsa-shake-256f --tag my-hash-signer
 ## Verifying LMS/HSS signatures (firmware and code signing)
 
 Firmware and code signers often use LMS or its multi-tree form HSS (NIST SP 800-208, RFC 8554): stateful
-hash-based signatures. The KMS verifies these signatures but never signs with them, and refuses HSS/LMS
-private keys: each LMS one-time key must be used once, which a replicated KMS cannot guarantee. Keep the
-signing key in the signer (an HSM or an offline tool that manages the state).
+hash-based signatures. The KMS verifies these signatures and refuses software HSS/LMS private keys: each LMS
+one-time key must be used once, which a replicated KMS cannot guarantee. It signs only with HSS keys generated
+and kept in an HSM that implements `CKM_HSS`, which manages the state: see
+[Signing with HSS/LMS keys kept in an HSM](../hsm_support/hsm_hss_lms_signing.md). Otherwise keep the signing key
+in the signer (an HSM or an offline tool that manages the state).
 
 ![Verifying an HSS/LMS firmware signature with ckms and the KMS](diagrams/pqc_migration_hss-lms-verify.svg)
 

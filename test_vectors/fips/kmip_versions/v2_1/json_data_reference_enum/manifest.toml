@@ -1,0 +1,17 @@
+name = "KMIP 2.1 JSON Data reference by Enumeration name"
+description = """
+Non-regression for #1852 over JSON: a Data Enumeration given by name ("Hash") designates the \
+Data output of an earlier Ephemeral Hash of the batch (KMIP 2.1 §7.9 Table 360).
+"""
+
+[[steps]]
+operation = "Hash (Ephemeral) + Hash (Data = Enumeration Hash)"
+request = "step1_batch.json"
+raw_request = true
+assert_success = true
+
+[steps.assert_count]
+Data = 1
+
+[steps.assert_fields]
+Data = "724C3797E1D47404BC5453EC2A53FA2A8DC06BF3A9F8E4CD82399BED8C7C4194"
