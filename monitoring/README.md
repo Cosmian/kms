@@ -242,6 +242,8 @@ row per profile (Spock lag in bytes and in seconds and link state, Galera size, 
 | Spock link: the slot has a consumer | `pg_replication_slots_active`, on the provider node | `SpockReplicationLinkDown` |
 | Spock lag in bytes | `pg_replication_slots_pg_wal_lsn_diff` | `SpockReplicationLagBytesHigh` |
 | Spock lag in seconds | `pg_walsender_replay_lag_seconds`, from [`postgres-exporter-queries.yaml`](postgres-exporter-queries.yaml) | `SpockReplicationLagSecondsHigh` |
+| Spock apply errors: a replicated transaction dropped (`transdiscard`) | `pg_spock_exception_log_last_error_timestamp_seconds`, from [`postgres-exporter-queries.yaml`](postgres-exporter-queries.yaml) | `SpockApplyError` |
+| Spock replication set: tables whose writes never leave the node | `pg_spock_replication_set_missing_tables`, from [`postgres-exporter-queries.yaml`](postgres-exporter-queries.yaml) | `SpockReplicationSetIncomplete` |
 | Galera node reachable | `mysql_up` | `GaleraNodeDown` |
 | Galera node state | `mysql_global_status_wsrep_local_state` (4 is Synced) | `GaleraNodeNotSynced` |
 | Galera cluster size | `mysql_global_status_wsrep_cluster_size` | `GaleraClusterSizeDropped` |
@@ -249,6 +251,10 @@ row per profile (Spock lag in bytes and in seconds and link state, Galera size, 
 
 Each node of a replication link exports what it provides: the slots of Spock live on the provider node, so one
 exporter per node covers both directions of a two-region pair.
+
+The last two rows catch failures in which the slot stays active and the lag stays low while rows are missing in
+the other region (see "Health is not convergence" in the multi-region page). They read `spock.exception_log` and
+`spock.replication_set_table`, which `pg_monitor` cannot read: grant them to the exporter role on each node (see below).
 
 ### Run it against the pgedge pair
 
@@ -277,7 +283,18 @@ PG_MONITOR_PASSWORD=<password>
 ```
 
 On the demo nodes the `kms` superuser works. Elsewhere, create a dedicated role on each node (roles are not
-replicated): `CREATE ROLE exporter LOGIN PASSWORD '<password>' IN ROLE pg_monitor;`.
+replicated):
+
+```sql
+CREATE ROLE exporter LOGIN PASSWORD '<password>' IN ROLE pg_monitor;
+-- Spock apply errors and replication-set completeness (not readable by pg_monitor)
+GRANT USAGE ON SCHEMA spock TO exporter;
+GRANT SELECT ON spock.exception_log, spock.replication_set_table TO exporter;
+```
+
+Without these grants, postgres_exporter logs a permission error for the two Spock queries, the alerts
+`SpockApplyError` and `SpockReplicationSetIncomplete` cannot fire, and `PostgresExporterScrapeError` warns
+after 10 minutes.
 
 ```bash
 # 3. Start the stack: the script connects the containers named in PG_NODE_n_URI to the

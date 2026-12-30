@@ -1342,6 +1342,31 @@ Options:
 
           [default: 24]
 
+      --crl-revocation-check-minutes <CRL_REVOCATION_CHECK_MINUTES>
+          How often (in minutes) the background CRL scheduler checks, between two
+          `crl_refresh_check_hours` runs, that every stored CRL lists exactly the
+          certificates revoked in the database, and regenerates one that does not.
+
+          This bounds how long a CRL can miss a revocation that reached this node by
+          replication: a revocation served by a follower region, or a CRL published by a
+          leader that restarted before its database caught up. Each check reads the
+          revoked certificates of every issuer that has a stored CRL.
+
+          When non-zero, the scheduler also skips its run at startup: its first run
+          comes one check period later, so that a node does not regenerate CRLs from a
+          database that has not caught up with replication yet. A value above
+          `crl_refresh_check_hours` is capped at it.
+
+          0 disables both: the scheduler then runs at startup and every
+          `crl_refresh_check_hours` only.
+          Has no effect when the scheduler itself is disabled (see
+          `crl_refresh_check_hours`) or on a `follower` region.
+
+          Valid range: 0–1440 when set via the CLI flag.
+          Default when unset: 5 in a multi-region deployment (`region_role = "follower"`
+          or `region_id` set), 0 otherwise, so a single-region server keeps its
+          startup run and hourly schedule.
+
       --ocsp-enabled
           Enable the OCSP responder endpoint at `GET /ocsp/{encoded_request}` and `POST /ocsp/`.
 
