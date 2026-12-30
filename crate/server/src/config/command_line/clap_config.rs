@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
-    AuditConfig, AuthVerifierConfig, CmcConfig, CrlConfig, EstConfig, GoogleCseConfig, HsmConfig,
-    HttpConfig, IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig, MainDBConfig, OcspConfig,
-    OpaConfig, RolesConfig, ScepConfig, TspConfig, WorkspaceConfig,
+    AuditConfig, AuthVerifierConfig, CmcConfig, CrlConfig, EstConfig, EventsConfig,
+    GoogleCseConfig, HsmConfig, HttpConfig, IdpAuthConfig, JwksEndpointConfig, KmipPolicyConfig,
+    MainDBConfig, OcspConfig, OpaConfig, RolesConfig, ScepConfig, TspConfig, WorkspaceConfig,
     kv_config::KvConfig,
     logging::LoggingConfig,
     ui_config::UiConfig,
@@ -191,6 +191,7 @@ impl Default for ClapConfig {
             kv: KvConfig::default(),
             audit: AuditConfig::default(),
             crl: CrlConfig::default(),
+            events: EventsConfig::default(),
             ocsp: OcspConfig::default(),
             est: EstConfig::default(),
             scep: ScepConfig::default(),
@@ -520,6 +521,11 @@ pub struct ClapConfig {
     #[clap(flatten)]
     #[serde(rename = "audit")]
     pub audit: AuditConfig,
+
+    /// Key lifecycle event notifications (webhooks).
+    #[clap(flatten)]
+    #[serde(rename = "events")]
+    pub events: EventsConfig,
 
     /// CRL (Certificate Revocation List) lifecycle settings.
     #[command(flatten)]
@@ -1109,6 +1115,7 @@ impl fmt::Debug for ClapConfig {
             x
         };
         let x = x.field("audit", &self.audit);
+        let x = x.field("events", &self.events);
 
         x.finish_non_exhaustive()
     }
@@ -1116,7 +1123,8 @@ impl fmt::Debug for ClapConfig {
 
 /// Command-line flags that carry a secret; the same value is available from the matching
 /// `KMS_*` environment variable and from the configuration file, which `ps` does not show.
-const SECRET_FLAGS: [&str; 11] = [
+const SECRET_FLAGS: [&str; 12] = [
+    "--events-signing-secret",
     "--hsm-password",
     "--ceremony-secret",
     "--proxy-basic-auth-password",

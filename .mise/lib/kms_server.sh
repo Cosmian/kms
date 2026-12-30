@@ -49,9 +49,17 @@ _KMS_TMP_DIR=""
 # Pick a free TCP port on localhost. Uses Python to bind to port 0 and read
 # back the OS-assigned port — same strategy as Rust's allocate_dynamic_port().
 # Collision-free even when multiple KMS repos run tests concurrently.
+# The OS can hand back the same free port twice in a row, so ports already
+# returned to this shell ($$ is the script PID, also inside $(...)) are skipped.
 # Usage: port=$(kms_pick_free_port)
 kms_pick_free_port() {
-  python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()'
+  local picked="${TMPDIR:-/tmp}/kms-picked-ports-$$" port
+  while :; do
+    port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
+    grep -qx "${port}" "${picked}" 2>/dev/null || break
+  done
+  echo "${port}" >>"${picked}"
+  echo "${port}"
 }
 
 # Write a minimal KMS server TOML config for testing.

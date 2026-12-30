@@ -2,6 +2,7 @@ mod application_specific_information;
 mod audit_middleware;
 mod azure_ekm;
 mod bulk_encrypt_decrypt_tests;
+mod certificate_expiry_tests;
 mod certificate_metadata_tests;
 mod certify_default_ca_tests;
 #[cfg(feature = "non-fips")]
@@ -14,6 +15,7 @@ mod curve_25519_tests;
 mod derive_key_tests;
 mod ekm_provider;
 mod enrollment_tests;
+mod events_tests;
 pub(crate) mod google_cse;
 mod health_endpoint;
 mod hsm;

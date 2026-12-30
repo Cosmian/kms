@@ -56,9 +56,9 @@ pub(super) async fn test_hsm_keyset_rotation() -> KResult<()> {
 
     let mut created = Vec::new();
     info!("HSM keyset rotation: AES keyset");
-    aes_keyset(&kms, slot, &mut created).await?;
+    Box::pin(aes_keyset(&kms, slot, &mut created)).await?;
     info!("HSM keyset rotation: RSA key pair keyset");
-    key_pair_keyset(&kms, slot, &mut created).await?;
+    Box::pin(key_pair_keyset(&kms, slot, &mut created)).await?;
     info!("HSM keyset rotation: rotation schedule");
     schedule(&kms, slot, &mut created).await?;
 

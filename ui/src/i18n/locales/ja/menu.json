@@ -137,6 +137,7 @@
     "certificates/certs/revoke": "失効",
     "certificates/certs/destroy": "破棄",
     "certificates/certs/validate": "検証",
+    "certificates/certs/expiry": "有効期限",
     "certificates/certs/generate-crl": "CRL ダウンロード",
     "certificates/certs/generate-csr": "CSR 生成",
     "certificates/certs/timestamp": "タイムスタンプ",
@@ -181,5 +182,6 @@
     "cc/keys/destroy": "破棄",
     "cc/encrypt": "暗号化",
     "cc/decrypt": "復号",
-    "cc/access-structure": "アクセス構造"
+    "cc/access-structure": "アクセス構造",
+    "events": "イベント"
 }
