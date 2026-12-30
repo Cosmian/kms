@@ -31,7 +31,7 @@ are skipped because the underlying algorithm is not FIPS 140-3 approved:
 | `derive-key-flow`           | NIST SP 800-108 double pipeline mode                                                                                                                   | NIST800-108-DPI is not a FIPS service                  |
 | `derive-key-flow`           | ENCRYPT in ECB mode / not whole AES blocks                                                                                                             | ENCRYPT derivation is non-FIPS only                    |
 | `derive-key-flow`           | AWS Signature V4 signing key                                                                                                                           | AWS Signature V4 derivation is non-FIPS only           |
-| `unified-surfaces`          | FPE-FF1 dynamic alphabet round-trip and odd-length tweak rejection                                                                                     | FPE-FF1 is a non-FIPS algorithm                        |
+| `unified-surfaces`          | keeps required HSS/LMS fields outside the collapsed section on PQC create; FPE-FF1 dynamic alphabet round-trip and odd-length tweak rejection          | HSS/LMS and FPE-FF1 are non-FIPS algorithms            |
 
 `symmetric-encrypt-decrypt` also has one test that runs only in FIPS mode: it checks that neither form offers
 AES-CTR, AES-CFB, AES-OFB or AES-CCM.

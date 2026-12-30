@@ -53,6 +53,16 @@ test.describe("Unified Create / Import (/ui/create-import)", () => {
         // Fell back safely to the Symmetric create form.
         await expect(page.getByTestId("sym-algorithm-select")).toBeVisible();
     });
+
+    test("keeps required HSS/LMS fields outside the collapsed section on PQC create", async ({ page }) => {
+        test.skip(FIPS_MODE, "HSS/LMS is non-FIPS only");
+        await gotoAndWait(page, "/ui/create-import?tab=create&family=pqc");
+        await selectOption(page, "pqc-algorithm-select", "HSS/LMS (HSM only)");
+        await expect(page.getByTestId("pqc-hss-private-key-id")).toBeVisible();
+        await expect(page.getByTestId("pqc-hss-parameters")).toBeVisible();
+        // Rare KMIP fields remain collapsed.
+        await expect(page.getByTestId("activation-date")).toBeHidden();
+    });
 });
 
 test.describe("Verb-first Crypto Studio (/ui/crypto-studio)", () => {
