@@ -82,6 +82,16 @@ describe("HeaderActions", () => {
         expect(onLogout).toHaveBeenCalledTimes(1);
     });
 
+    it("shows only the workload of a SPIFFE ID on the button and the full ID in the menu", async () => {
+        const spiffeId = "spiffe://prod.example.org/ns/key-management/sa/kms-operator";
+        smokeRender(<HeaderActions {...baseProps({ authMethod: "SPIFFE", userId: spiffeId })} />);
+
+        expect(screen.getByTestId("session-user-tag")).toHaveTextContent(/^kms-operator$/);
+        expect(screen.getByTestId("user-menu-trigger")).toHaveAccessibleName(`User menu: ${spiffeId}`);
+        fireEvent.click(screen.getByTestId("user-menu-trigger"));
+        await waitFor(() => expect(screen.getByTestId("user-menu-identity")).toHaveTextContent(spiffeId));
+    });
+
     it("omits Logout in User menu when authMethod is None without onCertLogout, and supports onCertLogout for CERT", async () => {
         const { unmount } = smokeRender(<HeaderActions {...baseProps({ authMethod: "None", currentUser: "admin" })} />);
         expect(screen.getByTestId("current-user-tag")).toHaveTextContent("admin");

@@ -20,7 +20,14 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SUPPORTED_LOCALES, type SupportedLocale } from "../../i18n";
 import { LOCALE_REGISTRY } from "../../i18n/localeRegistry";
-import { isCryptoOfficerStatus, isPrivilegedUser, resolveCoRoleState, userInitials, type CryptoOfficerStatus } from "../../utils/userMenu";
+import {
+    isCryptoOfficerStatus,
+    isPrivilegedUser,
+    resolveCoRoleState,
+    userButtonLabel,
+    userInitials,
+    type CryptoOfficerStatus,
+} from "../../utils/userMenu";
 import { AuthMethod, DOCS_BASE_URL, getNoTTLVRequest } from "../../utils/utils";
 import LanguageSwitcher from "../common/LanguageSwitcher";
 
@@ -446,7 +453,7 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                                 className="hidden max-w-[150px] truncate text-sm font-medium sm:inline"
                                 data-testid={isSessionAuth ? "session-user-tag" : "current-user-tag"}
                             >
-                                {displayUser}
+                                {userButtonLabel(displayUser)}
                             </span>
                         )}
                         <DownOutlined className="shrink-0 text-[10px] opacity-65" aria-hidden="true" />

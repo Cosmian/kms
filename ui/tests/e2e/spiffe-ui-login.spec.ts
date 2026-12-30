@@ -56,6 +56,9 @@ test.describe("SPIFFE JWT-SVID Web UI session", () => {
         expect(login.status()).toBe(200);
 
         await page.goto(`${KMS_URL}/ui/locate`, { waitUntil: "domcontentloaded" });
-        await expect(page.getByTestId("session-user-tag")).toContainText(EXPECTED_SPIFFE_ID);
+        // The button shows the workload (last path segment); the menu shows the full SPIFFE ID.
+        await expect(page.getByTestId("session-user-tag")).toHaveText(EXPECTED_SPIFFE_ID.split("/").filter(Boolean).pop() ?? "");
+        await page.getByTestId("user-menu-trigger").click();
+        await expect(page.getByTestId("user-menu-identity")).toContainText(EXPECTED_SPIFFE_ID);
     });
 });

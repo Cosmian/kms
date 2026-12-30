@@ -2,7 +2,7 @@
 
 ### Web UI
 
-- User menu: the avatar now shows the user's initials (falling back to the user icon), and opening the menu displays a compact permissions checklist above Logout (create permission refreshed on open, Crypto Officer status via `/access/crypto_officer/status` when configured on the server, and privileged user indicator).
+- User menu: the avatar now shows the user's initials (falling back to the user icon), and opening the menu displays a compact permissions checklist above Logout (create permission refreshed on open, Crypto Officer status via `/access/crypto_officer/status` when configured on the server, and privileged user indicator). For SPIFFE IDs the button shows the workload (last path segment), with the full ID in the menu.
 - Help menu and optional tour: replaced the redundant Quick jump entry in the `?` Help menu with a **New features** item that launches an optional guided tour (central welcome card with a "Close" button, followed by four steps covering `Ctrl+K`, the utility icons, the user menu, and the footer HSM indicator — including a temporary example preview when no HSM is configured).
 - White-label branding: added an optional `shortTitle` field in `branding.json` for the compact header label below `1920 px` (falling back to `logoAlt` when customized).
 
