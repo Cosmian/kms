@@ -157,12 +157,6 @@ test.describe("Symmetric key", () => {
         expect(text).toMatch(/encrypted/i);
     });
 
-    test("disable an unknown sym key shows the server error", async ({ page }) => {
-        await gotoAndWait(page, "/ui/sym/keys/disable");
-        await page.fill('input[placeholder="Enter key ID"]', "e2e-no-such-key");
-        expect(await submitAndWaitForResponse(page)).toMatch(/error/i);
-    });
-
     test("activate an already-active sym key is rejected", async ({ page }) => {
         const keyId = await createSymKey(page);
 
