@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="324" viewBox="0 0 820 324" role="img" aria-labelledby="t d" class="d">
+  <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
+  <title id="t">HSS/LMS keys generated, kept and used inside the HSM</title>
+  <desc id="d">ckms or the Web UI sends KMIP CreateKeyPair and Sign to a non-FIPS KMS, which calls the HSM over PKCS#11 with CKM_HSS_KEY_PAIR_GEN and CKM_HSS. The HSS private key stays in the HSM, sensitive, non-extractable and non-copyable, and the HSM keeps the one-time-key counter that the KMS reports as Usage Limits. The Raw public key can be exported to offline verifiers.</desc>
+  <defs>
+    <style>
+      .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
+      .t{font-size:14px;font-weight:600}
+      .s{font-size:12.5px;fill:#57606a}
+      .lbl{font-size:13px;font-weight:500}
+      .zone{fill-opacity:.45;stroke-dasharray:6 4;stroke-width:1.5}
+      .zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+      .edge{fill:none;stroke:#57606a;stroke-width:1.6}
+      .hot{stroke:#f14611;stroke-width:2}
+      .pill{fill:#fff;stroke:#d0d7de}
+    </style>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="b"/>
+      <feOffset in="b" dy="1" result="o"/>
+      <feComponentTransfer in="o" result="a">
+        <feFuncA type="linear" slope=".18"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode in="a"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <marker id="ah" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#57606a"/>
+    </marker>
+    <marker id="ah-hot" viewBox="0 0 9 8" refX="9" refY="4" markerWidth="9" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M0 0L9 4L0 8z" fill="#f14611"/>
+    </marker>
+    <symbol id="i-cloud" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7.5 18.5a4 4 0 0 1-.4-7.98A5.5 5.5 0 0 1 17.7 9.6 4.45 4.45 0 0 1 17 18.5z"/>
+      </g>
+    </symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 3h8l4 4v14H6z"/>
+        <path d="M14 3v4h4M9 12h6M9 15.5h6"/>
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="5.5"/>
+        <circle cx="12" cy="12" r="2.2"/>
+        <path d="M12 3v3.5M12 17.5V21M3 12h3.5M17.5 12H21M5.6 5.6l2.4 2.4M16 16l2.4 2.4M5.6 18.4L8 16M16 8l2.4-2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-key" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="8" cy="12" r="3.6"/>
+        <path d="M11.6 12H21M18 12v3M15 12v2.4"/>
+      </g>
+    </symbol>
+    <symbol id="i-kms" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="4" width="16" height="16" rx="3"/>
+        <circle cx="12" cy="10.5" r="2.3"/>
+        <path d="M12 12.8V17M12 15h2"/>
+      </g>
+    </symbol>
+  <symbol id="i-hsm" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="6" y="6" width="12" height="12" rx="1.5"/>
+        <rect x="9.5" y="9.5" width="5" height="5" rx=".8"/>
+        <path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>
+      </g>
+    </symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24">
+      <g fill="none" stroke="#1a1a1a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2"/>
+        <path d="M7 9.5l3 2.5-3 2.5M12.5 15H17"/>
+      </g>
+    </symbol>
+
+    <clipPath id="c1">
+      <rect x="8" y="70" width="176" height="100" rx="10"/>
+    </clipPath>
+    <clipPath id="c2">
+      <rect x="256" y="70" width="200" height="100" rx="10"/>
+    </clipPath>
+    <clipPath id="c3">
+      <rect x="560" y="52" width="252" height="136" rx="10"/>
+    </clipPath>
+    <clipPath id="c4">
+      <rect x="256" y="236" width="200" height="72" rx="10"/>
+    </clipPath>
+  </defs>
+  <g id="edges">
+    <path class="edge hot" d="M184 120L256 120" marker-end="url(#ah-hot)"/>
+    <path class="edge hot" d="M456 120L560 120" marker-end="url(#ah-hot)"/>
+    <path class="edge" d="M356 170L356 236" marker-end="url(#ah)"/>
+  </g>
+  <g id="nodes">
+    <rect x="8" y="70" width="176" height="100" rx="10" fill="#e8f0fb" stroke="#1565c0" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="8" y="70" width="176" height="4" fill="#1565c0" clip-path="url(#c1)"/>
+    <use href="#i-terminal" x="86" y="80" width="20" height="20"/>
+    <rect x="256" y="70" width="200" height="100" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="256" y="70" width="200" height="4" fill="#f14611" clip-path="url(#c2)"/>
+    <use href="#i-kms" x="346" y="80" width="20" height="20"/>
+    <rect x="560" y="52" width="252" height="136" rx="10" fill="#eceff1" stroke="#37474f" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="560" y="52" width="252" height="4" fill="#37474f" clip-path="url(#c3)"/>
+    <use href="#i-hsm" x="676" y="62" width="20" height="20"/>
+    <rect x="256" y="236" width="200" height="72" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="256" y="236" width="200" height="4" fill="#6e7781" clip-path="url(#c4)"/>
+    <use href="#i-doc" x="346" y="246" width="20" height="20"/>
+  </g>
+  <g id="labels">
+    <text class="t" x="96" y="118" text-anchor="middle">ckms / Web UI</text>
+    <text class="s" x="96" y="134" text-anchor="middle">pqc keys create -a hss-lms<tspan x="96" dy="16">pqc sign</tspan></text>
+    <text class="t" x="356" y="118" text-anchor="middle">Eviden KMS</text>
+    <text class="s" x="356" y="134" text-anchor="middle">non-FIPS build<tspan x="356" dy="16">Usage Limits = keys left</tspan></text>
+    <text class="t" x="686" y="100" text-anchor="middle">HSM (CKM_HSS)</text>
+    <text class="s" x="686" y="116" text-anchor="middle">HSS private key<tspan x="686" dy="16">sensitive, non-extractable,</tspan><tspan x="686" dy="16">non-copyable; one-time-key counter</tspan></text>
+    <text class="t" x="356" y="284" text-anchor="middle">Offline verifier</text>
+    <text class="s" x="356" y="300" text-anchor="middle">exported Raw public key</text>
+    <rect x="188" y="88" width="64" height="20" rx="9" fill="#ffffff" stroke="#d0d7de"/>
+    <text class="lbl" x="220" y="103" text-anchor="middle">KMIP</text>
+    <rect x="468" y="88" width="80" height="20" rx="9" fill="#ffffff" stroke="#d0d7de"/>
+    <text class="lbl" x="508" y="103" text-anchor="middle">PKCS#11</text>
+    <rect x="364" y="194" width="60" height="20" rx="9" fill="#ffffff" stroke="#d0d7de"/>
+    <text class="lbl" x="394" y="209" text-anchor="middle">Export</text>
+  </g>
+</svg>

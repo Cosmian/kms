@@ -15,6 +15,7 @@ questionnaires and RFP answers. Each row links to the page that documents the ca
 | `PQC` KMIP policy preset: refuses classical asymmetric keys, AES below 256 bits and hashes below SHA-384, including stored keys on use | Available | [KMIP algorithm policy](cryptographic_algorithms/kmip_policy.md#what-the-pqc-policy-enforces) |
 | Audit log checkpoints signed with ML-DSA (`--audit-signing-key`) | Available | [Audit logs](../configuration/audit-logs.md) |
 | HSS/LMS (NIST SP 800-208) signature verification, verify-only, non-FIPS builds | Available | [HSS/LMS](cryptographic_algorithms/algorithms.md#hsslms--stateful-hash-based-signature-verification) |
+| HSS/LMS signing with keys generated and kept in an HSM (PKCS#11 3.1 `CKM_HSS`), non-FIPS builds | Available | [HSS/LMS signing in an HSM](../hsm_support/hsm_hss_lms_signing.md) |
 | Cryptographic bill of materials (CBOM) of the build | Available | [CBOM](audit/cbom.md) |
 | Migration procedure (hybrid KEM, ML-DSA and SLH-DSA signing, PQC certificate authority, enforcement) | Documented | [Migrating to post-quantum cryptography](../use_cases/pqc_migration.md) |
 
