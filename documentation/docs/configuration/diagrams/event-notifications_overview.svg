@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="820" height="408" viewBox="0 0 820 408" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
   <title id="t">Event notifications: what runs inside the KMS server and what sits outside</title>
-  <desc id="d">KMIP operations and the scheduled rotation job inside the KMS server queue events in memory; the dispatcher, also inside the server, posts signed CloudEvents over HTTPS to the webhooks outside it. A Crypto Officer manages subscriptions through the REST API, and subscriptions, dead letters and expiry warnings live in the database.</desc>
+  <desc id="d">KMIP operations and the scheduled rotation and certificate expiry jobs inside the KMS server queue events in memory; the dispatcher, also inside the server, posts signed CloudEvents over HTTPS to the webhooks outside it. A Crypto Officer manages subscriptions through the REST API, and subscriptions, dead letters and expiry warnings live in the database.</desc>
   <defs>
     <style>
       .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
@@ -126,8 +126,8 @@
     <text class="s" x="252" y="224" text-anchor="middle">/events/*</text>
     <rect x="340" y="172" width="128" height="80" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
     <use href="#i-clock" x="394" y="182" width="20" height="20"/>
-    <text class="t" x="404" y="220" text-anchor="middle">Rotation job</text>
-    <text class="s" x="404" y="238" text-anchor="middle">scheduled</text>
+    <text class="t" x="404" y="220" text-anchor="middle">Scheduled jobs</text>
+    <text class="s" x="404" y="238" text-anchor="middle">rotation, cert expiry</text>
     <rect x="668" y="44" width="144" height="96" rx="10" fill="#f6f8fa" stroke="#6e7781" stroke-width="1.5" filter="url(#sh)"/>
     <use href="#i-server" x="730" y="54" width="20" height="20"/>
     <text class="t" x="740" y="92" text-anchor="middle">Webhooks</text>

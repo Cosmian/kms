@@ -13,3 +13,4 @@
 ## Documentation
 
 - New page [Key lifecycle event notifications](documentation/docs/configuration/event-notifications.md).
+- The README and documentation home feature table and the introduction diagram list the signed CloudEvents webhooks under Operations.

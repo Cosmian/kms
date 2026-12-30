@@ -178,9 +178,9 @@
     <rect x="580" y="352" width="228" height="96" rx="10" fill="#fff1ec" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
     <use href="#i-gear" x="594" y="366" width="20" height="20"/>
     <text class="t" x="622" y="382">Operations</text>
-    <text class="s" x="594" y="404">CLI · Web UI · OpenAPI</text>
-    <text class="s" x="594" y="420">HA, clusters, multi-region</text>
-    <text class="s" x="594" y="436">OpenTelemetry · auto-rotation</text>
+    <text class="s" x="594" y="404">CLI · Web UI · OpenAPI · OTel</text>
+    <text class="s" x="594" y="420">HA · multi-region · rotation</text>
+    <text class="s" x="594" y="436">Signed CloudEvents webhooks</text>
     <rect x="580" y="464" width="228" height="96" rx="10" fill="#e6f3f5" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
     <use href="#i-db" x="594" y="478" width="20" height="20"/>
     <text class="t" x="622" y="494">Database backends</text>
