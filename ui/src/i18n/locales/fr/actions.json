@@ -2490,5 +2490,20 @@
             "safe": "Sûr",
             "unknown": "Inconnu"
         }
+    },
+    "createImport": {
+        "title": "Créer ou importer un objet",
+        "subtitle": "Créez une nouvelle clé cryptographique ou importez un matériel de clé ou un certificat existant.",
+        "tabCreate": "Créer une clé",
+        "tabImport": "Importer un objet",
+        "familySym": "Symétrique",
+        "familyRsa": "RSA",
+        "familyEc": "Courbes elliptiques",
+        "familyPqc": "PQC",
+        "familyPgp": "OpenPGP",
+        "familyFpe": "FPE (FF1)",
+        "familyCertificate": "Certificat",
+        "accessDeniedTitle": "Permission de création requise",
+        "accessDeniedDescription": "Votre compte ne dispose pas de la permission KMIP Create sur ce serveur. Contactez un administrateur pour créer ou importer des objets."
     }
 }

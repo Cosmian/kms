@@ -49,5 +49,6 @@
     "fileTooLarge": "文件过大（{{size}}）。最大允许大小为 {{max}}。",
     "errorPrefix": "错误：",
     "true": "真",
-    "false": "假"
+    "false": "假",
+    "advancedOptions": "高级 KMIP 与轮换选项"
 }

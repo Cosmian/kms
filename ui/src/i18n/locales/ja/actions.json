@@ -2490,5 +2490,20 @@
             "safe": "安全",
             "unknown": "不明"
         }
+    },
+    "createImport": {
+        "title": "オブジェクトの作成・インポート",
+        "subtitle": "新しい暗号鍵を作成するか、既存の鍵マテリアルや証明書をインポートします。",
+        "tabCreate": "鍵を作成",
+        "tabImport": "既存オブジェクトをインポート",
+        "familySym": "共通鍵",
+        "familyRsa": "RSA",
+        "familyEc": "楕円曲線",
+        "familyPqc": "PQC",
+        "familyPgp": "OpenPGP",
+        "familyFpe": "FPE (FF1)",
+        "familyCertificate": "証明書",
+        "accessDeniedTitle": "作成権限が必要です",
+        "accessDeniedDescription": "お使いのアカウントにはこのサーバーでの KMIP Create 権限がありません。オブジェクトを作成またはインポートするには管理者に連絡してください。"
     }
 }

@@ -49,5 +49,6 @@
     "fileTooLarge": "Le fichier est trop volumineux ({{size}}). Taille maximale autorisée : {{max}}.",
     "errorPrefix": "Erreur : ",
     "true": "Vrai",
-    "false": "Faux"
+    "false": "Faux",
+    "advancedOptions": "Options KMIP et de rotation avancées"
 }

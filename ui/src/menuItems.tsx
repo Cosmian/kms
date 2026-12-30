@@ -15,6 +15,7 @@ import {
     KeyOutlined,
     LockOutlined,
     MedicineBoxOutlined,
+    PlusCircleOutlined,
     RollbackOutlined,
     SafetyCertificateOutlined,
     SearchOutlined,
@@ -47,6 +48,11 @@ const baseMenu: MenuItem[] = [
         key: "locate",
         label: "Locate",
         icon: <SearchOutlined />,
+    },
+    {
+        key: "create-import",
+        label: "Create / Import",
+        icon: <PlusCircleOutlined />,
     },
     {
         key: "archive",
@@ -474,7 +480,13 @@ const covercryptSection: MenuItem = {
  * when the caller lacks the KMIP Create right.
  */
 export function isCreateOrImportItem(item: Pick<MenuItem, "key" | "label">): boolean {
-    return item.key.includes("/create") || item.key.includes("/import") || item.label === "Create" || item.label === "Import";
+    return (
+        item.key === "create-import" ||
+        item.key.includes("/create") ||
+        item.key.includes("/import") ||
+        item.label === "Create" ||
+        item.label === "Import"
+    );
 }
 
 function filterFeatures(menu: MenuItem[], features: UiFeatures | null | undefined): MenuItem[] {

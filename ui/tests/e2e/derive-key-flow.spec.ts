@@ -272,6 +272,7 @@ test.describe("Derive Key – key created with the Derive Key usage", () => {
     test("derive from a key created in the UI with only the Derive Key usage", async ({ page }) => {
         await gotoAndWait(page, "/ui/sym/keys/create");
         await expect(page.locator(".ant-select-selection-item").first()).not.toHaveText("", { timeout: UI_READY_TIMEOUT });
+        await page.getByTestId("advanced-options-toggle").click();
         await selectMultipleOptions(page, '[data-testid="key-usage-select"]', ["Derive key"]);
         const created = await submitAndWaitForResponse(page);
         const baseKeyId = extractUuid(created);

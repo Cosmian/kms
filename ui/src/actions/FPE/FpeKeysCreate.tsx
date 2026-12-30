@@ -5,6 +5,7 @@ import { useActionState } from "../../hooks/useActionState";
 import { sendKmipRequest, toCreateOptions } from "../../utils/utils";
 import * as wasm from "../../wasm/pkg";
 import type { Dayjs } from "dayjs";
+import AdvancedCreateOptions from "../../components/common/AdvancedCreateOptions";
 import ValidityDateFields from "../../components/common/ValidityDateFields";
 import VendorAttributeFields from "../../components/common/VendorAttributeFields";
 
@@ -21,7 +22,7 @@ type CreateResponse = {
     UniqueIdentifier: string;
 };
 
-const FpeKeyCreateForm: React.FC = () => {
+const FpeKeyCreateForm: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
     const [form] = Form.useForm<FpeKeyCreateFormData>();
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const { t } = useTranslation("actions");
@@ -42,10 +43,10 @@ const FpeKeyCreateForm: React.FC = () => {
         });
 
     return (
-        <div className="p-6">
-            <h1 className="text-2xl font-bold mb-6">{t("fpeKeysCreate.title")}</h1>
+        <div className={embedded ? "" : "p-6"}>
+            {!embedded && <h1 className="text-2xl font-bold mb-6">{t("fpeKeysCreate.title")}</h1>}
 
-            <div className="mb-8 space-y-2">
+            <div className="mb-6 space-y-2">
                 <p>{t("fpeKeysCreate.intro")}</p>
                 <ul className="list-disc pl-5 space-y-1">
                     <li>{t("fpeKeysCreate.bullet1")}</li>
@@ -63,7 +64,7 @@ const FpeKeyCreateForm: React.FC = () => {
                     sensitive: false,
                 }}
             >
-                <Space direction="vertical" size="middle" style={{ display: "flex" }}>
+                <Space direction="vertical" size="middle" className="w-full">
                     <Card>
                         <Form.Item name="keyId" label={t("common:keyId")} help={t("fpeKeysCreate.keyIdHelp")}>
                             <Input placeholder={t("common:enterKeyId")} />
@@ -73,11 +74,13 @@ const FpeKeyCreateForm: React.FC = () => {
                             <Select mode="tags" placeholder={t("common:enterTags")} open={false} />
                         </Form.Item>
 
-                        <Form.Item name="sensitive" valuePropName="checked" help={t("fpeKeysCreate.sensitiveHelp")}>
-                            <Checkbox>{t("fpeKeysCreate.sensitive")}</Checkbox>
-                        </Form.Item>
-                        <ValidityDateFields />
-                        <VendorAttributeFields />
+                        <AdvancedCreateOptions>
+                            <Form.Item name="sensitive" valuePropName="checked" help={t("fpeKeysCreate.sensitiveHelp")}>
+                                <Checkbox>{t("fpeKeysCreate.sensitive")}</Checkbox>
+                            </Form.Item>
+                            <ValidityDateFields />
+                            <VendorAttributeFields />
+                        </AdvancedCreateOptions>
                     </Card>
 
                     <Form.Item>

@@ -107,6 +107,7 @@ test.describe("Object attributes", () => {
         const name = `e2e-create-${Date.now()}`;
         await gotoAndWait(page, "/ui/sym/keys/create");
         await expect(page.locator(".ant-select-selection-item").first()).not.toHaveText("", { timeout: UI_READY_TIMEOUT });
+        await page.getByTestId("advanced-options-toggle").click();
         await addTag(page, "#vendorAttributes", `acme:${name}-dept=text:finance`);
         await addTag(page, "#vendorAttributes", `acme:${name}-level=integer:7`);
         expect(await submitAndWaitForResponse(page)).toMatch(/has been created/i);
@@ -127,6 +128,7 @@ test.describe("Object attributes", () => {
     test("both keys of a new RSA key pair carry the custom attribute", async ({ page }) => {
         const name = `e2e-pair-${Date.now()}`;
         await gotoAndWait(page, "/ui/rsa/keys/create");
+        await page.getByTestId("advanced-options-toggle").click();
         await addTag(page, "#vendorAttributes", `acme:${name}=text:pair`);
         expect(await submitAndWaitForResponse(page)).toMatch(/Key pair has been created/i);
 
@@ -138,6 +140,7 @@ test.describe("Object attributes", () => {
     test("a malformed custom attribute in a create form is rejected", async ({ page }) => {
         await gotoAndWait(page, "/ui/sym/keys/create");
         await expect(page.locator(".ant-select-selection-item").first()).not.toHaveText("", { timeout: UI_READY_TIMEOUT });
+        await page.getByTestId("advanced-options-toggle").click();
         await addTag(page, "#vendorAttributes", "acme:n=integer:abc");
         expect(await submitAndWaitForResponse(page)).toMatch(/not a valid integer value/i);
     });

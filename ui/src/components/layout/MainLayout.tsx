@@ -248,7 +248,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                         {loading || features === null ? (
                             <Spin size="large" />
                         ) : (
-                            <Outlet context={{ isFips, features, reportHealth } satisfies LayoutOutletContext} />
+                            <Outlet context={{ isFips, features, hasCreateAccess, reportHealth } satisfies LayoutOutletContext} />
                         )}
                     </Layout.Content>
                     <Footer

@@ -30,7 +30,7 @@ type CertificateImportResponse = {
     UniqueIdentifier: string;
 };
 
-const CertificateImportForm: React.FC = () => {
+const CertificateImportForm: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
     const [form] = Form.useForm<ImportCertificateFormData>();
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const [selectedFormat, setSelectedFormat] = useState<CertificateInputFormat>("JsonTtlv");
@@ -91,10 +91,10 @@ const CertificateImportForm: React.FC = () => {
     const showRelationships = !["Pkcs12"].includes(selectedFormat);
 
     return (
-        <div className="p-6">
-            <h1 className="text-2xl font-bold mb-6">{t("certificateImport.title")}</h1>
+        <div className={embedded ? "" : "p-6"}>
+            {!embedded && <h1 className="text-2xl font-bold mb-6">{t("certificateImport.title")}</h1>}
 
-            <div className="mb-8 space-y-2">
+            <div className="mb-6 space-y-2">
                 <p>{t("certificateImport.intro")}</p>
                 <p>{t("certificateImport.introUuid")}</p>
             </div>
@@ -109,7 +109,7 @@ const CertificateImportForm: React.FC = () => {
                     tags: [],
                 }}
             >
-                <Space direction="vertical" size="middle" style={{ display: "flex" }}>
+                <Space direction="vertical" size="middle" className="w-full">
                     <Card>
                         <Form.Item
                             name="inputFormat"
