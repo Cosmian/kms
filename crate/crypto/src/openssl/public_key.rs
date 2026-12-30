@@ -19,8 +19,15 @@ use openssl::{
     pkey::{Id, PKey, Public},
     rsa::Rsa,
 };
+#[cfg(feature = "non-fips")]
+use openssl::{
+    dh::Dh,
+    error::ErrorStack,
+    pkey::{HasParams, Params},
+};
 use zeroize::Zeroizing;
 
+use super::{pqc::pqc_algorithm, private_key::default_usage_mask};
 use crate::{
     crypto_bail, crypto_error,
     error::{CryptoError, result::CryptoResultHelper},
@@ -32,12 +39,17 @@ use crate::{
 /// * PKCS1
 /// * PKCS8: actually a SPKI DER (RFC 5480)
 /// * `TransparentRSAPublicKey`
+/// * `TransparentDSAPublicKey`
+/// * `TransparentDHPublicKey` (non-FIPS): Q is optional (DHX when present, PKCS #3 DH
+///   otherwise), J is ignored
 /// * `TransparentECPublicKey`: only the following curves are supported:
 ///    * P192
 ///    * P224
 ///    * P256
 ///    * P384
 ///    * P521
+///    * SECP256K1, SECP224K1, SECP192K1 (non-FIPS)
+///    * BRAINPOOLP256R1, BRAINPOOLP384R1, BRAINPOOLP512R1 (non-FIPS)
 ///    * CURVE25519
 ///    * CURVE448
 ///    * CURVEED25519
@@ -147,6 +159,18 @@ pub fn kmip_public_key_to_openssl(public_key: &Object) -> Result<PKey<Public>, C
                     RecommendedCurve::SECP192K1 => {
                         ec_public_key_from_point_encoding(q_string, Nid::SECP192K1)?
                     }
+                    #[cfg(feature = "non-fips")]
+                    RecommendedCurve::BRAINPOOLP256R1 => {
+                        ec_public_key_from_point_encoding(q_string, Nid::BRAINPOOL_P256R1)?
+                    }
+                    #[cfg(feature = "non-fips")]
+                    RecommendedCurve::BRAINPOOLP384R1 => {
+                        ec_public_key_from_point_encoding(q_string, Nid::BRAINPOOL_P384R1)?
+                    }
+                    #[cfg(feature = "non-fips")]
+                    RecommendedCurve::BRAINPOOLP512R1 => {
+                        ec_public_key_from_point_encoding(q_string, Nid::BRAINPOOL_P512R1)?
+                    }
 
                     RecommendedCurve::CURVE25519 => {
                         PKey::public_key_from_raw_bytes(q_string, Id::X25519)?
@@ -203,6 +227,21 @@ pub fn kmip_public_key_to_openssl(public_key: &Object) -> Result<PKey<Public>, C
                 ),
             }
         }
+        #[cfg(feature = "non-fips")]
+        KeyFormatType::TransparentDHPublicKey => {
+            let Some(KeyValue::Structure {
+                key_material: KeyMaterial::TransparentDHPublicKey { p, q, g, y, .. },
+                ..
+            }) = key_block.key_value.as_ref()
+            else {
+                crypto_bail!(
+                    "Invalid Transparent DH public key: TransparentDHPublicKey key material \
+                     expected"
+                )
+            };
+            let y = positive_bignum(y, "Y")?;
+            transparent_dh_to_openssl(p, q.as_deref(), g, |dh| dh.set_public_key(y))?
+        }
         f => crypto_bail!(
             "Unsupported key format type: {f:?}, for transforming a {} to openssl",
             public_key.object_type()
@@ -212,8 +251,87 @@ pub fn kmip_public_key_to_openssl(public_key: &Object) -> Result<PKey<Public>, C
 }
 
 /// An OpenSSL big number as an unsigned KMIP big integer.
-fn bigint(n: &BigNumRef) -> BigInt {
+pub(super) fn bigint(n: &BigNumRef) -> BigInt {
     BigInt::from_bytes_be(Sign::Plus, &n.to_vec())
+}
+
+/// A strictly positive KMIP big integer of a Transparent DH or DSA key as an OpenSSL big number.
+#[cfg(feature = "non-fips")]
+pub(super) fn positive_bignum(n: &BigInt, name: &str) -> Result<BigNum, CryptoError> {
+    if n.sign() != Sign::Plus {
+        crypto_bail!(CryptoError::BadCryptographicParameters(format!(
+            "Invalid Transparent key material: {name} must be a positive integer"
+        )))
+    }
+    // The integer may be a private value X
+    Ok(BigNum::from_slice(&Zeroizing::new(n.to_bytes_be().1))?)
+}
+
+/// The largest finite-field modulus P accepted in a Transparent DH or DSA key: OpenSSL's own
+/// limit (`OPENSSL_DH_MAX_MODULUS_BITS`, `OPENSSL_DSA_MAX_MODULUS_BITS`). Converting a private
+/// key exponentiates modulo P, so an unbounded P would let a client stall a server worker.
+#[cfg(feature = "non-fips")]
+const MAX_FFC_MODULUS_BITS: usize = 10_000;
+
+/// The modulus P of a Transparent DH or DSA key, at most [`MAX_FFC_MODULUS_BITS`] long.
+#[cfg(feature = "non-fips")]
+pub(super) fn ffc_modulus(p: &BigInt) -> Result<BigNum, CryptoError> {
+    if p.bits() > MAX_FFC_MODULUS_BITS {
+        crypto_bail!(CryptoError::BadCryptographicParameters(format!(
+            "Invalid Transparent key material: P must be at most {MAX_FFC_MODULUS_BITS} bits long"
+        )))
+    }
+    positive_bignum(p, "P")
+}
+
+/// A positive integer `n` lower than `bound`: it bounds the exponent of the conversion
+/// (X < Q for DSA, X < P for DH, see FIPS 186-4 §4.5 and NIST SP 800-56A Rev. 3 §5.6.1.1).
+#[cfg(feature = "non-fips")]
+pub(super) fn positive_bignum_below(
+    n: &BigInt,
+    name: &str,
+    bound: &BigInt,
+    bound_name: &str,
+) -> Result<BigNum, CryptoError> {
+    if bound.sign() != Sign::Plus {
+        crypto_bail!(CryptoError::BadCryptographicParameters(format!(
+            "Invalid Transparent key material: {bound_name} must be a positive integer"
+        )))
+    }
+    if n >= bound {
+        crypto_bail!(CryptoError::BadCryptographicParameters(format!(
+            "Invalid Transparent key material: {name} must be lower than {bound_name}"
+        )))
+    }
+    positive_bignum(n, name)
+}
+
+/// The OpenSSL key of a Transparent DH key with domain parameters P, optional Q and G, whose
+/// X or Y `set_key` sets. OpenSSL picks the key type: PKCS #3 DH for the safe-prime groups
+/// (RFC 3526, RFC 7919) and when Q is unknown, X9.42 DHX otherwise (it knows the Q of the
+/// RFC 5114 groups). J (the cofactor, (P-1)/Q) is redundant and cannot be carried by OpenSSL:
+/// it is ignored.
+#[cfg(feature = "non-fips")]
+pub(super) fn transparent_dh_to_openssl<T: HasParams>(
+    p: &BigInt,
+    q: Option<&BigInt>,
+    g: &BigInt,
+    set_key: impl FnOnce(Dh<Params>) -> Result<Dh<T>, ErrorStack>,
+) -> Result<PKey<T>, CryptoError> {
+    let q = q.map(|q| positive_bignum(q, "Q")).transpose()?;
+    let dh = set_key(Dh::from_pqg(ffc_modulus(p)?, q, positive_bignum(g, "G")?)?)?;
+    Ok(PKey::from_dh(dh)?)
+}
+
+/// The Q of the Transparent DH form of `key`: only an X9.42 DHX key carries one. OpenSSL
+/// derives a Q for a PKCS #3 DH key on a named group, which its encoding never held.
+#[cfg(feature = "non-fips")]
+pub(super) fn transparent_dh_q<T: HasParams>(key: &PKey<T>, dh: &Dh<T>) -> Option<Box<BigInt>> {
+    if key.id() == Id::DHX {
+        dh.prime_q().map(|q| Box::new(bigint(q)))
+    } else {
+        None
+    }
 }
 
 /// Instantiate an openssl Public Key from the point (`EC_POINT`) encoding on a standardized curve
@@ -240,14 +358,7 @@ pub fn openssl_public_key_to_kmip(
     key_format_type: KeyFormatType,
     cryptographic_usage_mask: Option<CryptographicUsageMask>,
 ) -> Result<Object, CryptoError> {
-    #[cfg(feature = "non-fips")]
-    // When not in FIPS mode, None defaults to Unrestricted.
-    let cryptographic_usage_mask = if cryptographic_usage_mask.is_none() {
-        Some(CryptographicUsageMask::Unrestricted)
-    } else {
-        cryptographic_usage_mask
-    };
-
+    let cryptographic_usage_mask = default_usage_mask(cryptographic_usage_mask);
     let cryptographic_length = Some(i32::try_from(public_key.bits())?);
     let key_block = match key_format_type {
         KeyFormatType::PKCS1 => {
@@ -284,7 +395,9 @@ pub fn openssl_public_key_to_kmip(
                 Id::ED25519 => Some(CryptographicAlgorithm::Ed25519),
                 Id::ED448 => Some(CryptographicAlgorithm::Ed448),
                 Id::DSA => Some(CryptographicAlgorithm::DSA),
-                _ => None,
+                #[cfg(feature = "non-fips")]
+                Id::DH | Id::DHX => Some(CryptographicAlgorithm::DH),
+                _ => pqc_algorithm(public_key),
             };
             KeyBlock {
                 key_format_type,
@@ -328,6 +441,36 @@ pub fn openssl_public_key_to_kmip(
                     })),
                 }),
                 cryptographic_algorithm: Some(CryptographicAlgorithm::DSA),
+                cryptographic_length,
+                key_wrapping_data: None,
+                key_compression_type: None,
+            }
+        }
+        #[cfg(feature = "non-fips")]
+        KeyFormatType::TransparentDHPublicKey => {
+            let dh = public_key
+                .dh()
+                .context("The public key is not an openssl DH public key")?;
+            KeyBlock {
+                key_format_type,
+                key_value: Some(KeyValue::Structure {
+                    key_material: KeyMaterial::TransparentDHPublicKey {
+                        p: Box::new(bigint(dh.prime_p())),
+                        q: transparent_dh_q(public_key, &dh),
+                        g: Box::new(bigint(dh.generator())),
+                        j: None,
+                        y: Box::new(bigint(dh.public_key())),
+                    },
+                    attributes: Some(Box::new(Attributes {
+                        cryptographic_algorithm: Some(CryptographicAlgorithm::DH),
+                        cryptographic_length,
+                        key_format_type: Some(KeyFormatType::TransparentDHPublicKey),
+                        object_type: Some(ObjectType::PublicKey),
+                        cryptographic_usage_mask,
+                        ..Attributes::default()
+                    })),
+                }),
+                cryptographic_algorithm: Some(CryptographicAlgorithm::DH),
                 cryptographic_length,
                 key_wrapping_data: None,
                 key_compression_type: None,
@@ -390,6 +533,12 @@ pub fn openssl_public_key_to_kmip(
                         Nid::SECP224K1 => RecommendedCurve::SECP224K1,
                         #[cfg(feature = "non-fips")]
                         Nid::SECP192K1 => RecommendedCurve::SECP192K1,
+                        #[cfg(feature = "non-fips")]
+                        Nid::BRAINPOOL_P256R1 => RecommendedCurve::BRAINPOOLP256R1,
+                        #[cfg(feature = "non-fips")]
+                        Nid::BRAINPOOL_P384R1 => RecommendedCurve::BRAINPOOLP384R1,
+                        #[cfg(feature = "non-fips")]
+                        Nid::BRAINPOOL_P512R1 => RecommendedCurve::BRAINPOOLP512R1,
                         unsupported_curve => {
                             crypto_bail!(
                                 "Unsupported curve: {:?} for a Transparent EC Public Key",
@@ -1113,5 +1262,195 @@ mod tests {
             let err = kmip_public_key_to_openssl(&invalid).unwrap_err();
             assert!(err.to_string().contains("positive integers"), "{err}");
         }
+    }
+
+    #[test]
+    #[cfg(feature = "non-fips")]
+    fn test_conversion_ec_brainpool_public_key() {
+        for (nid, curve, key_size) in [
+            (
+                Nid::BRAINPOOL_P256R1,
+                RecommendedCurve::BRAINPOOLP256R1,
+                256,
+            ),
+            (
+                Nid::BRAINPOOL_P384R1,
+                RecommendedCurve::BRAINPOOLP384R1,
+                384,
+            ),
+            (
+                Nid::BRAINPOOL_P512R1,
+                RecommendedCurve::BRAINPOOLP512R1,
+                512,
+            ),
+        ] {
+            let ec_group = EcGroup::from_curve_name(nid).unwrap();
+            let ec_key = EcKey::generate(&ec_group).unwrap();
+            let ec_point = ec_key.public_key().to_owned(&ec_group).unwrap();
+            let public_key =
+                PKey::from_ec_key(EcKey::from_public_key(&ec_group, &ec_point).unwrap()).unwrap();
+
+            test_public_key_conversion_pkcs(&public_key, Id::EC, key_size, KeyFormatType::PKCS8);
+            test_public_key_conversion_transparent_ec(
+                &public_key,
+                Some(&ec_group),
+                curve,
+                Id::EC,
+                key_size,
+            );
+        }
+    }
+
+    /// The Transparent DH public key material of `object`.
+    #[cfg(feature = "non-fips")]
+    fn dh_public_material(object: &mut Object) -> &mut KeyMaterial {
+        let Object::PublicKey(PublicKey { key_block }) = object else {
+            panic!("Expected PublicKey");
+        };
+        let Some(KeyValue::Structure { key_material, .. }) = key_block.key_value.as_mut() else {
+            panic!("Expected a key value structure");
+        };
+        key_material
+    }
+
+    /// A DH public key in OpenSSL: RFC 5114 §2.3 (with Q) or RFC 3526 group 14 (without Q).
+    #[cfg(feature = "non-fips")]
+    fn dh_public_key(with_q: bool) -> PKey<Public> {
+        use openssl::dh::Dh;
+        let private_key = if with_q {
+            PKey::from_dhx(Dh::get_2048_256().unwrap().generate_key().unwrap()).unwrap()
+        } else {
+            let params = Dh::from_pqg(
+                BigNum::get_rfc3526_prime_2048().unwrap(),
+                None,
+                BigNum::from_u32(2).unwrap(),
+            )
+            .unwrap();
+            PKey::from_dh(params.generate_key().unwrap()).unwrap()
+        };
+        PKey::public_key_from_der(&private_key.public_key_to_der().unwrap()).unwrap()
+    }
+
+    #[test]
+    #[cfg(feature = "non-fips")]
+    fn test_conversion_transparent_dh_public_key() {
+        for (with_q, id) in [(true, Id::DHX), (false, Id::DH)] {
+            let public_key = dh_public_key(with_q);
+            assert_eq!(public_key.id(), id);
+            test_public_key_conversion_pkcs(&public_key, id, 2048, KeyFormatType::PKCS8);
+
+            let mut object = openssl_public_key_to_kmip(
+                &public_key,
+                KeyFormatType::TransparentDHPublicKey,
+                None,
+            )
+            .unwrap();
+            let Object::PublicKey(PublicKey { key_block }) = &object else {
+                panic!("Expected PublicKey");
+            };
+            assert_eq!(
+                key_block.cryptographic_algorithm,
+                Some(cosmian_kmip::kmip_2_1::kmip_types::CryptographicAlgorithm::DH)
+            );
+            assert_eq!(key_block.cryptographic_length, Some(2048));
+            let dh = public_key.dh().unwrap();
+            let KeyMaterial::TransparentDHPublicKey { p, q, g, j, y } =
+                dh_public_material(&mut object).clone()
+            else {
+                panic!("Expected TransparentDHPublicKey");
+            };
+            assert_eq!(*p, super::bigint(dh.prime_p()));
+            assert_eq!(*g, super::bigint(dh.generator()));
+            assert_eq!(*y, super::bigint(dh.public_key()));
+            assert_eq!(
+                q.map(|q| *q),
+                dh.prime_q().filter(|_| with_q).map(super::bigint),
+                "only DHX keys carry Q"
+            );
+            assert!(j.is_none(), "J is never emitted");
+
+            let roundtrip = kmip_public_key_to_openssl(&object).unwrap();
+            assert_eq!(
+                roundtrip.public_key_to_der().unwrap(),
+                public_key.public_key_to_der().unwrap()
+            );
+
+            // J is accepted and ignored.
+            if let KeyMaterial::TransparentDHPublicKey { j, .. } = dh_public_material(&mut object) {
+                *j = Some(Box::new(BigInt::from(2)));
+            }
+            assert_eq!(
+                kmip_public_key_to_openssl(&object)
+                    .unwrap()
+                    .public_key_to_der()
+                    .unwrap(),
+                public_key.public_key_to_der().unwrap()
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "non-fips")]
+    fn test_transparent_dh_public_key_refuses_non_positive_integers() {
+        let object = openssl_public_key_to_kmip(
+            &dh_public_key(true),
+            KeyFormatType::TransparentDHPublicKey,
+            None,
+        )
+        .unwrap();
+        for (component, bad) in [
+            ("P", BigInt::from(0)),
+            ("G", BigInt::from(-2)),
+            ("Y", BigInt::from(0)),
+            ("Y", BigInt::from(-1)),
+            ("Q", BigInt::from(-1)),
+        ] {
+            let mut invalid = object.clone();
+            let KeyMaterial::TransparentDHPublicKey { p, q, g, y, .. } =
+                dh_public_material(&mut invalid)
+            else {
+                panic!("Expected TransparentDHPublicKey");
+            };
+            match component {
+                "P" => **p = bad,
+                "G" => **g = bad,
+                "Q" => *q = Some(Box::new(bad)),
+                _ => **y = bad,
+            }
+            let err = kmip_public_key_to_openssl(&invalid).unwrap_err();
+            assert!(
+                err.to_string()
+                    .contains(&format!("{component} must be a positive integer")),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "non-fips")]
+    fn test_transparent_dh_public_key_format_requires_dh_public_material() {
+        let mut object = openssl_public_key_to_kmip(
+            &dh_public_key(false),
+            KeyFormatType::TransparentDHPublicKey,
+            None,
+        )
+        .unwrap();
+        let material = dh_public_material(&mut object);
+        let KeyMaterial::TransparentDHPublicKey { p, q, g, j, y } = material.clone() else {
+            panic!("Expected TransparentDHPublicKey");
+        };
+        *material = KeyMaterial::TransparentDHPrivateKey {
+            p,
+            q,
+            g,
+            j,
+            x: Box::new(cosmian_kmip::SafeBigInt::from(*y)),
+        };
+        let err = kmip_public_key_to_openssl(&object).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("TransparentDHPublicKey key material expected"),
+            "{err}"
+        );
     }
 }

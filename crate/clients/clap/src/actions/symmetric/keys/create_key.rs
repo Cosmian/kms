@@ -34,12 +34,8 @@ use crate::{
 #[clap(verbatim_doc_comment)]
 pub struct CreateKeyAction {
     /// The length of the generated random key or salt in bits.
-    #[clap(
-        long = "number-of-bits",
-        short = 'l',
-        group = "key",
-        default_value = "256"
-    )]
+    /// Defaults to 256 (128 for SM4, its only key size).
+    #[clap(long = "number-of-bits", short = 'l', group = "key")]
     pub number_of_bits: Option<usize>,
 
     /// The symmetric key bytes or salt as a base 64 string

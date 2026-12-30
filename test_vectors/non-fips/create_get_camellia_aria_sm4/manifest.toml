@@ -1,0 +1,69 @@
+name = "Camellia, ARIA and SM4 Create and Get"
+description = "Creates a Camellia-256 key, an ARIA key without Cryptographic Length (the server picks 256 bits) and an SM4-128 key (non-FIPS), reads back their algorithm and length with Get Attributes and Get, then destroys them"
+
+[[steps]]
+operation = "Create"
+request = "step1_create_camellia.json"
+assert_success = true
+
+[steps.capture]
+camellia_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step2_get_attributes_camellia.json"
+assert_success = true
+
+[steps.assert_fields]
+CryptographicAlgorithm = "Camellia"
+CryptographicLength = "256"
+
+[[steps]]
+operation = "Create"
+request = "step3_create_aria.json"
+assert_success = true
+
+[steps.capture]
+aria_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step4_get_attributes_aria.json"
+assert_success = true
+
+[steps.assert_fields]
+CryptographicAlgorithm = "ARIA"
+CryptographicLength = "256"
+
+[[steps]]
+operation = "Create"
+request = "step5_create_sm4.json"
+assert_success = true
+
+[steps.capture]
+sm4_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Get"
+request = "step6_get_sm4.json"
+assert_success = true
+
+[steps.assert_fields]
+ObjectType = "SymmetricKey"
+CryptographicAlgorithm = "SM4"
+CryptographicLength = "128"
+
+[[steps]]
+operation = "Destroy"
+request = "step7_destroy_camellia.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step8_destroy_aria.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step9_destroy_sm4.json"
+assert_success = true

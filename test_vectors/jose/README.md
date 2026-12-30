@@ -9,6 +9,7 @@ This directory contains JSON test vector files for the JOSE (JSON Object Signing
 - **RFC 7518** — JSON Web Algorithms (JWA): Section 3/5 algorithms (RS384, RS512, PS256, PS384, PS512, ES384, HS384, HS512, A128GCM, A192GCM, A256GCM)
 - **RFC 7520** — Examples of Protecting Content Using JOSE (Cookbook): Sections 4.1–4.4
 - **RFC 8725** — JSON Web Token Best Current Practices: `alg:none` rejection (§2.1)
+- **RFC 9964** — ML-DSA for JOSE: registered name `ML-DSA-44` (§5), legacy `MLDSA44` input alias, `AKP` key type (§4)
 
 ## Vector Types
 
@@ -30,6 +31,7 @@ This directory contains JSON test vector files for the JOSE (JSON Object Signing
 - RS256, RS384, RS512 (RSASSA-PKCS1-v1_5)
 - PS256, PS384, PS512 (RSASSA-PSS)
 - ES256 (P-256), ES384 (P-384), ES512 (P-521)
+- ML-DSA-44 (RFC 9964 name parsing; `kty: AKP` key lifecycle in `lifecycle_akp_sign_ml_dsa_44`)
 
 ### MAC (JWS)
 - HS256, HS384, HS512 (HMAC-SHA2)
@@ -44,13 +46,17 @@ This directory contains JSON test vector files for the JOSE (JSON Object Signing
 
 | Category | Vectors | Covers |
 | -------- | ------- | ------ |
-| Encrypt errors | `error_encrypt_*.json` | empty body, missing data, invalid base64, unsupported alg, unknown enc, nonexistent kid, wrong key type |
-| Decrypt errors | `error_decrypt_*.json` | empty body, invalid protected b64, protected not JSON, missing kid in header, wrong IV length, wrong tag length, encrypted_key with dir |
-| Sign errors | `error_sign_*.json` | empty body, HMAC on sign endpoint, nonexistent kid, invalid base64, algorithm-key mismatch |
-| Verify errors | `error_verify_*.json` | empty body, `alg:none` attack (RFC 8725), forged signature, empty signature |
+| Encrypt errors | `error_encrypt_*.json` | empty body, missing data, invalid base64, unsupported alg, unknown enc, nonexistent kid, wrong key type, `dir` `enc` ≠ AES key size |
+| Decrypt errors | `error_decrypt_*.json` | empty body, invalid protected b64, protected not JSON, missing kid in header, wrong IV length, wrong tag length, encrypted_key with dir, `dir` `enc` ≠ AES key size |
+| Sign errors | `error_sign_*.json` | empty body, HMAC on sign endpoint, nonexistent kid, invalid base64, algorithm-key mismatch, `ML-DSA-44` on an Ed25519 key, `ES384` on a P-256 key |
+| Verify errors | `error_verify_*.json` | empty body, `alg:none` attack (RFC 8725), forged signature, empty signature, wrong-case `ml-dsa-44`, `ML-DSA-44` header on an Ed25519 key |
 | MAC errors | `error_mac_*.json` | empty body, nonexistent kid, invalid base64, invalid mac base64, wrong key type |
-| Keys errors | `error_keys_*.json` | empty body, unknown kty, oct without alg, EC without crv, unknown curve, RSA bits too small, delete nonexistent |
+| Keys errors | `error_keys_*.json`, `error_import_*.json` | empty body, unknown kty, oct without alg, EC without crv, unknown curve, RSA bits too small, delete nonexistent, `OKP` + `MLDSA44` (generate and import), `ES*` on the wrong curve (generate and import) |
 | Unwrap errors | `error_unwrap_*.json` | unsupported alg (dir), missing enc, empty encrypted_key, invalid protected base64 |
+
+An `alg` or `enc` that does not match the stored key (`error_sign_algorithm_key_mismatch`,
+`neg_sign_with_aes_key`, `error_encrypt_wrong_key_type`, `neg_encrypt_dir_with_rsa_key`) is refused
+with 400 `bad_request` before the KMIP operation runs.
 
 ### Edge Case / Stress Tests (`edge_*` vectors)
 
@@ -65,6 +71,9 @@ This directory contains JSON test vector files for the JOSE (JSON Object Signing
 | `edge_sign_unicode_payload` | Emoji + CJK + accented chars in payload |
 | `edge_sign_large_payload` | 64 KB signing payload (timeout/memory) |
 | `edge_sign_sql_injection_kid` | SQL injection in kid field |
+| `edge_sign_ml_dsa_44_registered_name` | Sign accepts the RFC 9964 name `ML-DSA-44` (nonexistent kid → 404) |
+| `edge_verify_ml_dsa_44_registered_name` | Verify accepts `ML-DSA-44` in the protected header (nonexistent kid → 404) |
+| `edge_verify_mldsa44_legacy_alias` | Verify still accepts the legacy `MLDSA44` header name (nonexistent kid → 404) |
 | `edge_mac_null_bytes` | All-zero payload for MAC |
 | `edge_mac_json_injection_kid` | JSON/NoSQL injection in kid field |
 | `edge_mac_path_traversal_kid` | Path traversal attempt in kid field |

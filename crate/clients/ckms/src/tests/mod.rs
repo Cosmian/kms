@@ -6,6 +6,7 @@ mod ensure_binary;
 
 #[cfg(all(feature = "non-fips", not(target_os = "windows")))]
 mod access;
+mod archive;
 mod attributes;
 mod audit;
 #[cfg(not(target_os = "windows"))]
@@ -29,6 +30,8 @@ mod fpe;
 mod google_cmd;
 mod hash;
 mod hsm;
+#[cfg(feature = "non-fips")]
+mod hsm_reload;
 mod inventory;
 mod kv;
 mod login_tests;

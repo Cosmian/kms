@@ -72,8 +72,8 @@ cargo build --features non-fips      # non-FIPS: PQC, Covercrypt, AES-XTS
 cargo clippy-all                     # zero warnings required
 cargo fmt --all                      # apply formatting
 cargo test -p <crate>                # targeted test (preferred)
-cargo test-fips                      # workspace --lib unit tests (FIPS)
-cargo test-non-fips                  # workspace --lib unit tests (non-FIPS)
+cargo test-fips                      # workspace lib + integration tests (FIPS)
+cargo test-non-fips                  # workspace lib + integration tests (non-FIPS)
 ```
 
 No external OpenSSL needed — `crate/crypto/build.rs` downloads and builds OpenSSL 3.6.5 plus the OpenSSL 3.5.9 FIPS provider.
@@ -83,6 +83,7 @@ No external OpenSSL needed — `crate/crypto/build.rs` downloads and builds Open
 ## Cardinal coding rules
 
 - No `.unwrap()` in production code — use `?` propagation.
+- `documentation/docs/index.md` mirrors `README.md` sections, images and feature table (see `docs.instructions.md`).
 - Every vendor attribute name (a `VENDOR_ATTR_*` constant or an `x-cosmian-*` name) has a row in `documentation/docs/kmip_support/vendor_attributes.md` (8 columns, in the section of its feature); the `check-vendor-attributes` hook and sync rule 4.14 enforce it.
 - `#[cfg(feature = "non-fips")]` on a function, module, `impl`, struct field, enum variant or match arm; never on statements/blocks inside a function body, never `cfg!(..)` at runtime.
 - Every `unsafe` block requires a `// SAFETY:` comment.

@@ -15,7 +15,7 @@ requires_env = ["KMS_OPA_URL", "KMS_AUTH_SERVER_URL"]
 backends = ["sqlite"]
 
 # Auditor JWT in the same domain as the key (kms-opa-test).
-ignore = "not run before auto-discovery: enable once verified"
+custom_test = true
 [identities.auditor]
 access_token_env = "KMS_TEST_OPA_AUDITOR_JWT"
 

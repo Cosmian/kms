@@ -15,7 +15,20 @@ interface SymmetricEncryptFormData {
     fileName: string;
     keyId?: string;
     tags?: string[];
-    dataEncryptionAlgorithm: "AesGcm" | "AesGcmSiv" | "Chacha20Poly1305" | "AesXts" | "AesCbc" | "AesCtr" | "AesCfb" | "AesOfb" | "AesCcm";
+    dataEncryptionAlgorithm:
+        | "AesGcm"
+        | "AesGcmSiv"
+        | "Chacha20Poly1305"
+        | "AesXts"
+        | "AesCbc"
+        | "AesCtr"
+        | "AesCfb"
+        | "AesOfb"
+        | "AesCcm"
+        | "CamelliaCbc"
+        | "AriaCbc"
+        | "AriaGcm"
+        | "Sm4Cbc";
     outputFile?: string;
     nonce?: string;
     authenticationData?: Uint8Array;
@@ -30,8 +43,10 @@ const SymmetricEncryptForm: React.FC = () => {
     // Fail closed: FIPS is assumed until the layout reports otherwise.
     const isFips = useOutletContext<LayoutOutletContext | undefined>()?.isFips ?? true;
     const callerChoosesNonce = !(isFips && selectedEncryptionAlgorithm === "AesGcm");
-    // AES-CBC, XTS, CTR, CFB and OFB authenticate nothing: no AAD field (the nonce is server-generated).
-    const unauthenticatedMode = ["AesXts", "AesCbc", "AesCtr", "AesCfb", "AesOfb"].includes(selectedEncryptionAlgorithm);
+    // AES-CBC, XTS, CTR, CFB, OFB and Camellia, ARIA and SM4 CBC authenticate nothing: no AAD field (the nonce is server-generated).
+    const unauthenticatedMode = ["AesXts", "AesCbc", "AesCtr", "AesCfb", "AesOfb", "CamelliaCbc", "AriaCbc", "Sm4Cbc"].includes(
+        selectedEncryptionAlgorithm,
+    );
 
     const onFinish = async (values: SymmetricEncryptFormData) => {
         const id = values.keyId ? values.keyId : values.tags ? JSON.stringify(values.tags) : undefined;
@@ -146,6 +161,10 @@ const SymmetricEncryptForm: React.FC = () => {
                                 {!isFips && <Select.Option value="AesCfb">AES-CFB</Select.Option>}
                                 {!isFips && <Select.Option value="AesOfb">AES-OFB</Select.Option>}
                                 {!isFips && <Select.Option value="AesCcm">AES-CCM</Select.Option>}
+                                {!isFips && <Select.Option value="CamelliaCbc">Camellia-CBC</Select.Option>}
+                                {!isFips && <Select.Option value="AriaCbc">ARIA-CBC</Select.Option>}
+                                {!isFips && <Select.Option value="AriaGcm">ARIA-GCM</Select.Option>}
+                                {!isFips && <Select.Option value="Sm4Cbc">SM4-CBC</Select.Option>}
                             </Select>
                         </Form.Item>
 

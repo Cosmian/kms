@@ -23,6 +23,7 @@ use crate::{
     config::ServerParams,
     core::{
         KMS, ObjectHandle,
+        opa::request_domain,
         operations::{
             algorithm_policy::{
                 enforce_kmip_algorithm_policy_for_csr, enforce_kmip_algorithm_policy_for_public_key,
@@ -162,6 +163,7 @@ pub(crate) async fn certify_for_owner(
                         attributes,
                         Some(tags),
                         state,
+                        request_domain(),
                     )),
                 ],
                 unique_identifier,
@@ -194,6 +196,7 @@ pub(crate) async fn certify_for_owner(
                 certificate_attributes,
                 Some(tags),
                 state,
+                request_domain(),
             ))];
             // Update the public key, unless it is an HSM object: it cannot store KMIP links
             // (`HsmStore::update_object` is a no-op) and the batch runs on the certificate's store.
@@ -295,6 +298,7 @@ pub(crate) async fn certify_for_owner(
                         private_key_attrs,
                         Some(keypair_data.private_key_tags),
                         state,
+                        request_domain(),
                     )),
                     // upsert the public key
                     AtomicOperation::Upsert((
@@ -303,6 +307,7 @@ pub(crate) async fn certify_for_owner(
                         public_key_attrs,
                         Some(keypair_data.public_key_tags),
                         state,
+                        request_domain(),
                     )),
                     // upsert the certificate
                     AtomicOperation::Upsert((
@@ -311,6 +316,7 @@ pub(crate) async fn certify_for_owner(
                         certificate_attributes,
                         Some(tags),
                         state,
+                        request_domain(),
                     )),
                 ],
                 unique_identifier,

@@ -1,5 +1,36 @@
 use clap::Args;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
+
+/// Deserialize `auth_verifier_realm` accepting both a single string and a list.
+///
+/// ```toml
+/// auth_verifier_realm = "acme.com"                    # still works
+/// auth_verifier_realm = ["acme.com", "partner.com"]   # new multi-realm form
+/// ```
+fn deserialize_realm_list<'de, D>(deserializer: D) -> Result<Option<Vec<String>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum StringOrList {
+        One(String),
+        Many(Vec<String>),
+    }
+
+    let opt: Option<StringOrList> = Option::deserialize(deserializer)?;
+    match opt {
+        None => Ok(None),
+        Some(StringOrList::One(s)) if s.is_empty() => {
+            Err(de::Error::custom("auth_verifier_realm must not be empty"))
+        }
+        Some(StringOrList::One(s)) => Ok(Some(vec![s])),
+        Some(StringOrList::Many(v)) if v.is_empty() => Err(de::Error::custom(
+            "auth_verifier_realm list must not be empty",
+        )),
+        Some(StringOrList::Many(v)) => Ok(Some(v)),
+    }
+}
 
 /// Configuration for the Auth Verifier server (server-side).
 ///
@@ -40,14 +71,34 @@ pub struct AuthVerifierConfig {
     #[clap(long, env = "KMS_AUTH_VERIFIER_JWKS_URI", verbatim_doc_comment)]
     pub auth_verifier_jwks_uri: Option<String>,
 
-    /// Realm for Auth Verifier Web UI login and bearer tokens.
+    /// Realm(s) for Auth Verifier Web UI login and bearer tokens.
     ///
     /// Required to enable the Web UI login form (`POST /ui/login_as`).
-    /// When set, bearer tokens must also have been issued for this realm.
+    /// When set, bearer tokens must also have been issued for one of these realms.
     /// Tokens from the admin realm are always rejected. When unset, the UI
     /// falls back to another configured authentication method (OIDC/JWT or client certificate).
-    #[clap(long, env = "KMS_AUTH_VERIFIER_REALM", verbatim_doc_comment)]
-    pub auth_verifier_realm: Option<String>,
+    ///
+    /// Accepts a single realm name or a list:
+    ///
+    /// ```toml
+    /// auth_verifier_realm = "acme.com"                    # single realm
+    /// auth_verifier_realm = ["acme.com", "partner.com"]   # multi-realm
+    /// ```
+    ///
+    /// When multiple realms are configured the Web UI shows a realm selector before
+    /// the username/password form.
+    #[clap(
+        long,
+        env = "KMS_AUTH_VERIFIER_REALM",
+        value_delimiter = ',',
+        verbatim_doc_comment
+    )]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_realm_list",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub auth_verifier_realm: Option<Vec<String>>,
 
     /// Auth Verifier realm configured for SAML 2.0 single sign-on in the Web UI.
     ///
@@ -79,11 +130,21 @@ impl AuthVerifierConfig {
     }
 
     /// Returns `true` if the Web UI login form for the Auth Verifier server
-    /// should be enabled, i.e. both `auth_verifier_url` and `auth_verifier_realm`
+    /// should be enabled, i.e. both `auth_verifier_url` and at least one realm
     /// are configured.
     #[must_use]
-    pub const fn ui_login_enabled(&self) -> bool {
-        self.auth_verifier_url.is_some() && self.auth_verifier_realm.is_some()
+    pub fn ui_login_enabled(&self) -> bool {
+        self.auth_verifier_url.is_some()
+            && self
+                .auth_verifier_realm
+                .as_ref()
+                .is_some_and(|v| !v.is_empty())
+    }
+
+    /// Returns the list of configured realms, or an empty slice when none are set.
+    #[must_use]
+    pub fn realms(&self) -> &[String] {
+        self.auth_verifier_realm.as_deref().unwrap_or(&[])
     }
 
     /// Returns the SAML realm whose `_ea_` session cookies the KMS accepts, or `None`
@@ -99,9 +160,9 @@ impl AuthVerifierConfig {
     /// at login and for bearer tokens, so configuring it would only fail at runtime.
     ///
     /// # Errors
-    /// Returns the reason when `auth_verifier_realm` is the admin realm `_`.
+    /// Returns the reason when one of the `auth_verifier_realm` entries is the admin realm `_`.
     pub fn validate_realm(&self) -> Result<(), String> {
-        if self.auth_verifier_realm.as_deref() == Some("_") {
+        if self.realms().iter().any(|realm| realm == "_") {
             return Err(
                 "auth_verifier_realm: the admin realm `_` cannot be used for KMS authentication; create a dedicated realm"
                     .to_owned(),
@@ -182,10 +243,15 @@ mod tests {
     #[test]
     fn test_validate_realm_rejects_admin_realm() {
         let with_realm = |realm: Option<&str>| AuthVerifierConfig {
-            auth_verifier_realm: realm.map(str::to_owned),
+            auth_verifier_realm: realm.map(|realm| vec![realm.to_owned()]),
             ..AuthVerifierConfig::default()
         };
         assert!(with_realm(Some("_")).validate_realm().is_err());
+        let mixed = AuthVerifierConfig {
+            auth_verifier_realm: Some(vec!["kms".to_owned(), "_".to_owned()]),
+            ..AuthVerifierConfig::default()
+        };
+        assert!(mixed.validate_realm().is_err());
         assert_eq!(with_realm(Some("kms")).validate_realm(), Ok(()));
         assert_eq!(with_realm(None).validate_realm(), Ok(()));
     }
@@ -264,8 +330,49 @@ mod tests {
         cfg.auth_verifier_url = Some("https://auth.example.com".to_owned());
         assert!(!cfg.ui_login_enabled());
 
-        cfg.auth_verifier_realm = Some("kms".to_owned());
+        // Single realm via vec
+        cfg.auth_verifier_realm = Some(vec!["kms".to_owned()]);
         assert!(cfg.ui_login_enabled());
+        assert_eq!(cfg.realms(), &["kms"]);
+
+        // Multiple realms
+        cfg.auth_verifier_realm = Some(vec!["acme.com".to_owned(), "partner.com".to_owned()]);
+        assert!(cfg.ui_login_enabled());
+        assert_eq!(cfg.realms(), &["acme.com", "partner.com"]);
+        assert_eq!(cfg.realms().first().map(String::as_str), Some("acme.com"));
+    }
+
+    #[test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "test assertions report deserialization failures directly"
+    )]
+    fn test_realm_deserializes_single_string() -> Result<(), Box<dyn std::error::Error>> {
+        let toml = r#"
+            auth_verifier_url = "https://auth.example.com"
+            auth_verifier_realm = "acme.com"
+        "#;
+        let cfg: AuthVerifierConfig = toml::from_str(toml)?;
+        assert_eq!(cfg.realms(), &["acme.com"]);
+        assert!(cfg.ui_login_enabled());
+        Ok(())
+    }
+
+    #[test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "test assertions report deserialization failures directly"
+    )]
+    fn test_realm_deserializes_list() -> Result<(), Box<dyn std::error::Error>> {
+        let toml = r#"
+            auth_verifier_url = "https://auth.example.com"
+            auth_verifier_realm = ["acme.com", "partner.com"]
+        "#;
+        let cfg: AuthVerifierConfig = toml::from_str(toml)?;
+        assert_eq!(cfg.realms(), &["acme.com", "partner.com"]);
+        assert_eq!(cfg.realms().first().map(String::as_str), Some("acme.com"));
+        assert!(cfg.ui_login_enabled());
+        Ok(())
     }
 
     #[test]
@@ -280,11 +387,11 @@ mod tests {
         assert_eq!(cfg.saml_session_realm(), Some("kms-saml"));
 
         cfg.auth_verifier_saml_realm = None;
-        cfg.auth_verifier_realm = Some("kms".to_owned());
+        cfg.auth_verifier_realm = Some(vec!["kms".to_owned()]);
         assert_eq!(cfg.saml_session_realm(), None);
     }
 
-    /// Verify that the `auth_verifier.toml` test config parses correctly and
+    /// Verify that the canonical `[auth_verifier]` section parses correctly and
     /// enables both bearer-token validation and the Web UI login form.
     #[test]
     fn test_auth_verifier_toml_config_parses() -> Result<(), Box<dyn std::error::Error>> {
@@ -295,7 +402,6 @@ mod tests {
 
         // Extract just the [auth_verifier] section and parse it.
         let parsed: toml::Value = toml::from_str(&toml_content)?;
-
         let auth_section = parsed
             .get("auth_verifier")
             .ok_or("missing [auth_verifier] section")?;
@@ -311,7 +417,7 @@ mod tests {
             cfg.auth_verifier_url.as_deref(),
             Some("https://localhost:8443")
         );
-        assert_eq!(cfg.auth_verifier_realm.as_deref(), Some("kms"));
+        assert_eq!(cfg.realms(), ["kms"]);
         assert!(cfg.auth_verifier_accept_invalid_certs);
         assert_eq!(
             cfg.jwks_uri().as_deref(),

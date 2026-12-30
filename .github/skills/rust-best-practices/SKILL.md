@@ -35,8 +35,8 @@ cargo fmt --all
 cargo clippy-all
 cargo clippy --workspace --all-targets -- -D warnings   # FIPS default
 cargo test -p <crate> [<test_name>]
-cargo test-fips        # workspace --lib unit tests (FIPS; excludes integration/binary tests)
-cargo test-non-fips    # workspace --lib unit tests (non-FIPS; excludes integration/binary tests)
+cargo test-fips        # workspace lib + integration tests (FIPS)
+cargo test-non-fips    # workspace lib + integration tests (non-FIPS)
 ```
 
 - Fix a lint rather than silencing it. Suppression rules live in [`rust.instructions.md` § Clippy and lint suppression](../../instructions/rust.instructions.md#clippy-and-lint-suppression--zero-new-allow--expect-policy); do not restate or extend them here.

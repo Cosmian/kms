@@ -372,13 +372,9 @@ pub(crate) fn is_unimplemented_attribute(name: &str) -> bool {
 pub(crate) const UNSUPPORTED_OPERATIONS: &[&str] = &[
     "Poll",
     "Cancel",
-    "GetUsageAllocation",
-    "Archive",
-    "Recover",
     "ObtainLease",
     "Notify",
     "Put",
-    "AdjustAttribute",
     "SetEndpointRole",
 ];
 /// See `UNSUPPORTED_OPERATIONS`; Template was deprecated in KMIP 1.3 and removed in 2.0.
@@ -643,8 +639,10 @@ pub(crate) const KNOWN_FAILING: &[(&str, &str, &str)] = &[
     ),
     (
         "CS-AC-M-3-ECC-13",
-        "ECDSA unsupported hash: SHA1",
-        "server refuses ECDSA with SHA-1: Feature Not Supported \"ECDSA unsupported hash: SHA1\"",
+        "a EC key cannot be used with the RSA algorithm",
+        "the SignatureVerify requests name Cryptographic Algorithm RSA for an ECDSA key: the \
+         server refuses the contradiction (#1887) where the vector expects Success; the run \
+         stops at the first one (request 3)",
     ),
     ("TC-SJ-3-14", SPLIT_KEY_REGISTER, SPLIT_KEY_POLYNOMIAL),
     ("TC-SJ-3-20", SPLIT_KEY_REGISTER, SPLIT_KEY_POLYNOMIAL),

@@ -30,6 +30,23 @@ Encryption is supported for symmetric keys, public keys, certificates, and OpenP
 
 3DES encryption is refused (NIST SP 800-131A): an Encrypt with a 3DES key returns `Unsupported_Cryptographic_Parameters`.
 
+A symmetric key is bound to its Cryptographic Algorithm: an Encrypt or Decrypt whose request `Cryptographic Algorithm`
+differs from the key's returns `Bad_Cryptographic_Parameters` (for example AES under an HMAC key, or ChaCha20-Poly1305
+under an AES key). A `ChaCha20` key also serves ChaCha20-Poly1305. A key with no recorded algorithm is not bound.
+
+Non-FIPS builds also encrypt with Camellia, ARIA and SM4 keys (see [Create](./_create.md)), single-part only:
+
+| Key      | Block Cipher Mode            | IV/Counter/Nonce | Tag      |
+|----------|------------------------------|------------------|----------|
+| Camellia | `CBC` (default)              | 16 bytes         | none     |
+| ARIA     | `GCM` (default), `CBC`       | 12 bytes (GCM), 16 bytes (CBC) | 16 bytes (GCM) |
+| SM4      | `CBC` (default)              | 16 bytes         | none     |
+
+CBC uses PKCS#5 padding unless the `Padding Method` is `None`, as for AES-CBC. ARIA-GCM takes `Authenticated
+Encryption Additional Data`. SM4 has no GCM mode. Any other mode returns `Unsupported Cryptographic Parameters`, and a
+multi-part request returns `Feature Not Supported`. The algorithms and their standards are listed in
+[Camellia, ARIA and SM4](../certifications_and_compliance/cryptographic_algorithms/algorithms.md#camellia-aria-and-sm4).
+
 Symmetric encryption can be split into parts (`Init Indicator`, `Correlation Value`, `Final Indicator`); see
 [multi-part decryption](./_decrypt.md#multi-part-decryption) for the rules and limits. Each part returns its own
 ciphertext; a server-generated IV comes with the first part and the authentication tag with the final part. Only

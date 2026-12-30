@@ -333,6 +333,16 @@ mod tests {
         result::KResult,
     };
 
+    /// Re-key row of the state × operation matrix (`documentation/docs/kmip_support/lifecycle.md`).
+    #[test]
+    fn accepted_states_matrix() {
+        use crate::core::operations::key_ops::KeySelectionSpec;
+        assert_eq!(
+            SqlSymmetricRekeyer::accepted_states(),
+            [State::Active, State::Deactivated, State::Compromised]
+        );
+    }
+
     /// Rekeyer whose candidate is a snapshot taken before a concurrent write: it models a
     /// rotation that read the key, then lost the race to another writer.
     struct StaleCandidateRekeyer {

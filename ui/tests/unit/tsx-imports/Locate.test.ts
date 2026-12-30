@@ -2,7 +2,7 @@ import { screen } from "@testing-library/react";
 import React from "react";
 import { expect, test } from "vitest";
 
-import Locate, { mapWithLocateConcurrency } from "../../../src/components/common/Locate";
+import Locate, { locateHasMore, mapWithLocateConcurrency } from "../../../src/components/common/Locate";
 import { smokeRender } from "../test-utils";
 
 test("renders Locate", () => {
@@ -10,6 +10,17 @@ test("renders Locate", () => {
     expect(screen.getByRole("heading", { name: "Locate Cryptographic Objects" })).toBeInTheDocument();
     expect(screen.getByText("Basic Search Criteria")).toBeInTheDocument();
     expect(screen.getByLabelText("Tags")).toBeInTheDocument();
+});
+
+test("a full Locate batch without a server total may have more matches", () => {
+    expect(locateHasMore(1000, 1000, undefined)).toBe(true);
+    expect(locateHasMore(1000, 1000, null)).toBe(true);
+    // a short batch is the last one
+    expect(locateHasMore(999, 1000, undefined)).toBe(false);
+    // the server sends the total only when it returned every match
+    expect(locateHasMore(1000, 1000, 1000)).toBe(false);
+    expect(locateHasMore(0, 1000, undefined)).toBe(false);
+    expect(locateHasMore(0, 0, undefined)).toBe(false);
 });
 
 test("limits Locate enrichment to eight concurrent requests", async () => {

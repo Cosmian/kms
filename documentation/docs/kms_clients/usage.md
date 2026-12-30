@@ -18,7 +18,7 @@ Commands:
   bench          Run benchmarks using criterion for statistical analysis.
   cc             Manage Covercrypt keys and policies. Rotate attributes. Encrypt and decrypt data
   fpe            Manage FPE keys and perform FPE encryption/decryption through KMIP Encrypt/Decrypt
-  pqc            Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encrypt, decrypt, encapsulate, decapsulate, sign, and verify
+  pqc            Manage post-quantum keys (ML-KEM, ML-DSA, Hybrid KEM, SLH-DSA). Encrypt, decrypt, encapsulate, decapsulate, sign, and verify (also HSS/LMS signatures)
   pgp            Create, import, export and use `OpenPGP` keys (non-FIPS builds only)
   tokenize       Anonymization utilities: hash, noise, word masking, pattern masking, aggregation, and scaling
   certificates   Manage certificates. Create, import, destroy and revoke. Encrypt and decrypt data
@@ -30,6 +30,8 @@ Commands:
   ssh            Sign OpenSSH user certificates with a KMS-managed SSH CA
   password       Generate a random password using the KMS
   locate         Locate cryptographic objects inside the KMS
+  archive        Archive an object (KMIP Archive): the server records an Archive Date
+  recover        Recover an archived object (KMIP Recover): the server deletes its Archive Date
   login          Login to the KMS server identity provider.
   logout         Logout from the Identity Provider
   hash           Hash arbitrary data.

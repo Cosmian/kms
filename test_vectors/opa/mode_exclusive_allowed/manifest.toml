@@ -2,7 +2,7 @@ name = "OPA Mode 2 (Exclusive): owner key lifecycle allowed"
 description = "OPA exclusive mode; JWT with CryptoOfficer role from auth server; Create then Get allowed by is_owner=true."
 requires_env = ["KMS_OPA_URL", "KMS_AUTH_SERVER_URL"]
 backends = ["sqlite"]
-ignore = "not run before auto-discovery: enable once verified"
+custom_test = true
 
 [[steps]]
 operation = "Create"

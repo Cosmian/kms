@@ -14,6 +14,7 @@ use cosmian_kms_server_database::reexport::{
             kmip_types::{LinkType, LinkedObjectIdentifier},
         },
     },
+    cosmian_kms_crypto::openssl::drain_error_queue,
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
 use cosmian_logger::trace;
@@ -160,7 +161,7 @@ fn is_issued_by(cert: &X509Ref, ca: &X509Ref, ca_public_key: &PKeyRef<Public>) -
     cert.issuer_name()
         .try_cmp(ca.subject_name())
         .is_ok_and(std::cmp::Ordering::is_eq)
-        && cert.verify(ca_public_key).unwrap_or(false)
+        && drain_error_queue(cert.verify(ca_public_key)).unwrap_or(false)
 }
 
 /// Retrieve the certificate associated to the given private key.
@@ -435,4 +436,33 @@ async fn find_link_in_public_key(
     public_key_attributes.get_link(link_type).ok_or_else(|| {
         KmsError::InvalidRequest(format!("No {link_type:?} found in the public key"))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_issued_by;
+    use crate::tests::x509_fixtures::{
+        assert_error_queue_empty, certificate, clear_error_queue, p256_key, rsa_key,
+    };
+
+    /// A signature that does not verify is not the CA's, and leaves no error on the thread's
+    /// OpenSSL error queue (#1888).
+    #[test]
+    fn is_issued_by_drains_the_error_queue() {
+        let ca_key = rsa_key();
+        let ca = certificate("CA", &ca_key, None, None);
+        let ca_public_key = ca.public_key().unwrap();
+        let issued = certificate("leaf", &rsa_key(), Some((&ca, &ca_key)), None);
+        let forged = certificate("leaf", &rsa_key(), Some((&ca, &rsa_key())), None);
+        let ec_ca_key = p256_key();
+        let ec_ca = certificate("CA", &ec_ca_key, None, None);
+
+        clear_error_queue();
+        assert!(is_issued_by(&issued, &ca, &ca_public_key));
+        assert!(!is_issued_by(&forged, &ca, &ca_public_key));
+        assert_error_queue_empty();
+        // same issuer name, key of another type
+        assert!(!is_issued_by(&issued, &ec_ca, &ec_ca.public_key().unwrap()));
+        assert_error_queue_empty();
+    }
 }

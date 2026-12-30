@@ -15,9 +15,14 @@ interface PqcKeyCreateFormData extends RotationPolicyValues {
     algorithm: string;
     tags: string[];
     sensitive: boolean;
+    hsmPrivateKeyId?: string;
+    hssParameters?: string;
     activationDate?: Dayjs;
     deactivationDate?: Dayjs;
 }
+
+/** HSS/LMS key pairs are created on an HSM (non-FIPS builds only). */
+const HSS_LMS = "hss-lms";
 
 type CreateKeyPairResponse = {
     PrivateKeyUniqueIdentifier: string;
@@ -29,6 +34,7 @@ const PqcKeysCreateForm: React.FC = () => {
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const { t } = useTranslation("actions");
     const branding = useBranding();
+    const isHssLms = Form.useWatch("algorithm", form) === HSS_LMS;
     const algorithmOptions = useMemo(() => {
         try {
             const opts = wasm.get_pqc_algorithms() as { value: string; label: string }[];
@@ -42,7 +48,15 @@ const PqcKeysCreateForm: React.FC = () => {
 
     const onFinish = async (values: PqcKeyCreateFormData) => {
         await execute(async () => {
-            const request = wasm.create_pqc_key_pair_ttlv_request(values.tags, values.algorithm, values.sensitive, toCreateOptions(values));
+            const request =
+                values.algorithm === HSS_LMS
+                    ? wasm.create_hss_lms_key_pair_ttlv_request(
+                          values.hsmPrivateKeyId ?? "",
+                          values.hssParameters ?? "",
+                          values.tags,
+                          toCreateOptions(values),
+                      )
+                    : wasm.create_pqc_key_pair_ttlv_request(values.tags, values.algorithm, values.sensitive, toCreateOptions(values));
             const result_str = await sendKmipRequest(request, serverUrl);
             if (result_str) {
                 const result: CreateKeyPairResponse = await wasm.parse_create_keypair_ttlv_response(result_str);
@@ -77,6 +91,9 @@ const PqcKeysCreateForm: React.FC = () => {
                     <li>
                         <Trans ns="actions" i18nKey="pqcKeysCreate.introSlhDsa" components={{ strong: <strong /> }} />
                     </li>
+                    <li>
+                        <Trans ns="actions" i18nKey="pqcKeysCreate.introHssLms" components={{ strong: <strong /> }} />
+                    </li>
                 </ul>
                 <p>{t("pqcKeysCreate.introTags")}</p>
             </div>
@@ -107,9 +124,33 @@ const PqcKeysCreateForm: React.FC = () => {
                             <Select mode="tags" placeholder={t("common:enterTags")} open={false} />
                         </Form.Item>
 
-                        <Form.Item name="sensitive" valuePropName="checked" help={t("pqcKeysCreate.sensitiveHelp")}>
-                            <Checkbox>{t("pqcKeysCreate.sensitive")}</Checkbox>
-                        </Form.Item>
+                        {isHssLms ? (
+                            <>
+                                <Form.Item
+                                    name="hsmPrivateKeyId"
+                                    label={t("pqcKeysCreate.hsmPrivateKeyId")}
+                                    extra={t("pqcKeysCreate.hsmPrivateKeyIdHelp")}
+                                    rules={[{ required: true, message: t("pqcKeysCreate.pleaseEnterHsmPrivateKeyId") }]}
+                                >
+                                    <Input placeholder="hsm::0::my-hss-key" data-testid="pqc-hss-private-key-id" />
+                                </Form.Item>
+                                <Form.Item
+                                    name="hssParameters"
+                                    label={t("pqcKeysCreate.hssParameters")}
+                                    extra={t("pqcKeysCreate.hssParametersHelp")}
+                                    rules={[{ required: true, message: t("pqcKeysCreate.pleaseEnterHssParameters") }]}
+                                >
+                                    <Input
+                                        placeholder="LMS_SHA256_M32_H10/LMOTS_SHA256_N32_W4,LMS_SHA256_M32_H5/LMOTS_SHA256_N32_W8"
+                                        data-testid="pqc-hss-parameters"
+                                    />
+                                </Form.Item>
+                            </>
+                        ) : (
+                            <Form.Item name="sensitive" valuePropName="checked" help={t("pqcKeysCreate.sensitiveHelp")}>
+                                <Checkbox>{t("pqcKeysCreate.sensitive")}</Checkbox>
+                            </Form.Item>
+                        )}
                         <ValidityDateFields />
                         <VendorAttributeFields />
 

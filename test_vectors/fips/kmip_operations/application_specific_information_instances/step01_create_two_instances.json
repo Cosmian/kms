@@ -1,0 +1,60 @@
+{
+  "tag": "Create",
+  "value": [
+    {
+      "tag": "ObjectType",
+      "type": "Enumeration",
+      "value": "SymmetricKey"
+    },
+    {
+      "tag": "Attributes",
+      "value": [
+        {
+          "tag": "CryptographicAlgorithm",
+          "type": "Enumeration",
+          "value": "AES"
+        },
+        {
+          "tag": "CryptographicLength",
+          "type": "Integer",
+          "value": 256
+        },
+        {
+          "tag": "CryptographicUsageMask",
+          "type": "Integer",
+          "value": 12
+        },
+        {
+          "tag": "ApplicationSpecificInformation",
+          "value": [
+            {
+              "tag": "ApplicationNamespace",
+              "type": "TextString",
+              "value": "vec-1858-a"
+            },
+            {
+              "tag": "ApplicationData",
+              "type": "TextString",
+              "value": "data-a"
+            }
+          ]
+        },
+        {
+          "tag": "ApplicationSpecificInformation",
+          "value": [
+            {
+              "tag": "ApplicationNamespace",
+              "type": "TextString",
+              "value": "vec-1858-b"
+            },
+            {
+              "tag": "ApplicationData",
+              "type": "TextString",
+              "value": "data-b"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

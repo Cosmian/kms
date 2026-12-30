@@ -50,6 +50,7 @@ test.describe("Auth Verifier SAML single sign-on — Web UI", () => {
 
         await page.goto("/ui/locate");
         await expect(page.getByTestId("session-user-tag")).toHaveText(SAML_USER);
+        await page.getByTestId("user-menu-trigger").click();
         await expect(page.getByTestId("logout-btn")).toBeVisible();
     });
 });

@@ -53,6 +53,8 @@ mod ec_dek;
 mod eddsa_sign;
 mod export_key_bytes;
 mod fake_hsm_authz;
+#[cfg(feature = "non-fips")]
+mod fake_hsm_hss;
 mod fake_hsm_rotation;
 mod hybrid_kem_dek;
 mod issues;
@@ -65,6 +67,7 @@ mod key_distribution;
 mod multi_hsm;
 mod non_extractable_key_bytes;
 mod permissions;
+mod reload;
 mod rotation;
 mod rsa_dek;
 mod search;
@@ -215,6 +218,15 @@ async fn test_hsm_all() {
     Box::pin(rotation::test_hsm_keyset_rotation())
         .await
         .unwrap();
+}
+
+/// HSM configuration reload (issue #1794), standalone: it reconfigures the HSM shared by every
+/// test server of the process. Needs the tokens `HSM_SLOT_ID`, `HSM_SLOT_ID_2`, `HSM_SLOT_ID_3`.
+#[tokio::test]
+#[ignore = "Requires three SoftHSM2 tokens"]
+async fn test_hsm_reload() -> KResult<()> {
+    log_init(option_env!("RUST_LOG"));
+    Box::pin(reload::test_hsm_config_reload()).await
 }
 
 /// JOSE flow A against the HSM (runs standalone via `mise run test:hsm:jose`).

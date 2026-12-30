@@ -789,6 +789,7 @@ async fn get_attributes_of_an_unparsable_stored_certificate_succeeds() -> KResul
             }),
             &attributes,
             &std::collections::HashSet::new(),
+            "",
         )
         .await?;
     let reported = kms

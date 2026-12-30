@@ -95,6 +95,7 @@ replays the steps sequentially.
 | Asymmetric | `ec_p521_sign_verify` | Creates a NIST P-521 key pair, signs data with ECDSA, verifies the signature | 3 |
 | Asymmetric | `eddsa_ed25519_sign` | Creates an Ed25519 key pair, signs data with EdDSA, verifies the signature | 3 |
 | Asymmetric | `eddsa_ed448_sign` | Creates an Ed448 key pair (non-FIPS), signs data, verifies the signature | 3 |
+| Asymmetric | `hss_lms_import_rejected` | A FIPS build refuses the RFC 8554 Test Case 1 HSS public key with Feature_Not_Supported: the OpenSSL FIPS provider 3.5.9 has no LMS | 1 |
 | Asymmetric | `ml_dsa_44_export_raw` | Creates a ML-DSA-44 key pair (PKCS8 format), exports both private and public keys as Raw format | 3 |
 | Asymmetric | `ml_kem_768_export_raw` | Creates a ML-KEM-768 key pair (PKCS8 format), exports both private and public keys as Raw format | 3 |
 | Asymmetric | `rsa2048_aes_key_wrap` | Creates an RSA-2048 key pair, wraps 32-byte AES key material with RSA-AES (PaddingMethod=None), then unwraps and verifies | 3 |
@@ -112,11 +113,13 @@ replays the steps sequentially.
 | Asymmetric | `rsa4096_pss_sha256_sign` | Creates an RSA-4096 key pair, signs data with PSS-SHA256, verifies the signature | 3 |
 | Asymmetric | `rsa_create_encrypt_decrypt` | Creates an RSA-2048 key pair, encrypts data with the public key, decrypts with the private key | 3 |
 | **PQC** | | | |
+| PQC | `ml_dsa_44_import_der_sign_verify` | Imports an ML-DSA-44 key pair from PKCS#8 / SPKI DER without a CryptographicAlgorithm: the algorithm is read from the key, the imported keys sign and verify, and altered data is rejected | 10 |
 | PQC | `ml_dsa_44_sign_verify` | Creates a ML-DSA-44 key pair (non-FIPS), signs data, verifies the signature | 3 |
 | PQC | `ml_dsa_65_sign_verify` | Creates a ML-DSA-65 key pair (non-FIPS), signs data, verifies the signature | 3 |
 | PQC | `ml_dsa_87_sign_verify` | Creates a ML-DSA-87 key pair (non-FIPS), signs data, verifies the signature | 3 |
 | PQC | `ml_kem_1024_encap_decap` | Creates a ML-KEM-1024 key pair, encapsulates to get ciphertext + shared secret, decapsulates and verifies shared secrets match | 3 |
 | PQC | `ml_kem_512_encap_decap` | Creates a ML-KEM-512 key pair, encapsulates to get ciphertext + shared secret, decapsulates and verifies shared secrets match | 3 |
+| PQC | `ml_kem_512_import_der_encap_decap` | Imports an ML-KEM-512 key pair from PKCS#8 / SPKI DER without a CryptographicAlgorithm: the algorithm is read from the key and the imported keys encapsulate and decapsulate | 9 |
 | PQC | `ml_kem_768_encap_decap` | Creates a ML-KEM-768 key pair, encapsulates to get ciphertext + shared secret, decapsulates and verifies shared secrets match | 3 |
 | PQC | `slh_dsa_sha2_128f_sign_verify` | Creates a SLH-DSA-SHA2-128f key pair (non-FIPS), signs data, verifies the signature | 3 |
 | PQC | `slh_dsa_sha2_128s_sign_verify` | Creates a SLH-DSA-SHA2-128s key pair (non-FIPS), signs data, verifies the signature | 3 |
@@ -133,6 +136,8 @@ replays the steps sequentially.
 | **KMIP Operations** | | | |
 | KMIP Operations | `activate` | Creates a pre-active key, verifies encrypt fails, activates it, encrypts successfully | 6 |
 | KMIP Operations | `adjust_attribute` | Protection Period 100 incremented by Interval 5 gives 105; Decrement without a value subtracts 1; an absent Rotate Offset starts at 0; a read-only attribute and Negate on an interval are refused | 9 |
+| KMIP Operations | `application_specific_information_instances` | Non-regression for #1858 (KMIP 2.1 §4.4, multiple instances permitted): Create accepts two Application Specific Information instances and Get Attributes returns both; Locate matches one stored instance per requested instance; Add Attribute adds an instance, Set Attribute refuses several (§6.1.51), Modify Attribute needs a Current Attribute to pick one (§6.1.34) and Delete Attribute removes the instance it names (§6.1.13). | 14 |
+| KMIP Operations | `archive_locate_storage_mask` | Archive only sets the Archive Date: a default Locate still returns the archived key, a Storage Status Mask with only Archival Storage returns nothing, On-line plus Archival returns it, and Recover leaves it on-line | 8 |
 | KMIP Operations | `archive_recover` | Archive records an Archive Date (record-only, the object stays usable); a second Archive is refused with Object_Archived; Recover deletes the Archive Date and is idempotent | 9 |
 | KMIP Operations | `attribute_management` | Tests GetAttributes, SetAttribute, AddAttribute, DeleteAttribute, ModifyAttribute, GetAttributeList | 9 |
 | KMIP Operations | `batch_create_get` | Sends a single JSON RequestMessage with BatchCount=2: first BatchItem creates an AES-256 key, second BatchItem gets it back. Both items must succeed. Exercises the JSON batch endpoint. | 2 |
@@ -417,6 +422,7 @@ replays the steps sequentially.
 | OPA | `opa/mode_exclusive_native_co_cert_denied` | OPA exclusive mode. A client authenticated via mTLS (cert CN = <owner.client@acme.com>) | 1 |
 | OPA | `opa/mode_exclusive_other_domain_allowed` | OPA exclusive mode. A CryptoOfficer from realm `kms-opa-other` (domain=kms-opa-other) | 3 |
 | OPA | `opa/mode_exclusive_super_admin_cross_domain` | OPA exclusive mode — SuperAdmin cross-domain positive test. | 3 |
+| OPA | `opa/mode_exclusive_user_encrypt_allowed` | OPA exclusive mode. The CryptoOfficer (default JWT client, owner) creates an AES key in | 3 |
 | OPA | `opa/mode_exclusive_user_role_denied` | OPA exclusive mode. The CryptoOfficer (default JWT client, owner) creates an AES key. | 3 |
 | OPA | `opa/mode_exclusive_user_wrong_domain` | OPA exclusive mode — multi-tenant isolation. | 3 |
 | OPA | `opa/mode_exclusive_wrong_domain` | OPA exclusive mode. The CryptoOfficer from realm `kms-opa-test` (default JWT client, | 3 |
@@ -437,9 +443,14 @@ replays the steps sequentially.
 | Negative / Create | `negative/create/invalid_attribute` | Tests that Create rejects an attribute that does not apply to the requested object type (Cryptographic Domain Parameters on a Symmetric Key, KMIP 2.1 §4.14) with Invalid_Attribute | 1 |
 | Negative / Create | `negative/create/invalid_attribute_value` | Tests that Create expects Invalid_Attribute_Value | 1 |
 | Negative / Create | `negative/create/invalid_message` | Tests that Create expects Invalid_Message | 1 |
+| Negative / Create | `negative/create/non_fips_symmetric_in_fips` | Tests that a FIPS build refuses to create Camellia, ARIA and SM4 symmetric keys with Feature_Not_Supported | 3 |
+| Negative / Create | `negative/create/sm4_invalid_length` | Tests that Create rejects an SM4 key of 256 bits (SM4 keys are 128 bits) with Invalid_Attribute_Value (non-FIPS) | 1 |
+| Negative / CreateKeyPair | `negative/create_key_pair/dh_invalid_length` | Tests that Create Key Pair rejects a 1024-bit DH key pair (the server offers the 2048, 3072 and 4096-bit RFC 3526 MODP groups) with Invalid_Attribute_Value (non-FIPS) | 1 |
+| Negative / CreateKeyPair | `negative/create_key_pair/hss_lms_software_key_rejected` | HSS/LMS private keys are stateful (NIST SP 800-208): the KMS creates them only in an HSM with CKM_HSS (hsm:: private key id). A software CreateKeyPair, or any in a FIPS build, fails with Feature_Not_Supported | 1 |
 | Negative / CreateKeyPair | `negative/create_key_pair/invalid_attribute` | Tests that Create Key Pair rejects different Cryptographic Algorithms for the private and public key (KMIP 2.1 Table 191) with Invalid_Attribute | 1 |
 | Negative / CreateKeyPair | `negative/create_key_pair/invalid_attribute_value` | Tests that Create Key Pair rejects an RSA Cryptographic Length of 0 with Invalid_Attribute_Value (KMIP 2.1 Table 192) | 1 |
 | Negative / CreateKeyPair | `negative/create_key_pair/invalid_field` | Tests that Create Key Pair rejects a request without a Cryptographic Algorithm with Invalid_Field (KMIP 2.1 Table 192) | 1 |
+| Negative / CreateKeyPair | `negative/create_key_pair/non_fips_algorithms_in_fips` | Tests that a FIPS build refuses to create DSA, DH and EC brainpoolP256r1 key pairs with Feature_Not_Supported | 3 |
 | Negative / Protocol | `negative/create_split_key_item_not_found` | A CreateSplitKey request for a Unique Identifier that does not exist fails with Item_Not_Found (KMIP 2.1 Table 195) | 1 |
 | Negative / Protocol | `negative/create_split_key_no_unique_identifier` | A CreateSplitKey request without a Unique Identifier asks the server to generate the key to split; without a Cryptographic Algorithm attribute it fails with Invalid_Field (KMIP 2.1 §6.1.12) | 1 |
 | Negative / Protocol | `negative/create_split_key_object_type_mismatch` | A CreateSplitKey request whose Object Type is neither Split Key nor the type of the key to split fails with Invalid_Object_Type (KMIP 2.1 Table 195) | 2 |
@@ -454,7 +465,8 @@ replays the steps sequentially.
 | Negative / CryptoParams | `negative/crypto_params/encrypt_gcm_caller_iv_fips` | A FIPS build generates every AES-GCM IV inside the FIPS module (SP 800-38D 9.1, FIPS 140-3 IG C.H) and refuses an IV supplied by the caller | 2 |
 | Negative / CryptoParams | `negative/crypto_params/encrypt_gcm_invalid_tag_length` | Tests that AES-GCM encryption fails with an invalid authentication tag length | 2 |
 | Negative / CryptoParams | `negative/crypto_params/encrypt_gcm_tag_length_12_fips` | A FIPS build seals AES-GCM with the full 16-byte tag only (SP 800-38D 5.2.1.2) | 2 |
-| Negative / CryptoParams | `negative/crypto_params/encrypt_mode_algo_mismatch` | Documents that encryption succeeds when CryptographicParameters algorithm differs from key algorithm — server uses the key's actual algorithm, ignoring algorithm field in CryptographicParameters | 2 |
+| Negative / CryptoParams | `negative/crypto_params/encrypt_hmac_key_with_aes` | An HMAC-SHA256 key created with the Encrypt and Decrypt usage mask is still bound to HMAC: Encrypt and Decrypt naming AES-GCM are refused with Bad_Cryptographic_Parameters instead of running AES under the HMAC key (#1887, key separation) | 3 |
+| Negative / CryptoParams | `negative/crypto_params/encrypt_mode_algo_mismatch` | An Encrypt naming AES in its CryptographicParameters is refused on a ChaCha20-Poly1305 key with Bad_Cryptographic_Parameters: a symmetric key is bound to its own Cryptographic Algorithm (#1887) | 2 |
 | Negative / CryptoParams | `negative/crypto_params/encrypt_unsupported_mode` | Tests that AES encryption fails with an unsupported BlockCipherMode | 2 |
 | Negative / CryptoParams | `negative/crypto_params/encrypt_unsupported_padding` | Documents that AES-GCM encryption ignores unsupported PaddingMethod (GCM handles padding internally) | 2 |
 | Negative / CryptoParams | `negative/crypto_params/hash_unsupported_algo` | Tests that hashing fails when using an unsupported algorithm (MD5) | 1 |
@@ -467,12 +479,14 @@ replays the steps sequentially.
 | Negative / Decrypt | `negative/decrypt/decrypt_empty_tag_gcm` | Tests that AES-GCM decryption fails when AuthenticatedEncryptionTag is missing | 3 |
 | Negative / Decrypt | `negative/decrypt/decrypt_hsm_bound_key` | Tests that a key marked hsm-bound and wrapped under an HSM key is never unwrapped by the KMS: Decrypt is refused (it can only be unwrapped inside an HSM) | 2 |
 | Negative / Decrypt | `negative/decrypt/decrypt_missing_iv_cbc` | When IVCounterNonce is absent from a CBC Decrypt request the KMS must return | 2 |
+| Negative / Decrypt | `negative/decrypt/decrypt_ml_kem_truncated_ciphertext` | Decapsulating a 32-byte ciphertext with an ML-KEM-768 private key fails with Cryptographic_Failure; the same key then encapsulates and decapsulates normally | 4 |
 | Negative / Decrypt | `negative/decrypt/decrypt_tag_on_unauthenticated_mode` | With the AES-256-CTR KAT key (NIST SP 800-38A F.5), a Decrypt that carries a non-empty Authenticated Encryption Tag fails with Invalid_Field instead of ignoring it, since AES-CTR has no tag; an empty tag is accepted and returns the plaintext | 3 |
 | Negative / Decrypt | `negative/decrypt/decrypt_truncated_ciphertext` | Tests that AES-GCM decryption fails when ciphertext is too short (1 byte) | 2 |
 | Negative / Decrypt | `negative/decrypt/decrypt_wrong_key` | Tests that AES-GCM decryption fails when using a different key than the one used for encryption | 4 |
 | Negative / Decrypt | `negative/decrypt/invalid_message` | Tests that Decrypt expects Invalid_Message | 1 |
 | Negative / Decrypt | `negative/decrypt/wrong_key_lifecycle_state` | Tests that Decrypt expects Wrong_Key_Lifecycle_State | 2 |
 | Negative / DeleteAttribute | `negative/delete_attribute/item_not_found` | Tests that Delete Attribute expects Object_Not_Found | 1 |
+| Negative / DeriveKey | `negative/derive_key/derive_key_dh_without_derive_key_usage` | A DH private key created with its default KeyAgreement usage mask cannot derive: Asymmetric_Key derivation requires DeriveKey and KeyAgreement on the private key, as for X25519 | 2 |
 | Negative / DeriveKey | `negative/derive_key/derive_key_negative_iterations` | Tests that PBKDF2 key derivation fails when IterationCount is negative | 2 |
 | Negative / DeriveKey | `negative/derive_key/derive_key_nist800_108_salt` | Tests that DeriveKey with a software NIST SP 800-108 method refuses a Salt (the method takes only the Derivation Data and, in feedback mode, an IV) with Invalid_Field | 2 |
 | Negative / DeriveKey | `negative/derive_key/derive_key_nist800_108c_database_key` | Tests that DeriveKey with the NIST800-108-C method and a distribution KEK (wrapping_key_id vendor attribute) is refused for a base key stored in the database: the wrapped distribution only runs inside an HSM (a database key derives in software only without wrapping_key_id) | 2 |
@@ -505,6 +519,8 @@ replays the steps sequentially.
 | Negative / Protocol | `negative/get_wrap_mac_sign` | KMIP 2.1 §11.62: only the Encrypt Wrapping Method is supported; MAC/sign is refused with Feature_Not_Supported (not Key_Wrap_Type_Not_Supported, which is about Key Wrap Type), while Encrypt with the same KEK succeeds (#1686, KMIPKit item 21g) | 4 |
 | Negative / Hash | `negative/hash/hash_missing_algorithm` | Tests that Hash operation fails when CryptographicParameters has no HashingAlgorithm | 1 |
 | Negative / Hash | `negative/hash/hash_unknown_correlation_value` | KMIP 2.1 §6.1.24.1: a Correlation Value the server never issued returns Invalid_Correlation_Value | 1 |
+| Negative / Import | `negative/import/hss_lms_malformed_public_key` | Import refuses an HSS public key whose level count is 9 (RFC 8554 section 6 allows 1 to 8) with Invalid_Field | 1 |
+| Negative / Import | `negative/import/hss_lms_private_key_rejected` | The KMS is verify-only for stateful hash-based signatures (NIST SP 800-208): Import of an HSS/LMS private key fails with Feature_Not_Supported | 1 |
 | Negative / Import | `negative/import/invalid_field` | Tests that Import rejects a request whose Object Type differs from the type of the supplied object with Invalid_Field (KMIP 2.1 Table 240) | 1 |
 | Negative / Import | `negative/import/invalid_message` | Tests that Import expects Invalid_Message | 1 |
 | Negative / Import | `negative/import/object_already_exists` | Tests that Import of an existing Unique Identifier without Replace Existing fails with Object_Already_Exists (KMIP 2.1 Table 240) | 2 |
@@ -604,20 +620,24 @@ replays the steps sequentially.
 | Negative / SetAttribute | `negative/set_attribute/readonly_initial_date` | Checks that InitialDate is read-only and remains unchanged after a rejected SetAttribute request. | 6 |
 | Negative / SetAttribute | `negative/set_attribute/readonly_rotate_date` | x-rotate-date is a server-managed read-only attribute. Any attempt to set it via SetAttribute must be rejected with Read_Only_Attribute. | 4 |
 | Negative / SetAttribute | `negative/set_attribute/readonly_rotate_generation` | x-rotate-generation is a server-managed read-only attribute. Any attempt to set it via SetAttribute must be rejected with Read_Only_Attribute. | 4 |
+| Negative / Sign | `negative/sign/dsa_without_sign_usage` | A DSA private key whose usage mask is Verify only cannot sign | 2 |
 | Negative / Sign | `negative/sign/invalid_message` | Tests that Sign expects Invalid_Message | 1 |
 | Negative / Sign | `negative/sign/item_not_found` | Tests that Sign expects Item_Not_Found | 1 |
 | Negative / Sign | `negative/sign/wrong_key_lifecycle_state` | Tests that Sign expects Wrong_Key_Lifecycle_State | 2 |
+| Negative / Protocol | `negative/sign_algorithm_contradicts_key` | Sign and SignatureVerify refuse with Bad_Cryptographic_Parameters a request Cryptographic Algorithm of another family than the key (RSA on an EC P-256 key, MLDSA_87 on an ML-DSA-44 key) and any Digital Signature Algorithm on an Ed25519 key, instead of ignoring them; Ed25519 on the Ed25519 key still signs (#1887) | 8 |
 | Negative / Protocol | `negative/sign_contradictory_parameters` | Sign refuses with Bad_Cryptographic_Parameters a Padding Method that contradicts the Digital Signature Algorithm, and a Hashing Algorithm whose output length differs from the Digested Data length | 3 |
 | Negative / Sign | `negative/sign_verify/sign_with_public_key` | Tests that signing fails when attempting to use a public key instead of private key | 2 |
 | Negative / Sign | `negative/sign_verify/verify_corrupted_signature` | Tests that signature verification returns Invalid when the signature is fabricated | 3 |
 | Negative / Sign | `negative/sign_verify/verify_wrong_key` | Tests that signature verification returns Invalid when verifying with a different key pair | 4 |
 | Negative / Protocol | `negative/sign_with_encrypt_key` | Tests that signing fails when the private key only has Decrypt usage mask (no Sign permission) | 2 |
 | Negative / SignatureVerify | `negative/signature_verify/certificate_without_verify_usage` | KMIP 2.1 §6.1.56: a Certificate is a Signature Verify object type, so one whose Cryptographic Usage Mask lacks Verify is refused with Incompatible_Cryptographic_Usage_Mask, not Invalid_Object_Type (#1686) | 5 |
+| Negative / SignatureVerify | `negative/signature_verify/ec_digested_wrong_signature` | P-384 ECDSA over a SHA-384 digest (DigestedData): the key's own signature is Valid; a signature made by another key and a well-formed signature whose s equals the group order are Invalid, not an error. The server keeps serving requests afterwards (issue #1888). | 6 |
 | Negative / SignatureVerify | `negative/signature_verify/item_not_found` | Tests that Signature Verify expects Item_Not_Found | 1 |
 | Negative / SignatureVerify | `negative/signature_verify/wrong_key_lifecycle_state` | Tests that Signature Verify expects Wrong_Key_Lifecycle_State | 2 |
 | Negative / TypeMismatch | `negative/type_mismatch/encrypt_with_secret_data` | Tests that encryption fails when attempting to use a Secret Data object instead of a cryptographic key | 2 |
 | Negative / TypeMismatch | `negative/type_mismatch/import_malformed_key` | Tests that importing a key with mismatched key material size and declared CryptographicLength fails | 1 |
 | Negative / TypeMismatch | `negative/type_mismatch/revoke_already_destroyed` | Documents that the server allows revoking a key that has already been destroyed (surprising but accepted behavior) | 4 |
+| Negative / Validate | `negative/validate/corrupted_signature` | Validate of an RSA-2048 CA and its leaf is Valid; with the leaf's last signature byte flipped the chain is Invalid (X509_verify_cert), and so is a P-256 self-signed certificate with its last signature byte flipped (signature cascade). The server keeps serving requests afterwards (issue #1888). | 8 |
 | Negative / Validate | `negative/validate/item_not_found` | Tests that Validate expects Object_Not_Found | 1 |
 | Negative / Protocol | `negative/wrong_key_type_encrypt` | Tests that encrypt fails when using a private key (wrong key type for encryption) | 2 |
 | **non-FIPS CryptographicParameters** | | | |
@@ -633,14 +653,22 @@ replays the steps sequentially.
 | non-FIPS / ChaCha20 | `non-fips/chacha20_server_generated_nonce` | Creates a ChaCha20 key, encrypts without specifying a nonce (server generates an 8-byte nonce), captures the nonce from the response, then decrypts and verifies the plaintext | 3 |
 | non-FIPS / ChaCha20 | `non-fips/chacha20_with_explicit_cryptographic_params` | Creates a ChaCha20 key, encrypts with an explicit CryptographicParameters block specifying the ChaCha20 algorithm and a client-provided 8-byte nonce, then decrypts and verifies the plaintext | 3 |
 | non-FIPS | `non-fips/covercrypt_bulk_encrypt_decrypt` | A Covercrypt Encrypt whose plaintext is a serialized BulkData (0x8787 prefix) returns a BulkData of ciphertexts sharing one encapsulation; Decrypt of that BulkData returns the BulkData of plaintexts, including an empty item. A BulkData item too short to hold an encapsulation is rejected. A single plaintext that only starts with a valid BulkData prefix, or with an overlong LEB128 count, round-trips whole. | 9 |
+| non-FIPS | `non-fips/create_get_camellia_aria_sm4` | Creates a Camellia-256 key, an ARIA key without Cryptographic Length (the server picks 256 bits) and an SM4-128 key (non-FIPS), reads back their algorithm and length with Get Attributes and Get, then destroys them | 9 |
+| non-FIPS | `non-fips/create_key_pair_brainpool_p256r1` | Creates an EC key pair on brainpoolP256r1 (RFC 5639, non-FIPS) with Sign and Verify masks, Gets the public key as an SPKI (PKCS8) and the private key in its default Transparent EC format, then destroys both keys | 5 |
+| non-FIPS | `non-fips/create_key_pair_dsa_dh` | Creates a DSA-2048 key pair (FIPS 186-4 domain parameters) and a DH key pair without Cryptographic Length (the server picks the 3072-bit RFC 3526 MODP group), non-FIPS. Gets the public keys as SPKI (PKCS8), the private keys in their default Transparent DSA / DH formats and the DH private key as PKCS#8, then destroys the four keys | 12 |
 | non-FIPS | `non-fips/derive_key_aws_sigv4` | Known-Answer Test: the AWS documentation example Deriving a signing key: secret wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY, Derivation Data 20120215/us-east-1/iam, HMAC-SHA256 chain from AWS4 || secret over each part then aws4_request | 3 |
+| non-FIPS | `non-fips/derive_key_dh` | Creates two DH key pairs on the RFC 3526 2048-bit group, derives the non-exportable 2048-bit shared secret in both directions (explicit and default Cryptographic Length), checks the SecretData attributes, and refuses a 256-bit output | 6 |
 | non-FIPS | `non-fips/derive_key_encrypt_aes_cbc` | Known-Answer Test: DeriveKey ENCRYPT encrypts the Derivation Data under the base key with AES-CBC, no padding (ACVP AES-CBC-1.0 tg27/tc2099, test_vectors/kat/sources/aes_cbc.json) | 3 |
 | non-FIPS | `non-fips/derive_key_nist800_108dpi` | DeriveKey NIST800_108DPI with the parameters KMIPKit sends (AES, CBC, SHA-256, an IV, 16 bytes of Derivation Data): AES selects CMAC-AES-256, the IV is ignored, 128 bits. Expected value: A(1) = CMAC(K, DD || [128]_32), K(1) = CMAC(K, A(1) || [1]_32 || DD || [128]_32), computed with openssl mac -cipher AES-256-CBC CMAC | 3 |
 | non-FIPS | `non-fips/derive_key_x25519` | Creates two X25519 key pairs, derives a non-exportable shared secret with DeriveKey, and verifies the stored SecretData attributes | 14 |
+| non-FIPS | `non-fips/encrypt_decrypt_camellia_aria_sm4` | Non-FIPS round trips: Camellia-256-CBC with PKCS#5 padding, ARIA-256-GCM with additional authenticated data (a changed AAD fails the tag check) and SM4-128 with the default mode (CBC); SM4-GCM is refused | 17 |
+| non-FIPS | `non-fips/hss_lms_import_verify` | Imports the RFC 8554 Appendix F Test Case 1 HSS public key (L = 2, LMS_SHA256_M32_H5, LMOTS_SHA256_N32_W8) in Raw format, checks the server-set algorithm and length, verifies the RFC signature (Valid), a signature with one flipped bit (Invalid) and refuses Digested Data (Invalid_Field) | 5 |
 | non-FIPS | `non-fips/kmip_versions/v1_2/aes256_ctr_stored_mode` | A KMIP 1.2 Decrypt without Cryptographic Parameters is read as AES-GCM and its last 16 bytes are split off as a tag; on a key that stores AES-CTR this tag is refused with Invalid_Field instead of returning the plaintext without its last 16 bytes | 6 |
 | non-FIPS | `non-fips/kmip_versions/v1_3/aes256_ccm` | Symmetric key lifecycle with AES-256-CCM using KMIP 1.3: the 16-byte CCM tag is appended to the Encrypt Data and split off the Decrypt Data; a forged tag and Data shorter than a tag fail with Cryptographic_Failure | 8 |
 | non-FIPS | `non-fips/query_validations_none` | A non-FIPS build loads no validated cryptographic module and returns no Validation Information (KMIP 2.1 §6.1.40 allows it) (#1853) | 1 |
+| non-FIPS | `non-fips/register_get_transparent_dh_keys` | Registers the RFC 5114 Appendix A.3 DH key pair (2048-bit MODP group with 256-bit prime order subgroup, section 2.3) as a Transparent DH private key with Q and J and a Transparent DH public key without Q (non-FIPS). Get without a Key Format Type returns the same Transparent format with the same P, G, Q, X and Y; J is accepted but never returned; the private key is also available as PKCS#8 | 7 |
 | non-FIPS | `non-fips/rsa2048_pss_verify_explicit_mgf1` | Signs data with RSASSA-PSS (SHA-256, MGF1 SHA-1); SignatureVerify naming MGF1 SHA-256 is Invalid (no SHA-1 retry), naming none or SHA-1 is Valid (issue #1834) | 5 |
+| non-FIPS | `non-fips/sign_verify_dsa` | Creates a DSA-2048 key pair, signs with DSAWithSHA256, SHA-384 and a SHA-256 Digested Data, verifies each signature (Valid) and a signature over other data (Invalid), and checks that SHA-1 is refused | 9 |
 | **Keyset Resolution** | | | |
 | Keyset | `keyset_chain_skips_expired_window` | Creates a symmetric key (gen-0), sets a rotate_name, encrypts with the gen-0 UID, then performs a ReKey to create gen-1.  Sets ProtectStopDate in the past on gen-1 (the newest key in the chain).  Decrypts with the bare keyset name. | 9 |
 | Keyset / Decrypt | `keyset_decrypt_at_first` | Creates a symmetric key, assigns a rotate_name, encrypts with the original key UID, performs a ReKey, then decrypts using name@first. Verifies that @first resolves to gen-0 for decryption. | 8 |
@@ -800,11 +828,14 @@ description = "Creates an AES-256 symmetric key and retrieves it via Get"
 # kmip_version = [3, 0]
 
 # Optional: named identities for multi-user (access control) tests.
+# Each identity sets exactly one of: client_cert + client_key, access_token, access_token_env.
 # [identities.owner]
 # client_cert = "test_data/certificates/client_server/owner/owner.client.acme.com.crt"
 # client_key = "test_data/certificates/client_server/owner/owner.client.acme.com.key"
-# client_pkcs12 = "test_data/certificates/client_server/owner/owner.client.acme.com.p12"
-# client_pkcs12_password = "password"
+# [identities.workload]
+# access_token = "<bearer JWT>"
+# [identities.auditor]
+# access_token_env = "KMS_TEST_OPA_AUDITOR_JWT"   # env var set by the test setup
 
 # Steps executed sequentially against the KMS server
 [[steps]]

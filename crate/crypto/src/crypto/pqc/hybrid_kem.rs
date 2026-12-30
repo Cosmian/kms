@@ -4,13 +4,12 @@ use cosmian_kmip::{
 };
 
 use super::{
-    PqcKeyMaterial, PqcKeyPolicy, create_pqc_key_pair, hybrid_kem_algorithm_name,
-    load_raw_private_key, load_raw_public_key,
+    hybrid_kem_algorithm_name, load_raw_private_key, load_raw_public_key,
     ml_kem::{kem_decapsulate, kem_encapsulate},
     pqc_keygen_raw,
 };
 use crate::{
-    crypto::{KeyPair, KeyPairIdentity},
+    crypto::{DerKeyMaterial, DerKeyPolicy, KeyPair, KeyPairIdentity, create_der_key_pair},
     error::CryptoError,
 };
 
@@ -34,15 +33,15 @@ pub fn create_hybrid_kem_key_pair(
 ) -> Result<KeyPair, CryptoError> {
     let algorithm_name = hybrid_kem_algorithm_name(algorithm)?;
     let (private_key_raw, public_key_raw, num_bits) = pqc_keygen_raw(algorithm_name, rng, None)?;
-    create_pqc_key_pair(
+    create_der_key_pair(
         identity,
-        PqcKeyMaterial {
+        DerKeyMaterial {
             private_key_der: &private_key_raw,
             public_key_der: &public_key_raw,
             cryptographic_length: i32::try_from(num_bits)?,
             key_format_type: KeyFormatType::Raw,
         },
-        PqcKeyPolicy {
+        DerKeyPolicy {
             cryptographic_algorithm: algorithm,
             private_key_usage_mask: CryptographicUsageMask::Decrypt
                 | CryptographicUsageMask::UnwrapKey,
@@ -85,13 +84,18 @@ mod tests {
     use cosmian_kmip::kmip_2_1::kmip_attributes::Attributes;
 
     use super::*;
+    use crate::openssl::assert_leaves_error_queue_empty;
 
     fn encaps_decaps_roundtrip(algorithm: CryptographicAlgorithm) {
         let algorithm_name = hybrid_kem_algorithm_name(algorithm).unwrap();
         let (priv_raw, pub_raw, _bits) =
             super::super::pqc_keygen_raw(algorithm_name, None, None).expect("keygen");
-        let (ss1, ct) = hybrid_kem_encapsulate(algorithm, &pub_raw).expect("encapsulate");
-        let ss2 = hybrid_kem_decapsulate(algorithm, &priv_raw, &ct).expect("decapsulate");
+        let (ss1, ct) =
+            assert_leaves_error_queue_empty(|| hybrid_kem_encapsulate(algorithm, &pub_raw))
+                .expect("encapsulate");
+        let ss2 =
+            assert_leaves_error_queue_empty(|| hybrid_kem_decapsulate(algorithm, &priv_raw, &ct))
+                .expect("decapsulate");
         assert_eq!(ss1, ss2);
         assert_ne!(ss1.len(), 0);
     }
@@ -191,14 +195,30 @@ mod tests {
             hybrid_kem_algorithm_name(CryptographicAlgorithm::X25519MLKEM768).unwrap();
         let (priv_raw, _pub_raw, _bits) =
             super::super::pqc_keygen_raw(algorithm_name, None, None).expect("keygen");
-        let result = hybrid_kem_decapsulate(
-            CryptographicAlgorithm::X25519MLKEM768,
-            &priv_raw,
-            &[0xFF_u8; 64],
-        );
+        let result = assert_leaves_error_queue_empty(|| {
+            hybrid_kem_decapsulate(
+                CryptographicAlgorithm::X25519MLKEM768,
+                &priv_raw,
+                &[0xFF_u8; 64],
+            )
+        });
         assert!(
             result.is_err(),
             "garbage ciphertext must return Err, not panic"
         );
+    }
+
+    #[test]
+    fn hybrid_kem_decapsulate_truncated_ciphertext_drains_the_error_queue() {
+        let algorithm = CryptographicAlgorithm::X25519MLKEM768;
+        let (priv_raw, pub_raw, _bits) =
+            super::super::pqc_keygen_raw(hybrid_kem_algorithm_name(algorithm).unwrap(), None, None)
+                .expect("keygen");
+        let (_ss, mut ct) = hybrid_kem_encapsulate(algorithm, &pub_raw).expect("encapsulate");
+        ct.truncate(32);
+        let err =
+            assert_leaves_error_queue_empty(|| hybrid_kem_decapsulate(algorithm, &priv_raw, &ct))
+                .unwrap_err();
+        assert!(err.to_string().contains("Hybrid KEM decapsulate"), "{err}");
     }
 }

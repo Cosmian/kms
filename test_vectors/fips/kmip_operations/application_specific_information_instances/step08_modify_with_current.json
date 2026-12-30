@@ -1,0 +1,50 @@
+{
+  "tag": "ModifyAttribute",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{key_id}}"
+    },
+    {
+      "tag": "CurrentAttribute",
+      "value": [
+        {
+          "tag": "ApplicationSpecificInformation",
+          "value": [
+            {
+              "tag": "ApplicationNamespace",
+              "type": "TextString",
+              "value": "vec-1858-b"
+            },
+            {
+              "tag": "ApplicationData",
+              "type": "TextString",
+              "value": "data-b"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "tag": "NewAttribute",
+      "value": [
+        {
+          "tag": "ApplicationSpecificInformation",
+          "value": [
+            {
+              "tag": "ApplicationNamespace",
+              "type": "TextString",
+              "value": "vec-1858-b"
+            },
+            {
+              "tag": "ApplicationData",
+              "type": "TextString",
+              "value": "data-b2"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

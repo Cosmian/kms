@@ -400,6 +400,11 @@ KMS_HSM_PASSWORD='<partition-password>' ./cosmian_kms \
   firmware 7.9.3 or later (96-bit IV) and rejects the 16-byte IV of older firmware.
 - **Login lockout**: the partition locks after *Max failed user logins allowed* (10 by default)
   wrong passwords. Check the password before starting the KMS repeatedly.
+- **HSS/LMS signing**: on firmware that offers `CKM_HSS_KEY_PAIR_GEN` and `CKM_HSS`, non-FIPS KMS builds
+  create and use HSS/LMS keys in the partition ([Signing with HSS/LMS keys kept in an HSM](hsm_hss_lms_signing.md)).
+  **Never clone, back up or restore an HSS key**, and keep HSS keys out of HA groups that replicate keys: two copies
+  reuse the same one-time keys, which lets an attacker forge signatures. Not tested on a live Luna partition yet;
+  `tests::test_hsm_luna_hss_sign_verify` (ignored) runs it.
 - **Verified on**: Luna Network HSM 7, firmware 7.8.5 and 7.9.1, Luna Client 10.9.3.
 
 ## Verify with ckms
@@ -570,7 +575,7 @@ log file: enable it for diagnostics only.
 
 ## References
 
-- [Thales Luna HSM Documentation](https://thalesdocs.com/luna/7.9/NetworkHSM/Content/Home.htm)
+- [Thales Luna HSM Documentation](https://thalesdocs.com/gphsm/luna/7/docs/network/Content/Home_Luna.htm)
 - [PKCS#11 Standard (RSA Labs)](http://docs.oasis-open.org/pkcs11/pkcs11-base/v2.40/)
 - [Keys stored in the HSM](hsm_operations.md)
 

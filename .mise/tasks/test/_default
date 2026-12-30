@@ -9,4 +9,4 @@
 set -euo pipefail
 source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
 kms_init_env "${usage_variant:-fips}" "${usage_link:-static}"
-run_test_leaves "$(dirname "$0")" cloud/_default db/_default hsm/_default interop/_default k8s/_default obs/_default pkcs11/_default pkg/_default pki/_default spire/_default ui/_default
+run_test_leaves "$(dirname "$0")" authz/_default cloud/_default db/_default hsm/_default interop/_default k8s/_default obs/_default pkcs11/_default pkg/_default pki/_default spire/_default ui/_default

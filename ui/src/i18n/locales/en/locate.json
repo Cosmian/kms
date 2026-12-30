@@ -51,6 +51,9 @@
     "noAttributesFound": "No attributes found.",
     "objectsLocated_one": "{{count}} Object located.",
     "objectsLocated_other": "{{count}} Objects located.",
+    "moreObjectsMayMatch_one": "More objects may match than the {{count}} object loaded.",
+    "moreObjectsMayMatch_other": "More objects may match than the {{count}} objects loaded.",
+    "loadMore": "Load more",
     "actionCompleted": "Action completed.",
     "objectDestroyed": "Object destroyed.",
     "authRequired": "Authentication required or forbidden. Please log in or check permissions.",
@@ -68,7 +71,9 @@
         "compromised": "Compromised",
         "destroyed": "Destroyed",
         "destroyedCompromised": "Destroyed Compromised",
-        "archived": "Archived",
         "unknown": "Unknown"
+    },
+    "storage": {
+        "archived": "Archived"
     }
 }

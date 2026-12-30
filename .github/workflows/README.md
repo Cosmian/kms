@@ -106,9 +106,9 @@ A leaf that fails only when grouped (port, Docker or environment leak) or only i
 |`test-all.yml` (job `test` of `main.yml`)|the legs the changed files trigger (Dependabot PRs: clippy, machete, no-nix, forward-proxy, docs only)|every unit whose `events` list the event|
 |real HSMs (`hsm:crypt2pay`, `hsm:proteccio`, `test-k8s-hsm`)|no legs (software simulators run)|run (upstream repository only)|
 |DB jobs other than sqlite|`cosmian_kms_server_database` DB tests plus the lib tests of the six crates that start `test_kms_server`|same|
-|sqlite job|whole workspace `--lib --bins` once per variant|same|
+|sqlite job|whole workspace `--lib --bins --tests` once per variant|same|
 |HSM benches (`bench:pkcs11`, `bench:hsm`)|skipped|run|
-|Windows `cargo test`|quick: `test_kms_server` and `ckms` lib tests excluded (covered on Linux); no Windows legs on fork PRs|full|
+|Windows `cargo test`|quick: `test_kms_server` and `ckms` excluded (covered on Linux); no Windows legs on fork PRs|full|
 |`cargo-publish-dry-run`|`--no-verify` (no compile); none on fork PRs|full `--all-features` compile, not on tags (the real publish runs there)|
 |`xks-remote`|no legs|run (upstream repository only)|
 |Linux "No Nix" legs|run|run|
@@ -167,7 +167,7 @@ Publish jobs run on fresh `ubuntu-24.04` runners in the `package-publish` enviro
 
 |Credential|Held by|Never present in|
 |---|---|---|
-|`PAT_TOKEN`|`generated-commit.yml` (last step only), `maint-rustsec-autofix.yml` `open-pr` (no checkout), `release.yml` `delete-release-branch` (no checkout), `sync-branches`, dispatch/wait steps|jobs that build, generate docs or hashes, or compile (`prepare-build`, `generate-nix-hashes`, `generate-docs`, `retrieve-sbom`, `maint-rustsec-autofix.yml` `fix`)|
+|`PAT_TOKEN`|`generated-commit.yml` (last step only), `maint-rustsec-autofix.yml` `open-pr` (no checkout), `release.yml` `prepare` and `finish` (shared `release-prepare.yml`/`release-finish.yml`), dispatch/wait steps|jobs that build, generate docs or hashes, or compile (`generate-nix-hashes`, `generate-docs`, `retrieve-sbom`, `maint-rustsec-autofix.yml` `fix`)|
 |`CRATES_IO`|`publish-cargo.yml` `publish` job (environment `crates-io`, `--no-verify`)|`verify` (the compiling `--dry-run`)|
 |PyPI trusted-publishing OIDC token (no stored secret)|`python-client.yml` `publish-pypi` job (environment `pypi`, tags only)|`build-wheels` (compiles the extension)|
 |`PACKAGE_COSMIAN_SSH_PRIVATE_KEY`|publish jobs in environment `package-publish`|every build, test and Git job|

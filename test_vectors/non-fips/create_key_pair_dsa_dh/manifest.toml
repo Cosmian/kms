@@ -1,0 +1,101 @@
+name = "Create Key Pair DSA-2048 and DH"
+description = "Creates a DSA-2048 key pair (FIPS 186-4 domain parameters) and a DH key pair without Cryptographic Length (the server picks the 3072-bit RFC 3526 MODP group), non-FIPS. Gets the public keys as SPKI (PKCS8), the private keys in their default Transparent DSA / DH formats and the DH private key as PKCS#8, then destroys the four keys"
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step01_create_dsa_keypair.json"
+assert_success = true
+
+[steps.capture]
+dsa_private_key_id = "PrivateKeyUniqueIdentifier"
+dsa_public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Get"
+request = "step02_get_dsa_public_key_pkcs8.json"
+assert_success = true
+
+[steps.assert_fields]
+ObjectType = "PublicKey"
+KeyFormatType = "PKCS8"
+CryptographicAlgorithm = "DSA"
+
+[[steps]]
+operation = "Get"
+request = "step03_get_dsa_private_key_default.json"
+assert_success = true
+
+[steps.assert_fields]
+ObjectType = "PrivateKey"
+KeyFormatType = "TransparentDSAPrivateKey"
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step04_create_dh_keypair_default_length.json"
+assert_success = true
+
+[steps.capture]
+dh_private_key_id = "PrivateKeyUniqueIdentifier"
+dh_public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step05_get_attributes_dh_public_key.json"
+assert_success = true
+
+[steps.assert_fields]
+CryptographicAlgorithm = "DH"
+CryptographicLength = "3072"
+
+[[steps]]
+operation = "Get"
+request = "step06_get_dh_public_key_pkcs8.json"
+assert_success = true
+
+[steps.assert_fields]
+ObjectType = "PublicKey"
+KeyFormatType = "PKCS8"
+CryptographicAlgorithm = "DH"
+
+[[steps]]
+operation = "Get"
+request = "step07_get_dh_private_key_default.json"
+assert_success = true
+# PKCS #3 group: no Q; J is never emitted
+assert_fields_absent = ["Q", "J"]
+
+[steps.assert_fields]
+ObjectType = "PrivateKey"
+KeyFormatType = "TransparentDHPrivateKey"
+G = "0x0000000000000002"
+
+[[steps]]
+operation = "Get"
+request = "step08_get_dh_private_key_pkcs8.json"
+assert_success = true
+
+[steps.assert_fields]
+ObjectType = "PrivateKey"
+KeyFormatType = "PKCS8"
+
+# Cleanup
+
+[[steps]]
+operation = "Destroy"
+request = "step09_destroy_dsa_private_key.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step10_destroy_dsa_public_key.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step11_destroy_dh_private_key.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step12_destroy_dh_public_key.json"
+assert_success = true

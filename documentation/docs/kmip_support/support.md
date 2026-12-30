@@ -125,8 +125,9 @@ The following table shows operation support across all KMIP versions.
 
 ### Archive, Adjust Attribute, usage allocations and defaults
 
-- **Archive** records the request only: it sets the Archive Date and the Last Change Date, and
-  the object stays on-line and usable. Only the owner or an active Crypto Officer may archive
+- **[Archive and Recover](_archive.md)**: Archive records the request only: it sets the
+  Archive Date and the Last Change Date, and the object stays on-line and usable (see the
+  [managed-object lifecycle](lifecycle.md)). Only the owner or an active Crypto Officer may archive
   (else `Permission Denied`); archiving an archived object returns `Object Archived`.
   **Recover** deletes the Archive Date; on an object that is not archived it succeeds without
   change. Objects stored on an HSM return `Feature Not Supported`, destroyed objects
@@ -261,8 +262,8 @@ The following table shows transparent key structure support across all KMIP vers
 | DSA Public Key           |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | RSA Private Key          |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | RSA Public Key           |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
-| DH Private Key           |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
-| DH Public Key            |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |
+| DH Private Key           |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
+| DH Public Key            |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | EC Private Key           |   N/A   |   N/A   |   N/A   |    ✅    |    ✅    |    ✅    |    ✅    |
 | EC Public Key            |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |
 | ECDSA Private Key        |    ✅    |    ✅    |    ✅    |    ✅    |    ✅    |   N/A   |   N/A   |
@@ -272,7 +273,7 @@ The following table shows transparent key structure support across all KMIP vers
 | ECMQV Private Key        |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |   N/A   |   N/A   |
 | ECMQV Public Key         |    ❌    |    ❌    |    ❌    |    ❌    |    ❌    |   N/A   |   N/A   |
 
-Note: EC/ECDSA/ECDH and transparent DSA structures are supported; DH and ECMQV are not implemented.
+Note: EC/ECDSA/ECDH and transparent DSA structures are supported; transparent DH structures are supported in non-FIPS builds only; ECMQV is not implemented.
 
 ### Attributes
 
@@ -438,7 +439,8 @@ Notes:
   rule for it; requiring a configured Crypto Officer is an implementation choice.
 - **Archived objects stay on-line.** KMIP 2.1 §6.1.4: Archive "is used to specify that a Managed
   Object MAY be archived." The server only records the Archive Date; a Locate with only
-  Archival Storage in its Storage Status Mask returns no object.
+  Archival Storage in its Storage Status Mask returns no object. See
+  [Archive and Recover](_archive.md) and the [managed-object lifecycle](lifecycle.md).
 - **Adjust Attribute does not adjust vendor attributes.** They return `Feature Not Supported`.
 - **JSON mask strings are not supported yet.** KMIP Profiles 2.1 §5.5.1.6.4: "Integer mask
   values can also be encoded as a String containing mask components. JSON uses | as the

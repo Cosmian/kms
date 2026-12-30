@@ -17,6 +17,7 @@ use super::tokenize::TokenizeCommands;
 use crate::{
     actions::{
         access::AccessAction,
+        archive::{ArchiveAction, RecoverAction},
         attributes::AttributesCommands,
         audit::AuditCommands,
         aws::AwsCommands,
@@ -30,6 +31,7 @@ use crate::{
         elliptic_curves::EllipticCurveCommands,
         google::GoogleCommands,
         hash::HashAction,
+        hsm_reload::HsmReloadAction,
         inventory::InventoryCommands,
         kv::KvCommands,
         login::{LoginAction, LoginCredential},
@@ -94,6 +96,8 @@ pub enum ServerCommands {
     Query,
     /// Download a redacted diagnostic archive for Eviden support.
     SupportBundle(SupportBundleAction),
+    /// Reload the HSM configuration without restarting the server.
+    HsmReload(HsmReloadAction),
 }
 
 #[derive(Subcommand)]
@@ -145,6 +149,8 @@ pub enum KmsActions {
     /// Generate a random password using the KMS.
     Password(PasswordAction),
     Locate(LocateObjectsAction),
+    Archive(ArchiveAction),
+    Recover(RecoverAction),
     Login(LoginAction),
     /// Logout from the Identity Provider.
     ///
@@ -226,6 +232,12 @@ impl KmsActions {
             Self::Locate(action) => {
                 Box::pin(action.run(kms_rest_client)).await?;
             }
+            Self::Archive(action) => {
+                Box::pin(action.run(kms_rest_client)).await?;
+            }
+            Self::Recover(action) => {
+                Box::pin(action.run(kms_rest_client)).await?;
+            }
             Self::Login(action) => match Box::pin(action.process(kms_rest_client.config)).await? {
                 LoginCredential::AccessToken(token) => {
                     new_config.http_config.access_token = Some(token);
@@ -259,6 +271,9 @@ impl KmsActions {
                     Box::pin(action.process(kms_rest_client)).await?;
                 }
                 ServerCommands::SupportBundle(action) => {
+                    Box::pin(action.process(kms_rest_client)).await?;
+                }
+                ServerCommands::HsmReload(action) => {
                     Box::pin(action.process(kms_rest_client)).await?;
                 }
                 ServerCommands::DiscoverVersions => {

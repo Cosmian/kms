@@ -1,0 +1,43 @@
+name = "Create Key Pair EC brainpoolP256r1"
+description = "Creates an EC key pair on brainpoolP256r1 (RFC 5639, non-FIPS) with Sign and Verify masks, Gets the public key as an SPKI (PKCS8) and the private key in its default Transparent EC format, then destroys both keys"
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_keypair.json"
+assert_success = true
+
+[steps.capture]
+bp_private_key_id = "PrivateKeyUniqueIdentifier"
+bp_public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Get"
+request = "step2_get_public_key_pkcs8.json"
+assert_success = true
+
+[steps.assert_fields]
+ObjectType = "PublicKey"
+KeyFormatType = "PKCS8"
+CryptographicLength = "256"
+
+[[steps]]
+operation = "Get"
+request = "step3_get_private_key_default.json"
+assert_success = true
+
+[steps.assert_fields]
+ObjectType = "PrivateKey"
+KeyFormatType = "TransparentECPrivateKey"
+RecommendedCurve = "BRAINPOOLP256R1"
+
+# Cleanup
+
+[[steps]]
+operation = "Destroy"
+request = "step4_destroy_private_key.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step5_destroy_public_key.json"
+assert_success = true

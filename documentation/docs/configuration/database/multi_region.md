@@ -495,9 +495,29 @@ run `ALTER ROLE <kms_user> SET work_mem = '256MB'` on every node (role settings 
   exceptions keep different rows until the `UPDATE` below is run: two writes closer to each other than the
   duration of one database transaction, and a write that changes only the lifecycle state of an object larger
   than about 2 kB (replication does not resend its unchanged key material).
-  Deleting the identifier in one region while both creations are in flight can leave the object present in only
-  one region for good: this is a Spock delete/insert crossing that no release repairs, so avoid it by the same
-  rules.
+  Deleting the identifier in one region while both creations are in flight leaves the object present in only
+  one region: Spock replicates a delete by primary key and keeps no tombstone, so the delete removes the other
+  region's row, and that region's insert then recreates the row on the deleting node. No release repairs it by
+  itself, so avoid it by the same rules. To detect it, run `SELECT id FROM objects WHERE id = '<uid>';` in every
+  region once replication has settled. To repair it, run the following in one transaction on the node that
+  still holds the object (it deletes the object, its tags, grants, attribute index and lifecycle events; the
+  deletes replicate to the other regions):
+
+  ```sql
+  BEGIN;
+  DELETE FROM object_state_event_tombstones WHERE event_id IN
+    (SELECT event_id FROM object_state_events WHERE object_id = '<uid>');
+  DELETE FROM object_state_events WHERE object_id = '<uid>';
+  DELETE FROM objects WHERE id = '<uid>';
+  DELETE FROM tags WHERE id = '<uid>';
+  DELETE FROM object_attributes WHERE id = '<uid>';
+  DELETE FROM read_access WHERE id = '<uid>';
+  COMMIT;
+  ```
+
+  Then wait for replication and check that no row of the identifier is left in any region. A SQL repair does not
+  invalidate the in-memory caches: the server of that node can keep serving the object until its entry is evicted
+  (see [Object cache](../object-cache.md)) or the server restarts.
   Releases from 5.30.0 before 5.32.0 can instead keep the two objects diverged permanently
   (COSMIAN-2026-090, listed in `SECURITY.md`). Upgrade every region; to repair an
   affected identifier, run

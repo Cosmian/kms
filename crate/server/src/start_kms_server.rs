@@ -82,7 +82,7 @@ use crate::{
         google_cse::{self, GoogleCseConfig},
         health, inventory, jose, jwks, key_disable,
         kmip::{self, handle_ttlv_bytes},
-        kv, ms_dke, ocsp, root_redirect, scep,
+        kv, ms_dke, ocsp, reload_hsm_config, root_redirect, scep,
         spire::{
             auth_proxy::proxy_auth_request,
             pki::sign_intermediate,
@@ -548,6 +548,9 @@ pub async fn start_kms_server(
     // For an explanation of OpenSSL providers, see
     //  https://docs.openssl.org/3.1/man7/crypto/#openssl-providers
 
+    // First: a `SIGHUP` (HSM configuration reload) sent while the server starts must not kill it.
+    let hangups = crate::core::kms::hsm_reload::listen_for_sighup();
+
     // Load the appropriate OpenSSL provider based on FIPS mode and OpenSSL version
     crate::openssl_providers::init_openssl_providers()
         .context("OpenSSL: unable to load the required provider")?;
@@ -657,12 +660,17 @@ pub async fn start_kms_server(
 
     // Log the server configuration
     info!("KMS Server configuration: {server_params:#?}");
-    let res = start_http_kms_server(
-        kms_server.clone(),
-        kms_server_handle_tx,
-        pre_bound_http_listener,
-    )
-    .await;
+    // SIGHUP (Unix) reloads the HSM configuration while the HTTP server runs. The reload runs in
+    // this task, next to the server, not in a spawned one: its database and HSM futures are not
+    // `Send`.
+    let res = tokio::select! {
+        res = start_http_kms_server(
+            kms_server.clone(),
+            kms_server_handle_tx,
+            pre_bound_http_listener,
+        ) => res,
+        () = crate::core::kms::hsm_reload::reload_hsm_config_on_sighup(&kms_server, hangups) => Ok(()),
+    };
     let _ = cluster_heartbeat_shutdown_tx.send(());
     // Signal the metrics cron thread to stop
     if let Some(tx) = metrics_shutdown_tx {
@@ -1162,6 +1170,7 @@ pub async fn prepare_kms_server(
                     issuer_namespace: (index > 0).then(|| idp_config.jwt_issuer_uri.clone()),
                     accept_spiffe_subject: kms_server.params.jwt_subject_auth.spiffe,
                     accept_any_subject: kms_server.params.jwt_subject_auth.any,
+                    trust_authorization_claims: idp_config.trust_authorization_claims,
                 });
             }
 
@@ -1453,11 +1462,10 @@ pub async fn prepare_kms_server(
     }
     // Logout revocations go to the KMS database, so every instance behind a load balancer
     // sees them.
-    let ui_session_cookie = Data::new(UiSessionCookie::new(
-        session_key,
-        session_cookie_secure,
-        kms_server.clone(),
-    ));
+    let ui_session_cookie = Data::new(
+        UiSessionCookie::new(session_key, session_cookie_secure, kms_server.clone())
+            .with_opa_session_lifetime(kms_server.params.opa_params.is_some()),
+    );
     // One limiter for all workers: the quotas are per process, not per worker.
     let login_as_limiter = Data::new(LoginAsLimiter::new(
         kms_server.params.audit_trusted_proxy_cidrs.clone(),
@@ -1938,6 +1946,8 @@ pub async fn prepare_kms_server(
             let spa_routes = [
                 "/login",
                 "/locate",
+                "/archive",
+                "/recover",
                 "/sym{_:.*}",
                 "/rsa{_:.*}",
                 "/ec{_:.*}",
@@ -2156,6 +2166,7 @@ pub async fn prepare_kms_server(
             .service(kmip::kmip)
             .service(get_server_info)
             .service(get_hsm_status)
+            .service(reload_hsm_config)
             .service(cluster::get_cluster_status)
             .service(support_bundle::get_support_bundle)
             .service(access::get_current_user)
@@ -2321,7 +2332,7 @@ fn any_auth_configured(params: &ServerParams) -> bool {
 /// Startup refusals introduced in 5.30 that read only `params`. They run before
 /// `KMS::instantiate`, so a refused configuration leaves the database untouched (no migration,
 /// no KEK row binding) and the previous release still opens it.
-fn check_startup_params(params: &ServerParams) -> KResult<()> {
+pub(crate) fn check_startup_params(params: &ServerParams) -> KResult<()> {
     if params.ui.enable
         && let Some(salt) = &params.ui.session_salt
     {
@@ -2501,8 +2512,7 @@ where
                     .params
                     .auth_verifier_config
                     .as_ref()
-                    .and_then(|config| config.auth_verifier_realm.as_deref())
-                    .map(Arc::from),
+                    .map_or_else(|| Arc::from([]), |config| Arc::from(config.realms())),
             ),
         ))
         .wrap(Condition::new(
@@ -3055,7 +3065,9 @@ mod tests {
             .set_payload(r#"{"data":{"k":"v"}}"#)
             .to_request();
         let response = test::call_service(&app, put).await;
-        assert_eq!(response.status(), StatusCode::OK);
+        let status = response.status();
+        let body = test::read_body(response).await;
+        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
 
         let list = test::TestRequest::get()
             .uri("/v1/kv/metadata/?list=true")
@@ -3370,7 +3382,7 @@ mod tests {
         config.tls = crate::config::TlsConfig::default();
         config.google_cse_config.disable_tokens_validation = false;
         config.auth_verifier.auth_verifier_url = Some("https://127.0.0.1:9".to_owned());
-        config.auth_verifier.auth_verifier_realm = Some("_".to_owned());
+        config.auth_verifier.auth_verifier_realm = Some(vec!["_".to_owned()]);
         let params = ServerParams::try_from(config).unwrap();
         let error = check_startup_params(&params).unwrap_err().to_string();
         assert!(error.contains("admin realm"), "unexpected error: {error}");

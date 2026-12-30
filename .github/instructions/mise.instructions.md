@@ -130,7 +130,7 @@ Check what the nearest related task sources, then search [.mise/lib/](../../.mis
 
 ## Test leaves — `skip_test`, `run_test_leaves`
 
-Every runnable test task lives in `.mise/tasks/test/<group>/<name>` (`db`, `hsm`, `pkcs11`, `interop`, `pki`, `obs`, `ui`, `cloud`, `k8s`, `pkg`, `spire`; `spire/_default` is a test itself, not a `run_test_leaves` list). It checks its own prerequisites and calls `skip_test "<reason>"` (exit 77) when it cannot run here.
+Every runnable test task lives in `.mise/tasks/test/<group>/<name>` (`authz`, `db`, `hsm`, `pkcs11`, `interop`, `pki`, `obs`, `ui`, `cloud`, `k8s`, `pkg`, `spire`; `spire/_default` is a test itself, not a `run_test_leaves` list). It checks its own prerequisites and calls `skip_test "<reason>"` (exit 77) when it cannot run here.
 
 - Prologue, in order: `source common.sh`, `source nix_helpers.sh` (only with `ensure_nix_shell` or `WITH_*`), `kms_init_env "${usage_variant:-<default>}" "${usage_link:-static}"`, `setup_test_logging`, `REPO_ROOT=` (only if used), gates (variant, OS, profile, env, local probes inside `if [ "${CI:-}" != true ]`, apt), `export WITH_*` + `ensure_nix_shell`, `docker compose up -d` (skip on failure). Snippets are listed in `.mise/tasks/test/README.md` § 1.
 - An upstream leaf (repository secrets) calls `print_error` before `skip_test` when `CI=true` and a secret is unset, so a green upstream CI leg proves it ran.

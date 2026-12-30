@@ -1,0 +1,24 @@
+name = "Negative: Create - Camellia, ARIA and SM4 in FIPS mode"
+description = "Tests that a FIPS build refuses to create Camellia, ARIA and SM4 symmetric keys with Feature_Not_Supported"
+fips_only = true
+
+[[steps]]
+operation = "Create"
+request = "step1_create_camellia.json"
+assert_success = false
+assert_error_reason = "Feature_Not_Supported"
+assert_error_contains = "Camellia is not available in FIPS mode"
+
+[[steps]]
+operation = "Create"
+request = "step2_create_aria.json"
+assert_success = false
+assert_error_reason = "Feature_Not_Supported"
+assert_error_contains = "ARIA is not available in FIPS mode"
+
+[[steps]]
+operation = "Create"
+request = "step3_create_sm4.json"
+assert_success = false
+assert_error_reason = "Feature_Not_Supported"
+assert_error_contains = "SM4 is not available in FIPS mode"

@@ -5,15 +5,18 @@ End-to-end tests validating the UI → WASM → KMIP → KMS pipeline.
 ## FIPS mode
 
 Run `mise run test:ui --variant fips` to execute the suite
-against a FIPS-mode KMS server. Four spec files are automatically skipped in
+against a FIPS-mode KMS server. Seven spec files are automatically skipped in
 FIPS mode because they exercise algorithms that are not NIST-approved:
 
-| Skipped spec      | Reason                                    |
-| ----------------- | ----------------------------------------- |
-| `covercrypt-flow` | Covercrypt is a non-FIPS algorithm        |
-| `fpe`             | FPE-FF1 is a non-FIPS algorithm           |
-| `tokenize`        | Anonymization endpoints are non-FIPS only |
-| `pgp-key-flow`    | OpenPGP is not available in FIPS mode     |
+| Skipped spec             | Reason                                                                                               |
+| ------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `covercrypt-flow`        | Covercrypt is a non-FIPS algorithm                                                                   |
+| `fpe`                    | FPE-FF1 is a non-FIPS algorithm                                                                      |
+| `tokenize`               | Anonymization endpoints are non-FIPS only                                                            |
+| `pgp-key-flow`           | OpenPGP is not available in FIPS mode                                                                |
+| `non-fips-algorithms`    | Camellia, ARIA, SM4 and Brainpool are non-FIPS only                                                  |
+| `pqc-hss-lms-verify`     | HSS/LMS verification is non-FIPS only (no LMS in the OpenSSL FIPS provider 3.5.9)                    |
+| `pqc-hss-lms-hsm-create` | HSS/LMS key creation on an HSM is non-FIPS only (its FIPS test checks that `hss-lms` is not offered) |
 
 In addition, specific individual tests inside otherwise-FIPS-compatible spec files
 are skipped because the underlying algorithm is not FIPS 140-3 approved:
@@ -48,6 +51,37 @@ graph LR
     A --> E[PQC menu and pages stay reachable]
     A --> C[Non-FIPS URLs redirect to /ui/locate]
     A --> D[MAC menu and pages stay reachable]
+```
+
+### quick-jump
+
+Covers the Ctrl+K quick jump dialog and the responsive header. The FIPS tests override the `fips_mode`
+field of `/server-info`, so they run against any server variant.
+
+```mermaid
+graph LR
+    A[Ctrl+K or header button] --> B[Dialog opens, search field focused within 250 ms]
+    B --> C[Type a tool, algorithm alias or CSR]
+    C --> K[Typed text highlighted in the results]
+    C --> D[Enter or click opens the page]
+    B --> E[Escape or Ctrl+K closes without navigating]
+    C --> F[No match shows the empty state]
+    G[fips_mode=true] --> H[Non-FIPS pages are not offered]
+    I[Viewport width] --> J[Compact KMS title, full name on very wide screens, icon-only search on small windows]
+```
+
+### masthead
+
+Covers the PatternFly-style masthead (brand link to `/ui/locate`, Download CLI icon, Preferences popover for theme and language, Help dropdown with Docs/API Docs/Quick jump, User menu, narrow kebab overflow), the footer HSM status link (`/ui/hsm-status`), and header layout checks across six laptop viewports (`1280x720` to `2560x1440`).
+
+```mermaid
+graph LR
+    A[Brand logo] --> B[Navigates to /ui/locate]
+    C[Preferences popover] --> D[Toggles theme and language]
+    E[Help menu] --> F[Docs, Swagger and Quick jump]
+    G[User menu] --> H[Full identity and auth method]
+    I[HSM in server-info] --> J[Footer HSM link opens /ui/hsm-status]
+    K[6 laptop viewports] --> L[No overlap or horizontal overflow]
 ```
 
 ## SSH and password utilities
@@ -92,6 +126,17 @@ CCM shows them, that an AES-CCM file encrypted with a caller nonce starts with t
 form refuses a non-hex or odd-length nonce without sending anything, and that
 an AES-CCM file does not decrypt with another key. In FIPS mode, checks that
 neither form offers these four modes.
+
+### non-fips-algorithms
+
+_Skipped in FIPS mode (`PLAYWRIGHT_FIPS_MODE=true`)._
+
+```mermaid
+graph LR
+    A[Create Camellia key] --> B[SM4 bits fixed to 128]
+    B --> C[Create ARIA key] --> D[ARIA-GCM encrypt] --> E[Decrypt and compare]
+    E --> F[Create Brainpool P-256r1 key pair]
+```
 
 ## RSA Keys
 
@@ -310,13 +355,33 @@ graph LR
 
 ## Locate & Filters
 
+### archive-recover-flow
+
+```mermaid
+graph LR
+    A[Create tagged sym key] --> B[Archive at /ui/archive]
+    B --> C[Locate: State Active + Archived tag]
+    C --> D[Archive again: Object_Archived]
+    D --> E[Recover at /ui/recover]
+    E --> F[Locate: no Archived tag]
+```
+
+Archive only sets the Archive Date, so the key keeps its State and stays on-line. Also covers Archive by tags,
+Recover of a key that is not archived (no-op), an unknown object id (server error shown), an empty form (missing
+identifier) and the Locate State filter offering only the six KMIP states (no `Archived`).
+
 ### locate-flow
 
 ```mermaid
 graph LR
     A[Navigate Locate] --> B[Search]
     B --> C[View results table]
+    C --> D[Load more: next batch of 1000]
 ```
+
+"Load more" mocks the Locate responses (a full batch of 1000 identifiers without `LocatedItems`, then a short
+batch) and checks the appended count, the skip of an identifier already listed, and that a short batch or a real
+search with few matches offers no "Load more".
 
 ### locate-filters
 
@@ -578,6 +643,38 @@ Covers:
 - Hybrid KEM X25519MLKEM768 encapsulate → decapsulate
 - SLH-DSA-SHA2-128s sign → verify (signatures > 1 000 bytes)
 - Configurable hybrid KEMs (ML-KEM-512-P256, ML-KEM-768-P256, ML-KEM-512-Curve25519, ML-KEM-768-Curve25519) key creation with mocked `branding.json`
+
+### pqc-hss-lms-verify
+
+```mermaid
+graph LR
+    A[Import RFC 8554 TC1<br/>public key<br/>format hss-lms-pub] --> B[Verify TC1 signature]
+    B --> C{Valid}
+    A --> D[Verify tampered signature]
+    D --> E{Invalid}
+    F[Import a non-HSS file] --> G[Error]
+```
+
+Covers HSS/LMS (NIST SP 800-208) verification with the RFC 8554 Appendix F Test Case 1 fixtures
+(`fixtures/hss-lms-rfc8554-tc1.{pub,msg,sig}`): import in the `hss-lms-pub` format, `Valid` for the RFC
+signature, `Invalid` for a signature with one flipped bit, and refusal of a file that is not an HSS
+public key. On Windows the Valid and Invalid tests are skipped: the vcpkg OpenSSL of Windows builds has
+no LMS, so the server refuses the import.
+
+### pqc-hss-lms-hsm-create
+
+```mermaid
+graph LR
+    A[Select HSS/LMS HSM only] --> B[HSM key id + parameter set fields]
+    B --> C[Software key id] --> D{Feature_Not_Supported}
+    B --> E[Invalid parameter set] --> F{Parser error}
+    B --> G[Empty key id] --> H{Form validation}
+```
+
+Covers the `hss-lms` option of the PQC key creation form (non-FIPS): the E2E server has no HSM with
+`CKM_HSS`, so a software key id is refused by the server, an invalid `hss-parameters` value shows the
+WASM parser error, and an empty HSM key id is blocked by the form. In FIPS mode it checks that the
+option is not offered.
 
 ## Cloud Integrations
 
@@ -855,6 +952,20 @@ graph LR
     K["Proxy 503, own body"] --> L["Red marker<br/>Layout still renders"]
 ```
 
+### hsm-reload
+
+Tests the **Reload configuration** button of the HSM Status page (`/ui/hsm-status`, `POST /hsm/reload`).
+`/ui/config` is mocked (HSM configured, Crypto Officer or not) and `/hsm/reload` is mocked to reach
+answers the test server cannot produce on demand; the server-side reload is covered by Rust tests.
+
+```mermaid
+graph LR
+    A[Crypto Officer, changes] --> B["Added, removed and<br/>changed prefixes listed"]
+    C[Crypto Officer, no change] --> D["Configuration<br/>unchanged"]
+    E["Refused, HTTP 422"] --> F["Not reloaded message<br/>server text inert"]
+    G[Not a Crypto Officer] --> H[No reload button]
+```
+
 ### inventory-flow
 
 Tests the Cryptographic Inventory page (`/ui/inventory`, `GET /v1/inventory/cbom`). The first test
@@ -887,7 +998,7 @@ Tests the Japanese (`ja`) locale. Expected menu labels are read from the locale 
 ```mermaid
 graph LR
     A["en-US browser"] --> B["Locate menu in English,<br/>html lang=en"]
-    B --> C["Pick 日本語 in the<br/>language switcher"]
+    B --> C["Open Preferences,<br/>pick 日本語 in the<br/>language switcher"]
     C --> D["Menu in Japanese,<br/>html lang=ja"]
     D --> E["Empty search: antd<br/>empty state in Japanese"]
     E --> F["Reload keeps Japanese"]
@@ -939,3 +1050,26 @@ live outside `tests/e2e/` and have their own Playwright config and mise task:
 | `tests/e2e-auth/` | `playwright.auth.config.ts` | `mise run test:ui:auth` | `auth-verifier-login`: real Auth Verifier login; `saml-login`: mocked UI contract of the SAML button (`/ui/login_saml`, `/ui/whoami`) |
 | `tests/e2e-saml/` | `playwright.saml.config.ts` | `mise run test:ui:saml` | `saml-sso`: real SAML 2.0 round trip (KMS → Auth Verifier SP → Keycloak IdP → ACS → `_ea_` session cookie → KMS)                      |
 | `tests/e2e-oidc/` | `playwright.oidc.config.ts` | `mise run test:ui:oidc` | `oidc-login`: real OIDC (Auth0) login, no token in the browser, session persistence and logout                                        |
+
+## Authentication Login Page
+
+### login-page-auth-method-matrix
+
+11 tests verifying that `LoginPage` renders the correct UI for every combination of authentication methods that `GET /ui/auth_method` can return. Tests 1-9 and 11 mock the API responses via `page.route()` and need only the Vite preview server. Test 10 sends the real `GET /ui/auth_method` request, which the preview server proxies to the KMS (`VITE_KMS_URL`, `http://localhost:9998` by default), so it needs a running KMS.
+
+| Test | `auth_methods`                                           | Expected primary                       | Expected secondary               |
+| ---- | -------------------------------------------------------- | -------------------------------------- | -------------------------------- |
+| 1    | `["AUTH_VERIFIER"]`                                      | username/password form                 | none                             |
+| 2    | `["JWT"]`                                                | OIDC redirect button                   | none                             |
+| 3    | `["CERT"]`                                               | certificate button                     | none                             |
+| 4    | `["JWT", "AUTH_VERIFIER"]`                               | OIDC button                            | AUTH_VERIFIER button             |
+| 5    | `["JWT", "CERT"]`                                        | OIDC button                            | CERT button                      |
+| 6    | `["AUTH_VERIFIER", "CERT"]`                              | form                                   | CERT button                      |
+| 7    | `["JWT", "AUTH_VERIFIER", "CERT"]`                       | OIDC button                            | secondary dropdown               |
+| 8    | `[]`                                                     | (no login form; redirect to `/locate`) | "authentication disabled" banner |
+| 9    | `["AUTH_VERIFIER", "CERT"]` (secondary click)            | probe fires immediately                | navigates to `/locate`           |
+| 10   | live `GET /ui/auth_method`                               | `auth_method` equals `auth_methods[0]` | JSON shape validated             |
+| 11   | `["AUTH_VERIFIER", "CERT"]` + 2 realms (OPA RBAC config) | form + realm selector                  | CERT button                      |
+
+Key behaviour verified: clicking a "one-click" method (CERT or JWT) in a secondary
+control fires the action immediately without first revealing the button as primary.

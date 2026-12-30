@@ -183,10 +183,48 @@ fn test_locate_ttlv_request() {
             certificate_id: None,
             vendor_attributes: vec!["acme:env=text:prod".to_owned()],
             date_ranges: Vec::new(),
+            maximum_items: None,
+            offset_items: None,
         })
         .unwrap(),
     );
     assert!(r.is_ok(), "{:?}", r.err());
+}
+
+/// Paging options accept numbers and numeric strings, and reach the TTLV request.
+#[wasm_bindgen_test]
+fn test_locate_ttlv_request_paging() {
+    let locate = |maximum_items: JsValue, offset_items: JsValue| {
+        let options = js_sys::Object::new();
+        js_sys::Reflect::set(&options, &"maximum_items".into(), &maximum_items).unwrap();
+        js_sys::Reflect::set(&options, &"offset_items".into(), &offset_items).unwrap();
+        w::locate_ttlv_request(options.into())
+            .map(|ttlv| js_sys::JSON::stringify(&ttlv).unwrap().as_string().unwrap())
+    };
+    let paged = locate("2".into(), 4.into()).unwrap();
+    assert!(
+        paged.contains("\"MaximumItems\",\"type\":\"Integer\",\"value\":2")
+            && paged.contains("\"OffsetItems\",\"type\":\"Integer\",\"value\":4"),
+        "{paged}"
+    );
+    for (maximum_items, offset_items) in [
+        (JsValue::UNDEFINED, JsValue::UNDEFINED),
+        (JsValue::from(""), JsValue::from(" ")),
+    ] {
+        let unpaged = locate(maximum_items, offset_items).unwrap();
+        assert!(
+            !unpaged.contains("MaximumItems") && !unpaged.contains("OffsetItems"),
+            "{unpaged}"
+        );
+    }
+    for bad in [JsValue::from("abc"), JsValue::from(3_000_000_000_f64)] {
+        let err = locate(bad, JsValue::UNDEFINED).unwrap_err();
+        assert!(
+            err.as_string()
+                .is_some_and(|m| m.starts_with("Invalid options:")),
+            "{err:?}"
+        );
+    }
 }
 
 #[wasm_bindgen_test]
@@ -463,6 +501,45 @@ fn test_parse_activate_ttlv_response() {
     );
     assert!(ok.is_ok());
     assert!(w::parse_activate_ttlv_response("{}").is_err());
+}
+
+#[wasm_bindgen_test]
+fn test_archive_and_recover_ttlv_requests() {
+    let ttlv = |r: Result<JsValue, JsValue>| {
+        js_sys::JSON::stringify(&r.expect("request"))
+            .unwrap()
+            .as_string()
+            .unwrap()
+    };
+    let archive = ttlv(w::archive_ttlv_request("kid-1".to_owned()));
+    assert!(archive.contains(r#""tag":"Archive""#), "{archive}");
+    assert!(archive.contains(r#""value":"kid-1""#), "{archive}");
+    let recover = ttlv(w::recover_ttlv_request("kid-2".to_owned()));
+    assert!(recover.contains(r#""tag":"Recover""#), "{recover}");
+    assert!(recover.contains(r#""value":"kid-2""#), "{recover}");
+    // Tags are sent as a JSON array in the Unique Identifier text string.
+    let by_tags = ttlv(w::archive_ttlv_request(r#"["t1"]"#.to_owned()));
+    assert!(by_tags.contains(r#"[\"t1\"]"#), "{by_tags}");
+}
+
+#[wasm_bindgen_test]
+fn test_parse_archive_and_recover_ttlv_responses() {
+    assert!(
+        w::parse_archive_ttlv_response(
+            r#"{"tag":"ArchiveResponse","value":[{"tag":"UniqueIdentifier","type":"TextString","value":"kid"}]}"#,
+        )
+        .is_ok()
+    );
+    assert!(
+        w::parse_recover_ttlv_response(
+            r#"{"tag":"RecoverResponse","value":[{"tag":"UniqueIdentifier","type":"TextString","value":"kid"}]}"#,
+        )
+        .is_ok()
+    );
+    // The Unique Identifier is mandatory in both responses.
+    assert!(w::parse_archive_ttlv_response(r#"{"tag":"ArchiveResponse","value":[]}"#).is_err());
+    assert!(w::parse_recover_ttlv_response("{}").is_err());
+    assert!(w::parse_archive_ttlv_response("not json").is_err());
 }
 
 #[wasm_bindgen_test]

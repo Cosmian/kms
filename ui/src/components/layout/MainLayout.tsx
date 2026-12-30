@@ -1,17 +1,25 @@
-import { DownloadOutlined, MoonOutlined, SunOutlined } from "@ant-design/icons";
-import { Alert, Button, Layout, Spin, Switch, Tag, Tooltip } from "antd";
+import { Alert, Layout, Spin } from "antd";
 import React, { useCallback, useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Link, Outlet } from "react-router-dom";
 import { useAuth } from "../../contexts/useAuth";
-import Footer from "./Footer";
-import Header, { ServerInfo } from "./Header";
+import { useCreateAccess } from "../../hooks/useCreateAccess";
+import Footer, { type HsmInstanceStatus } from "./Footer";
+import Header from "./Header";
+import HeaderActions from "./HeaderActions";
+import QuickJump from "./QuickJump";
 import Sidebar from "./Sidebar";
 import type { LayoutOutletContext } from "./NonFipsRoute";
 import { fetchUiConfig, type UiFeatures } from "../../utils/uiConfig";
-import LanguageSwitcher from "../common/LanguageSwitcher";
 import { AuthMethod, getNoTTLVRequest } from "../../utils/utils";
 import { fetchHealth, healthMarker } from "../../utils/health";
+
+interface ServerInfo {
+    version: string;
+    fips_mode: boolean;
+    hsm_instances: HsmInstanceStatus[];
+    default_username: string;
+}
 
 type MainLayoutProps = {
     isDarkMode: boolean;
@@ -32,6 +40,8 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
     const { t } = useTranslation("layout");
     const [downloadTarget, setDownloadTarget] = useState<string>();
     const [currentUser, setCurrentUser] = useState<string | null>(null);
+    const [quickJumpOpen, setQuickJumpOpen] = useState(false);
+    const hasCreateAccess = useCreateAccess(serverUrl);
     const [uiConfig, setUiConfig] = useState<{ serverUrl: string; userId: typeof userId; features?: UiFeatures }>();
     const features = uiConfig && uiConfig.serverUrl === serverUrl && uiConfig.userId === userId ? uiConfig.features : null;
 
@@ -136,74 +146,58 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
 
     return (
         <Layout>
-            <Layout.Header className="fixed w-full z-10 p-0 h-16 border-b flex items-center justify-between border-gray-300 dark:border-gray-700">
-                <div className="flex items-center w-full h-full">
-                    <Header isDarkMode={isDarkMode} serverInfo={serverInfo} />
-                    {import.meta.env.VITE_DEV_MODE === "true" && (
-                        <Tooltip title={features === undefined ? t("main.devUiConfigUnavailable") : undefined}>
-                            <span className="ml-5 inline-flex whitespace-nowrap" data-testid="dev-mode-banner">
-                                <Alert
-                                    message={t("main.devUnrestricted")}
-                                    type="info"
-                                    showIcon
-                                    closable
-                                    className="py-0 px-3 text-sm leading-tight"
-                                />
-                            </span>
-                        </Tooltip>
-                    )}
-                    <div className="flex items-center h-full ml-auto" style={{ gap: "16px" }}>
-                        <LanguageSwitcher />
-                        <Switch
-                            className="w-20"
-                            checked={isDarkMode}
-                            onChange={() => setIsDarkMode(!isDarkMode)}
-                            checkedChildren={<MoonOutlined />}
-                            unCheckedChildren={<SunOutlined />}
+            <Layout.Header className="fixed w-full z-10 h-16 px-3! sm:px-6! lg:px-[50px]! border-b flex items-center justify-between border-gray-300 dark:border-gray-700">
+                <div className="flex items-center justify-between w-full h-full">
+                    {/* Brand and actions share the free width equally from `lg` up, centering the search field;
+                        below `lg` they take their natural widths so phone and tablet headers never clip. */}
+                    <div className="flex min-w-0 items-center h-full lg:min-w-max lg:flex-1 lg:basis-0">
+                        <Header isDarkMode={isDarkMode} />
+                    </div>
+                    <div className="mx-2 flex shrink-0 items-center lg:mx-3 lg:min-w-0 lg:shrink">
+                        <QuickJump
+                            isFips={isFips}
+                            features={features}
+                            hasCreateAccess={hasCreateAccess}
+                            open={quickJumpOpen}
+                            onOpenChange={setQuickJumpOpen}
                         />
-                        {downloadTarget && (
-                            <Link to={downloadTarget} target="_blank">
-                                <Button type="primary" shape="round" icon={<DownloadOutlined />}>
-                                    {t("main.downloadCli")}
-                                </Button>
-                            </Link>
-                        )}
-                        {authMethod === "JWT" ||
-                        authMethod === "AUTH_VERIFIER" ||
-                        authMethod === "AUTH_VERIFIER_SAML" ||
-                        authMethod === "SPIFFE" ? (
-                            <div className="flex justify-center items-center h-full overflow-hidden ml-4">
-                                {userId && (
-                                    <Tag className="truncate text-sm leading-tight" color="purple" data-testid="session-user-tag">
-                                        {userId}
-                                    </Tag>
-                                )}
-                                <Button onClick={handleLogout} className="ml-4 whitespace-nowrap" data-testid="logout-btn">
-                                    {t("main.logout")}
-                                </Button>
-                            </div>
-                        ) : (
-                            <div className="flex justify-center items-center h-full overflow-hidden ml-4">
-                                {currentUser && (
-                                    <Tag className="truncate text-sm leading-tight" color="green">
-                                        {currentUser}
-                                    </Tag>
-                                )}
-                                {onCertLogout && (
-                                    <Button onClick={onCertLogout} className="ml-4 whitespace-nowrap" data-testid="logout-btn">
-                                        {t("main.logout")}
-                                    </Button>
-                                )}
-                            </div>
-                        )}
+                    </div>
+                    <div className="flex shrink-0 items-center justify-end h-full lg:min-w-max lg:flex-1 lg:basis-0">
+                        <HeaderActions
+                            isDarkMode={isDarkMode}
+                            setIsDarkMode={setIsDarkMode}
+                            downloadTarget={downloadTarget}
+                            authMethod={authMethod}
+                            userId={userId}
+                            currentUser={currentUser}
+                            onLogout={handleLogout}
+                            onCertLogout={onCertLogout}
+                            onOpenQuickJump={() => setQuickJumpOpen(true)}
+                        />
                     </div>
                 </div>
             </Layout.Header>
 
             <Layout id="main-page" className="overflow-hidden" style={{ marginTop: 64, height: "calc(100vh - 64px)" }}>
-                <Sidebar isFips={isFips} isDarkMode={isDarkMode} features={features} />
+                <Sidebar isFips={isFips} isDarkMode={isDarkMode} features={features} hasCreateAccess={hasCreateAccess} />
                 <Layout id="main-center" className="flex flex-col overflow-hidden">
                     <Layout.Content id="main-content" className="flex-grow overflow-auto p-4">
+                        {import.meta.env.VITE_DEV_MODE === "true" && (
+                            // antd resets the Alert margin, so the spacing lives on a wrapper.
+                            <div className="mb-4" data-testid="dev-mode-banner">
+                                <Alert
+                                    message={
+                                        <>
+                                            {t("main.devUnrestricted")}
+                                            {features === undefined && <span className="block">{t("main.devUiConfigUnavailable")}</span>}
+                                        </>
+                                    }
+                                    type="info"
+                                    showIcon
+                                    closable
+                                />
+                            </div>
+                        )}
                         {authMethod === "None" && (
                             <Alert
                                 type="warning"
@@ -247,6 +241,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                                 </Link>
                             ) : undefined
                         }
+                        hsmInstances={serverInfo?.hsm_instances}
                     />
                 </Layout>
             </Layout>

@@ -336,8 +336,9 @@ components:
     JoseAlgorithm:
       type: string
       description: >
-        JOSE algorithm identifier (RFC 7518). Used for key management (`alg`) and
-        signature/MAC operations.
+        JOSE algorithm identifier (RFC 7518, RFC 9964 for `ML-DSA-44`). Used for key
+        management (`alg`) and signature/MAC operations. The legacy name `MLDSA44`
+        is still accepted as a deprecated input alias of `ML-DSA-44`.
       enum:
         - dir
         - RSA-OAEP
@@ -358,7 +359,7 @@ components:
         - HS384
         - HS512
         - EdDSA
-        - MLDSA44
+        - ML-DSA-44
 
     JoseEncAlgorithm:
       type: string
@@ -659,19 +660,25 @@ components:
         `ECDH-ES+A128KW`, or `ECDH-ES+A256KW`:
         - `kty: EC` with `crv: P-256`, `P-384`, or `P-521` (FIPS-available).
         - `kty: OKP` with `crv: X25519` (non-FIPS builds only).
+
+        For an ML-DSA-44 signature key pair (RFC 9964), set `kty: AKP` and
+        `alg: ML-DSA-44`, without `crv`. AKP keys can be generated, not imported.
       properties:
         kty:
           type: string
           description: JWK key type
-          enum: [oct, EC, RSA, OKP]
+          enum: [oct, EC, RSA, OKP, AKP]
         alg:
           type: string
           description: >
             JOSE algorithm this key will be used for (infers key_ops if omitted).
             For key-agreement keys, one of `ECDH-ES`, `ECDH-ES+A128KW`, `ECDH-ES+A256KW`.
+            It must match `kty` and `crv` (`ES256` → P-256, `ES384` → P-384,
+            `ES512` → P-521, `EdDSA` → OKP Ed25519, `ML-DSA-44` → AKP, required for AKP).
+            `MLDSA44` is rejected: before 5.32 it created an Ed25519 key.
         crv:
           type: string
-          description: Elliptic curve or OKP curve name
+          description: Elliptic curve or OKP curve name (not allowed for AKP)
           enum: [P-256, P-384, P-521, Ed25519, X25519]
         bits:
           type: integer
@@ -704,6 +711,9 @@ components:
         okp_x25519_ecdh_es:
           summary: OKP X25519 key for ECDH-ES+A256KW key agreement (non-FIPS only)
           value: {kty: OKP, crv: X25519, alg: ECDH-ES+A256KW}
+        akp_ml_dsa_44:
+          summary: AKP ML-DSA-44 key pair for ML-DSA-44 signing (RFC 9964)
+          value: {kty: AKP, alg: ML-DSA-44}
 
     KeyCreateResponse:
       type: object
@@ -741,6 +751,9 @@ components:
         e:
           type: string
           description: RSA public exponent (base64url) — public keys only
+        pub:
+          type: string
+          description: AKP raw public key (base64url, RFC 9964 §4) — public keys only
 
     KeyUnwrapRequest:
       type: object
@@ -2860,6 +2873,86 @@ paths:
                 items:
                   type: object
 
+  /hsm/reload:
+    post:
+      tags: [Server]
+      summary: Reload the HSM configuration
+      description: |
+        Reads the server configuration sources again (same arguments, environment and configuration
+        file as at startup) and applies their HSM part (`[hsm]` keys and `[[hsm_instances]]`): PIN
+        changes, slots and HSM instances added or removed, HSM admins. Every other setting keeps
+        its startup value. The whole configuration is validated as at startup; on any failure the
+        previous HSM configuration stays in force. Sending `SIGHUP` to the server process does the
+        same. Each attempt writes one `hsm:config-reload` audit event. Requires an active Crypto
+        Officer.
+      operationId: reloadHsmConfig
+      security:
+        - bearerAuth: []
+        - mtls: []
+      requestBody:
+        required: true
+        description: An empty JSON object. A request without an `application/json` body is refused.
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: The HSM configuration in force; the body says what changed (no PIN)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [added, removed, changed]
+                properties:
+                  added:
+                    type: array
+                    description: Prefixes of the added HSM instances
+                    items:
+                      type: string
+                  removed:
+                    type: array
+                    description: Prefixes of the removed HSM instances
+                    items:
+                      type: string
+                  changed:
+                    type: array
+                    items:
+                      type: object
+                      required: [prefix, slots_added, slots_removed, pin_changed_slots, admins_changed]
+                      properties:
+                        prefix:
+                          type: string
+                        slots_added:
+                          type: array
+                          items:
+                            type: integer
+                        slots_removed:
+                          type: array
+                          items:
+                            type: integer
+                        pin_changed_slots:
+                          type: array
+                          items:
+                            type: integer
+                        admins_changed:
+                          type: boolean
+                  pin_not_verified:
+                    type: object
+                    description: |
+                      Slots, by prefix, whose new PIN the token could not check because another
+                      session of the server kept it logged in
+                    additionalProperties:
+                      type: array
+                      items:
+                        type: integer
+        '400':
+          description: The body is missing or is not JSON
+        '401':
+          description: The caller is not an active Crypto Officer
+        '422':
+          description: The reload was refused; the previous HSM configuration stays in force
+
   /cluster/status:
     get:
       tags: [Server]
@@ -3874,6 +3967,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/EncryptResponse'
+        '400':
+          description: >
+            Bad request — invalid field, or `enc` does not match the `dir` key (it must
+            be an AES key of the size `enc` names: A128GCM → 128, A192GCM → 192,
+            A256GCM → 256 bits)
 
   /v1/crypto/decrypt:
     post:
@@ -3898,6 +3996,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/DecryptResponse'
+        '400':
+          description: >
+            Bad request — invalid field, or the header `enc` does not match the `dir` key
+            (it must be an AES key of the size `enc` names)
 
   /v1/crypto/sign:
     post:
@@ -3923,6 +4025,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SignResponse'
+        '400':
+          description: >
+            Bad request — invalid field, or `alg` does not match the key (`RS*`/`PS*` → RSA,
+            `ES256`/`ES384`/`ES512` → EC P-256/P-384/P-521, `EdDSA` → Ed25519/Ed448,
+            `ML-DSA-44` → ML-DSA-44, `HS*` → HMAC key of the same hash)
 
   /v1/crypto/verify:
     post:
@@ -3948,6 +4055,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/VerifyResponse'
+        '400':
+          description: >
+            Bad request — invalid field, or the header `alg` does not match the key (same
+            rules as `/v1/crypto/sign`)
 
   /cmc:
     post:
@@ -5092,7 +5203,7 @@ paths:
         ('AS') using username/password (and optionally a TOTP code), mirroring `ckms
         login cosmian`. On success, only the validated username is stored in the
         session cookie — the AS's JWT never reaches the browser. Only available when
-        `cosmian_auth_server_url` and `cosmian_auth_realm` are both configured.
+        `auth_verifier_url` and `auth_verifier_realm` are both configured.
       operationId: uiLoginAs
       requestBody:
         required: true

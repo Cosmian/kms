@@ -6,18 +6,14 @@ use cosmian_kms_access::access::{
     Access, AccessRightsObtainedResponse, CreatePermissionResponse, ObjectOwnedResponse,
     PrivilegedAccessResponse, SuccessResponse, UserAccessResponse,
 };
-use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    self, kmip_2_1::kmip_types::UniqueIdentifier,
-};
+use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::UniqueIdentifier;
 use cosmian_logger::{debug, info};
 use serde::{Deserialize, Serialize};
 use tracing::info as trace_info;
 
 use crate::{
-    core::{
-        KMS, operations::perform_crypto_officer_ceremony_activation,
-        retrieve_object_utils::user_has_permission,
-    },
+    core::{KMS, operations::perform_crypto_officer_ceremony_activation},
+    error::KmsError,
     middlewares::UserId,
     result::KResult,
 };
@@ -160,19 +156,11 @@ pub(crate) async fn get_create_access(
 
     let user = kms.get_user(&req);
 
-    let has_create_permission = {
-        let co_users = &kms.params.crypto_officer.users;
-        if co_users.is_empty() || co_users.iter().any(|u| u == user.as_str()) {
-            true
-        } else {
-            user_has_permission(
-                &user,
-                None,
-                &cosmian_kmip::kmip_2_1::KmipOperation::Create,
-                &kms,
-            )
-            .await?
-        }
+    // Same gate as the Create operations, so the answer also reflects OPA when it is on.
+    let has_create_permission = match kms.enforce_create_permission(&user).await {
+        Ok(()) => true,
+        Err(KmsError::Unauthorized(_)) => false,
+        Err(e) => return Err(e),
     };
     Ok(Json(CreatePermissionResponse {
         has_create_permission,
@@ -368,4 +356,54 @@ pub(crate) async fn activate_crypto_officer_ceremony(
     Ok(Json(SuccessResponse {
         success: format!("Crypto Officer ceremony activated for user '{user}'."),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use actix_web::{App, test, web::Data};
+
+    use super::get_create_access;
+    use crate::{
+        config::ClapConfig,
+        result::KResult,
+        tests::test_utils::{https_clap_config, test_kms_with_config},
+    };
+
+    /// `has_create_permission` answered by `GET /access/create` for the default user.
+    async fn create_access(config: ClapConfig) -> KResult<bool> {
+        let kms = test_kms_with_config(config).await?;
+        let app = test::init_service(
+            App::new()
+                .app_data(Data::from(kms))
+                .service(get_create_access),
+        )
+        .await;
+        let response: serde_json::Value = test::call_and_read_body_json(
+            &app,
+            test::TestRequest::get().uri("/access/create").to_request(),
+        )
+        .await;
+        response["has_create_permission"].as_bool().ok_or_else(|| {
+            crate::error::KmsError::ServerError(format!("unexpected response: {response}"))
+        })
+    }
+
+    /// The route answers with the Create gate itself: without Crypto Officers anyone may
+    /// create, but with OPA on the policy decides (an unreachable OPA denies, fail-closed),
+    /// so the Web UI does not offer an operation the server would refuse.
+    #[actix_web::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "the assertions are the test outcome"
+    )]
+    async fn create_access_follows_the_create_gate() -> KResult<()> {
+        assert!(create_access(https_clap_config()).await?);
+        for mode in ["exclusive", "enforcing"] {
+            let mut config = https_clap_config();
+            config.opa.opa_url = Some("http://127.0.0.1:0".to_owned());
+            config.opa.opa_mode = mode.to_owned();
+            assert!(!create_access(config).await?, "{mode}");
+        }
+        Ok(())
+    }
 }

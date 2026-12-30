@@ -1,5 +1,5 @@
-name = "Negative: Encrypt Mode-Algorithm Mismatch (ChaCha20 Key With AES CBC)"
-description = "Documents that encryption succeeds when CryptographicParameters algorithm differs from key algorithm — server uses the key's actual algorithm, ignoring algorithm field in CryptographicParameters"
+name = "Negative: Encrypt Mode-Algorithm Mismatch (ChaCha20-Poly1305 Key With AES CBC)"
+description = "An Encrypt naming AES in its CryptographicParameters is refused on a ChaCha20-Poly1305 key with Bad_Cryptographic_Parameters: a symmetric key is bound to its own Cryptographic Algorithm (#1887)"
 non_fips = true
 
 [[steps]]
@@ -13,4 +13,6 @@ key_id = "UniqueIdentifier"
 [[steps]]
 operation = "Encrypt"
 request = "step2_encrypt_mismatch.json"
-assert_success = true
+assert_success = false
+assert_error_reason = "Bad_Cryptographic_Parameters"
+assert_error_contains = "key cannot be used with the AES algorithm"

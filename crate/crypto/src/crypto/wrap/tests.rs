@@ -843,3 +843,39 @@ fn test_wrap_unwrap_byte_string_configurable_kem_keys() -> CryptoResult<()> {
     )?;
     wrap_unwrap_byte_string_pair(&mut configurable)
 }
+
+#[test]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "tests: a failed assertion is the failure signal"
+)]
+fn test_wrap_unwrap_refuses_non_aes_symmetric_kek() -> CryptoResult<()> {
+    for alg in [
+        CryptographicAlgorithm::Camellia,
+        CryptographicAlgorithm::ARIA,
+        CryptographicAlgorithm::SM4,
+    ] {
+        let kek = create_symmetric_key_kmip_object(
+            VENDOR_ID_COSMIAN,
+            &KmsRng::new().random_vec(16)?,
+            &Attributes {
+                cryptographic_algorithm: Some(alg),
+                cryptographic_usage_mask: Some(
+                    CryptographicUsageMask::WrapKey | CryptographicUsageMask::UnwrapKey,
+                ),
+                ..Default::default()
+            },
+        )?;
+        let expected = format!("key wrapping with a {alg} key is not supported");
+        let wrapping_data = KeyWrappingData::default();
+        assert!(matches!(
+            wrap(&kek, &wrapping_data, &[0_u8; 32], &KmsRng::new()),
+            Err(CryptoError::NotSupported(m)) if m == expected
+        ));
+        assert!(matches!(
+            unwrap(&kek, &wrapping_data, &[0_u8; 40], KeyFormatType::Raw),
+            Err(CryptoError::NotSupported(m)) if m == expected
+        ));
+    }
+    Ok(())
+}

@@ -63,7 +63,14 @@ async fn create<DB: ObjectsStore>(
     };
     let object = create_symmetric_key_kmip_object(VENDOR_ID_COSMIAN, &[0_u8; 32], &attributes)?;
     Ok(db
-        .create(None, owner, &object, object.attributes()?, &HashSet::new())
+        .create(
+            None,
+            owner,
+            &object,
+            object.attributes()?,
+            &HashSet::new(),
+            "",
+        )
         .await?)
 }
 
@@ -141,6 +148,7 @@ pub(super) async fn concurrent_creates_are_all_located<DB: ObjectsStore>(db: &DB
             &dup_object,
             dup_object_attributes,
             &no_tags,
+            "",
         )
     };
     create_dup().await?;

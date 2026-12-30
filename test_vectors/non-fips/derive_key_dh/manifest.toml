@@ -1,0 +1,52 @@
+name = "DeriveKey DH-2048"
+description = "Creates two DH key pairs on the RFC 3526 2048-bit group, derives the non-exportable 2048-bit shared secret in both directions (explicit and default Cryptographic Length), checks the SecretData attributes, and refuses a 256-bit output"
+non_fips = true
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_alice_dh_keypair.json"
+assert_success = true
+
+[steps.capture]
+alice_private_key_id = "PrivateKeyUniqueIdentifier"
+alice_public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step2_create_bob_dh_keypair.json"
+assert_success = true
+
+[steps.capture]
+bob_private_key_id = "PrivateKeyUniqueIdentifier"
+bob_public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "DeriveKey"
+request = "step3_derive_alice_bob.json"
+assert_success = true
+
+[steps.capture]
+derived_secret_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step4_get_derived_secret_attributes.json"
+assert_success = true
+
+[steps.assert_fields]
+ObjectType = "SecretData"
+CryptographicLength = "2048"
+Sensitive = "true"
+Extractable = "false"
+
+[[steps]]
+operation = "DeriveKey"
+request = "step5_derive_bob_alice_default_length.json"
+assert_success = true
+
+[[steps]]
+operation = "DeriveKey"
+request = "step6_derive_wrong_length.json"
+assert_success = false
+assert_error_reason = "Invalid_Field"
+assert_error_contains = "requires a 2048-bit output"

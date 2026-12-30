@@ -107,17 +107,48 @@ fn check_ecc_mask_algorithm_compliance(
     Ok(())
 }
 
+/// FIPS mode refuses an EC key pair whose algorithm is not in `allowed_algorithms` or whose
+/// private/public usage masks do not fit that algorithm (see
+/// [`check_ecc_mask_algorithm_compliance`]).
+#[cfg(not(feature = "non-fips"))]
+fn fips_ecc_key_pair_refusal(
+    private_key_attributes: Option<&Attributes>,
+    public_key_attributes: Option<&Attributes>,
+    algorithm: CryptographicAlgorithm,
+    allowed_algorithms: &[CryptographicAlgorithm],
+) -> Option<CryptoError> {
+    check_ecc_mask_algorithm_compliance(
+        private_key_attributes.and_then(|attr| attr.cryptographic_usage_mask),
+        public_key_attributes.and_then(|attr| attr.cryptographic_usage_mask),
+        algorithm,
+        allowed_algorithms,
+    )
+    .err()
+}
+
+/// Non-FIPS builds put no FIPS restriction on EC usage masks.
+#[cfg(feature = "non-fips")]
+const fn fips_ecc_key_pair_refusal(
+    _private_key_attributes: Option<&Attributes>,
+    _public_key_attributes: Option<&Attributes>,
+    _algorithm: CryptographicAlgorithm,
+    _allowed_algorithms: &[CryptographicAlgorithm],
+) -> Option<CryptoError> {
+    None
+}
+
 /// Cryptographic Length, in bits, recorded on keys generated on `curve`.
 #[must_use]
 pub const fn curve_bits(curve: RecommendedCurve) -> u32 {
     match curve {
         RecommendedCurve::P224 | RecommendedCurve::SECP224K1 => 224,
         RecommendedCurve::P192 | RecommendedCurve::SECP192K1 => 192,
-        RecommendedCurve::P384 => 384,
+        RecommendedCurve::P384 | RecommendedCurve::BRAINPOOLP384R1 => 384,
         RecommendedCurve::P521 => 521,
+        RecommendedCurve::BRAINPOOLP512R1 => 512,
         RecommendedCurve::CURVE448 => 448,
         RecommendedCurve::CURVEED448 => 456,
-        // All 256-bit curves (P-256, Secp256k1, X25519, Ed25519) and fallback
+        // All 256-bit curves (P-256, Secp256k1, brainpoolP256r1, X25519, Ed25519) and fallback
         _ => 256,
     }
 }
@@ -439,8 +470,9 @@ pub fn ecdh_key_agreement(
     Ok(shared_secret)
 }
 
-/// Generate a SEC 2 Key Pair. Not FIPS 140-3 compliant.
+/// Generate a SEC 2 or Brainpool r1 Key Pair. Not FIPS 140-3 compliant.
 /// SEC 2: Recommended Elliptic Curve Domain Parameters: <https://www.secg.org/sec2-v2.pdf>
+/// RFC 5639: ECC Brainpool Standard Curves: <https://www.rfc-editor.org/rfc/rfc5639>
 #[cfg(feature = "non-fips")]
 pub fn create_secp_key_pair(
     identity: KeyPairIdentity<'_>,
@@ -450,6 +482,9 @@ pub fn create_secp_key_pair(
         RecommendedCurve::SECP224K1 => Nid::SECP224K1,
         RecommendedCurve::SECP256K1 => Nid::SECP256K1,
         RecommendedCurve::SECP192K1 => Nid::SECP192K1,
+        RecommendedCurve::BRAINPOOLP256R1 => Nid::BRAINPOOL_P256R1,
+        RecommendedCurve::BRAINPOOLP384R1 => Nid::BRAINPOOL_P384R1,
+        RecommendedCurve::BRAINPOOLP512R1 => Nid::BRAINPOOL_P512R1,
 
         other => crypto_bail!("Curve {:?} not supported by secp_key key generation", other),
     };
@@ -520,23 +555,13 @@ pub fn create_ed25519_key_pair(
     private_key_attributes: Option<Attributes>,
     public_key_attributes: Option<Attributes>,
 ) -> Result<KeyPair, CryptoError> {
-    #[cfg(not(feature = "non-fips"))]
-    {
-        // Cryptographic Usage Masks
-        let private_key_mask = private_key_attributes
-            .as_ref()
-            .and_then(|attr| attr.cryptographic_usage_mask);
-        let public_key_mask = public_key_attributes
-            .as_ref()
-            .and_then(|attr| attr.cryptographic_usage_mask);
-
-        // Validate FIPS algorithms and mask.
-        check_ecc_mask_algorithm_compliance(
-            private_key_mask,
-            public_key_mask,
-            CryptographicAlgorithm::Ed25519,
-            &[CryptographicAlgorithm::Ed25519],
-        )?;
+    if let Some(error) = fips_ecc_key_pair_refusal(
+        private_key_attributes.as_ref(),
+        public_key_attributes.as_ref(),
+        CryptographicAlgorithm::Ed25519,
+        &[CryptographicAlgorithm::Ed25519],
+    ) {
+        return Err(error);
     }
 
     create_raw_ec_key_pair(
@@ -570,23 +595,13 @@ pub fn create_ed448_key_pair(
     private_key_attributes: Option<Attributes>,
     public_key_attributes: Option<Attributes>,
 ) -> Result<KeyPair, CryptoError> {
-    #[cfg(not(feature = "non-fips"))]
-    {
-        // Cryptographic Usage Masks
-        let private_key_mask = private_key_attributes
-            .as_ref()
-            .and_then(|attr| attr.cryptographic_usage_mask);
-        let public_key_mask = public_key_attributes
-            .as_ref()
-            .and_then(|attr| attr.cryptographic_usage_mask);
-
-        // Validate FIPS algorithms and mask.
-        check_ecc_mask_algorithm_compliance(
-            private_key_mask,
-            public_key_mask,
-            CryptographicAlgorithm::Ed448,
-            &[CryptographicAlgorithm::Ed448],
-        )?;
+    if let Some(error) = fips_ecc_key_pair_refusal(
+        private_key_attributes.as_ref(),
+        public_key_attributes.as_ref(),
+        CryptographicAlgorithm::Ed448,
+        &[CryptographicAlgorithm::Ed448],
+    ) {
+        return Err(error);
     }
 
     create_raw_ec_key_pair(
@@ -613,29 +628,17 @@ pub fn create_approved_ecc_key_pair(
     identity: KeyPairIdentity<'_>,
     spec: EcKeySpec,
 ) -> Result<KeyPair, CryptoError> {
-    #[cfg(not(feature = "non-fips"))]
-    {
-        // Cryptographic Usage Masks
-        let private_key_mask = identity
-            .private_key_attributes
-            .as_ref()
-            .and_then(|attr| attr.cryptographic_usage_mask);
-        let public_key_mask = identity
-            .public_key_attributes
-            .as_ref()
-            .and_then(|attr| attr.cryptographic_usage_mask);
-
-        // Validate FIPS algorithms and mask.
-        check_ecc_mask_algorithm_compliance(
-            private_key_mask,
-            public_key_mask,
-            spec.cryptographic_algorithm,
-            &[
-                CryptographicAlgorithm::EC,
-                CryptographicAlgorithm::ECDSA,
-                CryptographicAlgorithm::ECDH,
-            ],
-        )?;
+    if let Some(error) = fips_ecc_key_pair_refusal(
+        identity.private_key_attributes.as_ref(),
+        identity.public_key_attributes.as_ref(),
+        spec.cryptographic_algorithm,
+        &[
+            CryptographicAlgorithm::EC,
+            CryptographicAlgorithm::ECDSA,
+            CryptographicAlgorithm::ECDH,
+        ],
+    ) {
+        return Err(error);
     }
 
     let curve_nid = match spec.curve {
@@ -1179,6 +1182,79 @@ mod tests {
     #[cfg(feature = "non-fips")]
     fn test_p192_keypair_generation() {
         keypair_generation(RecommendedCurve::P192);
+    }
+
+    #[test]
+    #[cfg(feature = "non-fips")]
+    fn test_brainpool_keypair_generation() {
+        use super::create_secp_key_pair;
+        for (curve, nid, bits) in [
+            (
+                RecommendedCurve::BRAINPOOLP256R1,
+                Nid::BRAINPOOL_P256R1,
+                256,
+            ),
+            (
+                RecommendedCurve::BRAINPOOLP384R1,
+                Nid::BRAINPOOL_P384R1,
+                384,
+            ),
+            (
+                RecommendedCurve::BRAINPOOLP512R1,
+                Nid::BRAINPOOL_P512R1,
+                512,
+            ),
+        ] {
+            let keypair = create_secp_key_pair(
+                KeyPairIdentity {
+                    vendor_id: VENDOR_ID_COSMIAN,
+                    private_key_uid: "sk_uid",
+                    public_key_uid: "pk_uid",
+                    common_attributes: Attributes::default(),
+                    private_key_attributes: None,
+                    public_key_attributes: None,
+                },
+                EcKeySpec {
+                    curve,
+                    cryptographic_algorithm: CryptographicAlgorithm::ECDSA,
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                keypair
+                    .private_key()
+                    .attributes()
+                    .unwrap()
+                    .cryptographic_length,
+                Some(bits)
+            );
+            let sk = kmip_private_key_to_openssl(keypair.private_key()).unwrap();
+            let pk = kmip_public_key_to_openssl(keypair.public_key()).unwrap();
+            assert_eq!(sk.ec_key().unwrap().group().curve_name(), Some(nid));
+            assert_eq!(pk.ec_key().unwrap().group().curve_name(), Some(nid));
+            assert!(pk.public_eq(&sk));
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "non-fips")]
+    fn test_brainpool_twisted_curve_refused() {
+        use super::create_secp_key_pair;
+        let result = create_secp_key_pair(
+            KeyPairIdentity {
+                vendor_id: VENDOR_ID_COSMIAN,
+                private_key_uid: "sk_uid",
+                public_key_uid: "pk_uid",
+                common_attributes: Attributes::default(),
+                private_key_attributes: None,
+                public_key_attributes: None,
+            },
+            EcKeySpec {
+                curve: RecommendedCurve::BRAINPOOLP256T1,
+                cryptographic_algorithm: CryptographicAlgorithm::ECDSA,
+            },
+        );
+        assert!(result.is_err());
     }
 
     #[test]

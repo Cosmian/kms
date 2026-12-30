@@ -180,6 +180,12 @@ const GOOGLE_CSE_ROUTES: Route[] = [{ name: "Google CSE", path: "/ui/google-cse"
 
 const LOCATE_ROUTES: Route[] = [{ name: "locate", path: "/ui/locate" }];
 
+// ── Archive / Recover ────────────────────────────────────────────────────────
+export const ARCHIVE_ROUTES: Route[] = [
+    { name: "archive", path: "/ui/archive" },
+    { name: "recover", path: "/ui/recover" },
+];
+
 // ── Secrets (KV) ─────────────────────────────────────────────────────────────
 const KV_ROUTES: Route[] = [{ name: "Secrets (KV)", path: "/ui/kv-secrets" }];
 
@@ -244,6 +250,7 @@ export const ALL_ROUTES: { section: string; routes: Route[] }[] = [
     { section: "Google CSE", routes: GOOGLE_CSE_ROUTES },
     { section: "Derive Key", routes: DERIVE_KEY_ROUTE },
     { section: "Locate", routes: LOCATE_ROUTES },
+    { section: "Archive / Recover", routes: ARCHIVE_ROUTES },
     { section: "Secrets (KV)", routes: KV_ROUTES },
     { section: "Server Health", routes: SERVER_HEALTH_ROUTES },
     { section: "Inventory", routes: INVENTORY_ROUTES },

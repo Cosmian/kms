@@ -1,0 +1,13 @@
+{
+  "_comment": "Verify a protected header with the RFC 9964 registered name 'ML-DSA-44' — the name must parse, so a nonexistent kid yields 404 (not a 422 unsupported algorithm)",
+  "_detail": "base64url of {\"alg\":\"ML-DSA-44\",\"kid\":\"00000000-0000-0000-0000-000000000000\"}",
+  "type": "expect_error",
+  "endpoint": "/v1/crypto/verify",
+  "body": {
+    "protected": "eyJhbGciOiJNTC1EU0EtNDQiLCJraWQiOiIwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDAifQ",
+    "data": "dGVzdA",
+    "signature": "dGVzdA"
+  },
+  "expected_status": 404,
+  "expected_error": "not_found"
+}

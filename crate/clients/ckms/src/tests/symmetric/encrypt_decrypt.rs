@@ -318,7 +318,11 @@ async fn test_encrypt_decrypt_with_tags() -> CosmianResult<()> {
     let ctx = start_default_test_kms_server().await;
     let owner_client_conf_path = owner_config(ctx);
 
-    let key_id = create_symmetric_key(&owner_client_conf_path, &["--tag", "tag_sym"])?;
+    // A symmetric key is bound to its algorithm: ChaCha20-Poly1305 needs a ChaCha20 key.
+    let key_id = create_symmetric_key(
+        &owner_client_conf_path,
+        &["--tag", "tag_sym", "--algorithm", "chacha20"],
+    )?;
 
     let input_file = PathBuf::from("../../../test_data/plain.txt");
     let output_file = tmp_path.join("plain.enc");
@@ -527,7 +531,7 @@ async fn test_client_side_encryption_with_buffer() -> CosmianResult<()> {
         let plaintext: Vec<u8> = vec![0; size];
         for dea in DataEncryptionAlgorithm::iter() {
             // XTS has no client-side flow (and is not in the FIPS build)
-            if dea.to_string() == "aes-xts" {
+            if dea.to_string() == "aes-xts" || dea.is_server_side_only() {
                 continue;
             }
             let ciphertext = EncryptAction::default().client_side_encrypt_with_buffer(

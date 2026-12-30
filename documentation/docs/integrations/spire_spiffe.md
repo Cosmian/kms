@@ -705,6 +705,18 @@ openssl x509 -in auth-ca.pem -noout -subject
 AppRoles are managed **directly** on the auth-verifier. Authenticate as admin (HTTP Basic
 Auth) to get a session cookie, then use that cookie for all management operations.
 
+The super admin `admin` (realm `_`) is created on the first start of the auth-verifier with the
+password of its `[bootstrap_admin]` section (`password`, or `password_env` to read it from an
+environment variable; at least 12 characters, `change_me` is refused). Without that section, the
+auth-verifier generates a random password, writes it once to its log and asks for a new one at the
+first login. The snippets below read it from `AUTH_ADMIN_PASSWORD`.
+
+```toml
+# auth_verifier.toml
+[bootstrap_admin]
+password_env = "AUTH_BOOTSTRAP_ADMIN_PASSWORD"
+```
+
 #### Option A — using `ckms` (recommended)
 
 Install `ckms` from the [Cosmian releases page](https://github.com/Cosmian/kms/releases), then:
@@ -713,7 +725,7 @@ Install `ckms` from the [Cosmian releases page](https://github.com/Cosmian/kms/r
 export CKMS_VAULT_AUTH_URL="https://kms.example.com:8443"
 export CKMS_VAULT_AUTH_CA_CERT="auth-ca.pem"
 export CKMS_VAULT_ADMIN_USER="admin"
-export CKMS_VAULT_ADMIN_PASSWORD="change_me"
+export CKMS_VAULT_ADMIN_PASSWORD="${AUTH_ADMIN_PASSWORD}"
 
 # Create the role (1-hour token TTL)
 ckms vault approle create-role spire-prod --token-ttl 3600
@@ -735,7 +747,7 @@ echo "secret_id: $VAULT_APPROLE_SECRET_ID"
 AUTH_URL="https://kms.example.com:8443"
 AUTH_CA="auth-ca.pem"
 ADMIN_USER="admin"
-ADMIN_PASSWORD="change_me"
+ADMIN_PASSWORD="${AUTH_ADMIN_PASSWORD}"
 ROLE_NAME="spire-prod"
 COOKIE_JAR="/tmp/auth-admin-cookies.txt"
 
@@ -1134,6 +1146,11 @@ Signing is always performed server-side.
 | `POST`   | `/v1/{mount}/keys/{name}/config` | *(no-op)*                                               | none                                                                                       | —                                                                                 | —                                                                                                            |
 | `DELETE` | `/v1/{mount}/keys/{name}`        | `Revoke` (cascade) + `Destroy` (cascade, `remove=true`) | Every owned `PrivateKey` (+ linked `PublicKey`) and `SymmetricKey` **permanently deleted** | `_vault_transit:{name}` or `vault_transit:{name}`                                 | —                                                                                                            |
 | `POST`   | `/v1/{mount}/sign/{name}/{alg}`  | `Sign`                                                  | `PrivateKey` **used** (never exported); signature prefixed `vault:v1:`                     | `_vault_transit:{name}` (fallback `vault_transit:{name}`)                         | —                                                                                                            |
+
+`{alg}` (`hash_alg`) is `sha2-256`, `sha2-384` or `sha2-512` (aliases `sha-256`, `sha-384`, `sha-512`); any other
+value returns `400 Bad Request`. `GET` and `POST /v1/{mount}/keys/{name}` report the real key type, read from the
+public key: a P-521 or RSA-3072 key tagged as a transit key through KMIP is reported as `ecdsa-p521` or `rsa-3072`,
+and a key with no Vault type (another curve or RSA size) returns `400 Bad Request`.
 
 **Eviden KMS — PKI engine** (mount: `{vault_pki_mount}`, default `pki`):
 

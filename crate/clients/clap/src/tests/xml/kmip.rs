@@ -542,13 +542,13 @@ async fn kmip_xml_tl() {
     for version in paths.chunk_by(|a, b| a.parent() == b.parent()) {
         let locate_req = Locate {
             attributes: Attributes {
-                application_specific_information: Some(ApplicationSpecificInformation {
+                application_specific_information: Some(vec![ApplicationSpecificInformation {
                     application_namespace: "LIBRARY-LTO".to_owned(),
                     application_data: Some(
                         "123456789ABCDEF123456789123456789ABCDEF123456789ABCDEF1234000000"
                             .to_owned(),
                     ),
-                }),
+                }]),
                 ..Default::default()
             },
             ..Default::default()

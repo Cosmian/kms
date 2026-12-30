@@ -58,6 +58,7 @@ import SshCa from "./actions/Secrets/SshCa";
 import SshCertificate from "./actions/Secrets/SshCertificate";
 import ActivateForm from "./actions/Objects/ObjectsActivate";
 import DisableForm from "./actions/Objects/ObjectsDisable";
+import ArchiveForm from "./actions/Objects/ObjectsArchive";
 import DestroyForm from "./actions/Objects/ObjectsDestroy";
 import ObjectsReKeyForm from "./actions/Objects/ObjectsReKey";
 import ObjectsOwnedList from "./actions/Objects/ObjectsOwned";
@@ -149,6 +150,7 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
     const [isAuthLoading, setIsAuthLoading] = useState(true);
     const [authMethod, setAuthMethod] = useState<AuthMethod>(undefined);
     const [configuredMethods, setConfiguredMethods] = useState<AuthMethod[]>([]);
+    const [authVerifierRealms, setAuthVerifierRealms] = useState<string[]>([]);
     const [loginError, setLoginError] = useState<string | undefined>(undefined);
 
     useEffect(() => {
@@ -186,15 +188,17 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
             // Form requests must use the server's vendor ID, not the WASM default.
             // Keep the app in its initial loading state until both bootstrap queries settle.
             const vendorIdSync = syncVendorId();
-            const methods = await fetchAuthMethods(location);
+            const authConfig = await fetchAuthMethods(location);
             await vendorIdSync;
             // `undefined` means the server was unreachable or the response could not
             // be parsed: leave `authMethod` undefined so the error UI is shown.
-            if (methods === undefined) {
+            if (authConfig === undefined) {
                 setIsAuthLoading(false);
                 return;
             }
+            const { methods, authVerifierRealms: realms } = authConfig;
             setConfiguredMethods(methods);
+            setAuthVerifierRealms(realms);
 
             // No authentication configured: render the app directly (MainLayout shows
             // the "authentication disabled" banner).
@@ -307,6 +311,7 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                             <LoginPage
                                 auth={configuredMethods[0] === "JWT"}
                                 authMethods={configuredMethods}
+                                authVerifierRealms={authVerifierRealms}
                                 error={loginError}
                                 onCertAuthenticated={() => {
                                     setAuthMethod("CERT");
@@ -334,6 +339,9 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                         }
                     >
                         <Route path="locate" element={<LocateForm />} />
+                        {/* Distinct keys: switching pages must not carry the form state over. */}
+                        <Route path="archive" element={<ArchiveForm key="archive" action="archive" />} />
+                        <Route path="recover" element={<ArchiveForm key="recover" action="recover" />} />
                         <Route path="sym">
                             <Route path="keys/create" element={<SymKeyCreateForm />} />
                             <Route path="keys/split" element={<SplitKeyForm />} />

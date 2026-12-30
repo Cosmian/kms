@@ -47,13 +47,24 @@ pub(crate) struct KeyCreateRequest {
     pub(crate) kid: Option<String>,
     /// Permitted operations for a public-only RSA import: `encrypt`, `wrapKey`, `verify`
     pub(crate) key_ops: Option<Vec<String>>,
+    /// AKP private key seed (base64url, RFC 9964); its import is not supported
+    #[serde(rename = "priv")]
+    pub(crate) priv_key: Option<String>,
+    /// AKP public key (base64url, RFC 9964); its import is not supported
+    #[serde(rename = "pub")]
+    pub(crate) pub_key: Option<String>,
 }
 
 impl KeyCreateRequest {
     /// Returns `true` when the request carries key material (import mode): a symmetric
-    /// value `k`, a private exponent `d`, or a full RSA public key (`n` and `e`).
+    /// value `k`, a private exponent `d`, a full RSA public key (`n` and `e`), or AKP
+    /// `priv`/`pub` (so that they are refused, never ignored by a key generation).
     pub(crate) const fn is_import(&self) -> bool {
-        self.k.is_some() || self.d.is_some() || (self.n.is_some() && self.e.is_some())
+        self.k.is_some()
+            || self.d.is_some()
+            || (self.n.is_some() && self.e.is_some())
+            || self.priv_key.is_some()
+            || self.pub_key.is_some()
     }
 }
 
@@ -88,6 +99,9 @@ pub(crate) struct KeyCreateResponse {
     /// RSA public exponent (base64url)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) e: Option<String>,
+    /// AKP public key (base64url, RFC 9964 §4)
+    #[serde(rename = "pub", skip_serializing_if = "Option::is_none")]
+    pub(crate) pub_key: Option<String>,
 }
 
 /// POST /v1/crypto/encrypt — request

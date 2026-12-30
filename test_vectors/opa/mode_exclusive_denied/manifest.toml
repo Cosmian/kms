@@ -2,7 +2,7 @@ name = "OPA Mode 2 (Exclusive): non-owner access denied"
 description = "OPA exclusive mode; owner (mTLS cert) creates AES key; ungranted user (different cert, no roles) is denied Get."
 requires_env = ["KMS_OPA_URL"]
 backends = ["sqlite"]
-ignore = "not run before auto-discovery: enable once verified"
+custom_test = true
 
 [identities.owner]
 client_cert = "test_data/certificates/client_server/owner/owner.client.acme.com.crt"

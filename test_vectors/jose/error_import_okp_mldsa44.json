@@ -1,0 +1,13 @@
+{
+  "_comment": "Import an Ed25519 private key (kty=OKP) with alg=MLDSA44 must return 400 — an Ed25519 key cannot be bound to ML-DSA-44 (#1886)",
+  "type": "expect_error",
+  "endpoint": "/v1/crypto/keys",
+  "body": {
+    "kty": "OKP",
+    "crv": "Ed25519",
+    "alg": "MLDSA44",
+    "d": "S34H2mbI3cTJJx5C7_50jpjIwCliSiE20xqNdMEnIjM"
+  },
+  "expected_status": 400,
+  "expected_error": "bad_request"
+}

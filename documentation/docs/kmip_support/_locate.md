@@ -99,7 +99,13 @@ Locate allows finding objects:
   Deactivation Date, Rotate Name, Rotate Date, Rotate Interval, Rotate Generation, the `hsm-label` vendor attribute
   and tags only.
   A filter on any other attribute, or a date range, returns no HSM key.
-- by storage status: online by default, or destroyed when `Destroyed Storage` is requested. Eviden KMS has no archival tier, so `Archival Storage` matches no objects.
+- by storage status: online by default, or destroyed when `Destroyed Storage` is requested.
+
+!!! note "Archived objects stay on-line"
+    The Specification above is the KMIP text. Eviden KMS keeps archived objects on-line: [Archive](_archive.md) only
+    sets the Archive Date. A default Locate therefore returns archived objects, and a Storage Status Mask with only
+    `Archival Storage` matches nothing. See the [deviation](support.md#deviations-from-the-kmip-specification) and the
+    [managed-object lifecycle](lifecycle.md#storage-status-and-the-disabled-flag).
 
 When `Maximum Items`, `Offset Items`, or the server result cap limits a response, Eviden KMS omits `Located Items` rather than report a partial count.
 
@@ -113,6 +119,30 @@ imported or certified, so Locate matches it. Certificates stored before 5.32.0 r
 Get Attributes but are not found by them until they are re-registered.
 The X.509 Certificate Issuer / Subject Structures (§4.62, §4.63) are response-only: a Locate that
 filters on one returns `Feature_Not_Supported`. Their Text String form is accepted as before.
+
+### Paging through results
+
+A request returns at most 1000 identifiers, whatever its `Maximum Items`, and `Offset Items` is accepted up to
+1 000 000. More objects may match when a response holds a full page and no `Located Items`: send the same request
+again with `Offset Items` increased by the number of identifiers received.
+
+With `ckms`, `--maximum-items N` sets `Maximum Items` and `--offset-items M` sets `Offset Items`. The identifiers stay
+on stdout, one per line; when more objects may match, `ckms` prints the next offset on stderr. For three keys tagged
+`my-tag`:
+
+```sh
+ckms locate --tag my-tag --maximum-items 2
+# stdout: 2 identifiers
+# stderr: More objects may match: run again with --offset-items 2
+ckms locate --tag my-tag --maximum-items 2 --offset-items 2
+# stdout: the third identifier, no hint
+```
+
+A page that holds exactly the last matching objects also prints the hint; the next run then prints
+`No object found.`.
+
+The Web UI Locate page requests 1000 identifiers at a time. When more objects may match, it shows a **Load more**
+button that appends the next 1000 to the results table, so the column sorters and filters apply to every loaded row.
 
 ## Example - Symmetric Keys using the `_kk` tag
 

@@ -20,10 +20,23 @@ pub const GCM_MAX_INVOCATIONS: u64 = 1 << 32;
 
 /// An atomic operation on the objects database
 pub enum AtomicOperation {
-    /// Create (uid, owner, object, attributes, tags) - the state will be active
-    Create((String, UserId, Object, Attributes, HashSet<String>)),
-    /// Upsert (uid, object, attributes, tags, state) - the state be updated
-    Upsert((String, Object, Attributes, Option<HashSet<String>>, State)),
+    /// Create (uid, owner, object, attributes, tags, domain) - the state will be active.
+    /// `domain` is the OPA domain stamped on the new row (`""` = none), so domain-scoped
+    /// authorization rules also match objects created in a batch.
+    Create((String, UserId, Object, Attributes, HashSet<String>, String)),
+    /// Upsert (uid, object, attributes, tags, state, domain) - the state be updated.
+    /// `domain` is stamped only when the upsert inserts a new row; an existing object keeps
+    /// its stored domain, so an upsert can never move an object to another domain.
+    Upsert(
+        (
+            String,
+            Object,
+            Attributes,
+            Option<HashSet<String>>,
+            State,
+            String,
+        ),
+    ),
     /// Update the object (uid, object, attributes, tags) - the state will be not be updated
     UpdateObject((String, Object, Attributes, Option<HashSet<String>>)),
     /// Replace an object's content only if the caller owns it, it is not destroyed and its
@@ -56,8 +69,8 @@ impl AtomicOperation {
     #[must_use]
     pub fn get_object_uid(&self) -> &str {
         match self {
-            Self::Create((uid, _, _, _, _))
-            | Self::Upsert((uid, _, _, _, _))
+            Self::Create((uid, _, _, _, _, _))
+            | Self::Upsert((uid, _, _, _, _, _))
             | Self::UpdateObject((uid, _, _, _))
             | Self::UpdateObjectIfVersion((uid, _, _, _, _))
             | Self::UpdateState((uid, _))
@@ -70,7 +83,7 @@ impl AtomicOperation {
     /// Return the owner of a `Create` operation, or `None` for other variants.
     #[must_use]
     pub const fn get_owner(&self) -> Option<&UserId> {
-        if let Self::Create((_, owner, _, _, _)) = self {
+        if let Self::Create((_, owner, _, _, _, _)) = self {
             Some(owner)
         } else {
             None
@@ -118,7 +131,8 @@ pub struct FindOptions {
 
 impl FindOptions {
     /// Apply these options to rows already fetched, for stores that cannot push
-    /// them into their own query. `requested_state` overrides `destroyed`.
+    /// them into their own query. `requested_state` overrides `destroyed`. With a `limit`,
+    /// the newest rows (by Initial Date, then UID) are kept.
     pub fn apply(
         &self,
         requested_state: Option<State>,
@@ -136,6 +150,13 @@ impl FindOptions {
             }
         }
         if let Some(limit) = self.limit {
+            // Keep the newest rows, as the SQL stores do (KMIP 2.1 §6.1.28 Locate order): the
+            // fetched rows come in no particular order, and Locate pages on top of this limit.
+            rows.sort_by(|a, b| {
+                b.2.initial_date
+                    .cmp(&a.2.initial_date)
+                    .then_with(|| a.0.cmp(&b.0))
+            });
             rows.truncate(limit);
         }
     }
@@ -173,6 +194,7 @@ pub trait ObjectsStore {
         object: &Object,
         attributes: &Attributes,
         tags: &HashSet<String>,
+        domain: &str,
     ) -> InterfaceResult<String>;
 
     /// Retrieve an object from the database.
@@ -666,4 +688,36 @@ pub fn extract_serial_hex_from_object(object: &Object) -> Option<String> {
     let serial = x509.serial_number();
     let bn = serial.to_bn().ok()?;
     Some(bn.to_hex_str().ok()?.to_ascii_uppercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use time::macros::datetime;
+
+    use super::*;
+
+    fn row(uid: &str, initial_date: OffsetDateTime) -> (String, State, Attributes) {
+        let attributes = Attributes {
+            initial_date: Some(initial_date),
+            ..Attributes::default()
+        };
+        (uid.to_owned(), State::Active, attributes)
+    }
+
+    #[test]
+    fn apply_limit_keeps_the_newest_rows() {
+        let options = FindOptions {
+            limit: Some(2),
+            ..FindOptions::default()
+        };
+        let mut rows = vec![
+            row("old", datetime!(2026-01-01 0:00 UTC)),
+            row("new-b", datetime!(2026-03-01 0:00 UTC)),
+            row("mid", datetime!(2026-02-01 0:00 UTC)),
+            row("new-a", datetime!(2026-03-01 0:00 UTC)),
+        ];
+        options.apply(None, &mut rows);
+        let uids: Vec<&str> = rows.iter().map(|(uid, ..)| uid.as_str()).collect();
+        assert_eq!(uids, ["new-a", "new-b"]);
+    }
 }
