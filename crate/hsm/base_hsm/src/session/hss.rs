@@ -22,6 +22,23 @@ use pkcs11_sys::{
 use super::{deserialize_tagged_label, serialize_tagged_label, utf8_label};
 use crate::{HError, HResult, hsm_call, session::Session};
 
+/// A copy of an HSS private key would sign with the same one-time keys as the original (RFC 8554,
+/// NIST SP 800-208 state management): sign only with a key the HSM reports as both
+/// `CKA_EXTRACTABLE=false` and `CKA_COPYABLE=false`; an unknown value (`None`) is refused too.
+fn ensure_hss_key_cannot_be_duplicated(
+    extractable: Option<bool>,
+    copyable: Option<bool>,
+) -> HResult<()> {
+    for (attribute, value) in [("CKA_EXTRACTABLE", extractable), ("CKA_COPYABLE", copyable)] {
+        if value != Some(false) {
+            return Err(HError::Default(format!(
+                "HSS: refusing to sign with an HSS private key that is not {attribute}=false"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// RFC 8554 §6.1 public key: `u32str(L) || u32str(LMS type) || u32str(LM-OTS type) || I (16)`,
 /// followed by the `m`-byte root `T[1]`.
 const HSS_PUBLIC_KEY_HEADER_LEN: usize = 28;
@@ -193,15 +210,14 @@ impl Session {
 
     /// Sign `data` with the HSS private key `key_handle` (`CKM_HSS`, single-part `C_Sign`).
     ///
-    /// Refuses an extractable key (a copy could reuse one-time keys) and an exhausted key
-    /// before calling the HSM; `CKR_KEY_EXHAUSTED` from the HSM is [`HError::KeyExhausted`].
+    /// Refuses an extractable or copyable key (a copy could reuse one-time keys) and an
+    /// exhausted key before calling the HSM; `CKR_KEY_EXHAUSTED` from the HSM is
+    /// [`HError::KeyExhausted`].
     pub(super) fn sign_hss(&self, key_handle: CK_OBJECT_HANDLE, data: &[u8]) -> HResult<Vec<u8>> {
-        if self.is_extractable(key_handle)? != Some(false) {
-            return Err(HError::Default(
-                "HSS: refusing to sign with an HSS private key that is not CKA_EXTRACTABLE=false"
-                    .to_owned(),
-            ));
-        }
+        ensure_hss_key_cannot_be_duplicated(
+            self.read_bool_attribute(key_handle, CKA_EXTRACTABLE)?,
+            self.read_bool_attribute(key_handle, CKA_COPYABLE)?,
+        )?;
         if self.hss_keys_remaining(key_handle)? == Some(0) {
             return Err(HError::KeyExhausted(
                 "the HSS/LMS private key has no one-time signature left".to_owned(),
@@ -403,7 +419,9 @@ impl Session {
 mod tests {
     use cosmian_kms_interfaces::HssParameters;
 
-    use super::{check_hss_public_key, hss_parameters_from_types};
+    use super::{
+        check_hss_public_key, ensure_hss_key_cannot_be_duplicated, hss_parameters_from_types,
+    };
 
     /// RFC 8554 Appendix F Test Case 1 public key (`L = 2`, `LMS_SHA256_M32_H5`,
     /// `LMOTS_SHA256_N32_W8`).
@@ -433,6 +451,25 @@ mod tests {
             check_hss_public_key(&key, &other).unwrap_err();
         }
         check_hss_public_key(&key[..key.len() - 1], &tc1).unwrap_err();
+    }
+
+    #[test]
+    fn only_a_key_that_cannot_be_duplicated_signs() {
+        ensure_hss_key_cannot_be_duplicated(Some(false), Some(false)).expect("neither copy path");
+        for (extractable, copyable, attribute) in [
+            (Some(true), Some(false), "CKA_EXTRACTABLE"),
+            (None, Some(false), "CKA_EXTRACTABLE"),
+            (Some(false), Some(true), "CKA_COPYABLE"),
+            (Some(false), None, "CKA_COPYABLE"),
+        ] {
+            let error = ensure_hss_key_cannot_be_duplicated(extractable, copyable)
+                .expect_err("a key that can be duplicated must not sign")
+                .to_string();
+            assert!(
+                error.contains(&format!("not {attribute}=false")),
+                "{extractable:?}/{copyable:?}: {error}"
+            );
+        }
     }
 
     #[test]

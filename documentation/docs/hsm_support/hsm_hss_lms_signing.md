@@ -103,8 +103,8 @@ When the count reaches 0, Sign is refused with `Permission_Denied`. Create a new
   counter state: both would reuse the same one-time keys, which lets an attacker forge signatures. HA groups that
   replicate keys, cloning, and backup/restore all create such copies. The KMS sets `CKA_COPYABLE = false`, but it
   cannot detect HSM-side replication.
-- **No extractable HSS keys.** The KMS refuses to sign with an HSS key whose `CKA_EXTRACTABLE` is true, such as a key
-  created outside the KMS.
+- **No extractable or copyable HSS keys.** The KMS refuses to sign with an HSS key whose `CKA_EXTRACTABLE` or
+  `CKA_COPYABLE` is not false, such as a key created outside the KMS.
 
 ## Limits
 
