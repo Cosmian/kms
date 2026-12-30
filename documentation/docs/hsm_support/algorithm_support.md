@@ -65,6 +65,7 @@ Legend:
 | ECDSA secp192k1 (non-fips) | ✅ | 📄 | 📄 | 📄 | 📄 | 📄 | — | ❌ | 📄 | — |
 | EdDSA Ed25519 | ✅ | ✅ | ❌ | 📄 | 📄 | ✅ | — | ❌ | 📄 | ✅ |
 | EdDSA Ed448 | ✅ | ❌ | ❌ | 📄 | 📄 | ✅ | — | ❌ | 📄 | ✅ |
+| HSS/LMS key generation and signing (`CKM_HSS_KEY_PAIR_GEN`, `CKM_HSS`, PKCS#11 3.1 §6.14, non-fips) | ❌ | ❌ | — | — | ❌ | — | — | — | — | 📄 |
 
 !!! warning Crypt2Pay EC/RSA key generation: known, currently blocked issue
     Crypt2Pay's own PKCS#11 API User Guide documents `CKM_RSA_PKCS_KEY_PAIR_GEN` and

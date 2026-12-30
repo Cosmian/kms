@@ -2,13 +2,16 @@ import { UploadOutlined } from "@ant-design/icons";
 import { Button, Card, Checkbox, Form, Input, Select, Space } from "antd";
 import React from "react";
 import { useTranslation } from "react-i18next";
+import { useOutletContext } from "react-router-dom";
 import { FormUpload } from "../../components/common/FormUpload";
 import { sendKmipRequest } from "../../utils/utils";
 import { import_ttlv_request, parse_import_ttlv_response } from "../../wasm/pkg";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
+import type { LayoutOutletContext } from "../../components/layout/NonFipsRoute";
 
-type ImportKeyFormat = "json-ttlv" | "pem" | "sec1" | "pkcs1-priv" | "pkcs1-pub" | "pkcs8-pub" | "pkcs8-priv" | "aes" | "chacha20" | "pgp";
+type ImportKeyFormat =
+    "json-ttlv" | "pem" | "sec1" | "pkcs1-priv" | "pkcs1-pub" | "pkcs8-pub" | "pkcs8-priv" | "aes" | "chacha20" | "pgp" | "hss-lms-pub";
 
 type KeyUsage = "Sign" | "Verify" | "Encrypt" | "Decrypt" | "WrapKey" | "UnwrapKey";
 
@@ -42,6 +45,8 @@ const KeyImportForm: React.FC<KeyImportFormProps> = ({ key_type }) => {
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const { t } = useTranslation("actions");
     const unwrap = Form.useWatch("unwrap", form);
+    // HSS/LMS verification is non-FIPS only; unknown FIPS state (no layout context) fails closed.
+    const isFips = useOutletContext<LayoutOutletContext | undefined>()?.isFips ?? true;
 
     const onFinish = async (values: ImportKeyFormData) => {
         await execute(async () => {
@@ -118,6 +123,17 @@ const KeyImportForm: React.FC<KeyImportFormProps> = ({ key_type }) => {
         key_formats = [
             { label: t("keysImport.formatJsonTtlv"), value: "json-ttlv" },
             { label: t("keysImport.formatPgp", { defaultValue: "OpenPGP (.asc or binary)" }), value: "pgp" },
+        ];
+        key_usages = [
+            { label: t("keysImport.usageSign"), value: "Sign" },
+            { label: t("keysImport.usageVerify"), value: "Verify" },
+            { label: t("keysImport.usageEncrypt"), value: "Encrypt" },
+            { label: t("keysImport.usageDecrypt"), value: "Decrypt" },
+        ];
+    } else if (key_type === "pqc") {
+        key_formats = [
+            { label: t("keysImport.formatJsonTtlv"), value: "json-ttlv" },
+            ...(isFips ? [] : [{ label: t("keysImport.formatHssLmsPub"), value: "hss-lms-pub" }]),
         ];
         key_usages = [
             { label: t("keysImport.usageSign"), value: "Sign" },

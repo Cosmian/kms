@@ -137,6 +137,7 @@
     "certificates/certs/revoke": "撤销",
     "certificates/certs/destroy": "销毁",
     "certificates/certs/validate": "校验",
+    "certificates/certs/expiry": "到期",
     "certificates/certs/generate-crl": "下载 CRL",
     "certificates/certs/generate-csr": "生成 CSR",
     "certificates/certs/timestamp": "时间戳",
@@ -181,5 +182,6 @@
     "cc/keys/destroy": "销毁",
     "cc/encrypt": "加密",
     "cc/decrypt": "解密",
-    "cc/access-structure": "访问结构"
+    "cc/access-structure": "访问结构",
+    "events": "事件"
 }

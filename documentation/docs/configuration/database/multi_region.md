@@ -73,6 +73,8 @@ database and is not part of this replication.
 | `gcm_invocations` | Yes, with delta-apply | The AES-GCM counts of the regions add up |
 | `ui_session_revocations` | Yes | A Web UI logout is honored by every region |
 | `derivation_reservations` | Yes | A NIST800-108-C derivation made in one region is refused in the others |
+| `event_subscriptions`, `event_dead_letters` | Yes | A subscription applies to every region and a dead letter is listed from every region; random primary keys never conflict. The region that handles an operation delivers its event (see [Several instances and regions](../event-notifications.md#several-instances-and-regions)) |
+| `event_expiry_warnings` | Yes | A rotation warning sent by one region is not sent again by the others; last-update-wins on one row per key, both sides write the same threshold. Two regions running the rotation job within the replication lag can both send it |
 | `cluster_nodes` | **No** | Heartbeats and elected leader are per region |
 
 **Existing deployments.** `repset_add_all_tables` ran when the replication was set up, so `object_attributes`, created by the first start of this release, is not replicated until you run, on every node:
@@ -273,7 +275,11 @@ revocation), `repset_add_all_tables` has already run: add the new table on every
 `SELECT spock.repset_add_table('default', 'ui_session_revocations');`, otherwise a logout in one region is not
 seen by the others. Likewise for the `derivation_reservations` table (HSM key derivation):
 `SELECT spock.repset_add_table('default', 'derivation_reservations');`, otherwise a derivation made in one region
-can be made again in another.
+can be made again in another. Likewise for the key lifecycle event tables:
+`SELECT spock.repset_add_table('default', 'event_subscriptions');`,
+`SELECT spock.repset_add_table('default', 'event_dead_letters');` and
+`SELECT spock.repset_add_table('default', 'event_expiry_warnings');`, otherwise a subscription made in one region
+does not apply to the others and every region sends its own rotation warnings.
 
 ## Leader region failover
 
@@ -384,7 +390,9 @@ field test, 12 keys acknowledged in one region were missing in the other while t
 - Set `spock.exception_behaviour = sub_disable` in `postgresql.conf` on every node. Replication then stops at the
   first error, and resumes without loss once the cause is fixed and the subscription is enabled again
   (`spock.sub_enable`). Do not skip the failed transaction (`spock.alter_sub_skip_lsn`): that loses it.
-- Monitor `spock.exception_log` (any new row is an incident) and the subscription status.
+- Monitor `spock.exception_log` (any new row is an incident) and the subscription status. The monitoring stack of
+  the repository raises `SpockApplyError` for one hour after each new row, and `PostgresExporterScrapeError` when
+  the exporter cannot read the Spock tables (see [Multi-region monitoring](https://github.com/Cosmian/kms/blob/develop/monitoring/README.md#multi-region-monitoring)).
 
 ### Reconnection after a partition
 
@@ -431,7 +439,9 @@ Run on the surviving node, then on the new one:
    ```
 
    This is the check of `mr_guard_replication_set_complete`, which `mise run test:db:multi-region-guards` runs only
-   against its own pgEdge test containers. Finish with the convergence check of the next section.
+   against its own pgEdge test containers. In production, the monitoring stack runs the same query on every node and
+   raises `SpockReplicationSetIncomplete` when a table stays outside the replication set for 5 minutes. Finish with
+   the convergence check of the next section.
 
 ### Health is not convergence
 
@@ -531,10 +541,16 @@ run `ALTER ROLE <kms_user> SET work_mem = '256MB'` on every node (role settings 
   rotated `hsm::` identifier replicated with the object metadata must be provisioned in each region's HSM before that
   region uses it.
 - A certificate revoked on a follower does not regenerate the CRL (the follower's automatic regeneration is refused).
-  The leader republishes it at the next run of its CRL refresh scheduler (every `crl_refresh_check_hours`, default
-  1 h, when `kms_public_url` is set), which regenerates a stored CRL near its `nextUpdate`
-  (`crl_refresh_overlap_hours`, default 24 h) or whose revoked certificates changed. To publish a revocation at once,
-  revoke on the leader region, or run `ckms certificates generate-crl` on the leader after revoking on a follower.
+  The leader republishes it at the next run of its CRL revocation check (every `crl_revocation_check_minutes`,
+  default 5 min when `region_id` is set or the role is `follower`, when `kms_public_url` is set), which regenerates a stored CRL whose revoked certificates changed;
+  every `crl_refresh_check_hours` (default 1 h) it also regenerates a CRL near its `nextUpdate`
+  (`crl_refresh_overlap_hours`, default 24 h). To publish a revocation at once, revoke on the leader region, or run
+  `ckms certificates generate-crl` on the leader after revoking on a follower.
+- The same check repairs a CRL that misses a revocation after replication converges, such as one published by a
+  second leader or by a leader that restarted on a database that had not caught up. To narrow the second case, the
+  CRL scheduler does not run at startup: its first run comes one `crl_revocation_check_minutes` period later.
+  A leader without `region_id` keeps the single-region default (no check, a run at startup): set `region_id`,
+  or set `crl_revocation_check_minutes` explicitly.
 - The OCSP response cache is per KMS process: a revocation evicts the cached response of the node that served it
   only, and the other nodes of every region answer nonce-less requests from their cache until `ocsp_cache_ttl_secs`
   (default 86400 s) elapses. Keep `ocsp_cache_ttl_secs` low in a multi-region deployment.

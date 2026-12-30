@@ -307,6 +307,9 @@ pub enum UnauthenticatedBind {
     AllowAny,
 }
 
+/// Loads the server configuration from its sources; see `ServerParams::config_loader`.
+pub type ConfigLoader = Arc<dyn Fn() -> KResult<ClapConfig> + Send + Sync>;
+
 /// The server-wide opt-ins that authenticate JWTs with no `email` claim by their `sub`
 /// claim; copied into every `JwtConfig` built from `--jwt-auth-provider`.
 #[derive(Debug, Default, Clone, Copy)]
@@ -407,9 +410,16 @@ pub struct ServerParams {
     /// The URL should be something like <https://cse.my_domain.com/ms_dke>
     pub ms_dke_service_url: Option<String>,
 
-    /// Configured HSM instances (zero, one, or many).
-    /// Index 0 uses prefix `"hsm"`, index N uses prefix `"hsmN"` (N ≥ 1).
+    /// HSM instances configured at startup (zero, one, or many): the legacy `[hsm]` keys use
+    /// prefix `"hsm"`, each `[[hsm_instances]]` entry `"hsm::<model>[_<n>]"`.
+    /// A reload of the HSM configuration does not change this value: read the configuration in
+    /// force with `KMS::hsm_runtime`.
     pub hsm_instances: Vec<HsmInstanceParams>,
+
+    /// Reads the configuration sources of the server again (same arguments, environment and
+    /// configuration file as at startup) when the HSM configuration is reloaded (`SIGHUP` or
+    /// `POST /hsm/reload`). `None` disables the reload.
+    pub config_loader: Option<ConfigLoader>,
 
     /// The Key Wrapping Key, if any
     pub key_wrapping_key: Option<String>,
@@ -550,6 +560,9 @@ pub struct ServerParams {
     /// Signed checkpoint settings; `None` when no signing key is configured.
     pub audit_checkpoint: Option<AuditCheckpointParams>,
 
+    /// Key lifecycle event notifications; `None` when `--events-enable` is not set.
+    pub events: Option<EventsParams>,
+
     // ── CRL lifecycle ─────────────────────────────────────────────────────────
     /// Default CRL validity period in days.
     ///
@@ -569,6 +582,12 @@ pub struct ServerParams {
     /// The scheduler pre-generates a new CRL this many hours before the current one
     /// expires, preventing relying parties from seeing a stale CRL.
     pub crl_refresh_overlap_hours: u32,
+
+    /// Interval in minutes of the scheduler's check that each stored CRL lists the
+    /// certificates revoked now; also the delay before the scheduler's first run.
+    /// 0 = no such check and a first run at startup. Resolved from the configured value,
+    /// or from [`default_crl_revocation_check_minutes`] when unset.
+    pub crl_revocation_check_minutes: u32,
 
     /// OCSP responder parameters.
     pub ocsp: OcspParams,
@@ -601,6 +620,40 @@ pub struct AuditCheckpointParams {
     pub every: std::time::Duration,
     /// Optional RFC 3161 TSA URL.
     pub tsa_url: Option<String>,
+}
+
+/// Resolved settings of the event notifications (validated by `core::events::resolve_params`).
+#[derive(Clone)]
+pub struct EventsParams {
+    /// Key of the webhook signatures (see `--events-signing-secret`).
+    pub signing_secret: zeroize::Zeroizing<Vec<u8>>,
+    /// Webhooks of the configuration file, receiving every event.
+    pub webhook_urls: Vec<String>,
+    /// `http://` and private-address webhooks are allowed.
+    pub allow_insecure_targets: bool,
+    /// Delivery attempts per event and webhook.
+    pub max_attempts: u32,
+    /// Delay before the first retry; doubles on each retry.
+    pub retry_initial_delay: Duration,
+    /// Timeout of one delivery attempt.
+    pub request_timeout: Duration,
+    /// How long a dead letter is kept.
+    pub dead_letter_retention: Duration,
+    /// Days before expiry at which a certificate warning is published, ascending.
+    pub certificate_expiry_warning_days: Vec<u32>,
+    /// Interval of the certificate expiry scan; zero disables it.
+    pub certificate_expiry_scan_interval: Duration,
+}
+
+impl fmt::Debug for EventsParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The signing secret is never printed.
+        f.debug_struct("EventsParams")
+            .field("webhooks", &self.webhook_urls.len())
+            .field("allow_insecure_targets", &self.allow_insecure_targets)
+            .field("max_attempts", &self.max_attempts)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Resolved audit storage backend — one variant per backend, all values already
@@ -959,6 +1012,10 @@ impl ServerParams {
         if let Some(region_id) = region_id.as_deref() {
             crate::core::region_leader::validate_region_id(region_id)?;
         }
+        let crl_revocation_check_minutes =
+            conf.crl.crl_revocation_check_minutes.unwrap_or_else(|| {
+                default_crl_revocation_check_minutes(conf.region_role, region_id.is_some())
+            });
         // A config file bypasses the clap range: a TTL of 0 would turn the second-leader check off.
         crate::core::region_leader::validate_claim_ttl_minutes(
             conf.region_leader_claim_ttl_minutes,
@@ -966,6 +1023,7 @@ impl ServerParams {
         let audit_backend =
             Self::resolve_audit_backend(&conf.audit, &conf.workspace, main_db_params.as_ref())?;
         let audit_checkpoint = Self::resolve_audit_checkpoint(&conf.audit)?;
+        let events = crate::core::events::resolve_params(&conf.events)?;
         let kv_mount = resolve_kv_mount(
             conf.kv.enabled,
             &conf.kv.mount,
@@ -1235,6 +1293,7 @@ impl ServerParams {
             google_cse: conf.google_cse_config,
             ms_dke_service_url: conf.ms_dke_service_url,
             hsm_instances,
+            config_loader: None,
             key_wrapping_algorithm,
             previous_key_wrapping_key,
             hsm_transport_key,
@@ -1427,9 +1486,11 @@ impl ServerParams {
                 conf.audit.audit_max_backlog
             },
             audit_checkpoint,
+            events,
             crl_default_validity_days: conf.crl.crl_default_validity_days,
             crl_refresh_check_hours: conf.crl.crl_refresh_check_hours,
             crl_refresh_overlap_hours: conf.crl.crl_refresh_overlap_hours,
+            crl_revocation_check_minutes,
             ocsp: OcspParams {
                 enabled: conf.ocsp.ocsp_enabled,
                 ca_uid: conf.ocsp.ocsp_ca_uid,
@@ -1632,6 +1693,20 @@ fn parse_default_unwrap_types(types: Option<Vec<String>>) -> KResult<Option<Vec<
 
 /// Resolve the KV mount name. An empty value (what a TOML generated from `Default` contains)
 /// means the documented default `kv`. Collisions are only an error when KV is enabled.
+/// Value of `crl_revocation_check_minutes` when the configuration leaves it unset.
+///
+/// The check only matters when another region can write revocations or CRLs to the same
+/// database, so it is on (5 minutes) for a `follower` region or a region with a `region_id`, and
+/// off otherwise: a single-region server keeps its CRL run at startup and its hourly schedule.
+/// A leader of a multi-region deployment without `region_id` must set the value explicitly.
+const fn default_crl_revocation_check_minutes(role: RegionRole, has_region_id: bool) -> u32 {
+    if has_region_id || matches!(role, RegionRole::Follower) {
+        5
+    } else {
+        0
+    }
+}
+
 fn resolve_kv_mount(
     kv_enabled: bool,
     kv_mount: &str,
@@ -2201,6 +2276,7 @@ impl fmt::Debug for ServerParams {
         debug_struct.field("audit_failure_mode", &self.audit_failure_mode);
         debug_struct.field("audit_max_backlog", &self.audit_max_backlog);
         debug_struct.field("audit_checkpoint", &self.audit_checkpoint);
+        debug_struct.field("events_enabled", &self.events.is_some());
 
         // Vault API fields
         debug_struct.field("vault_api_enabled", &self.vault.api_enabled);
@@ -2260,6 +2336,10 @@ impl fmt::Debug for ServerParams {
         if self.crl_refresh_check_hours > 0 {
             debug_struct.field("crl_refresh_check_hours", &self.crl_refresh_check_hours);
             debug_struct.field("crl_refresh_overlap_hours", &self.crl_refresh_overlap_hours);
+            debug_struct.field(
+                "crl_revocation_check_minutes",
+                &self.crl_revocation_check_minutes,
+            );
         }
 
         debug_struct.finish_non_exhaustive()
@@ -2272,10 +2352,10 @@ mod tests {
 
     use super::{
         AuditBackendParams, BlockCipherMode, CertTemplate, CryptographicAlgorithm,
-        HashingAlgorithm, OpaMode, PaddingMethod, ServerParams, derive_ceremony_keys,
-        ensure_providers_have_audience, issuers_without_audience, normalized_pg_authority,
-        parse_hsm_transport_key, parse_kek_wrapping_algorithm, parse_previous_kek,
-        resolve_kv_mount, resolve_opa_params,
+        HashingAlgorithm, OpaMode, PaddingMethod, ServerParams,
+        default_crl_revocation_check_minutes, derive_ceremony_keys, ensure_providers_have_audience,
+        issuers_without_audience, normalized_pg_authority, parse_hsm_transport_key,
+        parse_kek_wrapping_algorithm, parse_previous_kek, resolve_kv_mount, resolve_opa_params,
     };
     use crate::{
         config::{ClapConfig, HttpConfig, IdpAuthConfig, IdpConfig, command_line::MainDBConfig},
@@ -2440,6 +2520,59 @@ mod tests {
                 .contains("region_role = follower requires a multi-region database"),
             "{err}"
         );
+    }
+
+    /// Unset `crl_revocation_check_minutes` turns the revocation check on only when another
+    /// region can write to the database: a single-region server keeps its startup run and hourly
+    /// schedule (value 0), a region with a `region_id` checks every 5 minutes.
+    #[test]
+    fn crl_revocation_check_defaults_to_multi_region_only() {
+        let tmp = TempDir::new().expect("temp dir");
+        let single = ServerParams::try_from(minimal_config(&tmp)).expect("single region starts");
+        assert_eq!(single.crl_revocation_check_minutes, 0);
+
+        let mut conf = minimal_config(&tmp);
+        conf.region_id = Some("eu-west".to_owned());
+        let multi = ServerParams::try_from(conf).expect("leader with region_id starts");
+        assert_eq!(multi.crl_revocation_check_minutes, 5);
+
+        // A follower region is multi-region even without `region_id` (it needs a replicated
+        // database, so it is checked on the resolver directly).
+        assert_eq!(
+            default_crl_revocation_check_minutes(crate::config::RegionRole::Follower, false),
+            5
+        );
+        assert_eq!(
+            default_crl_revocation_check_minutes(crate::config::RegionRole::Leader, false),
+            0
+        );
+        assert_eq!(
+            default_crl_revocation_check_minutes(crate::config::RegionRole::Leader, true),
+            5
+        );
+    }
+
+    /// An explicit `crl_revocation_check_minutes` wins over the default, in both directions:
+    /// a single-region server can opt in, a multi-region one can opt out with 0, and the upper
+    /// bound 1440 is kept as given.
+    #[test]
+    fn crl_revocation_check_explicit_value_is_kept() {
+        let tmp = TempDir::new().expect("temp dir");
+        for (region_id, configured) in [
+            (None, 7),
+            (None, 1440),
+            (Some("eu-west"), 0),
+            (Some("eu-west"), 30),
+        ] {
+            let mut conf = minimal_config(&tmp);
+            conf.region_id = region_id.map(str::to_owned);
+            conf.crl.crl_revocation_check_minutes = Some(configured);
+            let params = ServerParams::try_from(conf).expect("server starts");
+            assert_eq!(
+                params.crl_revocation_check_minutes, configured,
+                "region_id {region_id:?}"
+            );
+        }
     }
 
     /// `cmc_enabled = true` needs the issuing CA and an existing issuance template: an absent

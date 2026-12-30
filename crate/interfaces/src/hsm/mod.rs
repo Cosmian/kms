@@ -5,5 +5,5 @@ pub use hsm_store::{HSM_ACTIVATION_CLOCK_SKEW, HsmStore};
 pub use interface::{
     EcCurve, EcPrivateKeyMaterial, EcPublicKeyMaterial, HSM, HsmKeyAlgorithm, HsmKeyPairIds,
     HsmKeypairAlgorithm, HsmObject, HsmObjectFilter, KeyMaterial, RsaPrivateKeyMaterial,
-    RsaPublicKeyMaterial,
+    RsaPublicKeyMaterial, SlotReconfiguration,
 };

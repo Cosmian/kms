@@ -16,8 +16,14 @@ pub(crate) mod verify;
 // Re-export handlers under names that callers (start_kms_server, test_utils) can use
 // directly without the double-path (crypto::encrypt::encrypt).
 // Re-export shared types used by handlers and algorithm module
+use std::sync::Arc;
+
 pub(crate) use algorithm::{
-    JoseAlgorithm, JoseEncAlgorithm, cek_size_bytes, jose_oaep_hashes, jose_to_kmip_params,
+    JoseAlgorithm, JoseEncAlgorithm, cek_size_bytes, ensure_dir_key_matches_enc,
+    ensure_jws_alg_matches_key, jose_oaep_hashes, jose_to_kmip_params,
+};
+use cosmian_kms_server_database::reexport::{
+    cosmian_kmip::kmip_2_1::KmipOperation, cosmian_kms_interfaces::ObjectWithMetadata,
 };
 pub(crate) use decrypt::decrypt as decrypt_handler;
 pub(crate) use encrypt::encrypt as encrypt_handler;
@@ -35,6 +41,11 @@ pub(crate) use tags::{
 };
 pub(crate) use unwrap::unwrap_key as unwrap_key_handler;
 pub(crate) use verify::verify as verify_handler;
+
+use crate::{
+    core::{KMS, ObjectHandle, retrieve_object_utils::retrieve_object_for_operation},
+    middlewares::UserId,
+};
 
 /// Build the RFC 7515 §2 JWS Signing Input: `ASCII(protected_b64 + "." + payload_b64)`.
 fn jws_signing_input(protected_b64: &str, payload_b64: &str) -> Vec<u8> {
@@ -159,6 +170,25 @@ pub(crate) fn audit(req: &actix_web::HttpRequest, kid: Option<&str>) {
         extensions.insert(KmipObjectUid(kid.to_owned()));
     }
 }
+
+/// Stored key `kid`, read to check a JOSE `alg`/`enc` against it. `GetAttributes` exposes no
+/// key material and admits every state; the KMIP operation that follows enforces its own
+/// permission and state.
+async fn stored_key(
+    kms: &KMS,
+    user: &UserId,
+    kid: &str,
+) -> Result<Arc<ObjectWithMetadata>, CryptoApiError> {
+    Box::pin(retrieve_object_for_operation(
+        ObjectHandle::from(kid),
+        KmipOperation::GetAttributes,
+        kms,
+        user,
+    ))
+    .await
+    .map_err(CryptoApiError::from)
+}
+
 #[cfg(test)]
 mod lenient_str_tests {
     use std::borrow::Cow;

@@ -9,8 +9,9 @@ use std::collections::HashSet;
 use async_trait::async_trait;
 use cosmian_kmip::{
     kmip_0::kmip_types::{BlockCipherMode, HashingAlgorithm, PaddingMethod},
-    kmip_2_1::kmip_types::{
-        CryptographicAlgorithm, CryptographicParameters, DigitalSignatureAlgorithm,
+    kmip_2_1::{
+        extra::hss::HssParameters,
+        kmip_types::{CryptographicAlgorithm, CryptographicParameters, DigitalSignatureAlgorithm},
     },
 };
 use zeroize::Zeroizing;
@@ -79,6 +80,17 @@ pub struct KeyMetadata {
     pub rotate_generation: Option<i32>,
     /// Usage attributes; None when not read (EC keys) or the HSM rejects them.
     pub usage: Option<KeyUsageFlags>,
+    /// HSS/LMS private key state; `None` for every other key (and in FIPS builds).
+    pub hss: Option<HssKeyState>,
+}
+
+/// State of an HSS/LMS private key held by an HSM, read on every retrieve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HssKeyState {
+    /// Parameter set (`CKA_HSS_LMS_TYPES`, `CKA_HSS_LMOTS_TYPES`).
+    pub parameters: HssParameters,
+    /// One-time keys left (`CKA_HSS_KEYS_REMAINING`); `None` when the HSM does not expose it.
+    pub keys_remaining: Option<u64>,
 }
 
 impl KeyMetadata {
@@ -411,6 +423,49 @@ pub enum SigningAlgorithm {
     Ed25519,
     /// `CKM_EDDSA` over an Ed448 private key.
     Ed448,
+    /// `CKM_HSS` (PKCS#11 3.1): HSS/LMS over the message itself (RFC 8554), single-part.
+    #[cfg(feature = "non-fips")]
+    Hss,
+}
+
+/// The signing algorithm of an HSS/LMS key, `None` for any other key type: HSS signs the
+/// message itself, so `Digested Data` and any other algorithm are refused.
+#[cfg(feature = "non-fips")]
+fn hss_signing_algorithm(
+    key_type: &KeyType,
+    params: Option<&CryptographicParameters>,
+    input_is_digest: bool,
+) -> Option<Result<SigningAlgorithm, InterfaceError>> {
+    if !matches!(key_type, KeyType::HssPrivateKey | KeyType::HssPublicKey) {
+        return None;
+    }
+    if input_is_digest {
+        return Some(Err(InterfaceError::InvalidRequest(
+            "HSS/LMS signs the message itself: Digested Data is not supported".to_owned(),
+        )));
+    }
+    let requested = params.and_then(|p| p.cryptographic_algorithm);
+    if let Some(dsa) = params.and_then(|p| p.digital_signature_algorithm) {
+        return Some(Err(InterfaceError::InvalidRequest(format!(
+            "Digital signature algorithm {dsa:?} does not match the HSS/LMS key"
+        ))));
+    }
+    Some(match requested {
+        None | Some(CryptographicAlgorithm::HSS_LMS) => Ok(SigningAlgorithm::Hss),
+        Some(other) => Err(InterfaceError::InvalidRequest(format!(
+            "Cryptographic algorithm {other:?} does not match the HSS/LMS key"
+        ))),
+    })
+}
+
+/// FIPS builds have no HSS/LMS key type.
+#[cfg(not(feature = "non-fips"))]
+const fn hss_signing_algorithm(
+    _key_type: &KeyType,
+    _params: Option<&CryptographicParameters>,
+    _input_is_digest: bool,
+) -> Option<Result<SigningAlgorithm, InterfaceError>> {
+    None
 }
 
 /// Whether RSA signatures over SHA-1 are allowed (non-FIPS builds only).
@@ -434,6 +489,9 @@ impl SigningAlgorithm {
         input_is_digest: bool,
         input_len: usize,
     ) -> Result<Self, InterfaceError> {
+        if let Some(hss) = hss_signing_algorithm(&key_type, params, input_is_digest) {
+            return hss;
+        }
         let Some(params) = params else {
             return Self::default_for_key(key_type, curve, input_is_digest, input_len);
         };
@@ -703,6 +761,9 @@ impl SigningAlgorithm {
             other @ KeyType::AesKey => Err(InterfaceError::InvalidRequest(format!(
                 "Unsupported key type for HSM sign/verify: {other:?}"
             ))),
+            // resolved by `hss_signing_algorithm` before the defaults
+            #[cfg(feature = "non-fips")]
+            KeyType::HssPrivateKey | KeyType::HssPublicKey => Ok(Self::Hss),
         }
     }
 
@@ -1261,6 +1322,47 @@ mod tests {
             padding_method,
             salt_length,
             ..Default::default()
+        }
+    }
+
+    /// HSS/LMS signs the message itself: Digested Data, another algorithm or a Digital
+    /// Signature Algorithm is an `InvalidRequest` (KMIP `Invalid_Field` on Sign).
+    #[cfg(feature = "non-fips")]
+    #[test]
+    fn from_kmip_hss_is_pure_and_refuses_digests() {
+        for key_type in [KeyType::HssPrivateKey, KeyType::HssPublicKey] {
+            let hss = params_with(
+                None,
+                Some(CryptographicAlgorithm::HSS_LMS),
+                None,
+                None,
+                None,
+            );
+            for params in [None, Some(&hss)] {
+                assert_eq!(
+                    SigningAlgorithm::from_kmip(params, key_type.clone(), None, false, 3)
+                        .expect("HSS resolves"),
+                    SigningAlgorithm::Hss
+                );
+                assert!(matches!(
+                    SigningAlgorithm::from_kmip(params, key_type.clone(), None, true, 32),
+                    Err(InterfaceError::InvalidRequest(_))
+                ));
+            }
+            let ecdsa = params_with(None, Some(CryptographicAlgorithm::ECDSA), None, None, None);
+            let dsa = params_with(
+                Some(DigitalSignatureAlgorithm::SHA256WithRSAEncryption),
+                None,
+                None,
+                None,
+                None,
+            );
+            for params in [&ecdsa, &dsa] {
+                assert!(matches!(
+                    SigningAlgorithm::from_kmip(Some(params), key_type.clone(), None, false, 3),
+                    Err(InterfaceError::InvalidRequest(_))
+                ));
+            }
         }
     }
 

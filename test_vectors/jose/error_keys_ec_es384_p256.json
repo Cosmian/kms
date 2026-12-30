@@ -1,0 +1,12 @@
+{
+  "_comment": "Generate kty=EC crv=P-256 with alg=ES384 must return 400 — ES384 requires P-384 (RFC 7518 §3.4)",
+  "type": "expect_error",
+  "endpoint": "/v1/crypto/keys",
+  "body": {
+    "kty": "EC",
+    "crv": "P-256",
+    "alg": "ES384"
+  },
+  "expected_status": 400,
+  "expected_error": "bad_request"
+}

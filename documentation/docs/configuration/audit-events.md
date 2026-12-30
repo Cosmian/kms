@@ -54,7 +54,7 @@ system events described below. `ckms audit export` and `ckms audit verify` both 
 ## System events
 
 The KMS appends these events for its own recovery and operational actions. They join the same
-hash chain as ordinary KMIP events, with `user` set to `"server"`.
+hash chain as ordinary KMIP events, with `user` set to `"server"` (except `hsm:config-reload`).
 
 | Event                        | Written when                                                                            | `result`                                     | `details`                                                                                          |
 | ---------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -63,6 +63,7 @@ hash chain as ordinary KMIP events, with `user` set to `"server"`.
 | `audit:torn-write-recovered` | File backend only: an incomplete trailing row was found and discarded after an ungraceful restart. | `Success`                         | `bytes_discarded` and `offset` of the discarded fragment.                                          |
 | `audit:reanchor`             | The KMS started a fresh chain after finding the previous one corrupted (seal-and-roll). | `Success`                                    | `reason` (see [Reanchor reasons](#reanchor-reasons)) plus backend-specific evidence fields, described in [File backend](./audit-file-backend.md#startup-and-recovery) and [PostgreSQL backend](./audit-postgresql-backend.md#startup-and-recovery). |
 | `expiry:object-expiring`     | The expiry alert job found an object about to expire: one event per `object_expiring` log line, on each node and each check. | `Success`                      | JSON with `object_type`, `expiry_source`, `expires_at` and `days_left`, the same values as the log line. `object_uid` is the object. |
+| `hsm:config-reload`          | An [HSM configuration reload](../hsm_support/hsm_config_reload.md) was attempted (`SIGHUP` or `POST /hsm/reload`). `user` is `"system:sighup"` for `SIGHUP`, otherwise the Crypto Officer who called the API. | `Success`, or `Failure` with the reason. | JSON with `trigger` (`sighup` or `api`); on success `added`, `removed`, `changed` and `pin_not_verified` (when not empty); `rolled_back` when the post-swap wrapping checks failed. Never a PIN. |
 
 ### Reanchor reasons
 

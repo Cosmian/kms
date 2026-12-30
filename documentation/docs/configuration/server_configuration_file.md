@@ -791,6 +791,31 @@ crl_refresh_check_hours = 1
 # Default: 24 (regenerate 24 hours before expiry).
 crl_refresh_overlap_hours = 24
 
+# How often (in minutes) the background CRL scheduler checks, between two
+# `crl_refresh_check_hours` runs, that every stored CRL lists exactly the
+# certificates revoked in the database, and regenerates one that does not.
+#
+# This bounds how long a CRL can miss a revocation that reached this node by
+# replication: a revocation served by a follower region, or a CRL published by a
+# leader that restarted before its database caught up. Each check reads the
+# revoked certificates of every issuer that has a stored CRL.
+#
+# When non-zero, the scheduler also skips its run at startup: its first run
+# comes one check period later, so that a node does not regenerate CRLs from a
+# database that has not caught up with replication yet. A value above
+# `crl_refresh_check_hours` is capped at it.
+#
+# 0 disables both: the scheduler then runs at startup and every
+# `crl_refresh_check_hours` only.
+# Has no effect when the scheduler itself is disabled (see
+# `crl_refresh_check_hours`) or on a `follower` region.
+#
+# Valid range: 0–1440 when set via the CLI flag.
+# Default when unset: 5 in a multi-region deployment (`region_role = "follower"`
+# or `region_id` set), 0 otherwise, so a single-region server keeps its
+# startup run and hourly schedule.
+# crl_revocation_check_minutes = 5
+
 
 [ocsp]
 # Enable the OCSP responder endpoint at `GET /ocsp/{encoded_request}` and `POST /ocsp/`.
@@ -1023,6 +1048,32 @@ every_events = 1000
 every_seconds = 300
 # RFC 3161 time-stamping authority (http:// or https://, no credentials in the URL).
 # tsa_url = "https://tsa.example.com/tsr"
+
+[events]
+# Push key lifecycle events (created, activated, rotated, revoked, destroyed, expiring) as
+# CloudEvents 1.0 JSON to HTTPS webhooks. Subscriptions are managed by Crypto Officers
+# (`ckms events ...`); `webhook_urls` below receive every event.
+enabled = false
+# Hex-encoded secret (at least 32 bytes) the per-webhook HMAC-SHA256 signing keys derive from.
+# Required when `enabled = true`; prefer the KMS_EVENTS_SIGNING_SECRET environment variable.
+# signing_secret = "<64+ hex characters>"
+# Webhooks that receive every event.
+webhook_urls = []
+# Allow http:// and private, loopback or link-local webhook targets (testing only).
+allow_insecure_targets = false
+# Delivery attempts per event and webhook; the delay doubles between attempts.
+max_attempts = 5
+# Delay before the first retry (milliseconds).
+retry_initial_delay_ms = 1000
+# Timeout of one delivery attempt (seconds).
+request_timeout_seconds = 10
+# Days a dead letter (event that could not be delivered) is kept.
+dead_letter_retention_days = 30
+# Warn this many days before an active certificate expires: one `expiring` event per
+# certificate and threshold (see `GET /certificates` to list them).
+certificate_expiry_warning_days = [30, 7, 1]
+# Hours between two certificate expiry scans; 0 disables the scan.
+certificate_expiry_scan_hours = 24
 ```
 
 ---

@@ -1,3 +1,5 @@
+#[cfg(feature = "non-fips")]
+mod hss_lms;
 mod kem_dem;
 mod rotation_policy;
 
@@ -140,7 +142,7 @@ fn pqc_sign_verify(
     data_file: &str,
     signature_file: &str,
     key_id: &str,
-) -> CosmianResult<()> {
+) -> CosmianResult<String> {
     let mut cmd = Command::cargo_bin(PROG_NAME)?;
     cmd.env(CKMS_CONF_ENV, cli_conf_path);
 
@@ -149,12 +151,7 @@ fn pqc_sign_verify(
 
     let output = recover_cmd_logs(&mut cmd);
     if output.status.success() {
-        let stdout_str = std::str::from_utf8(&output.stdout)?;
-        assert!(
-            stdout_str.contains("Valid"),
-            "Expected 'Valid' in output: {stdout_str}"
-        );
-        return Ok(());
+        return Ok(std::str::from_utf8(&output.stdout)?.trim().to_owned());
     }
 
     Err(CosmianError::Default(
@@ -207,12 +204,15 @@ fn test_sign(cli_conf_path: &str, name: &str, algorithm: &str) -> CosmianResult<
     )?;
     assert!(sig_file.exists());
 
-    pqc_sign_verify(
-        cli_conf_path,
-        input_file,
-        sig_file.to_str().unwrap(),
-        &pk_id,
-    )?;
+    assert_eq!(
+        pqc_sign_verify(
+            cli_conf_path,
+            input_file,
+            sig_file.to_str().unwrap(),
+            &pk_id,
+        )?,
+        "Signature verification is Valid"
+    );
 
     Ok(())
 }

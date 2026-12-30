@@ -124,8 +124,8 @@ or systemd timer:
 sudo certbot renew --quiet
 ```
 
-Restart (or send `SIGHUP` to) the KMS server after renewal so it picks up the
-new certificate.
+Restart the KMS server after renewal so it picks up the new certificate:
+`SIGHUP` only reloads the HSM configuration, not the TLS settings.
 
 ---
 

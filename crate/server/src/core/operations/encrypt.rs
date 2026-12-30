@@ -1091,22 +1091,30 @@ fn encrypt_multi_part(
     })
 }
 
-/// Camellia, ARIA and SM4 keys are bound to their own cipher. Other symmetric keys keep the
-/// historical behavior where the requested algorithm wins; for these, a client default such
-/// as AES-GCM would otherwise silently encrypt with the wrong cipher.
+/// A symmetric key is bound to its own `Cryptographic Algorithm` (key separation, NIST SP
+/// 800-57 Part 1 §5.2): a request naming another cipher is refused. A `ChaCha20` key also runs
+/// `ChaCha20Poly1305` (`ckms` creates only `ChaCha20` keys). A key with no recorded algorithm
+/// (a legacy row or a Raw import) is not bound. Pure `ChaCha20` is bound by
+/// [`chacha20_key_parameters`], which also locks its nonce mode.
 pub(super) fn ensure_cipher_matches_key(
     key_algorithm: Option<CryptographicAlgorithm>,
     requested: CryptographicAlgorithm,
 ) -> KResult<()> {
     match key_algorithm {
-        Some(
-            key @ (CryptographicAlgorithm::Camellia
-            | CryptographicAlgorithm::ARIA
-            | CryptographicAlgorithm::SM4),
-        ) if key != requested => Err(KmsError::Kmip21Error(
-            ErrorReason::Bad_Cryptographic_Parameters,
-            format!("a {key} key cannot be used with the {requested} algorithm"),
-        )),
+        Some(key)
+            if key != requested
+                && requested != CryptographicAlgorithm::ChaCha20
+                && (key, requested)
+                    != (
+                        CryptographicAlgorithm::ChaCha20,
+                        CryptographicAlgorithm::ChaCha20Poly1305,
+                    ) =>
+        {
+            Err(KmsError::Kmip21Error(
+                ErrorReason::Bad_Cryptographic_Parameters,
+                format!("a {key} key cannot be used with the {requested} algorithm"),
+            ))
+        }
         _ => Ok(()),
     }
 }
@@ -1494,6 +1502,197 @@ fn encrypt_with_certificate(
         &public_key,
         rng,
     )
+}
+
+#[cfg(test)]
+mod cipher_binding_tests {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::{CryptographicUsageMask, ErrorReason},
+        kmip_2_1::{
+            extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+            kmip_operations::{Decrypt, Encrypt},
+            kmip_types::{CryptographicAlgorithm, CryptographicParameters, UniqueIdentifier},
+            requests::symmetric_key_create_request,
+        },
+    };
+
+    use super::ensure_cipher_matches_key;
+    use crate::{
+        core::KMS, error::KmsError, middlewares::UserId, result::KResult,
+        tests::test_utils::test_kms,
+    };
+
+    fn is_bad(result: &KResult<()>) -> bool {
+        matches!(
+            result,
+            Err(KmsError::Kmip21Error(
+                ErrorReason::Bad_Cryptographic_Parameters,
+                _
+            ))
+        )
+    }
+
+    #[test]
+    fn requested_cipher_must_match_the_key() {
+        use CryptographicAlgorithm as A;
+        for (key, requested) in [
+            (A::AES, A::AES),
+            (A::ChaCha20, A::ChaCha20Poly1305),
+            (A::ChaCha20Poly1305, A::ChaCha20Poly1305),
+        ] {
+            ensure_cipher_matches_key(Some(key), requested).unwrap();
+        }
+        // A key with no recorded algorithm is not bound.
+        ensure_cipher_matches_key(None, A::ChaCha20Poly1305).unwrap();
+        for (key, requested) in [
+            (A::HMACSHA256, A::AES),
+            (A::AES, A::ChaCha20Poly1305),
+            (A::AES, A::Camellia),
+            (A::AES, A::ARIA),
+            (A::Camellia, A::AES),
+        ] {
+            assert!(
+                is_bad(&ensure_cipher_matches_key(Some(key), requested)),
+                "{key} / {requested}"
+            );
+        }
+    }
+
+    /// Creates a symmetric key of `algorithm` allowed to Encrypt and Decrypt.
+    async fn key(
+        kms: &KMS,
+        user: &UserId,
+        algorithm: CryptographicAlgorithm,
+    ) -> KResult<UniqueIdentifier> {
+        let mut create = symmetric_key_create_request(
+            VENDOR_ID_COSMIAN,
+            None,
+            256,
+            algorithm,
+            EMPTY_TAGS,
+            false,
+            None,
+        )?;
+        create.attributes.cryptographic_usage_mask =
+            Some(CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt);
+        Ok(kms.create(create, user).await?.unique_identifier)
+    }
+
+    fn requesting(algorithm: CryptographicAlgorithm) -> CryptographicParameters {
+        CryptographicParameters {
+            cryptographic_algorithm: Some(algorithm),
+            ..CryptographicParameters::default()
+        }
+    }
+
+    /// Encrypt and Decrypt under `uid` with `algorithm` both fail with
+    /// `Bad_Cryptographic_Parameters`.
+    async fn assert_refused(
+        kms: &KMS,
+        user: &UserId,
+        uid: &UniqueIdentifier,
+        algorithm: CryptographicAlgorithm,
+    ) {
+        let encrypt = kms
+            .encrypt(
+                Encrypt {
+                    unique_identifier: Some(uid.clone()),
+                    cryptographic_parameters: Some(requesting(algorithm)),
+                    data: Some(b"plaintext".to_vec().into()),
+                    ..Encrypt::default()
+                },
+                user,
+            )
+            .await
+            .map(|_| ());
+        let decrypt = kms
+            .decrypt(
+                Decrypt {
+                    unique_identifier: Some(uid.clone()),
+                    cryptographic_parameters: Some(requesting(algorithm)),
+                    data: Some(vec![0; 32]),
+                    i_v_counter_nonce: Some(vec![0; 12].into()),
+                    authenticated_encryption_tag: Some(vec![0; 16].into()),
+                    ..Decrypt::default()
+                },
+                user,
+            )
+            .await
+            .map(|_| ());
+        for result in [encrypt, decrypt] {
+            assert!(is_bad(&result), "{algorithm}: {result:?}");
+        }
+    }
+
+    /// Encrypts then decrypts under `uid` with `algorithm`.
+    async fn round_trip(
+        kms: &KMS,
+        user: &UserId,
+        uid: &UniqueIdentifier,
+        algorithm: CryptographicAlgorithm,
+    ) -> KResult<()> {
+        let encrypted = kms
+            .encrypt(
+                Encrypt {
+                    unique_identifier: Some(uid.clone()),
+                    cryptographic_parameters: Some(requesting(algorithm)),
+                    data: Some(b"plaintext".to_vec().into()),
+                    ..Encrypt::default()
+                },
+                user,
+            )
+            .await?;
+        let decrypted = kms
+            .decrypt(
+                Decrypt {
+                    unique_identifier: Some(uid.clone()),
+                    cryptographic_parameters: Some(requesting(algorithm)),
+                    data: encrypted.data.map(|d| d.to_vec()),
+                    i_v_counter_nonce: encrypted.i_v_counter_nonce,
+                    authenticated_encryption_tag: encrypted.authenticated_encryption_tag,
+                    ..Decrypt::default()
+                },
+                user,
+            )
+            .await?;
+        assert_eq!(decrypted.data.unwrap().as_slice(), b"plaintext");
+        Ok(())
+    }
+
+    /// #1887: an HMAC key cannot encrypt or decrypt with AES; an AES key still does.
+    #[tokio::test]
+    async fn test_hmac_key_refuses_aes() -> KResult<()> {
+        let kms = test_kms().await?;
+        let user = UserId::from("user");
+        let hmac = key(&kms, &user, CryptographicAlgorithm::HMACSHA256).await?;
+        assert_refused(&kms, &user, &hmac, CryptographicAlgorithm::AES).await;
+        let aes = key(&kms, &user, CryptographicAlgorithm::AES).await?;
+        round_trip(&kms, &user, &aes, CryptographicAlgorithm::AES).await
+    }
+
+    /// #1887: an AES key refuses the other ciphers; a `ChaCha20` key runs `ChaCha20Poly1305`.
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    async fn test_aes_key_refuses_other_ciphers() -> KResult<()> {
+        let kms = test_kms().await?;
+        let user = UserId::from("user");
+        let aes = key(&kms, &user, CryptographicAlgorithm::AES).await?;
+        for other in [
+            CryptographicAlgorithm::ChaCha20Poly1305,
+            CryptographicAlgorithm::Camellia,
+            CryptographicAlgorithm::ARIA,
+        ] {
+            assert_refused(&kms, &user, &aes, other).await;
+        }
+        let chacha20 = key(&kms, &user, CryptographicAlgorithm::ChaCha20).await?;
+        round_trip(
+            &kms,
+            &user,
+            &chacha20,
+            CryptographicAlgorithm::ChaCha20Poly1305,
+        )
+        .await
+    }
 }
 
 #[cfg(test)]

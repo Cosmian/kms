@@ -60,6 +60,21 @@ A DSA key (non-FIPS) hashes `Data` with the digest of the `Digital Signature Alg
 as given. The signature is the DER `Dss-Sig-Value` of [RFC 3279](https://www.rfc-editor.org/rfc/rfc3279), Section
 2.2.2, "DSA Signature Algorithm", and Signature Verify expects the same encoding.
 
+A request `Cryptographic Algorithm` must name the key's own family, otherwise Sign and Signature Verify return
+`Bad_Cryptographic_Parameters`:
+
+| Key | Accepted request `Cryptographic Algorithm` |
+|-----|--------------------------------------------|
+| RSA | `RSA` |
+| EC (NIST, Brainpool, secp256k1) | `EC`, `ECDSA`, `ECDH` |
+| Ed25519 / Ed448 | `Ed25519` / `Ed448`, or `EC` |
+| ML-DSA / SLH-DSA | the key's own parameter set (for example `MLDSA_44` on an ML-DSA-44 key) |
+
+Ed25519, Ed448, ML-DSA and SLH-DSA are pure schemes: any `Digital Signature Algorithm` on these keys returns
+`Bad_Cryptographic_Parameters`, and a `Hashing Algorithm` or `Padding Method` is ignored. Only the request's
+parameters are checked, not those stored on the key. Keys on an HSM follow the same rule when the server stores their
+metadata.
+
 An RSA key used with a non-RSA `Digital Signature Algorithm` returns `Unsupported_Cryptographic_Parameters`. A key
 whose Cryptographic Usage Mask lacks `Sign` returns `Incompatible_Cryptographic_Usage_Mask`, an object of the wrong
 type `Invalid_Object_Type`, and a key that is not Active `Wrong_Key_Lifecycle_State`. Signature Verify also accepts

@@ -11,7 +11,7 @@ an external secret manager instead of plain text in the KMS TOML config file.
 
 1. In your `kms.toml` (or, for the clients, `ckms.toml` — see [Client configuration](#client-configuration-ckmstoml)), replace any sensitive value with a `secret://...` URI.
 2. Start the KMS with `--backend <backend>` (or set `KMS_SECRET_BACKEND` env var).
-3. At startup the KMS resolves every `secret://` URI **once**, then applies the config normally.
+3. At startup the KMS resolves every `secret://` URI **once**, then applies the config normally. An [HSM configuration reload](../hsm_support/hsm_config_reload.md) resolves them again and applies only the HSM settings.
 
 The config file never contains actual secrets — only references.
 
@@ -289,10 +289,10 @@ The OpenBao CLI integration test runs in CI with both FIPS and non-FIPS builds. 
 | Concern | Mitigation |
 |---------|-----------|
 | Secret exposure in config files | Only `secret://` references are stored on disk — never plaintext values. |
-| Secret lifetime | URIs are resolved **once at startup**. Resolved values live only in process memory. |
+| Secret lifetime | URIs are resolved **once at startup**, and again by each HSM configuration reload. Resolved values live only in process memory. |
 | Backend credentials | Always inject via environment variables, never in the TOML file. |
 | Network security | Use TLS for all backend communication. For Vault and Eviden KMS, ensure `VAULT_ADDR` uses `https://` in production. |
-| Rotation | Restart the KMS to pick up rotated secrets. There is no hot-reload. |
+| Rotation | Restart the KMS to pick up rotated secrets. Only the HSM settings (PINs included) are resolved again without a restart, by an [HSM configuration reload](../hsm_support/hsm_config_reload.md). |
 
 !!! warning "Do not mix backends"
     Only one `--backend` can be active at a time. All `secret://` URIs

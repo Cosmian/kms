@@ -78,8 +78,16 @@ pub struct Attributes {
     /// to the application(s) using the Managed Object. It consists of the following fields:
     /// - Application Namespace - Text String
     /// - Application Data - Text String
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub application_specific_information: Option<ApplicationSpecificInformation>,
+    ///
+    /// Multiple instances are permitted (KMIP 2.1 §4.4). JSON keeps a single instance as an
+    /// object, as earlier releases stored it, and writes an array only for several instances.
+    #[serde(
+        skip_serializing_if = "is_none_or_empty",
+        default,
+        deserialize_with = "deserialize_one_or_many",
+        serialize_with = "serialize_one_or_many"
+    )]
+    pub application_specific_information: Option<Vec<ApplicationSpecificInformation>>,
 
     /// The Archive Date attribute contains the date and time when the Managed Object was
     /// transferred to the Archive state in the Object States table.
@@ -358,7 +366,7 @@ pub struct Attributes {
     #[serde(
         skip_serializing_if = "Option::is_none",
         default,
-        deserialize_with = "deserialize_digests"
+        deserialize_with = "deserialize_one_or_many"
     )]
     pub digest: Option<Vec<Digest>>,
 
@@ -1576,7 +1584,7 @@ impl Display for Attributes {
         if let Some(value) = &self.always_sensitive {
             writeln!(f, "  Always Sensitive: {value}")?;
         }
-        if let Some(value) = &self.application_specific_information {
+        for value in self.application_specific_information.iter().flatten() {
             writeln!(f, "  Application Specific Information: {value}")?;
         }
         if let Some(value) = &self.archive_date {
@@ -2363,11 +2371,12 @@ impl From<Attributes> for Vec<Attribute> {
         if let Some(always_sensitive) = attributes.always_sensitive {
             vec.push(Attribute::AlwaysSensitive(always_sensitive));
         }
-        if let Some(application_specific_information) = attributes.application_specific_information
+        for asi in attributes
+            .application_specific_information
+            .into_iter()
+            .flatten()
         {
-            vec.push(Attribute::ApplicationSpecificInformation(
-                application_specific_information,
-            ));
+            vec.push(Attribute::ApplicationSpecificInformation(asi));
         }
         if let Some(archive_date) = attributes.archive_date {
             vec.push(Attribute::ArchiveDate(archive_date));
@@ -2653,9 +2662,10 @@ impl From<Vec<Attribute>> for Attributes {
                 Attribute::ActivationDate(value) => attrs.activation_date = Some(value),
                 Attribute::AlternativeName(value) => attrs.alternative_name = Some(value),
                 Attribute::AlwaysSensitive(value) => attrs.always_sensitive = Some(value),
-                Attribute::ApplicationSpecificInformation(value) => {
-                    attrs.application_specific_information = Some(value);
-                }
+                Attribute::ApplicationSpecificInformation(value) => attrs
+                    .application_specific_information
+                    .get_or_insert_with(Vec::new)
+                    .push(value),
                 Attribute::ArchiveDate(value) => attrs.archive_date = Some(value),
                 Attribute::AttributeIndex(value) => attrs.attribute_index = Some(value),
                 Attribute::CertificateAttributes(value) => {
@@ -3074,35 +3084,57 @@ const fn allow_unrestricted(flag: CryptographicUsageMask) -> CryptographicUsageM
     flag
 }
 
-/// Deserializes the multi-instance `Digest` attribute.
+/// Deserializes a multi-instance attribute (`Digest`, `ApplicationSpecificInformation`).
 ///
-/// TTLV (not human readable) carries repeated `Digest` elements. JSON also accepts the single
-/// `Digest` object that earlier releases persisted in the attributes column.
-fn deserialize_digests<'de, D>(deserializer: D) -> Result<Option<Vec<Digest>>, D::Error>
+/// TTLV (not human readable) carries repeated elements. JSON also accepts the single object
+/// that earlier releases persisted in the attributes column.
+fn deserialize_one_or_many<'de, D, T>(deserializer: D) -> Result<Option<Vec<T>>, D::Error>
 where
     D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
 {
     #[derive(Deserialize)]
     #[serde(untagged)]
-    enum OneOrMany {
-        Many(Vec<Digest>),
-        One(Digest),
+    enum OneOrMany<T> {
+        Many(Vec<T>),
+        One(T),
     }
     if !deserializer.is_human_readable() {
-        return Vec::<Digest>::deserialize(deserializer).map(Some);
+        return Vec::<T>::deserialize(deserializer).map(Some);
     }
     Ok(
-        Option::<OneOrMany>::deserialize(deserializer)?.map(|digests| match digests {
-            OneOrMany::Many(digests) => digests,
-            OneOrMany::One(digest) => vec![digest],
+        Option::<OneOrMany<T>>::deserialize(deserializer)?.map(|values| match values {
+            OneOrMany::Many(values) => values,
+            OneOrMany::One(value) => vec![value],
         }),
     )
+}
+
+/// Serializes a multi-instance attribute so that releases which stored it as a single value
+/// still read it: JSON writes one instance as the bare object, TTLV repeats the element.
+fn serialize_one_or_many<S, T>(values: &Option<Vec<T>>, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+    T: Serialize,
+{
+    match values.as_deref() {
+        Some([one]) if serializer.is_human_readable() => serializer.serialize_some(one),
+        _ => values.serialize(serializer),
+    }
+}
+
+/// An empty multi-instance attribute is not written, so earlier releases never read `[]`.
+fn is_none_or_empty<T>(values: &Option<Vec<T>>) -> bool {
+    values.as_ref().is_none_or(Vec::is_empty)
 }
 
 #[cfg(test)]
 mod tests {
     use super::Attribute;
-    use crate::kmip_2_1::kmip_types::{ProtectionStorageMasks, Tag};
+    use crate::{
+        kmip_0::kmip_types::ApplicationSpecificInformation,
+        kmip_2_1::kmip_types::{ProtectionStorageMasks, Tag},
+    };
 
     /// An Offset that leaves the supported date range is an error, not a panic.
     #[test]
@@ -3330,6 +3362,150 @@ mod tests {
         let decoded = serde_json::from_value(serde_json::json!({ "Digest": legacy }))
             .map_err(|e| e.to_string())?;
         same(&decoded, &single, "legacy JSON object")
+    }
+
+    fn asi(namespace: &str, data: Option<&str>) -> ApplicationSpecificInformation {
+        ApplicationSpecificInformation {
+            application_namespace: namespace.to_owned(),
+            application_data: data.map(str::to_owned),
+        }
+    }
+
+    /// A TTLV `Attributes` structure with two `ApplicationSpecificInformation` children
+    /// (KMIP 2.1 §4.4: multiple instances permitted) decodes both, in order.
+    #[test]
+    fn attributes_accept_several_application_specific_information() -> Result<(), String> {
+        use super::Attributes;
+        use crate::ttlv::{TTLV, TTLValue, from_ttlv};
+
+        let child = |namespace: &str, data: &str| TTLV {
+            tag: "ApplicationSpecificInformation".into(),
+            value: TTLValue::Structure(vec![
+                TTLV {
+                    tag: "ApplicationNamespace".into(),
+                    value: TTLValue::TextString(namespace.to_owned()),
+                },
+                TTLV {
+                    tag: "ApplicationData".into(),
+                    value: TTLValue::TextString(data.to_owned()),
+                },
+            ]),
+        };
+        let ttlv = TTLV {
+            tag: "Attributes".into(),
+            value: TTLValue::Structure(vec![child("ns-a", "a"), child("ns-b", "b")]),
+        };
+        let decoded: Attributes = from_ttlv(&ttlv).map_err(|e| e.to_string())?;
+        let instances = serde_json::to_value(&decoded.application_specific_information)
+            .map_err(|e| e.to_string())?;
+        let expected = serde_json::to_value([asi("ns-a", Some("a")), asi("ns-b", Some("b"))])
+            .map_err(|e| e.to_string())?;
+        if instances == expected {
+            Ok(())
+        } else {
+            Err(format!("{decoded:?}"))
+        }
+    }
+
+    /// JSON keeps one instance in the single-object form earlier releases stored (N-1 readable),
+    /// writes several as an array and never writes an empty list; TTLV repeats the element.
+    #[test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "tests: a panic is the failure signal"
+    )]
+    fn application_specific_information_json_and_ttlv_forms() -> Result<(), String> {
+        use serde_json::json;
+
+        use super::Attributes;
+        use crate::ttlv::{TTLValue, from_ttlv, to_ttlv};
+
+        let with = |instances: Option<Vec<ApplicationSpecificInformation>>| Attributes {
+            application_specific_information: instances,
+            ..Attributes::default()
+        };
+        let to_json = |a: &Attributes| serde_json::to_value(a).map_err(|e| e.to_string());
+        let from_json = |v: serde_json::Value| {
+            serde_json::from_value::<Attributes>(v).map_err(|e| e.to_string())
+        };
+        let long = "x".repeat(1024);
+
+        let one = with(Some(vec![asi("ns-a", Some("a"))]));
+        let one_json = json!({"ApplicationSpecificInformation":
+            {"ApplicationNamespace": "ns-a", "ApplicationData": "a"}});
+        assert_eq!(to_json(&one)?, one_json);
+        assert_eq!(from_json(one_json)?, one);
+
+        let several = with(Some(vec![
+            asi("ns-a", None),
+            asi("ns-a", Some(&long)),
+            asi("", Some("b")),
+        ]));
+        let several_json = to_json(&several)?;
+        assert!(several_json["ApplicationSpecificInformation"].is_array());
+        assert_eq!(from_json(several_json)?, several);
+
+        for attributes in [&one, &several] {
+            let ttlv = to_ttlv(attributes).map_err(|e| e.to_string())?;
+            let TTLValue::Structure(children) = &ttlv.value else {
+                return Err(format!("{ttlv:?}"));
+            };
+            let count = attributes
+                .application_specific_information
+                .as_ref()
+                .map_or(0, Vec::len);
+            assert_eq!(
+                children
+                    .iter()
+                    .filter(|c| c.tag == "ApplicationSpecificInformation")
+                    .count(),
+                count
+            );
+            assert_eq!(
+                &from_ttlv::<Attributes>(&ttlv).map_err(|e| e.to_string())?,
+                attributes
+            );
+        }
+
+        let empty = with(Some(vec![]));
+        assert_eq!(to_json(&empty)?, json!({}));
+        let ttlv = to_ttlv(&empty).map_err(|e| e.to_string())?;
+        assert_eq!(ttlv.value, TTLValue::Structure(vec![]));
+        assert_eq!(from_json(json!({}))?, Attributes::default());
+
+        for bad in [json!(5), json!("x"), json!({"ApplicationData": "a"})] {
+            from_json(json!({ "ApplicationSpecificInformation": bad })).unwrap_err();
+        }
+
+        let attributes = Vec::<Attribute>::from(several.clone());
+        assert_eq!(attributes.len(), 3);
+        assert_eq!(Attributes::from(attributes), several);
+        Ok(())
+    }
+
+    /// A TTLV instance without the required Application Namespace (KMIP 2.1 Table 35) is refused.
+    #[test]
+    fn application_specific_information_requires_namespace() {
+        use super::Attributes;
+        use crate::ttlv::{TTLV, TTLValue, from_ttlv};
+
+        let ttlv = TTLV {
+            tag: "Attributes".into(),
+            value: TTLValue::Structure(vec![TTLV {
+                tag: "ApplicationSpecificInformation".into(),
+                value: TTLValue::Structure(vec![TTLV {
+                    tag: "ApplicationData".into(),
+                    value: TTLValue::TextString("a".to_owned()),
+                }]),
+            }]),
+        };
+        let error = from_ttlv::<Attributes>(&ttlv).err().map(|e| e.to_string());
+        assert!(
+            error
+                .as_deref()
+                .is_some_and(|e| e.contains("ApplicationNamespace")),
+            "{error:?}"
+        );
     }
 
     /// Certificate Attributes survive binary TTLV; JSON keeps the historical names

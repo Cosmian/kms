@@ -2,7 +2,7 @@
 
 mod error;
 
-pub use base_hsm::BaseHsm;
+pub use base_hsm::{BaseHsm, SlotDiff, diff_slots};
 pub use error::{HError, HResult};
 pub use hsm_lib::{HsmLib, Info};
 pub use pkcs11_v3::InterfaceDescriptor;

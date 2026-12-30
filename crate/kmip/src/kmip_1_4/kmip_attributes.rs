@@ -1211,9 +1211,10 @@ impl From<Vec<Attribute>> for kmip_2_1::kmip_attributes::Attributes {
                 Attribute::Link(v) => {
                     attributes.link = Some(vec![v.into()]);
                 }
-                Attribute::ApplicationSpecificInformation(v) => {
-                    attributes.application_specific_information = Some(v);
-                }
+                Attribute::ApplicationSpecificInformation(v) => attributes
+                    .application_specific_information
+                    .get_or_insert_with(Vec::new)
+                    .push(v),
                 Attribute::ContactInformation(v) => {
                     attributes.contact_information = Some(v);
                 }
@@ -1290,5 +1291,25 @@ mod tests {
         let va = vas.first().expect("expected one vendor attribute");
         assert_eq!(va.vendor_identification, "KMIP1");
         assert_eq!(va.attribute_name, "__Operation Policy Name__");
+    }
+
+    /// KMIP 1.4 Application Specific Information is multi-instance (§3.36): every instance
+    /// reaches the 2.1 attributes.
+    #[test]
+    fn several_application_specific_information_convert() {
+        use crate::kmip_0::kmip_types::ApplicationSpecificInformation;
+        let asi = |namespace: &str| ApplicationSpecificInformation {
+            application_namespace: namespace.to_owned(),
+            application_data: None,
+        };
+        let kmip21: Kmip21Attributes = vec![
+            Attribute::ApplicationSpecificInformation(asi("ns-a")),
+            Attribute::ApplicationSpecificInformation(asi("ns-b")),
+        ]
+        .into();
+        assert_eq!(
+            kmip21.application_specific_information,
+            Some(vec![asi("ns-a"), asi("ns-b")])
+        );
     }
 }

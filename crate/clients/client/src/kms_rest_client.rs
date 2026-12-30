@@ -21,9 +21,15 @@ use cosmian_kms_client_utils::reexport::{
             ValidateResponse,
         },
     },
-    cosmian_kms_access::access::{
-        Access, AccessRightsObtainedResponse, ObjectOwnedResponse, SuccessResponse,
-        UserAccessResponse,
+    cosmian_kms_access::{
+        access::{
+            Access, AccessRightsObtainedResponse, ObjectOwnedResponse, SuccessResponse,
+            UserAccessResponse,
+        },
+        certificates::{CertificatePage, ListCertificatesQuery},
+        events::{
+            CreateEventSubscription, CreatedEventSubscription, EventDeadLetter, EventSubscription,
+        },
     },
 };
 use cosmian_logger::{info, trace};
@@ -1004,6 +1010,51 @@ impl KmsClient {
         .await
     }
 
+    /// Create an event notification subscription (Crypto Officers only).
+    pub async fn create_event_subscription(
+        &self,
+        subscription: &CreateEventSubscription,
+    ) -> Result<CreatedEventSubscription, KmsClientError> {
+        self.post_no_ttlv("/events/subscriptions", Some(subscription))
+            .await
+    }
+
+    /// List the certificates visible to the caller, soonest expiry first (`GET /certificates`).
+    pub async fn list_certificates(
+        &self,
+        query: &ListCertificatesQuery,
+    ) -> Result<CertificatePage, KmsClientError> {
+        self.get_no_ttlv("/certificates", Some(query)).await
+    }
+
+    /// List the event notification subscriptions (Crypto Officers only).
+    pub async fn list_event_subscriptions(&self) -> Result<Vec<EventSubscription>, KmsClientError> {
+        self.get_no_ttlv("/events/subscriptions", None::<&()>).await
+    }
+
+    /// Delete an event notification subscription and its dead letters (Crypto Officers only).
+    pub async fn delete_event_subscription(
+        &self,
+        id: &str,
+    ) -> Result<SuccessResponse, KmsClientError> {
+        self.delete_no_ttlv(&format!("/events/subscriptions/{id}"), &())
+            .await
+    }
+
+    /// List the events that could not be delivered, newest first (Crypto Officers only).
+    pub async fn list_event_dead_letters(&self) -> Result<Vec<EventDeadLetter>, KmsClientError> {
+        self.get_no_ttlv("/events/dead_letters", None::<&()>).await
+    }
+
+    /// Delete one dead letter (Crypto Officers only).
+    pub async fn delete_event_dead_letter(
+        &self,
+        id: &str,
+    ) -> Result<SuccessResponse, KmsClientError> {
+        self.delete_no_ttlv(&format!("/events/dead_letters/{id}"), &())
+            .await
+    }
+
     /// This operation requests the version of the server
     pub async fn version(&self) -> Result<String, KmsClientError> {
         self.get_no_ttlv("/version", None::<&()>).await
@@ -1013,6 +1064,17 @@ impl KmsClient {
     /// Requires an active Crypto Officer.
     pub async fn support_bundle(&self) -> Result<Vec<u8>, KmsClientError> {
         self.get_bytes("/support/bundle", None::<&()>).await
+    }
+
+    /// Reload the HSM configuration of the server from its configuration sources, as `SIGHUP`
+    /// does. Requires an active Crypto Officer.
+    ///
+    /// Returns what changed: the `added` and `removed` HSM instance prefixes, the `changed`
+    /// instances, and the `pin_not_verified` slots by prefix (never a PIN).
+    pub async fn hsm_reload(&self) -> Result<serde_json::Value, KmsClientError> {
+        // the server requires a JSON body (CSRF protection), even an empty one
+        self.post_no_ttlv("/hsm/reload", Some(&serde_json::json!({})))
+            .await
     }
 
     /// This operation requests `google_cse` status of the server

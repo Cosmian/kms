@@ -141,6 +141,17 @@ max_backlog = 0
 every_events = 1000
 every_seconds = 300
 
+[events]
+enabled = false
+webhook_urls = []
+allow_insecure_targets = false
+max_attempts = 5
+retry_initial_delay_ms = 1000
+request_timeout_seconds = 10
+dead_letter_retention_days = 30
+certificate_expiry_warning_days = [30, 7, 1]
+certificate_expiry_scan_hours = 24
+
 [crl]
 crl_default_validity_days = 7
 crl_refresh_check_hours = 1

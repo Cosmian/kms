@@ -24,12 +24,15 @@ mod disable;
 mod discover_versions;
 mod elliptic_curve;
 mod error_messages;
+mod events;
 mod forward_proxy_tests;
 #[cfg(feature = "non-fips")]
 mod fpe;
 mod google_cmd;
 mod hash;
 mod hsm;
+#[cfg(feature = "non-fips")]
+mod hsm_reload;
 mod inventory;
 mod kv;
 mod login_tests;
