@@ -105,31 +105,36 @@ async fn encrypt_dir(
 
     let aad_bytes = build_jwe_aad(&protected_b64, aad.as_deref())?.into_owned();
 
+    // The policy only reads the cryptographic parameters: do not copy the plaintext for it.
+    enforce_kmip_algorithm_policy_for_request(
+        &kms.params,
+        &Operation::Encrypt(Box::new(Encrypt {
+            cryptographic_parameters: Some(kmip_params.clone()),
+            ..Default::default()
+        })),
+    )
+    .map_err(CryptoApiError::from)?;
+    // KMIP picks AES-128/192/256 from the key length: an `enc` naming another size would
+    // mislabel the ciphertext (#1886).
+    ensure_dir_key_matches_enc(enc, &*stored_key(kms, user, &kid).await?)?;
+
     let encrypt_req = Encrypt {
-        unique_identifier: Some(UniqueIdentifier::TextString(kid.clone())),
+        unique_identifier: Some(UniqueIdentifier::TextString(kid)),
         cryptographic_parameters: Some(kmip_params),
         data: Some(plaintext.into()),
         i_v_counter_nonce: None,
         authenticated_encryption_additional_data: Some(aad_bytes.into()),
         ..Default::default()
     };
-
-    enforce_kmip_algorithm_policy_for_request(
-        &kms.params,
-        &Operation::Encrypt(Box::new(encrypt_req.clone())),
-    )
-    .map_err(CryptoApiError::from)?;
-    // KMIP picks AES-128/192/256 from the key length: an `enc` naming another size would
-    // mislabel the ciphertext (#1886).
-    ensure_dir_key_matches_enc(enc, &*stored_key(kms, user, &kid).await?)?;
     let resp = kms
         .encrypt(encrypt_req, user)
         .await
         .map_err(CryptoApiError::from)?;
 
-    let ciphertext_bytes = resp.data.ok_or_else(|| {
+    // The ciphertext is not secret: move it out of `SensitiveBytes` so its drop skips zeroizing.
+    let ciphertext_bytes = std::mem::take(&mut *resp.data.ok_or_else(|| {
         CryptoApiError::InternalError("Encrypt response missing ciphertext".to_owned())
-    })?;
+    })?);
     let iv_bytes = resp.i_v_counter_nonce.ok_or_else(|| {
         CryptoApiError::InternalError(
             "Encrypt response missing IV — server did not generate one".to_owned(),
