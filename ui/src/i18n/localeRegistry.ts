@@ -1,8 +1,8 @@
 import type { Locale as AntdLocale } from "antd/es/locale";
 import enUS from "antd/locale/en_US";
 import frFR from "antd/locale/fr_FR";
-import jaJP from "antd/locale/ja_JP";
-import zhCN from "antd/locale/zh_CN";
+import "dayjs/locale/fr";
+import type { ResourceKey } from "i18next";
 
 import actionsEn from "./locales/en/actions.json";
 import commonEn from "./locales/en/common.json";
@@ -16,88 +16,83 @@ import layoutFr from "./locales/fr/layout.json";
 import locateFr from "./locales/fr/locate.json";
 import menuFr from "./locales/fr/menu.json";
 
-import actionsZh from "./locales/zh-CN/actions.json";
-import commonZh from "./locales/zh-CN/common.json";
-import layoutZh from "./locales/zh-CN/layout.json";
-import locateZh from "./locales/zh-CN/locate.json";
-import menuZh from "./locales/zh-CN/menu.json";
+export const LOCALE_NAMESPACES = ["common", "menu", "layout", "locate", "actions"] as const;
 
-import actionsJa from "./locales/ja/actions.json";
-import commonJa from "./locales/ja/common.json";
-import layoutJa from "./locales/ja/layout.json";
-import locateJa from "./locales/ja/locate.json";
-import menuJa from "./locales/ja/menu.json";
+type LocaleResources = Record<(typeof LOCALE_NAMESPACES)[number], ResourceKey>;
 
-interface LocaleResources {
-    common: object;
-    menu: object;
-    layout: object;
-    locate: object;
-    actions: object;
-}
-
-interface LocaleDefinition {
-    label: string;
+export interface LocaleBundle {
     antdLocale: AntdLocale;
     dayjsLocale: string;
-    /** Matches browser/detected language tags (e.g. "zh-TW") onto this locale. */
-    matches: (lng: string) => boolean;
     resources: LocaleResources;
 }
 
-/** Single source of truth for every locale the UI ships: labels, antd/dayjs bindings, and translation bundles. */
+interface BaseLocaleDefinition {
+    label: string;
+    /** Matches browser/detected language tags (e.g. "zh-TW") onto this locale. */
+    matches: (lng: string) => boolean;
+}
+
+interface EagerLocaleDefinition extends BaseLocaleDefinition {
+    eager: true;
+    bundle: LocaleBundle;
+}
+
+interface LazyLocaleDefinition extends BaseLocaleDefinition {
+    eager: false;
+    load: () => Promise<LocaleBundle>;
+}
+
+type LocaleDefinition = EagerLocaleDefinition | LazyLocaleDefinition;
+
+/**
+ * Single source of truth for every locale the UI ships.
+ * English and French stay in the main bundle; every other locale is split into its own
+ * Vite chunk (JSON namespaces + Ant Design locale + dayjs locale) and loaded on demand.
+ */
 export const LOCALE_REGISTRY = {
     en: {
         label: "🇺🇸 English",
-        antdLocale: enUS,
-        dayjsLocale: "en",
+        eager: true,
         matches: (lng) => lng.toLowerCase().startsWith("en"),
-        resources: {
-            common: commonEn,
-            menu: menuEn,
-            layout: layoutEn,
-            locate: locateEn,
-            actions: actionsEn,
+        bundle: {
+            antdLocale: enUS,
+            dayjsLocale: "en",
+            resources: {
+                common: commonEn,
+                menu: menuEn,
+                layout: layoutEn,
+                locate: locateEn,
+                actions: actionsEn,
+            },
         },
     },
     fr: {
         label: "🇫🇷 Français",
-        antdLocale: frFR,
-        dayjsLocale: "fr",
+        eager: true,
         matches: (lng) => lng.toLowerCase().startsWith("fr"),
-        resources: {
-            common: commonFr,
-            menu: menuFr,
-            layout: layoutFr,
-            locate: locateFr,
-            actions: actionsFr,
+        bundle: {
+            antdLocale: frFR,
+            dayjsLocale: "fr",
+            resources: {
+                common: commonFr,
+                menu: menuFr,
+                layout: layoutFr,
+                locate: locateFr,
+                actions: actionsFr,
+            },
         },
     },
     "zh-CN": {
         label: "🇨🇳 中文",
-        antdLocale: zhCN,
-        dayjsLocale: "zh-cn",
+        eager: false,
         matches: (lng) => lng.toLowerCase().startsWith("zh"),
-        resources: {
-            common: commonZh,
-            menu: menuZh,
-            layout: layoutZh,
-            locate: locateZh,
-            actions: actionsZh,
-        },
+        load: () => import("./locales/zh-CN/bundle").then((m) => m.localeBundle),
     },
     ja: {
         label: "🇯🇵 日本語",
-        antdLocale: jaJP,
-        dayjsLocale: "ja",
+        eager: false,
         matches: (lng) => lng.toLowerCase().startsWith("ja"),
-        resources: {
-            common: commonJa,
-            menu: menuJa,
-            layout: layoutJa,
-            locate: locateJa,
-            actions: actionsJa,
-        },
+        load: () => import("./locales/ja/bundle").then((m) => m.localeBundle),
     },
 } as const satisfies Record<string, LocaleDefinition>;
 

@@ -1,8 +1,9 @@
+import dayjs from "dayjs";
 import i18n from "i18next";
 import LanguageDetector from "i18next-browser-languagedetector";
 import { initReactI18next } from "react-i18next";
 
-import { LOCALE_REGISTRY, SUPPORTED_LOCALES, SupportedLocale } from "./localeRegistry";
+import { LOCALE_NAMESPACES, LOCALE_REGISTRY, SUPPORTED_LOCALES, type LocaleBundle, type SupportedLocale } from "./localeRegistry";
 
 export { SUPPORTED_LOCALES };
 export type { SupportedLocale };
@@ -10,14 +11,115 @@ export type { SupportedLocale };
 /** localStorage key used to persist the user-selected language (mirrors "darkMode"). */
 const LOCALE_STORAGE_KEY = "locale";
 
+const loadedBundles = new Map<SupportedLocale, LocaleBundle>();
+const inFlightBundles = new Map<SupportedLocale, Promise<LocaleBundle>>();
+
+for (const locale of SUPPORTED_LOCALES) {
+    const entry = LOCALE_REGISTRY[locale];
+    if (entry.eager) {
+        loadedBundles.set(locale, entry.bundle);
+    }
+}
+
+const isSupportedLocale = (lng: string): lng is SupportedLocale => SUPPORTED_LOCALES.includes(lng as SupportedLocale);
+
 /** Resolves any detected/browser language tag to one of our supported locales, defaulting to "en". */
 export const resolveSupportedLocale = (lng: string): SupportedLocale =>
     SUPPORTED_LOCALES.find((locale) => locale !== "en" && LOCALE_REGISTRY[locale].matches(lng)) ?? "en";
 
+export const isLocaleLoaded = (locale: SupportedLocale): boolean => loadedBundles.has(locale);
+
+export const getLoadedLocaleBundle = (locale: SupportedLocale): LocaleBundle | undefined => loadedBundles.get(locale);
+
+/** Effective UI locale: falls back to "en" while a lazy locale chunk has not finished loading or failed. */
+export const getActiveLocale = (language = i18n.language): SupportedLocale =>
+    isSupportedLocale(language) && loadedBundles.has(language) ? language : "en";
+
+const registerLocaleResources = (locale: SupportedLocale, bundle: LocaleBundle): void => {
+    for (const ns of LOCALE_NAMESPACES) {
+        if (!i18n.hasResourceBundle(locale, ns)) {
+            i18n.addResourceBundle(locale, ns, bundle.resources[ns], true, true, { silent: true });
+        }
+    }
+};
+
+/**
+ * Loads a locale's chunk on demand (no-op when already in memory) and registers its
+ * five i18next namespaces. Concurrent requests for the same locale share one import().
+ */
+export const ensureLocaleLoaded = (locale: SupportedLocale): Promise<LocaleBundle> => {
+    const existing = loadedBundles.get(locale);
+    if (existing) {
+        registerLocaleResources(locale, existing);
+        return Promise.resolve(existing);
+    }
+
+    const pending = inFlightBundles.get(locale);
+    if (pending) {
+        return pending;
+    }
+
+    const entry = LOCALE_REGISTRY[locale];
+    const request = (entry.eager ? Promise.resolve(entry.bundle) : entry.load())
+        .then((bundle) => {
+            loadedBundles.set(locale, bundle);
+            registerLocaleResources(locale, bundle);
+            return bundle;
+        })
+        .finally(() => {
+            inFlightBundles.delete(locale);
+        });
+
+    inFlightBundles.set(locale, request);
+    return request;
+};
+
+let latestSwitchRequest = 0;
+
+/**
+ * Loads the target locale chunk (if needed) and switches the UI in place without reloading
+ * the page. Out-of-order completions from earlier clicks are ignored, and failed chunk loads
+ * leave the current language and stored preference untouched.
+ */
+export async function changeAppLocale(locale: SupportedLocale): Promise<boolean> {
+    const requestId = ++latestSwitchRequest;
+    let bundle: LocaleBundle;
+    try {
+        bundle = await ensureLocaleLoaded(locale);
+    } catch (error) {
+        console.error(`Failed to load locale bundle "${locale}":`, error);
+        return false;
+    }
+    if (requestId !== latestSwitchRequest) {
+        return false;
+    }
+    dayjs.locale(bundle.dayjsLocale);
+    await i18n.changeLanguage(locale);
+    return true;
+}
+
+/**
+ * Preloads the detected startup locale before React mounts so browsers configured for a
+ * lazy-loaded language (e.g. "ja-JP") render localized strings and Ant Design labels on
+ * the very first paint.
+ */
+export async function initActiveLocale(): Promise<void> {
+    const detected = isSupportedLocale(i18n.language) ? i18n.language : "en";
+    const existing = loadedBundles.get(detected);
+    if (existing) {
+        dayjs.locale(existing.dayjsLocale);
+        return;
+    }
+    await changeAppLocale(detected);
+}
+
+const initialResources = Object.fromEntries([...loadedBundles.entries()].map(([locale, bundle]) => [locale, bundle.resources]));
+
 i18n.use(LanguageDetector)
     .use(initReactI18next)
     .init({
-        resources: Object.fromEntries(SUPPORTED_LOCALES.map((locale) => [locale, LOCALE_REGISTRY[locale].resources])),
+        resources: initialResources,
+        partialBundledLanguages: true,
         fallbackLng: "en",
         supportedLngs: [...SUPPORTED_LOCALES],
         load: "all",
@@ -32,6 +134,10 @@ i18n.use(LanguageDetector)
         interpolation: {
             // React already escapes values; i18next must not double-escape.
             escapeValue: false,
+        },
+        react: {
+            bindI18n: "languageChanged",
+            bindI18nStore: "added",
         },
         returnNull: false,
     });

@@ -23,17 +23,46 @@ const LOCATE_JA = bundle("ja", "menu").locate;
 const NONE_LOCATED_JA = bundle("ja", "locate").objectsLocated_other.replace("{{count}}", "0");
 
 test.describe("default en-US browser", () => {
-    test("renders English until Japanese is selected, then translates menus and Ant Design components", async ({ page }) => {
+    test("skips lazy locale chunks on English load, then loads Japanese in place without page reload", async ({ page }) => {
+        const initialScripts: string[] = [];
+        const collectScript = (res: { url: () => string; request: () => { resourceType: () => string } }) => {
+            if (res.request().resourceType() === "script") {
+                initialScripts.push(res.url());
+            }
+        };
+        page.on("response", collectScript);
         await gotoAndWait(page, "/ui/locate");
         const menuLocate = page.getByTestId("menu-locate");
         await expect(menuLocate).toHaveText(LOCATE_EN, { timeout: UI_READY_TIMEOUT });
         await expect(page.locator("html")).toHaveAttribute("lang", "en");
+        page.off("response", collectScript);
+
+        expect(initialScripts.some((url) => /\/bundle-[^/]+\.js(\?|$)/.test(url))).toBe(false);
+
+        const marker = randomUUID();
+        await page.evaluate((token) => {
+            (window as Window & { __localeSwitchMarker?: string }).__localeSwitchMarker = token;
+        }, marker);
+
+        const switchScripts: string[] = [];
+        const collectSwitchScript = (res: { url: () => string; request: () => { resourceType: () => string } }) => {
+            if (res.request().resourceType() === "script") {
+                switchScripts.push(res.url());
+            }
+        };
+        page.on("response", collectSwitchScript);
 
         // The language switcher lives in the masthead Preferences popover.
         await page.getByTestId("preferences-menu-trigger").click();
         await selectOption(page, "language-switcher", "🇯🇵 日本語");
         await expect(menuLocate).toHaveText(LOCATE_JA);
         await expect(page.locator("html")).toHaveAttribute("lang", "ja");
+        page.off("response", collectSwitchScript);
+
+        // Switching fetched the lazy locale chunk on demand and kept the live JS runtime (no reload).
+        expect(switchScripts.length).toBeGreaterThan(0);
+        const markerAfterSwitch = await page.evaluate(() => (window as Window & { __localeSwitchMarker?: string }).__localeSwitchMarker);
+        expect(markerAfterSwitch).toBe(marker);
 
         // A tag nobody uses yields an empty results table: its empty state comes from antd's ja_JP locale.
         await addTag(page, "#tags", `no-such-tag-${randomUUID()}`);
