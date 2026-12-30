@@ -100,12 +100,15 @@ const CryptoStudioPage: React.FC = () => {
 
     useEffect(() => {
         setKeyInput(urlKey);
-        if (urlKey && activeVerb !== "hash") {
-            void resolveKey(urlKey, activeVerb);
-        } else if (!urlKey) {
-            setResolvedObject(undefined);
+        if (!urlKey || activeVerb === "hash") {
+            if (!urlKey) setResolvedObject(undefined);
+            return;
         }
-    }, [activeVerb, resolveKey, urlKey]);
+        if (resolvedObject && resolvedObject.uid === urlKey && !resolvedObject.metadataUnavailable) {
+            return;
+        }
+        void resolveKey(urlKey, activeVerb);
+    }, [activeVerb, resolveKey, resolvedObject, urlKey]);
 
     const handleEnsureObject = useCallback(async (): Promise<KmsObjectSummary | undefined> => {
         const trimmed = keyInput.trim();
@@ -118,12 +121,15 @@ const CryptoStudioPage: React.FC = () => {
     }, [activeVerb, keyInput, manualFamily, resolveKey, resolvedObject, syncUrl]);
 
     const effectiveObject = useMemo(() => {
-        if (!resolvedObject) return undefined;
+        const expectedUid = keyInput.trim() || urlKey.trim();
+        if (!resolvedObject || (expectedUid && resolvedObject.uid !== expectedUid)) {
+            return undefined;
+        }
         if (resolvedObject.metadataUnavailable) {
             return buildManualFamilySummary(resolvedObject.uid, manualFamily, activeVerb);
         }
         return resolvedObject;
-    }, [activeVerb, manualFamily, resolvedObject]);
+    }, [activeVerb, keyInput, manualFamily, resolvedObject, urlKey]);
 
     const manualFamilyOptions = useMemo(() => {
         const opts: { value: Exclude<CryptoFamily, "other">; label: string }[] = [
@@ -140,8 +146,8 @@ const CryptoStudioPage: React.FC = () => {
     }, [isFips, t]);
 
     const handleRoundTrip = useCallback(
-        (nextVerb: CryptoVerb, nextHandoff: StudioHandoff, sourceObj?: KmsObjectSummary) => {
-            setHandoff(nextHandoff);
+        (nextVerb: CryptoVerb, nextHandoff: Omit<StudioHandoff, "id">, sourceObj?: KmsObjectSummary) => {
+            setHandoff((prev) => ({ ...nextHandoff, id: (prev?.id ?? 0) + 1 }));
             const currentObj = sourceObj ?? effectiveObject;
             const counterpartUid = currentObj ? findCounterpartKeyUid(currentObj, nextVerb) : undefined;
             const nextUid = counterpartUid ?? currentObj?.uid ?? keyInput.trim();
@@ -183,7 +189,7 @@ const CryptoStudioPage: React.FC = () => {
                                 <Input
                                     id="studio-key-id-input"
                                     data-testid="studio-key-id-input"
-                                    className="flex-1 min-w-[200px]"
+                                    className="w-full sm:w-auto sm:flex-1 min-w-0"
                                     value={keyInput}
                                     onChange={(e) => setKeyInput(e.target.value)}
                                     onPressEnter={() => {

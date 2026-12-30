@@ -167,12 +167,15 @@ const KeyImportForm: React.FC<KeyImportFormProps> = ({ key_type, embedded = fals
 
     return (
         <div className={embedded ? "" : "p-6"}>
-            {!embedded && <h1 className="text-2xl font-bold mb-6">{t("keysImport.title", { displayName })}</h1>}
-
-            <div className="mb-6 space-y-2">
-                <p>{t("keysImport.intro", { displayName })}</p>
-                <p>{t("keysImport.introUuid")}</p>
-            </div>
+            {!embedded && (
+                <>
+                    <h1 className="text-2xl font-bold mb-6">{t("keysImport.title", { displayName })}</h1>
+                    <div className="mb-6 space-y-2">
+                        <p>{t("keysImport.intro", { displayName })}</p>
+                        <p>{t("keysImport.introUuid")}</p>
+                    </div>
+                </>
+            )}
 
             <Form
                 form={form}

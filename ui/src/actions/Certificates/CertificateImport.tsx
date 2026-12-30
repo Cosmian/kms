@@ -92,12 +92,15 @@ const CertificateImportForm: React.FC<{ embedded?: boolean }> = ({ embedded = fa
 
     return (
         <div className={embedded ? "" : "p-6"}>
-            {!embedded && <h1 className="text-2xl font-bold mb-6">{t("certificateImport.title")}</h1>}
-
-            <div className="mb-6 space-y-2">
-                <p>{t("certificateImport.intro")}</p>
-                <p>{t("certificateImport.introUuid")}</p>
-            </div>
+            {!embedded && (
+                <>
+                    <h1 className="text-2xl font-bold mb-6">{t("certificateImport.title")}</h1>
+                    <div className="mb-6 space-y-2">
+                        <p>{t("certificateImport.intro")}</p>
+                        <p>{t("certificateImport.introUuid")}</p>
+                    </div>
+                </>
+            )}
 
             <Form
                 form={form}

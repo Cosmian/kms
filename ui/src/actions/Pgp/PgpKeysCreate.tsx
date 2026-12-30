@@ -64,11 +64,14 @@ const PgpKeyCreateForm: React.FC<{ embedded?: boolean }> = ({ embedded = false }
 
     return (
         <div className={embedded ? "" : "p-6"}>
-            {!embedded && <h1 className="text-2xl font-bold mb-6">{t("pgpKeysCreate.title")}</h1>}
-
-            <div className="mb-6 space-y-2">
-                <p>{t("pgpKeysCreate.intro")}</p>
-            </div>
+            {!embedded && (
+                <>
+                    <h1 className="text-2xl font-bold mb-6">{t("pgpKeysCreate.title")}</h1>
+                    <div className="mb-6 space-y-2">
+                        <p>{t("pgpKeysCreate.intro")}</p>
+                    </div>
+                </>
+            )}
 
             <Form
                 form={form}

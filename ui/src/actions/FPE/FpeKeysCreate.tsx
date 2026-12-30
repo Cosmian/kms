@@ -44,16 +44,19 @@ const FpeKeyCreateForm: React.FC<{ embedded?: boolean }> = ({ embedded = false }
 
     return (
         <div className={embedded ? "" : "p-6"}>
-            {!embedded && <h1 className="text-2xl font-bold mb-6">{t("fpeKeysCreate.title")}</h1>}
-
-            <div className="mb-6 space-y-2">
-                <p>{t("fpeKeysCreate.intro")}</p>
-                <ul className="list-disc pl-5 space-y-1">
-                    <li>{t("fpeKeysCreate.bullet1")}</li>
-                    <li>{t("fpeKeysCreate.bullet2")}</li>
-                    <li>{t("fpeKeysCreate.bullet3")}</li>
-                </ul>
-            </div>
+            {!embedded && (
+                <>
+                    <h1 className="text-2xl font-bold mb-6">{t("fpeKeysCreate.title")}</h1>
+                    <div className="mb-6 space-y-2">
+                        <p>{t("fpeKeysCreate.intro")}</p>
+                        <ul className="list-disc pl-5 space-y-1">
+                            <li>{t("fpeKeysCreate.bullet1")}</li>
+                            <li>{t("fpeKeysCreate.bullet2")}</li>
+                            <li>{t("fpeKeysCreate.bullet3")}</li>
+                        </ul>
+                    </div>
+                </>
+            )}
 
             <Form
                 form={form}
