@@ -73,7 +73,7 @@ fn test_hsm_proteccio_low_level_test() -> HResult<()> {
 }
 
 #[test]
-#[ignore = "Requires Linux, Proteccio PKCS#11 library, and HSM environment"]
+#[ignore = "local-only: debug replay of a test_hsm_proteccio_all step, which CI runs"]
 fn test_hsm_proteccio_multi_threaded_rsa_encrypt_decrypt_test() -> HResult<()> {
     let slot = shared::instantiate_and_get_slot::<ProteccioCapabilityProvider>(&cfg()?)?;
     shared::multi_threaded_rsa(&slot, RsaOaepDigest::SHA256, 4)
@@ -90,7 +90,7 @@ fn test_hsm_proteccio_eddsa_sign_all_curves() -> HResult<()> {
 }
 
 #[test]
-#[ignore = "Requires Linux, Proteccio PKCS#11 library, and HSM environment"]
+#[ignore = "local-only: debug replay of a test_hsm_proteccio_all step, which CI runs"]
 fn test_hsm_proteccio_search_incompatible_key() -> HResult<()> {
     let config = &cfg()?;
     let hsm = shared::instantiate::<ProteccioCapabilityProvider>(config)?;
@@ -98,7 +98,7 @@ fn test_hsm_proteccio_search_incompatible_key() -> HResult<()> {
 }
 
 #[test]
-#[ignore = "Requires Linux, Proteccio PKCS#11 library, and HSM environment"]
+#[ignore = "local-only: debug replay of a test_hsm_proteccio_all step, which CI runs"]
 fn test_hsm_proteccio_destroy_all() -> HResult<()> {
     let slot = shared::instantiate_and_get_slot::<ProteccioCapabilityProvider>(&cfg()?)?;
     shared::destroy_all(&slot)

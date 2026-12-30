@@ -108,7 +108,7 @@ fn test_hsm_utimaco_ecdsa_sign_all_curves_and_hashes() -> HResult<()> {
 }
 
 #[test]
-#[ignore = "Requires Linux, Utimaco PKCS#11 library, and HSM environment"]
+#[ignore = "local-only: debug replay of a test_hsm_utimaco_all step, which CI runs"]
 fn test_hsm_utimaco_multi_threaded_rsa_encrypt_decrypt_test() -> HResult<()> {
     let slot = shared::instantiate_and_get_slot::<UtimacoCapabilityProvider>(&cfg()?)?;
     shared::multi_threaded_rsa(&slot, RsaOaepDigest::SHA256, 4)
@@ -136,7 +136,7 @@ fn test_hsm_utimaco_concurrent_sign_does_not_degrade() -> HResult<()> {
 }
 
 #[test]
-#[ignore = "Requires Linux, Utimaco PKCS#11 library, and HSM environment"]
+#[ignore = "local-only: debug replay of a test_hsm_utimaco_all step, which CI runs"]
 fn test_hsm_utimaco_search_incompatible_key() -> HResult<()> {
     let config = &cfg()?;
     let hsm = shared::instantiate::<UtimacoCapabilityProvider>(config)?;
@@ -144,7 +144,7 @@ fn test_hsm_utimaco_search_incompatible_key() -> HResult<()> {
 }
 
 #[test]
-#[ignore = "Requires Linux, Utimaco PKCS#11 library, and HSM environment"]
+#[ignore = "local-only: debug replay of a test_hsm_utimaco_all step, which CI runs"]
 fn test_hsm_utimaco_destroy_all() -> HResult<()> {
     let slot = shared::instantiate_and_get_slot::<UtimacoCapabilityProvider>(&cfg()?)?;
     shared::destroy_all(&slot)

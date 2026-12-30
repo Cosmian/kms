@@ -73,7 +73,7 @@ fn gmail_json(conf: &str, args: &[&str]) -> serde_json::Value {
 }
 
 #[test]
-#[ignore = "Requires CKMS_CSE_CONF and network access to cse.cosmian.com, cse.test.cosmian.com and Auth0"]
+#[ignore = "local-only: requires CKMS_CSE_CONF and network access to cse.cosmian.com, cse.test.cosmian.com and Auth0"]
 fn remote_cse_login_with_refresh_token() {
     for host in HOSTS {
         let dir = TempDir::new().unwrap();
@@ -108,7 +108,7 @@ fn remote_cse_login_with_refresh_token() {
 }
 
 #[test]
-#[ignore = "Requires CKMS_CSE_CONF and network access to the Gmail API"]
+#[ignore = "local-only: requires CKMS_CSE_CONF and network access to the Gmail API"]
 fn remote_cse_gmail_identities_and_key_pairs() {
     // The Gmail calls do not touch the KMS: any host will do.
     let dir = TempDir::new().unwrap();
@@ -223,7 +223,7 @@ impl Drop for KmsObjects<'_> {
 }
 
 #[test]
-#[ignore = "Requires CKMS_CSE_CONF and network access to cse.cosmian.com and Auth0"]
+#[ignore = "local-only: requires CKMS_CSE_CONF and network access to cse.cosmian.com and Auth0"]
 fn remote_cse_key_pair_create_dry_run() {
     let dir = TempDir::new().unwrap();
     let conf = remote_conf(&dir, HOSTS[0]);

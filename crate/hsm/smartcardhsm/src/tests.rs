@@ -28,7 +28,7 @@ fn cfg() -> HResult<shared::HsmTestConfig> {
 }
 
 #[test]
-#[ignore = "Requires Linux, SmartcardHSM PKCS#11 library, and HSM environment"]
+#[ignore = "local-only: requires Linux, SmartcardHSM PKCS#11 library, and HSM environment"]
 fn test_hsm_smartcardhsm_all() -> HResult<()> {
     // Use a single BaseHsm for the entire test to prevent repeated C_Initialize/C_Finalize
     // cycles. Some PKCS#11 native libraries are not safely re-initializable within the same
@@ -65,20 +65,20 @@ fn test_hsm_smartcardhsm_all() -> HResult<()> {
 }
 
 #[test]
-#[ignore = "Requires Linux, SmartcardHSM PKCS#11 library, and HSM environment"]
+#[ignore = "local-only: requires Linux, SmartcardHSM PKCS#11 library, and HSM environment"]
 fn test_hsm_smartcardhsm_low_level_test() -> HResult<()> {
     shared::low_level_init_test(&cfg()?)
 }
 
 #[test]
-#[ignore = "Requires Linux, SmartcardHSM PKCS#11 library, and HSM environment"]
+#[ignore = "local-only: requires Linux, SmartcardHSM PKCS#11 library, and HSM environment"]
 fn test_hsm_smartcardhsm_multi_threaded_rsa_encrypt_decrypt_test() -> HResult<()> {
     let slot = shared::instantiate_and_get_slot::<SmartcardHsmCapabilityProvider>(&cfg()?)?;
     shared::multi_threaded_rsa(&slot, shared::TEST_RSA_OAEP_DIGEST, 2)
 }
 
 #[test]
-#[ignore = "Requires Linux, SmartcardHSM PKCS#11 library, and HSM environment"]
+#[ignore = "local-only: requires Linux, SmartcardHSM PKCS#11 library, and HSM environment"]
 fn test_hsm_smartcardhsm_search_incompatible_key() -> HResult<()> {
     let config = &cfg()?;
     let hsm = shared::instantiate::<SmartcardHsmCapabilityProvider>(config)?;
@@ -86,7 +86,7 @@ fn test_hsm_smartcardhsm_search_incompatible_key() -> HResult<()> {
 }
 
 #[test]
-#[ignore = "Requires Linux, SmartcardHSM PKCS#11 library, and HSM environment"]
+#[ignore = "local-only: requires Linux, SmartcardHSM PKCS#11 library, and HSM environment"]
 fn test_hsm_smartcardhsm_destroy_all() -> HResult<()> {
     let slot = shared::instantiate_and_get_slot::<SmartcardHsmCapabilityProvider>(&cfg()?)?;
     shared::destroy_all(&slot)

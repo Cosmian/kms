@@ -27,7 +27,7 @@ fn cfg() -> HResult<shared::HsmTestConfig> {
 }
 
 #[test]
-#[ignore = "Requires Linux, Google's libkmsp11.so, Cloud KMS configuration, and a live HSM-tier key ring"]
+#[ignore = "local-only: requires Linux, Google's libkmsp11.so, Cloud KMS configuration, and a live HSM-tier key ring"]
 fn test_hsm_gcp_cloud_hsm_all() -> HResult<()> {
     let config = cfg()?;
     let hsm = shared::instantiate::<GcpCloudHsmCapabilityProvider>(&config)?;

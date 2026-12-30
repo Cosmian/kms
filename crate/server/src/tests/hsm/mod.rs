@@ -239,7 +239,7 @@ async fn test_hsm_keyset_rotation() {
 
 /// SSH CA flow against the HSM, standalone.
 #[tokio::test]
-#[ignore = "Requires a working HSM setup"]
+#[ignore = "local-only: debug replay of a tests::hsm::test_hsm_all step, which CI runs"]
 async fn test_hsm_ssh_ca() {
     log_init(option_env!("RUST_LOG"));
     Box::pin(ssh_ca::test_hsm_ssh_ca()).await.unwrap();

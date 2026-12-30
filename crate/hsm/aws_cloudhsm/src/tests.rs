@@ -34,7 +34,7 @@ fn cfg() -> HResult<shared::HsmTestConfig> {
 }
 
 #[test]
-#[ignore = "Requires Linux, the AWS CloudHSM PKCS#11 library, and a live cluster"]
+#[ignore = "local-only: requires Linux, the AWS CloudHSM PKCS#11 library, and a live cluster"]
 fn test_hsm_aws_cloudhsm_all() -> HResult<()> {
     // Use a single BaseHsm for the entire test to prevent repeated C_Initialize/C_Finalize
     // cycles. Some PKCS#11 native libraries are not safely re-initializable within the same
@@ -74,21 +74,21 @@ fn test_hsm_aws_cloudhsm_all() -> HResult<()> {
 }
 
 #[test]
-#[ignore = "Requires Linux, the AWS CloudHSM PKCS#11 library, and a live cluster"]
+#[ignore = "local-only: requires Linux, the AWS CloudHSM PKCS#11 library, and a live cluster"]
 fn test_hsm_aws_cloudhsm_rsa_pkcs_encrypt() -> HResult<()> {
     let slot = shared::instantiate_and_get_slot::<AwsCloudHsmCapabilityProvider>(&cfg()?)?;
     shared::rsa_pkcs_encrypt(&slot)
 }
 
 #[test]
-#[ignore = "Requires Linux, the AWS CloudHSM PKCS#11 library, and a live cluster"]
+#[ignore = "local-only: requires Linux, the AWS CloudHSM PKCS#11 library, and a live cluster"]
 fn test_hsm_aws_cloudhsm_multi_threaded_rsa_encrypt_decrypt_test() -> HResult<()> {
     let slot = shared::instantiate_and_get_slot::<AwsCloudHsmCapabilityProvider>(&cfg()?)?;
     shared::multi_threaded_rsa(&slot, RsaOaepDigest::SHA256, 4)
 }
 
 #[test]
-#[ignore = "Requires Linux, the AWS CloudHSM PKCS#11 library, and a live cluster"]
+#[ignore = "local-only: requires Linux, the AWS CloudHSM PKCS#11 library, and a live cluster"]
 fn test_hsm_aws_cloudhsm_search_incompatible_key() -> HResult<()> {
     let config = &cfg()?;
     let hsm = shared::instantiate::<AwsCloudHsmCapabilityProvider>(config)?;
@@ -96,7 +96,7 @@ fn test_hsm_aws_cloudhsm_search_incompatible_key() -> HResult<()> {
 }
 
 #[test]
-#[ignore = "Requires Linux, the AWS CloudHSM PKCS#11 library, and a live cluster"]
+#[ignore = "local-only: requires Linux, the AWS CloudHSM PKCS#11 library, and a live cluster"]
 fn test_hsm_aws_cloudhsm_destroy_all() -> HResult<()> {
     let slot = shared::instantiate_and_get_slot::<AwsCloudHsmCapabilityProvider>(&cfg()?)?;
     shared::destroy_all(&slot)

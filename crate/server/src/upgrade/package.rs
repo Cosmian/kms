@@ -486,7 +486,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "network: package.cosmian.com"]
+    #[ignore = "local-only: downloads a published package from package.cosmian.com and runs gpgv; run it before changing the upgrade signature check or the signing key"]
     async fn verifies_published_package() -> KResult<()> {
         let dir = tempfile::TempDir::new()?;
         let client = super::client()?;
