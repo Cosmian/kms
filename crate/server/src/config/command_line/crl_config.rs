@@ -114,3 +114,42 @@ impl Default for CrlConfig {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use clap::{Parser, error::ErrorKind};
+
+    use super::CrlConfig;
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        crl: CrlConfig,
+    }
+
+    fn parse_minutes(value: &str) -> Result<u32, clap::Error> {
+        Cli::try_parse_from(["kms", "--crl-revocation-check-minutes", value])
+            .map(|cli| cli.crl.crl_revocation_check_minutes)
+    }
+
+    /// The flag accepts 0 (check disabled) through 1440 and defaults to 5 on the CLI and in TOML.
+    #[test]
+    fn crl_revocation_check_minutes_bounds_and_default() {
+        assert_eq!(parse_minutes("0").expect("0 disables the check"), 0);
+        assert_eq!(parse_minutes("1440").expect("upper bound"), 1440);
+        let cli = Cli::try_parse_from(["kms"]).expect("no flag");
+        assert_eq!(cli.crl.crl_revocation_check_minutes, 5);
+        let toml_config: CrlConfig =
+            toml::from_str("crl_refresh_check_hours = 2\n").expect("key absent from TOML");
+        assert_eq!(toml_config.crl_revocation_check_minutes, 5);
+    }
+
+    /// Out-of-range, empty and non-numeric values are rejected by the CLI parser.
+    #[test]
+    fn crl_revocation_check_minutes_rejects_invalid_values() {
+        for value in ["1441", "", "five"] {
+            let error = parse_minutes(value).expect_err(value);
+            assert_eq!(error.kind(), ErrorKind::ValueValidation, "{value:?}");
+        }
+    }
+}
