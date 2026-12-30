@@ -22,6 +22,8 @@ import {
     selectOptionById,
     submitAndWaitForDownload,
     submitAndWaitForResponse,
+    uploadFile,
+    writeTempFile,
 } from "./helpers";
 
 type TtlvNode = { tag?: string; value?: unknown };
@@ -135,9 +137,30 @@ test.describe("Symmetric key", () => {
         await page.fill('input[placeholder="Enter key ID"]', keyId);
         expect(await submitAndWaitForResponse(page)).toMatch(/disabled/i);
 
+        const plainFile = writeTempFile("kill-switch.txt", "kill-switch");
+        const encryptWithKey = async () => {
+            await gotoAndWait(page, "/ui/sym/encrypt");
+            await uploadFile(page, plainFile);
+            await page.fill('input[placeholder="Enter key ID"]', keyId);
+        };
+        // a disabled key is refused
+        await encryptWithKey();
+        expect(await submitAndWaitForResponse(page)).toMatch(/error/i);
+
         await gotoAndWait(page, "/ui/sym/keys/enable");
         await page.fill('input[placeholder="Enter key ID"]', keyId);
         expect(await submitAndWaitForResponse(page)).toMatch(/enabled/i);
+
+        // the enabled key works again
+        await encryptWithKey();
+        const { text } = await submitAndWaitForDownload(page);
+        expect(text).toMatch(/encrypted/i);
+    });
+
+    test("disable an unknown sym key shows the server error", async ({ page }) => {
+        await gotoAndWait(page, "/ui/sym/keys/disable");
+        await page.fill('input[placeholder="Enter key ID"]', "e2e-no-such-key");
+        expect(await submitAndWaitForResponse(page)).toMatch(/error/i);
     });
 
     test("activate an already-active sym key is rejected", async ({ page }) => {

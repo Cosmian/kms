@@ -51,6 +51,9 @@ test.describe("HSS/LMS in FIPS builds", () => {
     test("hss-lms is not offered", async ({ page }) => {
         await gotoAndWait(page, "/ui/pqc/keys/create");
         await page.locator('[data-testid="pqc-algorithm-select"]').click();
-        await expect(page.getByText("HSS/LMS (HSM only)")).toHaveCount(0);
+        const options = page.locator(".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option");
+        // the dropdown is open and rendered before the absence is asserted
+        await expect(options.first()).toBeVisible();
+        await expect(options.filter({ hasText: "HSS/LMS" })).toHaveCount(0);
     });
 });

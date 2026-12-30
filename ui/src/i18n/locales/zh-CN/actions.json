@@ -85,6 +85,8 @@
         "vendorAttribute": "自定义（供应商）属性",
         "vendorIdentification": "供应商标识",
         "vendorAttributeName": "属性名称",
+        "pleaseEnterVendorIdentification": "请输入供应商标识",
+        "pleaseEnterVendorAttributeName": "请输入属性名称",
         "vendorAttributeType": "值类型",
         "vendorAttributeValueHelp": "所选类型的值：bytes 为十六进制，date-time 为 Unix 秒"
     },
@@ -147,6 +149,7 @@
         "nonceIv": "Nonce/IV",
         "nonceHelp": "可选：未提供时将生成随机值（十六进制字符串）",
         "enterNonce": "输入十六进制格式的 Nonce",
+        "nonceHexError": "Nonce 必须是偶数个十六进制数字",
         "authenticationData": "认证数据",
         "authenticationDataHelp": "可选：附加认证数据（十六进制字符串）",
         "enterAuthenticationData": "输入十六进制格式的认证数据",
@@ -2272,7 +2275,9 @@
         "enterOutputFile": "输入输出文件名",
         "submit": "请求时间戳",
         "responseTitle": "时间戳结果",
-        "success": "时间戳响应已下载为 {{filename}}"
+        "success": "时间戳响应已下载为 {{filename}}",
+        "refused": "时间戳请求被拒绝（状态 {{status}}）",
+        "invalidReply": "时间戳响应格式错误或与请求不匹配"
     },
     "certificateCms": {
         "title": "CMS (RFC 5652)",

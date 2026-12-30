@@ -839,12 +839,24 @@ const LocateForm: React.FC = () => {
                         <Row gutter={[16, 16]}>
                             <Col xs={24} md={12}>
                                 <Form.Item name="vendorAttributes" label={t("vendorAttributes")} help={t("vendorAttributesHelp")}>
-                                    <Select mode="tags" placeholder={t("enterVendorAttributes")} open={false} suffixIcon={null} />
+                                    <Select
+                                        mode="tags"
+                                        placeholder={t("enterVendorAttributes")}
+                                        open={false}
+                                        suffixIcon={null}
+                                        data-testid="locate-vendor-attributes"
+                                    />
                                 </Form.Item>
                             </Col>
                             <Col xs={24} md={12}>
                                 <Form.Item name="dateRanges" label={t("dateRanges")} help={t("dateRangesHelp")}>
-                                    <Select mode="tags" placeholder={t("enterDateRanges")} open={false} suffixIcon={null} />
+                                    <Select
+                                        mode="tags"
+                                        placeholder={t("enterDateRanges")}
+                                        open={false}
+                                        suffixIcon={null}
+                                        data-testid="locate-date-ranges"
+                                    />
                                 </Form.Item>
                             </Col>
                         </Row>
@@ -884,6 +896,7 @@ const LocateForm: React.FC = () => {
                             <Table<LocateObjectRow>
                                 dataSource={objects || []}
                                 rowKey="object_id"
+                                onRow={() => ({ "data-testid": "locate-result-row" }) as React.HTMLAttributes<HTMLElement>}
                                 pagination={{
                                     defaultPageSize: 50,
                                     showSizeChanger: true,

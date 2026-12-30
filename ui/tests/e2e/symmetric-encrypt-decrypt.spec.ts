@@ -241,9 +241,10 @@ test.describe("Symmetric encrypt → decrypt roundtrip", () => {
             await gotoAndWait(page, path);
             await page.locator(`[data-testid="${testId}"] .ant-select-selector`).click({ force: true });
             const dropdown = page.locator(".ant-select-dropdown:not(.ant-select-dropdown-hidden)");
-            await expect(dropdown.getByRole("option").first()).toBeAttached();
+            // getByRole("option") only sees the 3 hidden a11y options of the virtual list: check the rendered items
+            await expect(dropdown.locator('.ant-select-item-option[title="AES-GCM"]')).toBeVisible();
             for (const mode of SP800_38_MODES) {
-                await expect(dropdown.getByRole("option", { name: mode, exact: true })).toHaveCount(0);
+                await expect(dropdown.locator(`.ant-select-item-option[title="${mode}"]`)).toHaveCount(0);
             }
             await page.keyboard.press("Escape");
         }

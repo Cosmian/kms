@@ -85,6 +85,8 @@
         "vendorAttribute": "カスタム (ベンダー) 属性",
         "vendorIdentification": "ベンダー識別子",
         "vendorAttributeName": "属性名",
+        "pleaseEnterVendorIdentification": "ベンダー識別子を入力してください",
+        "pleaseEnterVendorAttributeName": "属性名を入力してください",
         "vendorAttributeType": "値の型",
         "vendorAttributeValueHelp": "選択した型での値: bytes は 16 進数、date-time は Unix 秒"
     },
@@ -147,6 +149,7 @@
         "nonceIv": "Nonce/IV",
         "nonceHelp": "任意: 指定しない場合はランダムな値が生成されます (16 進文字列)",
         "enterNonce": "Nonce を 16 進形式で入力",
+        "nonceHexError": "Nonce は偶数桁の 16 進数である必要があります",
         "authenticationData": "認証データ",
         "authenticationDataHelp": "任意: 追加認証データ (16 進文字列)",
         "enterAuthenticationData": "認証データを 16 進形式で入力",
@@ -2272,7 +2275,9 @@
         "enterOutputFile": "出力ファイル名を入力してください",
         "submit": "タイムスタンプを要求",
         "responseTitle": "タイムスタンプの結果",
-        "success": "タイムスタンプ応答を {{filename}} としてダウンロードしました"
+        "success": "タイムスタンプ応答を {{filename}} としてダウンロードしました",
+        "refused": "タイムスタンプ要求が拒否されました (ステータス {{status}})",
+        "invalidReply": "タイムスタンプ応答の形式が不正か、要求と一致しません"
     },
     "certificateCms": {
         "title": "CMS (RFC 5652)",

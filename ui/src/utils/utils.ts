@@ -126,6 +126,13 @@ type AuthConfig = {
 };
 
 /**
+ * True only when CERT is the sole configured method, so auto-login via the
+ * ambient client certificate does not preempt the user's method choice when
+ * multiple methods are configured.
+ */
+export const shouldAutoLoginWithCert = (methods: AuthMethod[]): boolean => methods.length === 1 && methods[0] === "CERT";
+
+/**
  * Fetch the ordered list of configured UI login methods (primary first) together
  * with any configured Auth Verifier realms.
  *
@@ -135,13 +142,6 @@ type AuthConfig = {
  * `undefined` on network/parse failure (so callers can distinguish "no methods"
  * from "server unreachable").
  */
-/**
- * True only when CERT is the sole configured method, so auto-login via the
- * ambient client certificate does not preempt the user's method choice when
- * multiple methods are configured.
- */
-export const shouldAutoLoginWithCert = (methods: AuthMethod[]): boolean => methods.length === 1 && methods[0] === "CERT";
-
 export const fetchAuthMethods = async (serverUrl: string): Promise<AuthConfig | undefined> => {
     // Skip the fetch in dev mode to avoid unnecessary friction (no auth enforced).
     if (import.meta.env.VITE_DEV_MODE === "true") {

@@ -3,10 +3,10 @@
         "version": "KMS Server Version: {{version}}",
         "apiDocumentation": "API Documentation",
         "hsmSummary_one": "HSM: {{instances}} ({{count}} slot)",
-        "hsmSummary_other": "HSM: {{instances}} ({{count}} slots)"
+        "hsmSummary_other": "HSM: {{instances}} ({{count}} slots)",
+        "hsmSlots": "slot {{slots}}"
     },
     "header": {
-        "hsmSlot": "slot",
         "shortTitle": "KMS",
         "homeLink": "{{name}} — go to Locate",
         "preferences": "Preferences",
@@ -17,6 +17,7 @@
         "help": "Help",
         "documentation": "Documentation",
         "userMenu": "User menu",
+        "userMenuFor": "User menu: {{user}}",
         "authNone": "No authentication",
         "moreActions": "More actions",
         "switchToLight": "Switch to light mode",
