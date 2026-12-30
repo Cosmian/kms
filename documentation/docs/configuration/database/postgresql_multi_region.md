@@ -62,7 +62,15 @@ A legitimate backward transition (KMIP batch UNDO, import-replace) removes only 
 
 ## Permissions and access control (LWW)
 
-Concurrent conflicting modifications to `read_access` (e.g. concurrent grant on node 1 and revoke on node 2 for the same `(object_id, user_id)` pair) converge via the underlying replication extension's row-level conflict resolution (`last_update_wins`). A concurrent grant and revoke on the same object/user pair can result in either state winning.
+`read_access` holds one row per object and user, with the list of granted operations. Every grant or revoke rewrites
+that whole row, and concurrent writes converge through the replication extension's row-level conflict resolution
+(`last_update_wins`): one region's change is dropped, with no error. This applies to changes of *different* operations
+too. For example, a revocation of `decrypt` in one region and a grant of `encrypt` in the other during a partition can
+end with `decrypt` granted again.
+
+Make access-right changes (`grant` and `revoke`) in one region only, and after a partition compare `read_access` across
+the regions (see [PKI and grants](./multi_region.md#pki-and-grants)). Storing one row per operation, so that
+concurrent changes merge, is tracked in [#1909](https://github.com/Cosmian/kms/issues/1909).
 
 ## Extension requirements
 
