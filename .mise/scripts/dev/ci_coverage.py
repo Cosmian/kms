@@ -7,7 +7,8 @@
                                            #[ignore] Rust tests that no `cargo test --ignored` in any MISE script runs
                                            (--ci: only in the scripts a CI workflow reaches)
   ci_coverage.py suites [--strict]         test suites no CI job runs: Rust integration targets (`tests/*.rs`), UI Vitest
-                                           configs, Python unittest/pytest files, and shell test scripts no other file names
+                                           configs, Python unittest/pytest files, shell test scripts no other file names,
+                                           test:* tasks and #[ignore] tests (both unless declared local-only)
 
 "Reached by CI" is a static approximation, see the helpers below. It over-approximates (a task named in a
 non-comment, non-print line of a reachable file counts as called) so the inventories only list what is
@@ -38,7 +39,9 @@ CI_GLOBS = [
 ]
 # A line that only prints or documents a command must not count as calling it.
 NON_CALL_LINE = re.compile(r'^\s*(#|echo\b|printf\b|print_[a-z]+\b)')
-SCRIPT_REF = re.compile(r'\.mise/(?:scripts|lib)/[\w./-]+\.(?:sh|py)')
+SCRIPT_REF = re.compile(
+    r'\.mise[/\\](?:scripts|lib)[/\\][\w./\\-]+\.(?:sh|py|ps1)'
+)  # `\`: pwsh paths
 TASK_FILE_REF = re.compile(r'\.mise/tasks/([\w./-]+)')
 MISE_RUN = re.compile(r'\bmise\s+(?:run|r)\s+((?:-\S+\s+)*)([A-Za-z0-9_:-]+)')
 LEAVES_CALL = re.compile(r"run_test_leaves\s+\"\$\(dirname \"\$0\"\)\"\s+(.+)")
@@ -141,7 +144,7 @@ def referenced_scripts(path: Path, seen: set[Path]) -> set[Path]:
     seen.add(path)
     for ln in call_lines(path):
         for m in SCRIPT_REF.finditer(ln):
-            referenced_scripts(REPO / m.group(0), seen)
+            referenced_scripts(REPO / m.group(0).replace('\\', '/'), seen)
     return seen
 
 
@@ -176,7 +179,13 @@ def reachable(tasks: dict[str, dict]) -> tuple[set[str], set[Path]]:
     """Task ids CI runs directly or through other tasks, and every file those tasks execute."""
     todo = sorted(ci_roots(tasks))
     seen: set[str] = set()
-    files: set[Path] = set(ci_files())
+    files: set[Path] = set()
+    for (
+        f
+    ) in (
+        ci_files()
+    ):  # the workflow or action file, and the scripts its steps run directly
+        referenced_scripts(f, files)
     while todo:
         tid = todo.pop()
         if tid in seen:
@@ -190,17 +199,38 @@ def reachable(tasks: dict[str, dict]) -> tuple[set[str], set[Path]]:
 
 # ── 1. tasks not called in CI ────────────────────────────────────────────────────────────────────
 
+# A task meant to run outside CI (hardware, cloud account, interactive, heavy local stack) says why in a header line.
+LOCAL_ONLY_TASK = re.compile(r'^#CI local-only:\s*(\S.*)$', re.M)
+
+
+def task_local_only(task: dict) -> str | None:
+    """Reason given by the task's `#CI local-only: <reason>` line, or None."""
+    path = Path(task['file'])
+    if not path.is_file():
+        return None
+    m = LOCAL_ONLY_TASK.search(path.read_text(encoding='utf-8', errors='replace'))
+    return m.group(1).strip() if m else None
+
 
 def cmd_tasks(strict: bool) -> int:
     tasks = load_tasks()
     called, _ = reachable(tasks)
-    missing = sorted(set(tasks) - called)
+    declared = {
+        tid: reason
+        for tid in set(tasks) - called
+        if (reason := task_local_only(tasks[tid]))
+    }
+    missing = sorted(set(tasks) - called - set(declared))
     print(
         f"{len(missing)} of {len(tasks)} mise tasks are not called by any CI workflow (directly or via another task):\n"
     )
-    width = max((len(t) for t in missing), default=0)
+    width = max((len(t) for t in [*missing, *declared]), default=0)
     for tid in missing:
         print(f"  {tid:<{width}}  {tasks[tid].get('description') or ''}")
+    if declared:
+        print(f"\n{len(declared)} more declare `#CI local-only`:\n")
+        for tid in sorted(declared):
+            print(f"  {tid:<{width}}  {declared[tid]}")
     return 1 if strict and missing else 0
 
 
@@ -346,7 +376,15 @@ class CargoRun:
         '--test-threads',
     }
 
-    def __init__(self, tokens: list[str]) -> None:
+    def __init__(
+        self,
+        tokens: list[str],
+        wrappers: frozenset[str] = frozenset(),
+        packages: frozenset[str] = frozenset(),
+    ) -> None:
+        """`wrappers`: shell functions that run `cargo test`; `packages`: workspace package names, which a wrapper
+        call passes as plain words (`run_x cosmian_kms_server <test>`), so they are packages, not test filters.
+        """
         for k, t in enumerate(
             tokens
         ):  # `| tee log` and redirections are not test filters
@@ -360,12 +398,13 @@ class CargoRun:
         self.filters: list[re.Pattern[str]] = []
         self.opaque_filter = False
         start, seen_cargo = 0, False
+        self.is_test_run = False  # False for prose that only mentions `--ignored`
         for k, t in enumerate(tokens):
             seen_cargo = (
                 seen_cargo or t == 'cargo'
             )  # `cargo +toolchain test`: tokens sit between the two words
-            if t == 'run_cargo_test' or (t == 'test' and seen_cargo):
-                start = k + 1
+            if t in wrappers or (t == 'test' and seen_cargo):
+                start, self.is_test_run = k + 1, True
                 break
         k = start
         while k < len(tokens):
@@ -374,6 +413,9 @@ class CargoRun:
             if t in ('-p', '--package'):
                 self.packages.add(value)
                 k += 2
+            elif t in packages:
+                self.packages.add(t)
+                k += 1
             elif t == '--test':
                 self.test_bin = value
                 k += 2
@@ -412,25 +454,21 @@ class CargoRun:
         return any(match(rx) for rx in self.filters)
 
 
-def command_parts(files: set[Path]) -> list[str]:
-    """Every shell command of `files`, with backslash continuations joined and `&&`, `||` and `;` split."""
-    parts = []
-    for f in sorted(files):
-        if not f.is_file():
+def line_parts(lines: list[str]) -> list[str]:
+    """Shell commands of `lines`, with backslash continuations joined and `&&`, `||` and `;` split."""
+    parts, buf = [], ''
+    for ln in lines:
+        if ln.rstrip().endswith('\\'):
+            buf += ln.rstrip().rstrip('\\').rstrip() + ' '
             continue
-        logical, buf = [], ''
-        for ln in call_lines(f):
-            buf += (
-                ln.rstrip('\\').rstrip() + ' '
-                if ln.rstrip().endswith('\\')
-                else ln + '\n'
-            )
-            if not ln.rstrip().endswith('\\'):
-                logical.append(buf)
-                buf = ''
-        for cmd in logical:
-            parts.extend(re.split(r'\n|&&|\|\||;', cmd))
+        parts.extend(re.split(r'&&|\|\||;', buf + ln))
+        buf = ''
     return parts
+
+
+def command_parts(files: set[Path]) -> list[str]:
+    """Every shell command of `files` (see `line_parts`)."""
+    return [p for f in sorted(files) if f.is_file() for p in line_parts(call_lines(f))]
 
 
 def tokens_of(part: str) -> list[str]:
@@ -440,12 +478,70 @@ def tokens_of(part: str) -> list[str]:
         return part.split()
 
 
-def cargo_runs(files: set[Path]) -> list[CargoRun]:
-    return [
-        CargoRun(tokens_of(part))
-        for part in command_parts(files)
-        if '--ignored' in part
+IGNORED_FLAG = re.compile(r'--(?:include-)?ignored\b')
+
+
+SHELL_FUNCTION = re.compile(
+    r'(?ms)^[ \t]*(\w+)[ \t]*\(\)[ \t]*\{[ \t]*\n(.*?)^[ \t]*\}'
+)
+CARGO_TEST = re.compile(r'\bcargo\s+(?:\+\S+\s+)?test\b')
+
+
+def cargo_test_wrappers(files: set[Path]) -> dict[str, bool]:
+    """Shell functions of `files` whose body runs `cargo test`, mapped to whether the body passes the ignored flag."""
+    wrappers: dict[str, bool] = {}
+    for f in sorted(files):
+        if not f.is_file():
+            continue
+        for name, body in SHELL_FUNCTION.findall(f.read_text(errors='replace')):
+            lines = [ln for ln in body.splitlines() if not NON_CALL_LINE.match(ln)]
+            parts = line_parts(lines)
+            if any(CARGO_TEST.search(p) for p in parts):
+                wrappers[name] = wrappers.get(name, False) or any(
+                    IGNORED_FLAG.search(p) for p in parts
+                )
+    return wrappers
+
+
+class QuotedTestNames:
+    """A PowerShell script that passes `--ignored` to cargo: it runs the tests it quotes by name or by `::` suffix
+    of the qualified name, in cargo argument arrays or `foreach` name lists. No PowerShell parsing.
+    """
+
+    NAME = re.compile(r'"([A-Za-z_]\w*(?:::\w+)*)"')
+
+    def __init__(self, text: str) -> None:
+        self.names = set(self.NAME.findall(text))
+
+    def covers(self, pkg: str, kind: str, qualified: str) -> bool:
+        return any(qualified == n or qualified.endswith('::' + n) for n in self.names)
+
+
+def cargo_runs(files: set[Path]) -> list[CargoRun | QuotedTestNames]:
+    """`cargo test ... --ignored` (or `--include-ignored`) runs of `files`, direct or through a shell function that
+    runs `cargo test` (e.g. `run_cargo_test <filter> --ignored`), plus the PowerShell scripts that pass the flag;
+    prose that only names the flag is no run."""
+    ps1_runs: list[CargoRun | QuotedTestNames] = [
+        QuotedTestNames(text)
+        for f in sorted(files)
+        if f.suffix == '.ps1'
+        and f.is_file()
+        and 'cargo' in (text := f.read_text(errors='replace')).lower()
+        and IGNORED_FLAG.search(text)
     ]
+    files = {f for f in files if f.suffix != '.ps1'}
+    wrappers = cargo_test_wrappers(files)
+    names, packages = frozenset(wrappers), frozenset(crate_packages().values())
+    runs = []
+    for part in command_parts(files):
+        toks = tokens_of(part)
+        run = CargoRun(toks, names, packages)
+        called = next((t for t in toks if t in names), None)
+        if run.is_test_run and (
+            IGNORED_FLAG.search(part) or (called and wrappers[called])
+        ):
+            runs.append(run)
+    return runs + ps1_runs
 
 
 def mise_files() -> set[Path]:
@@ -453,7 +549,9 @@ def mise_files() -> set[Path]:
     names = subprocess.check_output(
         ['git', 'ls-files', '.mise'], cwd=REPO, text=True
     ).split('\n')
-    return {REPO / n for n in names if n and Path(n).suffix in ('', '.sh', '.py')}
+    return {
+        REPO / n for n in names if n and Path(n).suffix in ('', '.sh', '.py', '.ps1')
+    }
 
 
 def crate_packages() -> dict[Path, str]:
@@ -472,12 +570,15 @@ def crate_packages() -> dict[Path, str]:
     return crates
 
 
-def cmd_ignored(strict: bool, ci_only: bool) -> int:
-    files = reachable(load_tasks())[1] if ci_only else mise_files()
-    runs = cargo_runs(files)
-    scope = 'reachable from CI' if ci_only else 'in the MISE scripts'
+# `local-only: <why>`: needs hardware, a cloud account or a person. `child of <test>`: spawned by that parent test.
+DECLARED_IGNORE = ('local-only:', 'child of ')
+IGNORE_HINT = re.compile(r'#\s*\[\s*ignore')
+
+
+def ignored_tests() -> list[tuple[str, str, str, str, str]]:
+    """(file:line, package, target kind, qualified name, reason) of every unconditionally `#[ignore]`d test."""
     crates = crate_packages()
-    uncovered, total = defaultdict(list), 0
+    out = []
     for rs in subprocess.check_output(
         ['git', 'ls-files', '*.rs'], cwd=REPO, text=True
     ).split():
@@ -485,23 +586,40 @@ def cmd_ignored(strict: bool, ci_only: bool) -> int:
         if not path.is_file():
             continue
         crate = crate_of(path, crates)
-        if not crate or '#' not in path.read_text(encoding='utf-8', errors='replace'):
-            continue
-        hits = ignored_in(path)
-        if not hits:
+        if not crate or not IGNORE_HINT.search(
+            path.read_text(encoding='utf-8', errors='replace')
+        ):
             continue
         crate_dir, pkg = crate
         file_mods, kind = module_path(path, crate_dir)
-        for inline_mods, fn, line, reason in hits:
-            total += 1
+        for inline_mods, fn, line, reason in ignored_in(path):
             qualified = '::'.join([*file_mods, *inline_mods, fn])
-            if not any(r.covers(pkg, kind, qualified) for r in runs):
-                uncovered[reason or '(no reason)'].append(
-                    f"{rs}:{line}  {pkg}  {qualified}"
-                )
+            out.append((f"{rs}:{line}", pkg, kind, qualified, reason))
+    return out
+
+
+def uncovered_ignored_tests(
+    runs: list[CargoRun | QuotedTestNames],
+) -> tuple[dict[str, list[str]], int, int]:
+    """Ignored tests no `run` executes, by reason; the total; how many are declared (DECLARED_IGNORE)."""
+    uncovered, total, declared = defaultdict(list), 0, 0
+    for loc, pkg, kind, qualified, reason in ignored_tests():
+        total += 1
+        if reason.startswith(DECLARED_IGNORE):
+            declared += 1
+        elif not any(r.covers(pkg, kind, qualified) for r in runs):
+            uncovered[reason or '(no reason)'].append(f"{loc}  {pkg}  {qualified}")
+    return uncovered, total, declared
+
+
+def cmd_ignored(strict: bool, ci_only: bool) -> int:
+    files = reachable(load_tasks())[1] if ci_only else mise_files()
+    scope = 'reachable from CI' if ci_only else 'in the MISE scripts'
+    uncovered, total, declared = uncovered_ignored_tests(cargo_runs(files))
     missing = sum(len(v) for v in uncovered.values())
     print(
-        f"{missing} of {total} #[ignore] Rust tests are not run by any `cargo test --ignored` {scope}:\n"
+        f"{missing} of {total} #[ignore] Rust tests are not run by any `cargo test --ignored` {scope}"
+        f" ({declared} declared `local-only:` or `child of`):\n"
     )
     for reason, items in sorted(uncovered.items(), key=lambda kv: -len(kv[1])):
         print(f"## {reason}  ({len(items)})")
@@ -674,8 +792,21 @@ def dead_shell_test_scripts() -> list[str]:
     ]
 
 
+def orphan_test_tasks(tasks: dict[str, dict], called: set[str]) -> list[str]:
+    """`test` and `test:*` tasks that CI never runs and that do not declare `#CI local-only`."""
+    return [
+        f"{tid}  ({tasks[tid].get('description') or ''})"
+        for tid in sorted(tasks)
+        if (tid == 'test' or tid.startswith('test:'))
+        and tid not in called
+        and not task_local_only(tasks[tid])
+    ]
+
+
 def cmd_suites(strict: bool) -> int:
-    files = reachable(load_tasks())[1]
+    tasks = load_tasks()
+    called, files = reachable(tasks)
+    ignored, _, _ = uncovered_ignored_tests(cargo_runs(files))
     sections = {
         'Rust integration targets (tests/*.rs) that no CI `cargo test` runs': orphan_rust_targets(
             cargo_test_runs(files)
@@ -685,6 +816,12 @@ def cmd_suites(strict: bool) -> int:
             python_test_coverage(files)
         ),
         'Shell test scripts (.mise/scripts/test) that no other file names': dead_shell_test_scripts(),
+        'test:* tasks that no CI job runs (else `#CI local-only: <reason>`)': orphan_test_tasks(
+            tasks, called
+        ),
+        '#[ignore] tests that no CI `cargo test --ignored` runs (else `local-only: <reason>`)': sorted(
+            f"{item}  [{reason}]" for reason, items in ignored.items() for item in items
+        ),
     }
     missing = 0
     for title, items in sections.items():

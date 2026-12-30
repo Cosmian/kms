@@ -235,6 +235,146 @@ class ShellScriptsTest(RepoTest):
         )
 
 
+class ReferencedScriptsTest(RepoTest):
+    def test_scripts_named_with_windows_separators_are_followed(self):
+        ps1 = self.add('.mise/scripts/windows/t.ps1', 'Invoke-Cargo @("test")\n')
+        action = self.add(
+            '.github/actions/legs/w/action.yml',
+            '# .\\.mise\\scripts\\windows\\gone.ps1\n'
+            'run: if ($fips) { .\\.mise\\scripts\\windows\\t.ps1 -Fips }\n',
+        )
+        self.assertEqual(cov.referenced_scripts(action, set()), {action, ps1})
+
+
+class LocalOnlyTasksTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+
+    def task(self, name: str, text: str) -> dict:
+        return {'file': str(write(self.dir, name, text)), 'description': name}
+
+    def test_marker_needs_a_reason_at_line_start(self):
+        self.assertEqual(
+            cov.task_local_only(
+                self.task('a', '#!/bin/sh\n#CI local-only: needs a Luna HSM\n')
+            ),
+            'needs a Luna HSM',
+        )
+        self.assertIsNone(cov.task_local_only(self.task('b', '#CI local-only:\n')))
+        self.assertIsNone(
+            cov.task_local_only(self.task('c', 'echo "#CI local-only: no"\n'))
+        )
+        self.assertIsNone(cov.task_local_only({'file': str(self.dir / 'missing')}))
+
+    def test_only_unmarked_test_tasks_ci_never_runs_are_orphans(self):
+        tasks = {
+            'test': self.task('root', 'run_test_leaves\n'),
+            'test:g:run': self.task('run', ''),
+            'test:g:idle': self.task('idle', ''),
+            'test:g:lab': self.task('lab', '#CI local-only: needs a lab HSM\n'),
+            'build:x': self.task('x', ''),
+        }
+        orphans = cov.orphan_test_tasks(tasks, called={'test:g:run'})
+        self.assertEqual([o.split()[0] for o in orphans], ['test', 'test:g:idle'])
+
+
+class IgnoredTestsTest(RepoTest):
+    def setUp(self):
+        super().setUp()
+        self.add('crate/a/Cargo.toml', '[package]\nname = "a"\nversion = "0.1.0"\n')
+        self.add(
+            'crate/a/src/lib.rs',
+            '#[cfg(test)]\nmod tests {\n'
+            '    #[test]\n    #[ignore = "needs a database"]\n    fn plain() {}\n'
+            '    #[test]\n    #[ignore = "local-only: needs a Luna HSM"]\n    fn hardware() {}\n'
+            '    #[test]\n    #[ignore = "child of tests::parent"]\n    fn child() {}\n'
+            '    #[test]\n    #[ignore = "needs a database"]\n    fn wired() {}\n'
+            '    #[test]\n    #[cfg_attr(windows, ignore)]\n    fn conditional() {}\n'
+            '}\n',
+        )
+        self.index()
+
+    def test_declared_and_wired_ignores_are_not_reported(self):
+        run = cov.CargoRun(
+            ['cargo', 'test', '-p', 'a', '--', '--ignored', 'tests::wired']
+        )
+        uncovered, total, declared = cov.uncovered_ignored_tests([run])
+        self.assertEqual((total, declared), (4, 2))
+        self.assertEqual(
+            {
+                reason: [i.split()[-1] for i in items]
+                for reason, items in uncovered.items()
+            },
+            {'needs a database': ['tests::plain']},
+        )
+
+    def test_prose_mentioning_ignored_is_not_a_run(self):
+        script = write(
+            self.root,
+            'ci.sh',
+            'x=1  # CI runs it without --ignored\n'
+            'cargo test -p a -- --ignored tests::wired\n'
+            'cargo test -p a --lib -- --include-ignored tests::child\n',
+        )
+        runs = cov.cargo_runs({script})
+        self.assertEqual(len(runs), 2)
+        uncovered, _, _ = cov.uncovered_ignored_tests(runs[:1])
+        self.assertEqual(
+            [i.split()[-1] for items in uncovered.values() for i in items],
+            ['tests::plain'],
+        )
+        self.assertTrue(runs[1].covers('a', 'lib', 'tests::child'))
+
+    def test_calls_of_cargo_test_functions_are_runs(self):
+        script = write(
+            self.root,
+            'ci.sh',
+            'run_t() {\n  cargo test -p a --lib -- "$@"\n}\n'
+            'run_ignored() {\n  # cargo test docs\n  cargo test -p "$1" --lib \\\n    -- --ignored "$2"\n}\n'
+            'not_cargo() {\n  # cargo test -- --ignored\n  echo cargo test\n}\n'
+            'run_t tests::plain --ignored --exact\n'
+            'run_t tests::wired\n'
+            'run_ignored a tests::child\n'
+            'not_cargo tests::hardware --ignored\n',
+        )
+        self.assertEqual(
+            cov.cargo_test_wrappers({script}), {'run_t': False, 'run_ignored': True}
+        )
+        covered = {
+            q
+            for q in ('tests::plain', 'tests::wired', 'tests::child', 'tests::hardware')
+            if any(r.covers('a', 'lib', q) for r in cov.cargo_runs({script}))
+        }
+        self.assertEqual(covered, {'tests::plain', 'tests::child'})
+
+    def test_powershell_script_runs_the_tests_it_quotes(self):
+        ps1 = write(
+            self.root,
+            'ci.ps1',
+            'Invoke-Cargo @("test", "-p", "a", "--",\n    "--ignored", "--exact", "tests::wired")\n'
+            'foreach ($t in @("plain")) { Invoke-Cargo @("test", "--", "--ignored", "tests::$t") }\n',
+        )
+        quiet = write(
+            self.root, 'quiet.ps1', 'Invoke-Cargo @("test", "--", "tests::plain")\n'
+        )
+        uncovered, _, _ = cov.uncovered_ignored_tests(cov.cargo_runs({ps1, quiet}))
+        self.assertEqual(uncovered, {})
+        uncovered, _, _ = cov.uncovered_ignored_tests(cov.cargo_runs({quiet}))
+        self.assertEqual(
+            sorted(i.split()[-1] for items in uncovered.values() for i in items),
+            ['tests::plain', 'tests::wired'],
+        )
+
+    def test_without_runs_every_undeclared_ignore_is_reported(self):
+        uncovered, _, _ = cov.uncovered_ignored_tests([])
+        self.assertEqual(
+            sorted(i.split()[-1] for items in uncovered.values() for i in items),
+            ['tests::plain', 'tests::wired'],
+        )
+
+
 class SuitesCommandTest(unittest.TestCase):
     def suites(self, strict: bool, rust_orphans: list[str]) -> int:
         with mock.patch.multiple(
@@ -246,6 +386,8 @@ class SuitesCommandTest(unittest.TestCase):
             orphan_vitest_configs=lambda files: [],
             python_test_coverage=lambda files: {},
             dead_shell_test_scripts=lambda: [],
+            uncovered_ignored_tests=lambda runs: ({}, 0, 0),
+            orphan_test_tasks=lambda tasks, called: [],
         ), contextlib.redirect_stdout(io.StringIO()):
             return cov.cmd_suites(strict)
 
