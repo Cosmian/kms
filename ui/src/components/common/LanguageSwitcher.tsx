@@ -39,7 +39,7 @@ const LanguageSwitcher: React.FC = () => {
         <Select
             value={current}
             loading={loading}
-            onChange={handleChange}
+            onSelect={handleChange}
             options={localeOptions}
             size="middle"
             variant="outlined"

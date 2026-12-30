@@ -93,8 +93,9 @@ export async function changeAppLocale(locale: SupportedLocale): Promise<boolean>
     if (requestId !== latestSwitchRequest) {
         return false;
     }
-    dayjs.locale(bundle.dayjsLocale);
     await i18n.changeLanguage(locale);
+    dayjs.locale(bundle.dayjsLocale);
+    persistLocalePreference(locale);
     return true;
 }
 
@@ -104,16 +105,24 @@ export async function changeAppLocale(locale: SupportedLocale): Promise<boolean>
  * the very first paint.
  */
 export async function initActiveLocale(): Promise<void> {
-    const detected = isSupportedLocale(i18n.language) ? i18n.language : "en";
-    const existing = loadedBundles.get(detected);
+    const existing = loadedBundles.get(initialDetectedLocale);
     if (existing) {
         dayjs.locale(existing.dayjsLocale);
+        persistLocalePreference(initialDetectedLocale);
         return;
     }
-    await changeAppLocale(detected);
+    await changeAppLocale(initialDetectedLocale);
 }
 
 const initialResources = Object.fromEntries([...loadedBundles.entries()].map(([locale, bundle]) => [locale, bundle.resources]));
+
+const persistLocalePreference = (locale: SupportedLocale): void => {
+    try {
+        window.localStorage?.setItem(LOCALE_STORAGE_KEY, locale);
+    } catch {
+        // Ignore storage quota or sandbox errors; the in-memory switch still succeeds.
+    }
+};
 
 i18n.use(LanguageDetector)
     .use(initReactI18next)
@@ -125,8 +134,9 @@ i18n.use(LanguageDetector)
         load: "all",
         detection: {
             // Prefer an explicit user choice, then the browser language.
+            // Persistence is handled best-effort in changeAppLocale after a bundle loads.
             order: ["localStorage", "navigator"],
-            caches: ["localStorage"],
+            caches: [],
             lookupLocalStorage: LOCALE_STORAGE_KEY,
             // Normalise every detected locale to one of the supported bundles.
             convertDetectedLanguage: resolveSupportedLocale,
@@ -141,3 +151,9 @@ i18n.use(LanguageDetector)
         },
         returnNull: false,
     });
+
+const initialDetectedLocale: SupportedLocale = isSupportedLocale(i18n.language) ? i18n.language : "en";
+if (!loadedBundles.has(initialDetectedLocale)) {
+    // Keep i18n.language aligned with a loaded bundle until initActiveLocale() loads the chunk.
+    void i18n.changeLanguage("en");
+}

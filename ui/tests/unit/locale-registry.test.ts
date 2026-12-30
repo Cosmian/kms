@@ -70,6 +70,20 @@ describe("lazy locale loading", () => {
         loadSpy.mockRestore();
         await changeAppLocale("en");
     });
+
+    test("commits in-memory locale switch even when localStorage.setItem throws", async () => {
+        await changeAppLocale("en");
+        const setSpy = vi.spyOn(window.localStorage, "setItem").mockImplementation(() => {
+            throw new DOMException("Quota exceeded", "QuotaExceededError");
+        });
+
+        expect(await changeAppLocale("fr")).toBe(true);
+        expect(getActiveLocale()).toBe("fr");
+        expect(i18n.language).toBe("fr");
+
+        setSpy.mockRestore();
+        await changeAppLocale("en");
+    });
 });
 
 describe("resolveSupportedLocale", () => {

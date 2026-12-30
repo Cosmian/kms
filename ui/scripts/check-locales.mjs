@@ -13,8 +13,42 @@ const ALLOWED_EMPTY_KEY_RE = /^objects(?:Revoke|Destroy|Activate)\.type(?:Certif
 const ALLOWED_OMITTED_VARS = new Set(["zh-CN:actions.keysExport.intro"]);
 
 const VAR_RE = /\{\{[^}]+\}\}/g;
-const CLOSE_TAG_RE = /<\/([a-zA-Z0-9]+)>/g;
+const CLOSE_TAG_RE = /<\/([a-zA-Z0-9]+)\s*>/g;
+const SELF_CLOSE_TAG_RE = /<([a-zA-Z0-9]+)(?:\s[^>]*)?\/>/g;
 const CURLY_QUOTE_RE = /[\u2018\u2019\u201c\u201d\u201e\u201f]/;
+const KNOWN_HTML_TAGS = new Set(["a", "b", "br", "code", "em", "i", "li", "ol", "p", "span", "strong", "sub", "sup", "u", "ul"]);
+
+/**
+ * Extracts and validates balanced <Trans> HTML tags while ignoring plain angle-bracket
+ * placeholders like `hsm::<model>::<slot>::<id>`.
+ */
+function parseTransTags(text, trackedTags) {
+    const stack = [];
+    const tags = [];
+    const tokenRe = /<(\/?)([a-zA-Z0-9]+)(?:\s[^<>]*?)?(\/?)>/g;
+    for (const match of text.matchAll(tokenRe)) {
+        const [, slash, name, selfClose] = match;
+        if (!trackedTags.has(name)) continue;
+        if (slash && selfClose) {
+            return { error: `malformed tag ${match[0]}` };
+        }
+        if (selfClose || name === "br") {
+            tags.push(`<${name}/>`);
+        } else if (slash) {
+            const top = stack.pop();
+            if (top !== name) {
+                return { error: `unexpected closing </${name}> (open: ${top ?? "none"})` };
+            }
+            tags.push(`<${name}>`);
+        } else {
+            stack.push(name);
+        }
+    }
+    if (stack.length > 0) {
+        return { error: `unclosed <${stack.join(">, <")}>` };
+    }
+    return { tags: tags.sort() };
+}
 
 function flatten(obj, prefix = "") {
     const entries = [];
@@ -129,10 +163,23 @@ for (const locale of registered) {
                 errors.push(`${locale}/${ns}.json -> ${key}: missing variable(s) ${omittedVars.join(", ")}`);
             }
 
-            const enTags = [...enValue.matchAll(CLOSE_TAG_RE)].map((m) => m[1]).sort();
-            const locTags = [...value.matchAll(CLOSE_TAG_RE)].map((m) => m[1]).sort();
-            if (enTags.join(",") !== locTags.join(",")) {
-                errors.push(`${locale}/${ns}.json -> ${key}: closing <Trans> tags [${locTags.join(", ")}] != en [${enTags.join(", ")}]`);
+            const trackedTags = new Set([
+                ...KNOWN_HTML_TAGS,
+                ...[...enValue.matchAll(CLOSE_TAG_RE)].map((m) => m[1]),
+                ...[...value.matchAll(CLOSE_TAG_RE)].map((m) => m[1]),
+                ...[...enValue.matchAll(SELF_CLOSE_TAG_RE)].map((m) => m[1]),
+                ...[...value.matchAll(SELF_CLOSE_TAG_RE)].map((m) => m[1]),
+            ]);
+            const enParsed = parseTransTags(enValue, trackedTags);
+            const locParsed = parseTransTags(value, trackedTags);
+            if (enParsed.error) {
+                errors.push(`en/${ns}.json -> ${key}: invalid <Trans> markup (${enParsed.error})`);
+            } else if (locParsed.error) {
+                errors.push(`${locale}/${ns}.json -> ${key}: invalid <Trans> markup (${locParsed.error})`);
+            } else if (enParsed.tags.join(",") !== locParsed.tags.join(",")) {
+                errors.push(
+                    `${locale}/${ns}.json -> ${key}: <Trans> tags [${locParsed.tags.join(", ")}] != en [${enParsed.tags.join(", ")}]`,
+                );
             }
         }
     }
