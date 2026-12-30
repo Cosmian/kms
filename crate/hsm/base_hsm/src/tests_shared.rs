@@ -920,6 +920,43 @@ pub fn rsa_oaep_encrypt(slot: &Arc<SlotManager>, digest: RsaOaepDigest) -> HResu
     Ok(())
 }
 
+/// RSA-OAEP encryption with an OAEP hash the token refuses fails with `expected_error` (a
+/// PKCS#11 return code name such as `CKR_ARGUMENTS_BAD`) and leaves no key on the slot.
+pub fn rsa_oaep_encrypt_rejected(
+    slot: &Arc<SlotManager>,
+    digest: RsaOaepDigest,
+    expected_error: &str,
+) -> HResult<()> {
+    log_init(None);
+    let session = slot.open_session(true)?;
+    let sk_id = test_object_id();
+    let pk_id = sk_id.clone() + "_pk";
+    let (sk, pk) = session.generate_rsa_key_pair(
+        sk_id.as_bytes(),
+        pk_id.as_bytes(),
+        RsaKeySize::Rsa2048,
+        true,
+        None,
+    )?;
+    let algorithm = match digest {
+        RsaOaepDigest::SHA1 => HsmEncryptionAlgorithm::RsaOaepSha1,
+        RsaOaepDigest::SHA256 => HsmEncryptionAlgorithm::RsaOaepSha256,
+    };
+    let result = session.encrypt(pk, algorithm, b"Hello, World!", None);
+    session.destroy_object(sk)?;
+    session.destroy_object(pk)?;
+    let Err(error) = result else {
+        return Err(HError::Default(format!(
+            "RSA-OAEP {digest:?} encryption succeeded, expected {expected_error}"
+        )));
+    };
+    assert!(
+        error.to_string().contains(expected_error),
+        "expected {expected_error}, got: {error}"
+    );
+    Ok(())
+}
+
 pub fn aes_gcm_encrypt(slot: &Arc<SlotManager>) -> HResult<()> {
     log_init(None);
     let session = slot.open_session(true)?;

@@ -1183,7 +1183,7 @@ impl Session {
             RsaOaepDigest::SHA1 => (CKM_SHA_1, CKG_MGF1_SHA1),
             RsaOaepDigest::SHA256 => (CKM_SHA256, CKG_MGF1_SHA256),
         };
-        // SoftHSM2 requires a non-null empty label; AWS CloudHSM requires NULL.
+        // Empty OAEP label: see `RsaCapabilities::oaep_requires_source_data_ptr`.
         let mut oaep_label = 0_u8;
         let source_data = if self.hsm_capabilities().rsa.oaep_requires_source_data_ptr {
             (&raw mut oaep_label).cast::<std::ffi::c_void>()

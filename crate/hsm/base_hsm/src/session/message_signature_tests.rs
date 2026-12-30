@@ -274,7 +274,6 @@ impl HsmProvider for V3AdapterProvider {
                 ..AesCapabilities::default()
             },
             rsa: RsaCapabilities {
-                oaep_requires_source_data_ptr: true,
                 supports_oaep_key_wrap: false,
                 ..RsaCapabilities::default()
             },

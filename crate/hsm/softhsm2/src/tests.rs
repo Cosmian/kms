@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use cosmian_kms_base_hsm::{
-    HResult,
+    HResult, RsaOaepDigest,
     hsm_capabilities::{HsmCapabilities, HsmProvider},
     test_helpers::{get_hsm_password, get_hsm_slot_id},
     tests_shared as shared,
@@ -55,10 +55,8 @@ fn test_hsm_softhsm2_all() -> HResult<()> {
     shared::generate_ec_keypair(&slot)?;
     shared::rsa_key_wrap(&slot, shared::TEST_RSA_OAEP_DIGEST)?;
     shared::rsa_pkcs_encrypt(&slot)?;
-    // `rsa_oaep_encrypt` is deliberately NOT called here: SoftHSM2 rejects CKM_RSA_PKCS_OAEP
-    // with explicit mechanism parameters (CKR_ARGUMENTS_BAD, return code 7) — see the
-    // comment above `concurrent_sign_does_not_degrade`. Its standalone test fails the same
-    // way on this build.
+    // RSA-OAEP runs in the standalone tests below: SoftHSM2 accepts it only with SHA-1, which
+    // the FIPS build refuses.
     shared::aes_gcm_encrypt_token_without_iv_generation(&slot)?;
     shared::aes_key_wrap(&slot, cfg.slot_id_for_tests)?;
     shared::aes_cbc_encrypt(&slot)?;
@@ -72,12 +70,6 @@ fn test_hsm_softhsm2_all() -> HResult<()> {
     shared::rsa_pss_sign_all_algorithms(&slot)?;
     shared::ecdsa_sign_all_curves_and_hashes(&slot)?;
     shared::eddsa_sign_all_curves(&slot)?;
-    // SoftHSM2 2.6.1 rejects CKM_RSA_PKCS_OAEP with explicit mechanism parameters
-    // (CKR_ARGUMENTS_BAD/return code 7) regardless of the OAEP hash/MGF digest
-    // requested — confirmed for both SHA-256 (see resident_rsa2048_encrypt_oaep_sha256
-    // manifest) and SHA-1 (see resident_rsa2048_encrypt_oaep_sha1 manifest) on this
-    // SoftHSM2 build. `multi_threaded_rsa` uses RSA-OAEP encrypt/decrypt, so it is
-    // skipped entirely here rather than gated by FIPS variant.
     shared::concurrent_sign_does_not_degrade(&slot)?;
     shared::get_key_metadata(&slot)?;
     shared::key_usage_attributes(&slot)?;
@@ -141,25 +133,38 @@ fn test_hsm_softhsm2_sensitive_aes_key_without_sensitive_attribute() -> HResult<
     shared::generate_aes_key(&slot)
 }
 
+/// RSA-OAEP-SHA1 encrypt/decrypt with an empty label. Regression test: `SoftHSM2`
+/// (`MechParamCheckRSAPKCSOAEP`, 2.6.1 and 2.7.0) requires `pSourceData == NULL` for an empty
+/// label and returned `CKR_ARGUMENTS_BAD` to the non-NULL pointer the KMS sent. `SoftHSM2`
+/// accepts OAEP only with SHA-1, which the FIPS build refuses, hence non-fips only.
+#[cfg(feature = "non-fips")]
 #[test]
 #[ignore = "Requires Linux, SoftHSM2 library, and HSM environment"]
 fn test_hsm_softhsm2_rsa_oaep_encrypt() -> HResult<()> {
     let slot = shared::instantiate_and_get_slot::<SofthsmCapabilityProvider>(&cfg()?)?;
-    shared::rsa_oaep_encrypt(&slot, shared::TEST_RSA_OAEP_DIGEST)
+    shared::rsa_oaep_encrypt(&slot, RsaOaepDigest::SHA1)
 }
-// SoftHSM2 FIPS rejects RSA-OAEP-SHA256 (multi_threaded_rsa uses
-// TEST_RSA_OAEP_DIGEST = SHA256 in FIPS), so gate behind non-fips where the
-// digest is SHA1 (supported).
+
+/// `SoftHSM2` accepts RSA-OAEP only with `hashAlg = CKM_SHA_1` and `mgf = CKG_MGF1_SHA1`: SHA-256
+/// is refused by the token itself (`CKR_ARGUMENTS_BAD`), in both builds.
+#[test]
+#[ignore = "Requires Linux, SoftHSM2 library, and HSM environment"]
+fn test_hsm_softhsm2_rsa_oaep_sha256_rejected() -> HResult<()> {
+    let slot = shared::instantiate_and_get_slot::<SofthsmCapabilityProvider>(&cfg()?)?;
+    shared::rsa_oaep_encrypt_rejected(&slot, RsaOaepDigest::SHA256, "CKR_ARGUMENTS_BAD")
+}
+
+/// RSA-OAEP from several threads: SHA-1 only on `SoftHSM2` (see `test_hsm_softhsm2_rsa_oaep_encrypt`).
 #[cfg(feature = "non-fips")]
 #[test]
 #[ignore = "Requires Linux, SoftHSM2 library, and HSM environment"]
 fn test_hsm_softhsm2_multi_threaded_rsa_encrypt_decrypt_test() -> HResult<()> {
     let slot = shared::instantiate_and_get_slot::<SofthsmCapabilityProvider>(&cfg()?)?;
-    shared::multi_threaded_rsa(&slot, shared::TEST_RSA_OAEP_DIGEST, 4)
+    shared::multi_threaded_rsa(&slot, RsaOaepDigest::SHA1, 4)
 }
 
 #[test]
-#[ignore = "Requires Linux, SoftHSM2 library, and HSM environment"]
+#[ignore = "local-only: debug replay of a test_hsm_softhsm2_all step, which CI runs"]
 fn test_hsm_softhsm2_search_incompatible_key() -> HResult<()> {
     let config = &cfg()?;
     let hsm = shared::instantiate::<SofthsmCapabilityProvider>(config)?;
@@ -167,7 +172,7 @@ fn test_hsm_softhsm2_search_incompatible_key() -> HResult<()> {
 }
 
 #[test]
-#[ignore = "Requires Linux, SoftHSM2 library, and HSM environment"]
+#[ignore = "local-only: debug replay of a test_hsm_softhsm2_all step, which CI runs"]
 fn test_hsm_softhsm2_destroy_all() -> HResult<()> {
     let slot = shared::instantiate_and_get_slot::<SofthsmCapabilityProvider>(&cfg()?)?;
     shared::destroy_all(&slot)

@@ -119,7 +119,7 @@ impl Session {
         wrapped: &[u8],
     ) -> HResult<CK_OBJECT_HANDLE> {
         let mut wrapped = wrapped.to_vec();
-        // Empty OAEP label: SoftHSM2 requires a non-null source pointer, AWS CloudHSM NULL.
+        // Empty OAEP label: see `RsaCapabilities::oaep_requires_source_data_ptr`.
         let mut oaep_label = 0_u8;
         let source_data = if self.hsm_capabilities().rsa.oaep_requires_source_data_ptr {
             (&raw mut oaep_label).cast::<std::ffi::c_void>()
