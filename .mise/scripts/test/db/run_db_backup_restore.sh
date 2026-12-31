@@ -803,7 +803,7 @@ spock_start() {
 spock_replicate_tables() {
   spock_sql "$1" "SELECT spock.repset_add_all_tables('default', ARRAY['public'])" >/dev/null
   spock_sql "$1" "SELECT spock.repset_remove_table('default', 'cluster_nodes')" >/dev/null
-  spock_sql "$1" "SELECT spock.repset_remove_table('default', 'object_creation_conflicts') WHERE to_regclass('public.object_creation_conflicts') IS NOT NULL" >/dev/null
+  spock_sql "$1" "SELECT spock.repset_remove_table('default', t) FROM to_regclass('public.object_creation_conflicts') AS t WHERE t IS NOT NULL" >/dev/null
   spock_sql "$1" "ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_apply_function = spock.delta_apply)"
 }
 
