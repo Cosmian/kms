@@ -1948,7 +1948,7 @@
     },
     "covercryptAccessStructure": {
         "title": "Editar estructura de acceso de Covercrypt",
-        "intro": "Renueve las claves (Re-Key), depure las claves antiguas o modifique la estructura de acceso de un par de claves maestras de Covercrypt.",
+        "intro": "Renueve las claves (Re-Key), depure las claves antiguas o modifique las dimensiones y los atributos de la estructura de acceso de un par de claves maestras de Covercrypt. El servidor actualiza las claves de usuario.",
         "masterSecretKeyId": "ID de la clave secreta maestra",
         "masterSecretKeyIdHelp": "Identificador único de la clave secreta maestra de Covercrypt",
         "enterMasterSecretKeyId": "Introducir el ID de la clave secreta maestra",
