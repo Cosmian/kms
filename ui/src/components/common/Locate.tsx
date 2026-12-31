@@ -22,8 +22,16 @@ import {
 import { getNoTTLVRequest, postNoTTLVRequest, sendKmipRequest } from "../../utils/utils";
 import * as wasm from "../../wasm/pkg";
 import { LocateDetailPanel, type LocateLifecycleHandlers } from "../locate/LocateDetailPanel";
+import { LocateLifecycleDialog, type PendingLifecycleDialog } from "../locate/LocateLifecycleDialog";
 import { LocateResultsTable } from "../locate/LocateResultsTable";
-import { type LocateObjectRow, type LocatePanelTab, normalizeLocateState, rowToObjectSummary } from "../locate/locateTypes";
+import {
+    type LocateObjectRow,
+    type LocatePanelTab,
+    isObjectDisabled,
+    normalizeLocateState,
+    pairedKeyUid,
+    rowToObjectSummary,
+} from "../locate/locateTypes";
 
 /** Structured outcome of a Locate run — rendered through i18n (avoids string-splicing display text). */
 type LocateResult = { kind: "located"; count: number } | { kind: "message"; text: string } | { kind: "error"; text: string };
@@ -41,6 +49,7 @@ const ENRICH_ATTRIBUTE_KEYS_FALLBACK: string[] = [
     "state",
     "tags",
     "user_tags",
+    "vendor_attributes",
     "cryptographic_algorithm",
     "cryptographic_length",
     "key_format_type",
@@ -58,12 +67,16 @@ const ENRICH_ATTRIBUTE_KEYS_FALLBACK: string[] = [
     "rotate_generation",
 ];
 
+function withRequiredEnrichKeys(keys: string[]): string[] {
+    return Array.from(new Set([...keys, "vendor_attributes", "public_key_id", "private_key_id", "certificate_id"]));
+}
+
 function getEnrichAttributeKeys(): string[] {
     if (_enrichAttributeKeysCache === null || _enrichAttributeKeysCache.length === 0) {
         try {
             const keys = wasm.get_locate_enrich_attribute_keys();
             if (Array.isArray(keys) && keys.length > 0) {
-                _enrichAttributeKeysCache = keys as string[];
+                _enrichAttributeKeysCache = withRequiredEnrichKeys(keys as string[]);
             }
         } catch {
             // WASM not ready yet; will retry on next call
@@ -153,6 +166,8 @@ const LocateForm: React.FC = () => {
     const [panelVerb, setPanelVerb] = useState<CryptoVerb | undefined>(undefined);
     const [panelHandoff, setPanelHandoff] = useState<StudioHandoff | null>(null);
     const [refreshVersion, setRefreshVersion] = useState(0);
+    const [pendingDialog, setPendingDialog] = useState<PendingLifecycleDialog | null>(null);
+    const [rekeyNewUidBySource, setRekeyNewUidBySource] = useState<Record<string, string>>({});
     const enrichAbortRef = useRef<AbortController | null>(null);
 
     // How to fetch the next Locate batch of the current search, and from which offset.
@@ -218,7 +233,7 @@ const LocateForm: React.FC = () => {
         try {
             const keys = wasm.get_locate_enrich_attribute_keys();
             if (Array.isArray(keys) && keys.length > 0) {
-                _enrichAttributeKeysCache = keys as string[];
+                _enrichAttributeKeysCache = withRequiredEnrichKeys(keys as string[]);
             }
         } catch {
             /* ignore if WASM not ready; fallback constant will be used */
@@ -712,6 +727,55 @@ const LocateForm: React.FC = () => {
         [serverUrl],
     );
 
+    const handleConfirmRekey = useCallback(
+        async (row: LocateObjectRow): Promise<string | null> => {
+            const isSym = (row.attributes?.ObjectType ?? row.meta?.object_type) === "SymmetricKey";
+            const req = isSym ? wasm.rekey_ttlv_request(row.object_id) : wasm.rekey_keypair_ttlv_request(row.object_id);
+            const respStr = await sendKmipRequest(req, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
+            let newUid: string | null = null;
+            if (respStr) {
+                if (isSym) {
+                    const parsed = (await wasm.parse_rekey_ttlv_response(respStr)) as { UniqueIdentifier?: string };
+                    newUid = parsed?.UniqueIdentifier ?? null;
+                } else {
+                    const parsed = (await wasm.parse_rekey_keypair_ttlv_response(respStr)) as {
+                        PrivateKeyUniqueIdentifier?: string;
+                    };
+                    newUid = parsed?.PrivateKeyUniqueIdentifier ?? null;
+                }
+            }
+            const paired = pairedKeyUid(row);
+            await handleRefreshRow(row.object_id);
+            if (paired) await handleRefreshRow(paired);
+            if (newUid) await handleRefreshRow(newUid);
+            setResult({ kind: "message", text: t("actionCompleted") });
+            return newUid;
+        },
+        [handleRefreshRow, serverUrl, t],
+    );
+
+    const handleConfirmRevoke = useCallback(
+        async (row: LocateObjectRow, reasonCode: string, reasonMessage: string) => {
+            const req = wasm.revoke_ttlv_request(row.object_id, reasonMessage, reasonCode);
+            await sendKmipRequest(req, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
+            const paired = pairedKeyUid(row);
+            await handleRefreshRow(row.object_id);
+            if (paired) await handleRefreshRow(paired);
+            setResult({ kind: "message", text: t("actionCompleted") });
+        },
+        [handleRefreshRow, serverUrl, t],
+    );
+
+    const handleConfirmDestroy = useCallback(
+        async (row: LocateObjectRow) => {
+            await sendKmipRequest(wasm.destroy_ttlv_request(row.object_id, true), serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
+            setObjects((prev) => (prev ? prev.filter((r) => r.object_id !== row.object_id) : prev));
+            setSelectedUid((prev) => (prev === row.object_id ? null : prev));
+            setResult({ kind: "message", text: t("objectDestroyed") });
+        },
+        [serverUrl, t],
+    );
+
     const lifecycleHandlers: LocateLifecycleHandlers = useMemo(
         () => ({
             onActivate: async (uid: string) => {
@@ -720,7 +784,7 @@ const LocateForm: React.FC = () => {
                 setResult({ kind: "message", text: t("actionCompleted") });
             },
             onToggleDisable: async (row: LocateObjectRow) => {
-                const path = row.state === "Active" ? "/keys/disable" : "/keys/enable";
+                const path = isObjectDisabled(row.meta) ? "/keys/enable" : "/keys/disable";
                 await postNoTTLVRequest(path, { unique_identifier: row.object_id }, serverUrl);
                 await handleRefreshRow(row.object_id);
                 setResult({ kind: "message", text: t("actionCompleted") });
@@ -732,40 +796,8 @@ const LocateForm: React.FC = () => {
                 await handleRefreshRow(row.object_id);
                 setResult({ kind: "message", text: t("actionCompleted") });
             },
-            onRekey: async (row: LocateObjectRow): Promise<string | null> => {
-                const isSym = (row.attributes?.ObjectType ?? row.meta?.object_type) === "SymmetricKey";
-                const req = isSym ? wasm.rekey_ttlv_request(row.object_id) : wasm.rekey_keypair_ttlv_request(row.object_id);
-                const respStr = await sendKmipRequest(req, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
-                let newUid: string | null = null;
-                if (respStr) {
-                    if (isSym) {
-                        const parsed = (await wasm.parse_rekey_ttlv_response(respStr)) as { UniqueIdentifier?: string };
-                        newUid = parsed?.UniqueIdentifier ?? null;
-                    } else {
-                        const parsed = (await wasm.parse_rekey_keypair_ttlv_response(respStr)) as {
-                            PrivateKeyUniqueIdentifier?: string;
-                        };
-                        newUid = parsed?.PrivateKeyUniqueIdentifier ?? null;
-                    }
-                }
-                await handleRefreshRow(row.object_id);
-                if (newUid) {
-                    await handleRefreshRow(newUid);
-                }
-                setResult({ kind: "message", text: t("actionCompleted") });
-                return newUid;
-            },
-            onRevoke: async (uid: string) => {
-                const req = wasm.revoke_ttlv_request(uid, "User-initiated revoke", "unspecified");
-                await sendKmipRequest(req, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
-                await handleRefreshRow(uid);
-                setResult({ kind: "message", text: t("actionCompleted") });
-            },
-            onDestroy: async (uid: string) => {
-                await sendKmipRequest(wasm.destroy_ttlv_request(uid, true), serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
-                setObjects((prev) => (prev ? prev.filter((r) => r.object_id !== uid) : prev));
-                setSelectedUid((prev) => (prev === uid ? null : prev));
-                setResult({ kind: "message", text: t("objectDestroyed") });
+            onOpenDialog: (kind, row) => {
+                setPendingDialog({ kind, row });
             },
             onRefreshRow: handleRefreshRow,
         }),
@@ -1083,6 +1115,7 @@ const LocateForm: React.FC = () => {
                                         </Splitter.Panel>
                                         <Splitter.Panel defaultSize="42%" min={320} max={520}>
                                             <LocateDetailPanel
+                                                key={selectedRow.object_id}
                                                 row={selectedRow}
                                                 activeTab={activeTab}
                                                 onTabChange={setActiveTab}
@@ -1096,6 +1129,7 @@ const LocateForm: React.FC = () => {
                                                 onInspectUid={handleInspectUid}
                                                 lifecycle={lifecycleHandlers}
                                                 refreshVersion={refreshVersion}
+                                                rekeyNewUid={rekeyNewUidBySource[selectedRow.object_id] ?? null}
                                             />
                                         </Splitter.Panel>
                                     </Splitter>
@@ -1126,6 +1160,7 @@ const LocateForm: React.FC = () => {
                                     >
                                         {selectedRow && (
                                             <LocateDetailPanel
+                                                key={selectedRow.object_id}
                                                 row={selectedRow}
                                                 activeTab={activeTab}
                                                 onTabChange={setActiveTab}
@@ -1139,11 +1174,25 @@ const LocateForm: React.FC = () => {
                                                 onInspectUid={handleInspectUid}
                                                 lifecycle={lifecycleHandlers}
                                                 refreshVersion={refreshVersion}
+                                                rekeyNewUid={rekeyNewUidBySource[selectedRow.object_id] ?? null}
                                             />
                                         )}
                                     </Drawer>
                                 </>
                             )}
+                            <LocateLifecycleDialog
+                                dialog={pendingDialog}
+                                onClose={() => setPendingDialog(null)}
+                                onConfirmRekey={handleConfirmRekey}
+                                onConfirmRevoke={handleConfirmRevoke}
+                                onConfirmDestroy={handleConfirmDestroy}
+                                onRekeyCompleted={(sourceUid, newUid) => {
+                                    if (newUid) {
+                                        setRekeyNewUidBySource((prev) => ({ ...prev, [sourceUid]: newUid }));
+                                    }
+                                }}
+                                onFeedback={(msg) => setResult({ kind: "error", text: msg })}
+                            />
                         </div>
                     </Card>
                 </div>

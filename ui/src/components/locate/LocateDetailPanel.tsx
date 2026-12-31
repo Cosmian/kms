@@ -1,5 +1,5 @@
 import { CloseOutlined, CopyOutlined, EllipsisOutlined } from "@ant-design/icons";
-import { Alert, Button, Checkbox, Descriptions, Form, InputNumber, Popconfirm, Spin, Table, Tabs, Tag, message } from "antd";
+import { Alert, Button, Checkbox, Descriptions, Form, InputNumber, Spin, Table, Tabs, Tag, message } from "antd";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
@@ -10,15 +10,19 @@ import { getNoTTLVRequest, sendKmipRequest } from "../../utils/utils";
 import * as wasm from "../../wasm/pkg";
 import HashMapDisplay from "../common/HashMapDisplay";
 import CryptoActionPanel from "../crypto/CryptoActionPanel";
+import type { LifecycleDialogKind } from "./LocateLifecycleDialog";
 import {
+    canDestroyRow,
     formatLocateUnixDate,
+    isObjectDisabled,
     isPreActiveState,
     normalizeLocateState,
+    resolveDisableToggleAction,
     resolveExportPath,
+    revokeModeForRow,
     rowToObjectSummary,
     stateI18nKey,
     stateTagColor,
-    supportsDisableEnable,
     supportsRotationOrRekey,
     type LocateObjectRow,
     type LocatePanelTab,
@@ -35,9 +39,7 @@ export interface LocateLifecycleHandlers {
     onActivate: (uid: string) => Promise<void>;
     onToggleDisable: (row: LocateObjectRow) => Promise<void>;
     onToggleArchive: (row: LocateObjectRow) => Promise<void>;
-    onRekey: (row: LocateObjectRow) => Promise<string | null>;
-    onRevoke: (uid: string) => Promise<void>;
-    onDestroy: (uid: string) => Promise<void>;
+    onOpenDialog: (kind: LifecycleDialogKind, row: LocateObjectRow) => void;
     onRefreshRow: (uid: string) => Promise<void>;
 }
 
@@ -55,6 +57,7 @@ interface LocateDetailPanelProps {
     onInspectUid: (uid: string) => void;
     lifecycle: LocateLifecycleHandlers;
     refreshVersion: number;
+    rekeyNewUid?: string | null;
 }
 
 const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
@@ -71,6 +74,7 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
     onInspectUid,
     lifecycle,
     refreshVersion,
+    rekeyNewUid,
 }) => {
     const { t } = useTranslation("locate");
     const navigate = useNavigate();
@@ -78,9 +82,13 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
 
     const objectSummary = useMemo(() => rowToObjectSummary(row), [row]);
     const isArchived = row.meta?.archive_date != null;
+    const isDisabled = isObjectDisabled(row.meta);
     const exportPath = useMemo(() => resolveExportPath(row, isFips), [row, isFips]);
-    const canDisableEnable = supportsDisableEnable(row);
+    const disableToggleAction = resolveDisableToggleAction(row);
     const canRotateOrRekey = useMemo(() => supportsRotationOrRekey(row, isFips), [row, isFips]);
+    const revokeMode = revokeModeForRow(row);
+    const destroyAllowed = canDestroyRow(row);
+    const alreadyEnrolled = Boolean(row.meta?.rotate_name);
 
     // Attributes tab state (cancelled via AbortController on selection change or unmount)
     const [attributesLoading, setAttributesLoading] = useState(false);
@@ -101,22 +109,24 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
     const [rotationSaving, setRotationSaving] = useState(false);
     const [rotationFeedback, setRotationFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-    // Lifecycle tab state
+    // Lifecycle tab state (panel is keyed by row.object_id, so switching keys resets state cleanly)
     const [busyAction, setBusyAction] = useState<string | null>(null);
     const [lifecycleFeedback, setLifecycleFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
-    const [rekeyNewUid, setRekeyNewUid] = useState<string | null>(null);
     const currentUidRef = useRef(row.object_id);
     currentUidRef.current = row.object_id;
 
-    // Reset per-object transient UI when UID changes
+    // Sync initial rotation metadata when an unenriched row finishes loading, without wiping feedback banners.
+    const syncedInitialMetaRef = useRef(row.meta !== undefined);
     useEffect(() => {
-        setLifecycleFeedback(null);
-        setRotationFeedback(null);
-        setRekeyNewUid(null);
-        setEnrollKeyset(Boolean(row.meta?.rotate_name));
-        setRotateIntervalInput(row.meta?.rotate_interval ?? null);
-        setRotateOffsetInput(row.meta?.rotate_offset ?? null);
-    }, [row.object_id, row.meta?.rotate_name, row.meta?.rotate_interval, row.meta?.rotate_offset]);
+        if (!syncedInitialMetaRef.current && row.meta !== undefined) {
+            syncedInitialMetaRef.current = true;
+            setEnrollKeyset(Boolean(row.meta.rotate_name));
+            setRotateIntervalInput((row.meta.rotate_interval as number | undefined) ?? null);
+            setRotateOffsetInput((row.meta.rotate_offset as number | undefined) ?? null);
+        } else if (row.meta?.rotate_name) {
+            setEnrollKeyset(true);
+        }
+    }, [row.meta]);
 
     // Load full attributes when Attributes tab is active
     useEffect(() => {
@@ -238,18 +248,17 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
         setRotationSaving(true);
         setRotationFeedback(null);
         try {
-            if (enrollKeyset) {
-                await sendKmipRequest(wasm.set_rotate_name_ttlv_request(uidAtStart, uidAtStart), serverUrl, {
+            if (!alreadyEnrolled && enrollKeyset) {
+                const cleanName = uidAtStart.includes("@") ? uidAtStart.split("@")[0] : uidAtStart;
+                await sendKmipRequest(wasm.set_rotate_name_ttlv_request(uidAtStart, cleanName), serverUrl, {
                     timeoutMs: DETAIL_TIMEOUT_MS,
                 });
             }
-            if (rotateIntervalInput != null) {
-                await sendKmipRequest(wasm.set_rotate_interval_ttlv_request(uidAtStart, BigInt(rotateIntervalInput)), serverUrl, {
-                    timeoutMs: DETAIL_TIMEOUT_MS,
-                });
-            }
-            if (rotateOffsetInput != null) {
-                await sendKmipRequest(wasm.set_rotate_offset_ttlv_request(uidAtStart, BigInt(rotateOffsetInput)), serverUrl, {
+            await sendKmipRequest(wasm.set_rotate_interval_ttlv_request(uidAtStart, BigInt(rotateIntervalInput ?? 0)), serverUrl, {
+                timeoutMs: DETAIL_TIMEOUT_MS,
+            });
+            if (rotateOffsetInput != null || row.meta?.rotate_offset != null) {
+                await sendKmipRequest(wasm.set_rotate_offset_ttlv_request(uidAtStart, BigInt(rotateOffsetInput ?? 0)), serverUrl, {
                     timeoutMs: DETAIL_TIMEOUT_MS,
                 });
             }
@@ -266,7 +275,17 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                 setRotationSaving(false);
             }
         }
-    }, [enrollKeyset, lifecycle, rotateIntervalInput, rotateOffsetInput, row.object_id, serverUrl, t]);
+    }, [
+        alreadyEnrolled,
+        enrollKeyset,
+        lifecycle,
+        rotateIntervalInput,
+        rotateOffsetInput,
+        row.meta?.rotate_offset,
+        row.object_id,
+        serverUrl,
+        t,
+    ]);
 
     const accessColumns = useMemo(
         () => [
@@ -312,6 +331,11 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                         <Tag color={stateTagColor(row.state)} className="m-0">
                             {t(stateI18nKey(row.state))}
                         </Tag>
+                        {isDisabled && (
+                            <Tag color="volcano" className="m-0" data-testid="locate-panel-disabled-tag">
+                                {t("storage.disabled")}
+                            </Tag>
+                        )}
                         {isArchived && (
                             <Tag color="purple" className="m-0" data-testid="locate-panel-archived-tag">
                                 {t("storage.archived")}
@@ -439,8 +463,21 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                                             />
                                         )}
                                         <Form layout="vertical" size="small">
-                                            <Form.Item className="mb-2">
-                                                <Checkbox checked={enrollKeyset} onChange={(e) => setEnrollKeyset(e.target.checked)}>
+                                            <Form.Item
+                                                className="mb-2"
+                                                extra={
+                                                    alreadyEnrolled
+                                                        ? t("workspace.rotation.enrolledLockedHint", {
+                                                              name: String(row.meta?.rotate_name),
+                                                          })
+                                                        : undefined
+                                                }
+                                            >
+                                                <Checkbox
+                                                    checked={alreadyEnrolled || enrollKeyset}
+                                                    disabled={alreadyEnrolled}
+                                                    onChange={(e) => setEnrollKeyset(e.target.checked)}
+                                                >
                                                     {t("workspace.rotation.enrollKeyset")}
                                                 </Checkbox>
                                             </Form.Item>
@@ -448,6 +485,7 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                                                 <InputNumber
                                                     min={0}
                                                     className="w-full"
+                                                    aria-label={t("workspace.rotation.intervalInput")}
                                                     value={rotateIntervalInput}
                                                     onChange={(v) => setRotateIntervalInput(v)}
                                                     data-testid="locate-rotation-interval-input"
@@ -457,6 +495,7 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                                                 <InputNumber
                                                     min={0}
                                                     className="w-full"
+                                                    aria-label={t("workspace.rotation.offsetInput")}
                                                     value={rotateOffsetInput}
                                                     onChange={(v) => setRotateOffsetInput(v)}
                                                     data-testid="locate-rotation-offset-input"
@@ -518,11 +557,13 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                         label: <span data-testid="locate-tab-lifecycle">{t("workspace.tabs.lifecycle")}</span>,
                         children: (
                             <div className="space-y-4 pt-1">
-                                {lifecycleFeedback && (
+                                {(lifecycleFeedback || rekeyNewUid) && (
                                     <Alert
-                                        type={lifecycleFeedback.type}
+                                        type={lifecycleFeedback?.type ?? "success"}
                                         showIcon
-                                        message={lifecycleFeedback.text}
+                                        message={
+                                            lifecycleFeedback?.text ?? t("workspace.lifecycle.rekeyCreated", { uid: rekeyNewUid ?? "" })
+                                        }
                                         data-testid="locate-lifecycle-feedback"
                                         action={
                                             rekeyNewUid ? (
@@ -552,18 +593,16 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                                         </Button>
                                     )}
 
-                                    {canDisableEnable && (
+                                    {disableToggleAction && (
                                         <Button
                                             size="small"
                                             loading={busyAction === "disable-enable"}
                                             data-testid={
-                                                normalizeLocateState(row.state) === "Active"
-                                                    ? "locate-action-disable"
-                                                    : "locate-action-enable"
+                                                disableToggleAction === "disable" ? "locate-action-disable" : "locate-action-enable"
                                             }
                                             onClick={() => void runLifecycleAction("disable-enable", () => lifecycle.onToggleDisable(row))}
                                         >
-                                            {normalizeLocateState(row.state) === "Active"
+                                            {disableToggleAction === "disable"
                                                 ? t("workspace.lifecycle.disable")
                                                 : t("workspace.lifecycle.enable")}
                                         </Button>
@@ -578,20 +617,11 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                                         {isArchived ? t("workspace.lifecycle.recover") : t("workspace.lifecycle.archive")}
                                     </Button>
 
-                                    {canRotateOrRekey && normalizeLocateState(row.state) === "Active" && (
+                                    {canRotateOrRekey && !isDisabled && normalizeLocateState(row.state) === "Active" && (
                                         <Button
                                             size="small"
-                                            loading={busyAction === "rekey"}
                                             data-testid="locate-action-rekey"
-                                            onClick={() =>
-                                                void runLifecycleAction("rekey", async () => {
-                                                    const newUid = await lifecycle.onRekey(row);
-                                                    if (newUid) {
-                                                        setRekeyNewUid(newUid);
-                                                        return t("workspace.lifecycle.rekeyCreated", { uid: newUid });
-                                                    }
-                                                })
-                                            }
+                                            onClick={() => lifecycle.onOpenDialog("rekey", row)}
                                         >
                                             {t("workspace.lifecycle.rekey")}
                                         </Button>
@@ -610,38 +640,32 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
 
                                 <div className="pt-3 border-t border-gray-200 dark:border-gray-700 space-y-2">
                                     <div className="text-xs text-gray-500 dark:text-gray-400">{t("workspace.lifecycle.dangerZone")}</div>
-                                    <div className="flex flex-wrap gap-2">
-                                        <Popconfirm
-                                            title={t("revokeConfirm")}
-                                            okButtonProps={
-                                                { "data-testid": "locate-confirm-revoke" } as React.ComponentProps<typeof Button>
-                                            }
-                                            onConfirm={() => void runLifecycleAction("revoke", () => lifecycle.onRevoke(row.object_id))}
-                                        >
-                                            <Button size="small" loading={busyAction === "revoke"} data-testid="locate-action-revoke">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        {revokeMode !== null && (
+                                            <Button
+                                                size="small"
+                                                data-testid="locate-action-revoke"
+                                                onClick={() => lifecycle.onOpenDialog("revoke", row)}
+                                            >
                                                 {t("workspace.lifecycle.revoke")}
                                             </Button>
-                                        </Popconfirm>
+                                        )}
 
-                                        <Popconfirm
-                                            title={t("destroyConfirm")}
-                                            okButtonProps={
-                                                {
-                                                    danger: true,
-                                                    "data-testid": "locate-confirm-destroy",
-                                                } as React.ComponentProps<typeof Button>
-                                            }
-                                            onConfirm={() => void runLifecycleAction("destroy", () => lifecycle.onDestroy(row.object_id))}
+                                        <Button
+                                            danger
+                                            size="small"
+                                            disabled={!destroyAllowed}
+                                            title={!destroyAllowed ? t("workspace.lifecycle.revokeFirst") : undefined}
+                                            data-testid="locate-action-destroy"
+                                            onClick={() => lifecycle.onOpenDialog("destroy", row)}
                                         >
-                                            <Button
-                                                danger
-                                                size="small"
-                                                loading={busyAction === "destroy"}
-                                                data-testid="locate-action-destroy"
-                                            >
-                                                {t("workspace.lifecycle.destroy")}
-                                            </Button>
-                                        </Popconfirm>
+                                            {t("workspace.lifecycle.destroy")}
+                                        </Button>
+                                        {!destroyAllowed && normalizeLocateState(row.state) === "Active" && (
+                                            <span className="text-xs text-gray-500 dark:text-gray-400">
+                                                {t("workspace.lifecycle.revokeFirst")}
+                                            </span>
+                                        )}
                                     </div>
                                 </div>
                             </div>

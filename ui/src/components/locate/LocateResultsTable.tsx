@@ -1,5 +1,5 @@
 import { HolderOutlined, LockFilled, UnlockOutlined } from "@ant-design/icons";
-import { Button, Dropdown, Modal, Space, Table, Tag, message } from "antd";
+import { Button, Dropdown, Space, Table, Tag, message } from "antd";
 import type { MenuProps, TableColumnsType, TablePaginationConfig } from "antd";
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -7,13 +7,15 @@ import { getKeyCapabilities } from "../../utils/keyCapabilities";
 import { MAX_LOCKED_COLUMNS, type LocateColumnKey, type LocateColumnPrefs } from "../../utils/locateColumns";
 import type { LocateLifecycleHandlers } from "./LocateDetailPanel";
 import {
+    canDestroyRow,
     formatLocateUnixDate,
+    isObjectDisabled,
     isPreActiveState,
-    normalizeLocateState,
+    resolveDisableToggleAction,
+    revokeModeForRow,
     rowToObjectSummary,
     stateI18nKey,
     stateTagColor,
-    supportsDisableEnable,
     type LocateObjectRow,
     type LocatePanelTab,
 } from "./locateTypes";
@@ -281,6 +283,11 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                 render: (s: string | undefined, r) => (
                     <Space size={[4, 4]} wrap>
                         <Tag color={stateTagColor(s)}>{t(stateI18nKey(s))}</Tag>
+                        {isObjectDisabled(r.meta) && (
+                            <Tag color="volcano" data-testid="locate-disabled-tag">
+                                {t("storage.disabled")}
+                            </Tag>
+                        )}
                         {r.meta?.archive_date != null && (
                             <Tag color="purple" data-testid="locate-archived-tag">
                                 {t("storage.archived")}
@@ -348,7 +355,9 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
         if (!contextRow) return [];
         const caps = getKeyCapabilities(rowToObjectSummary(contextRow), isFips);
         const isArchived = contextRow.meta?.archive_date != null;
-        const canDisable = supportsDisableEnable(contextRow);
+        const disableAction = resolveDisableToggleAction(contextRow);
+        const revokeMode = revokeModeForRow(contextRow);
+        const destroyAllowed = canDestroyRow(contextRow);
         const items: MenuProps["items"] = [];
 
         if (!caps.disabledReason && caps.verbs.length > 0) {
@@ -418,13 +427,10 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                 },
             });
         }
-        if (canDisable) {
+        if (disableAction) {
             items.push({
                 key: "disable-enable",
-                label:
-                    normalizeLocateState(contextRow.state) === "Active"
-                        ? t("workspace.lifecycle.disable")
-                        : t("workspace.lifecycle.enable"),
+                label: disableAction === "disable" ? t("workspace.lifecycle.disable") : t("workspace.lifecycle.enable"),
                 onClick: () => {
                     setContextOpen(false);
                     void lifecycle.onToggleDisable(contextRow).catch((e: unknown) => {
@@ -449,31 +455,36 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                 },
             },
             { type: "divider" },
-            {
+        );
+
+        if (revokeMode !== null) {
+            items.push({
                 key: "revoke",
                 label: <span data-testid="locate-ctx-revoke">{t("workspace.lifecycle.revoke")}</span>,
                 onClick: () => {
                     setContextOpen(false);
-                    Modal.confirm({
-                        title: t("revokeConfirm"),
-                        onOk: () => lifecycle.onRevoke(contextRow.object_id),
-                    });
+                    lifecycle.onOpenDialog("revoke", contextRow);
                 },
+            });
+        }
+        items.push({
+            key: "destroy",
+            danger: true,
+            disabled: !destroyAllowed,
+            label: (
+                <span data-testid="locate-ctx-destroy" title={!destroyAllowed ? t("workspace.lifecycle.revokeFirst") : undefined}>
+                    {destroyAllowed
+                        ? t("workspace.lifecycle.destroy")
+                        : `${t("workspace.lifecycle.destroy")} (${t("workspace.lifecycle.revokeFirst")})`}
+                </span>
+            ),
+            onClick: () => {
+                setContextOpen(false);
+                if (destroyAllowed) {
+                    lifecycle.onOpenDialog("destroy", contextRow);
+                }
             },
-            {
-                key: "destroy",
-                danger: true,
-                label: <span data-testid="locate-ctx-destroy">{t("workspace.lifecycle.destroy")}</span>,
-                onClick: () => {
-                    setContextOpen(false);
-                    Modal.confirm({
-                        title: t("destroyConfirm"),
-                        okButtonProps: { danger: true },
-                        onOk: () => lifecycle.onDestroy(contextRow.object_id),
-                    });
-                },
-            },
-        );
+        });
 
         return items;
     }, [contextRow, isFips, lifecycle, messageApi, onFeedback, onSelectRow, t]);

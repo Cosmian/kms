@@ -74,7 +74,8 @@
         "unknown": "不明"
     },
     "storage": {
-        "archived": "アーカイブ済み"
+        "archived": "アーカイブ済み",
+        "disabled": "無効化中"
     },
     "workspace": {
         "quickFilterPlaceholder": "読み込み済み結果を UID・タイプ・アルゴリズム・状態で絞り込み…",
@@ -118,6 +119,7 @@
             "secondsValue": "{{sec}} 秒",
             "policyTitle": "ローテーションポリシーを更新",
             "enrollKeyset": "キーセットに登録（名前 = UID）",
+            "enrolledLockedHint": "キーセット {{name}} に登録済みです。一度登録した鍵は解除できません。",
             "intervalInput": "間隔（秒、0 で無効化）",
             "offsetInput": "有効化オフセット（秒）",
             "savePolicy": "ポリシーを保存",
@@ -141,8 +143,21 @@
             "inspectNewKey": "新しい鍵を表示",
             "export": "エクスポート",
             "revoke": "失効",
+            "revokeKeyBtn": "鍵を失効",
             "destroy": "破棄",
-            "dangerZone": "元に戻せない状態遷移"
+            "destroyKeyBtn": "鍵を破棄",
+            "revokeFirst": "先にこの鍵を失効してください",
+            "dangerZone": "元に戻せない状態遷移",
+            "rekeyTitle": "{{uid}} を再生成しますか？",
+            "rekeyBody": "新しい有効な鍵を作成し、{{uid}} を非アクティブにします。以降 {{uid}} は復号と検証にのみ使用できます。",
+            "revokeTitle": "{{uid}} を失効しますか？",
+            "revokePairWarning": "このオブジェクトは鍵ペアの一部です。失効すると関連する鍵 {{pairedUid}} も同時に失効します。",
+            "revokeResultState": "遷移後の状態: {{state}}。",
+            "revokeReasonLabel": "失効理由",
+            "revokeMessageLabel": "メモ（任意）",
+            "revokeMessagePlaceholder": "任意の監査メモ",
+            "destroyTitle": "{{uid}} を破棄しますか？",
+            "destroyBody": "鍵マテリアルを完全に消去し（遷移後の状態: {{state}}）、一覧から {{uid}} を削除します。元に戻せません。"
         }
     }
 }

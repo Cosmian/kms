@@ -74,7 +74,8 @@
         "unknown": "Inconnu"
     },
     "storage": {
-        "archived": "Archivé"
+        "archived": "Archivé",
+        "disabled": "Désactivé (verrou)"
     },
     "workspace": {
         "quickFilterPlaceholder": "Filtrer les résultats chargés par UID, type, algorithme, état…",
@@ -118,6 +119,7 @@
             "secondsValue": "{{sec}} s",
             "policyTitle": "Mettre à jour la politique de rotation",
             "enrollKeyset": "Inscrire au jeu de clés (nom = UID)",
+            "enrolledLockedHint": "Inscrite au jeu de clés {{name}}. Une clé inscrite ne peut plus quitter son jeu de clés.",
             "intervalInput": "Intervalle (secondes, 0 pour désactiver)",
             "offsetInput": "Décalage d'activation (secondes)",
             "savePolicy": "Enregistrer la politique",
@@ -141,8 +143,21 @@
             "inspectNewKey": "Inspecter la nouvelle clé",
             "export": "Exporter",
             "revoke": "Révoquer",
+            "revokeKeyBtn": "Révoquer la clé",
             "destroy": "Détruire",
-            "dangerZone": "Transitions d'état irréversibles"
+            "destroyKeyBtn": "Détruire la clé",
+            "revokeFirst": "Révoquez d'abord cette clé",
+            "dangerZone": "Transitions d'état irréversibles",
+            "rekeyTitle": "Renouveler {{uid}} ?",
+            "rekeyBody": "Crée une nouvelle clé active et passe {{uid}} à l'état Désactivé. {{uid}} ne pourra plus que déchiffrer et vérifier.",
+            "revokeTitle": "Révoquer {{uid}} ?",
+            "revokePairWarning": "Cet objet fait partie d'une paire : sa révocation révoque aussi la clé liée {{pairedUid}}.",
+            "revokeResultState": "État résultant : {{state}}.",
+            "revokeReasonLabel": "Motif de révocation",
+            "revokeMessageLabel": "Note (facultatif)",
+            "revokeMessagePlaceholder": "Note d'audit facultative",
+            "destroyTitle": "Détruire {{uid}} ?",
+            "destroyBody": "Efface définitivement le matériel cryptographique (état résultant : {{state}}) et retire {{uid}} de la liste. Opération irréversible."
         }
     }
 }

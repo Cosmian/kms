@@ -74,7 +74,8 @@
         "unknown": "未知"
     },
     "storage": {
-        "archived": "已归档"
+        "archived": "已归档",
+        "disabled": "已禁用"
     },
     "workspace": {
         "quickFilterPlaceholder": "按 UID、类型、算法、状态筛选已加载结果…",
@@ -118,6 +119,7 @@
             "secondsValue": "{{sec}} 秒",
             "policyTitle": "更新轮换策略",
             "enrollKeyset": "加入密钥集（名称 = UID）",
+            "enrolledLockedHint": "已加入密钥集 {{name}}。加入后不可移出密钥集。",
             "intervalInput": "间隔（秒，0 表示停用）",
             "offsetInput": "激活偏移（秒）",
             "savePolicy": "保存轮换策略",
@@ -141,8 +143,21 @@
             "inspectNewKey": "查看新密钥",
             "export": "导出",
             "revoke": "撤销",
+            "revokeKeyBtn": "撤销密钥",
             "destroy": "销毁",
-            "dangerZone": "不可逆状态变更"
+            "destroyKeyBtn": "销毁密钥",
+            "revokeFirst": "请先撤销此密钥",
+            "dangerZone": "不可逆状态变更",
+            "rekeyTitle": "重生成密钥 {{uid}}？",
+            "rekeyBody": "将创建一把新的激活密钥，并将 {{uid}} 设为已停用。此后 {{uid}} 仅可用于解密与验证。",
+            "revokeTitle": "撤销 {{uid}}？",
+            "revokePairWarning": "此对象属于密钥对：撤销它将同时撤销关联密钥 {{pairedUid}}。",
+            "revokeResultState": "目标状态：{{state}}。",
+            "revokeReasonLabel": "撤销原因",
+            "revokeMessageLabel": "备注（可选）",
+            "revokeMessagePlaceholder": "可选审计备注",
+            "destroyTitle": "销毁 {{uid}}？",
+            "destroyBody": "将永久擦除密钥材料（目标状态：{{state}}）并从列表中移除 {{uid}}。此操作不可逆。"
         }
     }
 }

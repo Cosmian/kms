@@ -74,7 +74,8 @@
         "unknown": "Unknown"
     },
     "storage": {
-        "archived": "Archived"
+        "archived": "Archived",
+        "disabled": "Disabled"
     },
     "workspace": {
         "quickFilterPlaceholder": "Filter loaded results by UID, type, algorithm, state…",
@@ -118,6 +119,7 @@
             "secondsValue": "{{sec}} s",
             "policyTitle": "Update rotation policy",
             "enrollKeyset": "Enroll in keyset (name = UID)",
+            "enrolledLockedHint": "Enrolled in keyset {{name}}. A key cannot leave its keyset once enrolled.",
             "intervalInput": "Interval (seconds, 0 to disable)",
             "offsetInput": "Activation offset (seconds)",
             "savePolicy": "Save rotation policy",
@@ -141,8 +143,21 @@
             "inspectNewKey": "Inspect new key",
             "export": "Export",
             "revoke": "Revoke",
+            "revokeKeyBtn": "Revoke key",
             "destroy": "Destroy",
-            "dangerZone": "Irreversible state transitions"
+            "destroyKeyBtn": "Destroy key",
+            "revokeFirst": "Revoke this key first",
+            "dangerZone": "Irreversible state transitions",
+            "rekeyTitle": "Re-key {{uid}}?",
+            "rekeyBody": "Creates a new active key and transitions {{uid}} to Deactivated. Afterwards, {{uid}} can only decrypt and verify.",
+            "revokeTitle": "Revoke {{uid}}?",
+            "revokePairWarning": "This object belongs to a key pair: revoking it also revokes linked key {{pairedUid}}.",
+            "revokeResultState": "Resulting state: {{state}}.",
+            "revokeReasonLabel": "Revocation reason",
+            "revokeMessageLabel": "Note (optional)",
+            "revokeMessagePlaceholder": "Optional audit note",
+            "destroyTitle": "Destroy {{uid}}?",
+            "destroyBody": "Permanently erases cryptographic material (resulting state: {{state}}) and removes {{uid}} from this list. This cannot be undone."
         }
     }
 }

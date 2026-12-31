@@ -1,4 +1,6 @@
-import { getKeyCapabilities, type KmsObjectSummary } from "../../utils/keyCapabilities";
+import { getKeyCapabilities, isObjectDisabled, type KmsObjectSummary } from "../../utils/keyCapabilities";
+
+export { isObjectDisabled };
 
 interface LocateObjectMeta {
     object_type?: string;
@@ -124,6 +126,7 @@ export function stateI18nKey(state: string | undefined): LocateStateI18nKey {
 }
 
 export function resolveExportPath(row: LocateObjectRow, isFips: boolean): string | null {
+    if (isObjectDisabled(row.meta)) return null;
     const summary = rowToObjectSummary(row);
     const { family } = getKeyCapabilities(summary, isFips);
     switch (family) {
@@ -146,18 +149,58 @@ export function resolveExportPath(row: LocateObjectRow, isFips: boolean): string
     }
 }
 
-export function supportsDisableEnable(row: LocateObjectRow): boolean {
-    const ot = row.attributes?.ObjectType ?? row.meta?.object_type;
+export type DisableToggleAction = "disable" | "enable" | null;
+
+/** Choose Disable vs Enable strictly from the `x-cosmian-disabled` vendor attribute, never from KMIP State. */
+export function resolveDisableToggleAction(row: LocateObjectRow): DisableToggleAction {
     const st = normalizeLocateState(row.state);
-    return (
-        (ot === "SymmetricKey" || ot === "PrivateKey" || ot === "PublicKey" || ot === "SplitKey") &&
-        (st === "Active" || st === "Deactivated")
-    );
+    if (st === "Destroyed" || st === "Destroyed Compromised") return null;
+    if (isObjectDisabled(row.meta)) return "enable";
+    const ot = row.attributes?.ObjectType ?? row.meta?.object_type;
+    const isKey = ot === "SymmetricKey" || ot === "PrivateKey" || ot === "PublicKey" || ot === "SplitKey";
+    if (isKey && st === "Active") return "disable";
+    return null;
 }
 
 export function supportsRotationOrRekey(row: LocateObjectRow, isFips: boolean): boolean {
     const ot = row.attributes?.ObjectType ?? row.meta?.object_type;
     if (ot !== "SymmetricKey" && ot !== "PrivateKey") return false;
-    const { family } = getKeyCapabilities(rowToObjectSummary(row), isFips);
+    const summary = { ...rowToObjectSummary(row), state: "Active", meta: {} };
+    const { family } = getKeyCapabilities(summary, isFips);
     return family === "sym" || family === "rsa" || family === "ec" || family === "pqc";
+}
+
+export type RevokeDialogMode = "all" | "compromise-only" | null;
+
+/** Follow `documentation/docs/kmip_support/lifecycle.md`: Active allows all reasons; Pre-Active and Deactivated allow only compromise reasons; Compromised/Destroyed disallow Revoke. */
+export function revokeModeForRow(row: LocateObjectRow): RevokeDialogMode {
+    switch (normalizeLocateState(row.state)) {
+        case "Active":
+            return "all";
+        case "Pre-Active":
+        case "Deactivated":
+            return "compromise-only";
+        default:
+            return null;
+    }
+}
+
+/** Destroy is accepted on Pre-Active, Deactivated, and Compromised objects, and refused on Active (must revoke first). */
+export function canDestroyRow(row: LocateObjectRow): boolean {
+    switch (normalizeLocateState(row.state)) {
+        case "Pre-Active":
+        case "Deactivated":
+        case "Compromised":
+            return true;
+        default:
+            return false;
+    }
+}
+
+export function pairedKeyUid(row: LocateObjectRow): string | undefined {
+    const pub = row.meta?.public_key_id;
+    if (typeof pub === "string" && pub.length > 0 && pub !== row.object_id) return pub;
+    const priv = row.meta?.private_key_id;
+    if (typeof priv === "string" && priv.length > 0 && priv !== row.object_id) return priv;
+    return undefined;
 }
