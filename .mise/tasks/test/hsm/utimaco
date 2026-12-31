@@ -39,9 +39,11 @@ HSM_USER_PASSWORD="12345678" cargo test \
   -- --nocapture tests::test_hsm_utimaco_all --ignored --exact
 
 # The loader steps test_hsm_utimaco_all leaves out because, chained in one session, they abort
-# the simulator (see its comment): each one alone, in its own process.
+# the simulator (see its comment): each one alone, in its own process. RUST_LOG=warn shows the
+# mechanisms a step skips. rsa_pss_sign_all_algorithms is local-only: the simulator answers
+# CKR_DEVICE_REMOVED to RSA-PSS signing.
 utimaco_loader_test() {
-  HSM_USER_PASSWORD="12345678" cargo test \
+  RUST_LOG="${RUST_LOG:-warn}" HSM_USER_PASSWORD="12345678" cargo test \
     -p utimaco_pkcs11_loader \
     --features utimaco \
     ${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"} \
@@ -49,7 +51,7 @@ utimaco_loader_test() {
 }
 utimaco_loader_test tests::test_hsm_utimaco_generate_ec_keypair
 utimaco_loader_test tests::test_hsm_utimaco_aes_cbc_encrypt
-utimaco_loader_test tests::test_hsm_utimaco_rsa_pss_sign_all_algorithms
+utimaco_loader_test tests::test_hsm_utimaco_aes_cbc_multi_round_encrypt
 utimaco_loader_test tests::test_hsm_utimaco_ecdsa_sign_all_curves_and_hashes
 utimaco_loader_test tests::test_hsm_utimaco_eddsa_sign_all_curves
 utimaco_loader_test tests::test_hsm_utimaco_concurrent_sign_does_not_degrade
@@ -93,9 +95,5 @@ if [ "${VARIANT:-}" = "non-fips" ]; then
     --lib \
     -- --ignored --exact tests::google_cmd::using_hsm::hsm_google_cse_create_key_pair
 fi
-
-# Last on purpose: after this step's ~460 rapid C_EncryptInit/C_DecryptInit cycles the bl_sim5
-# simulator answers CKR_DEVICE_REMOVED to the next signing call, even from another process.
-utimaco_loader_test tests::test_hsm_utimaco_aes_cbc_multi_round_encrypt
 
 print_success "Utimaco HSM tests completed"
