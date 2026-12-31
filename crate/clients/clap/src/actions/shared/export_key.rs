@@ -218,7 +218,8 @@ fn get_object_bytes(object: &Object) -> KmsCliResult<Vec<u8>> {
         .as_ref()
         .ok_or_else(|| KmsCliError::Default("Key value is missing".to_owned()))?
     {
-        KeyValue::ByteString(v) => Ok(v.to_vec()),
+        // a byte-only file cannot carry Key Wrapping Data: keep an AES-GCM IV in front
+        KeyValue::ByteString(_) => Ok(key_block.wrapped_key_bytes_with_iv()?.to_vec()),
         KeyValue::Structure { key_material, .. } => match key_material {
             KeyMaterial::ByteString(v) => Ok(v.to_vec()),
             KeyMaterial::TransparentSymmetricKey { key } => Ok(key.to_vec()),

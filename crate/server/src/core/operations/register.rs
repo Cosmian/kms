@@ -165,8 +165,11 @@ mod tests {
     use num_bigint_dig::BigInt;
 
     use crate::{
-        core::KMS, error::KmsError, middlewares::UserId, result::KResult,
-        tests::test_utils::test_kms,
+        core::KMS,
+        error::KmsError,
+        middlewares::UserId,
+        result::KResult,
+        tests::{test_utils::test_kms, x509_fixtures::p256_key},
     };
 
     /// KMIP 2.1 §4.27-§4.28 (TC-MDO-*): a key registered without its Key Value gets Key Value
@@ -1161,6 +1164,479 @@ mod tests {
             matches!(&result, Err(KmsError::CryptographicError(m)) if m.contains("Unsupported key format type")),
             "{result:?}"
         );
+        Ok(())
+    }
+
+    /// The Key Material of `key` in `format`, for a private (`private`) or a public key.
+    fn ec_material(
+        key: &openssl::pkey::PKey<openssl::pkey::Private>,
+        private: bool,
+        format: KeyFormatType,
+    ) -> KResult<KeyMaterial> {
+        use cosmian_kms_server_database::reexport::cosmian_kms_crypto::openssl::{
+            openssl_private_key_to_kmip, openssl_public_key_to_kmip,
+        };
+        let object = if private {
+            openssl_private_key_to_kmip(key, format, None)?
+        } else {
+            let public = openssl::pkey::PKey::public_key_from_der(&key.public_key_to_der()?)?;
+            openssl_public_key_to_kmip(&public, format, None)?
+        };
+        Ok(object.key_block()?.key_material()?.clone())
+    }
+
+    /// Registers an active EC key, with `algorithms` (Attributes, Key Block) as its Cryptographic
+    /// Algorithm and a Sign (private) or Verify (public) usage mask.
+    async fn register_ec_key(
+        kms: &KMS,
+        owner: &UserId,
+        object_type: ObjectType,
+        format: KeyFormatType,
+        material: KeyMaterial,
+        algorithms: (
+            Option<CryptographicAlgorithm>,
+            Option<CryptographicAlgorithm>,
+        ),
+    ) -> KResult<UniqueIdentifier> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::{
+            kmip_2_1::kmip_objects::PrivateKey, time_normalize,
+        };
+        let key_block = KeyBlock {
+            key_format_type: format,
+            key_compression_type: None,
+            key_value: Some(KeyValue::Structure {
+                key_material: material,
+                attributes: None,
+            }),
+            cryptographic_algorithm: algorithms.1,
+            cryptographic_length: None,
+            key_wrapping_data: None,
+        };
+        let (object, mask) = if object_type == ObjectType::PrivateKey {
+            (
+                Object::PrivateKey(PrivateKey { key_block }),
+                CryptographicUsageMask::Sign,
+            )
+        } else {
+            (
+                Object::PublicKey(PublicKey { key_block }),
+                CryptographicUsageMask::Verify,
+            )
+        };
+        let register = Register {
+            object_type,
+            attributes: Attributes {
+                cryptographic_algorithm: algorithms.0,
+                cryptographic_usage_mask: Some(mask),
+                activation_date: Some(time_normalize()?),
+                ..Attributes::default()
+            },
+            object,
+            protection_storage_masks: None,
+        };
+        Ok(kms.register(register, owner).await?.unique_identifier)
+    }
+
+    /// The stored Cryptographic Algorithm of `uid` and the one of its Cryptographic Parameters.
+    async fn stored_algorithms(
+        kms: &KMS,
+        owner: &UserId,
+        uid: &UniqueIdentifier,
+    ) -> KResult<(
+        Option<CryptographicAlgorithm>,
+        Option<CryptographicAlgorithm>,
+    )> {
+        let attributes = kms
+            .get_attributes(GetAttributes::from(uid.to_string()), owner)
+            .await?
+            .attributes;
+        Ok((
+            attributes.cryptographic_algorithm,
+            attributes
+                .cryptographic_parameters
+                .and_then(|p| p.cryptographic_algorithm),
+        ))
+    }
+
+    /// KMIP 2.1 §4.13: a registered EC key keeps the Cryptographic Algorithm the client gave
+    /// (EC, ECDSA or ECDH), in every format, for private and public keys (#1934, `KMIPKit` D34).
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Result-returning test asserts with assert!/assert_eq!"
+    )]
+    async fn register_ec_keys_keep_the_supplied_algorithm() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("ec-register@example.com");
+        let key = p256_key();
+        let mut cases = Vec::new();
+        for format in [
+            KeyFormatType::PKCS8,
+            KeyFormatType::ECPrivateKey,
+            KeyFormatType::TransparentECPrivateKey,
+        ] {
+            cases.push((
+                ObjectType::PrivateKey,
+                format,
+                ec_material(&key, true, format)?,
+            ));
+        }
+        for format in [KeyFormatType::PKCS8, KeyFormatType::TransparentECPublicKey] {
+            cases.push((
+                ObjectType::PublicKey,
+                format,
+                ec_material(&key, false, format)?,
+            ));
+        }
+        cases.push((
+            ObjectType::PublicKey,
+            KeyFormatType::X509,
+            KeyMaterial::ByteString(key.public_key_to_der()?.into()),
+        ));
+        for algorithm in [
+            CryptographicAlgorithm::EC,
+            CryptographicAlgorithm::ECDSA,
+            CryptographicAlgorithm::ECDH,
+        ] {
+            for (object_type, format, material) in &cases {
+                let uid = register_ec_key(
+                    &kms,
+                    &owner,
+                    *object_type,
+                    *format,
+                    material.clone(),
+                    (Some(algorithm), Some(algorithm)),
+                )
+                .await?;
+                let (stored, in_parameters) = stored_algorithms(&kms, &owner, &uid).await?;
+                assert_eq!(stored, Some(algorithm), "{object_type:?} {format:?}");
+                assert!(
+                    in_parameters.is_none_or(|a| a == algorithm),
+                    "{object_type:?} {format:?}: parameters say {in_parameters:?}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// A key pair registered as ECDSA signs and verifies; altered data does not verify.
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Result-returning test asserts with assert!/assert_eq!"
+    )]
+    async fn registered_ecdsa_pair_signs_and_verifies() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+            kmip_operations::{Sign, SignatureVerify},
+            kmip_types::ValidityIndicator,
+        };
+        let kms = test_kms().await?;
+        let owner = UserId::from("ec-register-sign@example.com");
+        let key = p256_key();
+        let ecdsa = Some(CryptographicAlgorithm::ECDSA);
+        let private = register_ec_key(
+            &kms,
+            &owner,
+            ObjectType::PrivateKey,
+            KeyFormatType::PKCS8,
+            ec_material(&key, true, KeyFormatType::PKCS8)?,
+            (ecdsa, ecdsa),
+        )
+        .await?;
+        let public = register_ec_key(
+            &kms,
+            &owner,
+            ObjectType::PublicKey,
+            KeyFormatType::PKCS8,
+            ec_material(&key, false, KeyFormatType::PKCS8)?,
+            (ecdsa, ecdsa),
+        )
+        .await?;
+        let parameters = Some(CryptographicParameters {
+            hashing_algorithm: Some(HashingAlgorithm::SHA256),
+            ..CryptographicParameters::default()
+        });
+        let signature = kms
+            .sign(
+                Sign {
+                    unique_identifier: Some(private),
+                    cryptographic_parameters: parameters.clone(),
+                    data: Some(b"registered as ECDSA".to_vec().into()),
+                    ..Sign::default()
+                },
+                &owner,
+            )
+            .await?
+            .signature_data;
+        for (data, expected) in [
+            (&b"registered as ECDSA"[..], ValidityIndicator::Valid),
+            (&b"registered as ECDSB"[..], ValidityIndicator::Invalid),
+        ] {
+            let verified = kms
+                .signature_verify(
+                    SignatureVerify {
+                        unique_identifier: Some(public.clone()),
+                        cryptographic_parameters: parameters.clone(),
+                        data: Some(data.to_vec()),
+                        signature_data: signature.clone(),
+                        ..SignatureVerify::default()
+                    },
+                    &owner,
+                )
+                .await?;
+            assert_eq!(verified.validity_indicator, Some(expected));
+        }
+        Ok(())
+    }
+
+    /// EC key material registered with an algorithm outside the EC family is stored as ECDH.
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Result-returning test asserts with assert!/assert_eq!"
+    )]
+    async fn register_ec_key_with_non_ec_algorithm_is_stored_as_ecdh() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("ec-register-rsa@example.com");
+        let rsa = Some(CryptographicAlgorithm::RSA);
+        let uid = register_ec_key(
+            &kms,
+            &owner,
+            ObjectType::PrivateKey,
+            KeyFormatType::PKCS8,
+            ec_material(&p256_key(), true, KeyFormatType::PKCS8)?,
+            (rsa, rsa),
+        )
+        .await?;
+        assert_eq!(
+            stored_algorithms(&kms, &owner, &uid).await?.0,
+            Some(CryptographicAlgorithm::ECDH)
+        );
+        Ok(())
+    }
+
+    /// Sign with RSA Cryptographic Parameters on a key registered as ECDSA is refused.
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Result-returning test asserts with assert!/assert_eq!"
+    )]
+    async fn sign_with_rsa_parameters_on_registered_ecdsa_key_is_refused() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::Sign;
+        let kms = test_kms().await?;
+        let owner = UserId::from("ec-register-rsa-sign@example.com");
+        let ecdsa = Some(CryptographicAlgorithm::ECDSA);
+        let uid = register_ec_key(
+            &kms,
+            &owner,
+            ObjectType::PrivateKey,
+            KeyFormatType::PKCS8,
+            ec_material(&p256_key(), true, KeyFormatType::PKCS8)?,
+            (ecdsa, ecdsa),
+        )
+        .await?;
+        let result = kms
+            .sign(
+                Sign {
+                    unique_identifier: Some(uid),
+                    cryptographic_parameters: Some(CryptographicParameters {
+                        cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+                        hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                        ..CryptographicParameters::default()
+                    }),
+                    data: Some(b"data".to_vec().into()),
+                    ..Sign::default()
+                },
+                &owner,
+            )
+            .await;
+        assert!(
+            matches!(
+                &result,
+                Err(KmsError::Kmip21Error(
+                    ErrorReason::Bad_Cryptographic_Parameters,
+                    _
+                ))
+            ),
+            "{result:?}"
+        );
+        Ok(())
+    }
+
+    /// The Attributes win over the Key Block; the Key Block alone is kept (the `KMIPKit` case);
+    /// no algorithm gives the ECDH default; a wrapped key keeps its algorithm.
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Result-returning test asserts with assert!/assert_eq!"
+    )]
+    async fn register_ec_key_algorithm_precedence_and_default() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+            kmip_data_structures::KeyWrappingData, kmip_objects::PrivateKey,
+            kmip_types::WrappingMethod,
+        };
+        let kms = test_kms().await?;
+        let owner = UserId::from("ec-register-precedence@example.com");
+        let key = p256_key();
+        let (ec, ecdsa) = (
+            Some(CryptographicAlgorithm::EC),
+            Some(CryptographicAlgorithm::ECDSA),
+        );
+        for (algorithms, expected) in [
+            ((None, None), CryptographicAlgorithm::ECDH),
+            ((None, ec), CryptographicAlgorithm::EC),
+            ((ecdsa, ec), CryptographicAlgorithm::ECDSA),
+        ] {
+            let uid = register_ec_key(
+                &kms,
+                &owner,
+                ObjectType::PrivateKey,
+                KeyFormatType::PKCS8,
+                ec_material(&key, true, KeyFormatType::PKCS8)?,
+                algorithms,
+            )
+            .await?;
+            assert_eq!(
+                stored_algorithms(&kms, &owner, &uid).await?.0,
+                Some(expected),
+                "{algorithms:?}"
+            );
+        }
+
+        let wrapped = Register {
+            object_type: ObjectType::PrivateKey,
+            attributes: Attributes {
+                cryptographic_algorithm: ecdsa,
+                cryptographic_usage_mask: Some(CryptographicUsageMask::Sign),
+                ..Attributes::default()
+            },
+            object: Object::PrivateKey(PrivateKey {
+                key_block: KeyBlock {
+                    key_format_type: KeyFormatType::PKCS8,
+                    key_compression_type: None,
+                    key_value: Some(KeyValue::ByteString(vec![7; 160].into())),
+                    cryptographic_algorithm: ecdsa,
+                    cryptographic_length: Some(256),
+                    key_wrapping_data: Some(KeyWrappingData {
+                        wrapping_method: WrappingMethod::Encrypt,
+                        ..KeyWrappingData::default()
+                    }),
+                },
+            }),
+            protection_storage_masks: None,
+        };
+        let uid = kms.register(wrapped, &owner).await?.unique_identifier;
+        assert_eq!(stored_algorithms(&kms, &owner, &uid).await?.0, ecdsa);
+        Ok(())
+    }
+
+    /// The `KMIPKit` "transfer" round trip: a key registered as EC, read back by Get and
+    /// registered again without Attributes, is still EC.
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Result-returning test asserts with assert!/assert_eq!"
+    )]
+    async fn registered_ec_key_round_trips_through_get_and_register() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("ec-register-transfer@example.com");
+        let ec = Some(CryptographicAlgorithm::EC);
+        let uid = register_ec_key(
+            &kms,
+            &owner,
+            ObjectType::PrivateKey,
+            KeyFormatType::PKCS8,
+            ec_material(&p256_key(), true, KeyFormatType::PKCS8)?,
+            (None, ec),
+        )
+        .await?;
+        let object = get_key(&kms, &owner, &uid, None).await?;
+        assert_eq!(object.key_block()?.cryptographic_algorithm, ec);
+        let transferred = kms
+            .register(
+                Register {
+                    object_type: ObjectType::PrivateKey,
+                    attributes: Attributes::default(),
+                    object,
+                    protection_storage_masks: None,
+                },
+                &owner,
+            )
+            .await?
+            .unique_identifier;
+        assert_eq!(stored_algorithms(&kms, &owner, &transferred).await?.0, ec);
+        Ok(())
+    }
+
+    /// A key stored as ECDH (no algorithm supplied) is returned as ECDH; an unsupported Key
+    /// Format Type is still refused.
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Result-returning test asserts with assert!/assert_eq!"
+    )]
+    async fn get_of_key_stored_as_ecdh_stays_ecdh() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("ec-register-ecdh@example.com");
+        let uid = register_ec_key(
+            &kms,
+            &owner,
+            ObjectType::PrivateKey,
+            KeyFormatType::PKCS8,
+            ec_material(&p256_key(), true, KeyFormatType::PKCS8)?,
+            (None, None),
+        )
+        .await?;
+        for format in [None, Some(KeyFormatType::PKCS8)] {
+            assert_eq!(
+                get_key(&kms, &owner, &uid, format)
+                    .await?
+                    .key_block()?
+                    .cryptographic_algorithm,
+                Some(CryptographicAlgorithm::ECDH)
+            );
+        }
+        assert_format_not_supported(&get_key(&kms, &owner, &uid, Some(KeyFormatType::Raw)).await);
+        Ok(())
+    }
+
+    /// X25519 keys stay ECDH and Ed25519 keys keep Ed25519, whatever EC-family value is given.
+    #[cfg(feature = "non-fips")]
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Result-returning test asserts with assert!/assert_eq!"
+    )]
+    async fn register_x25519_and_ed25519_ignore_ec_and_ecdsa() -> KResult<()> {
+        use openssl::pkey::PKey;
+        let kms = test_kms().await?;
+        let owner = UserId::from("ec-register-25519@example.com");
+        for (key, supplied, expected) in [
+            (
+                PKey::generate_x25519()?,
+                CryptographicAlgorithm::ECDSA,
+                CryptographicAlgorithm::ECDH,
+            ),
+            (
+                PKey::generate_ed25519()?,
+                CryptographicAlgorithm::EC,
+                CryptographicAlgorithm::Ed25519,
+            ),
+        ] {
+            let uid = register_ec_key(
+                &kms,
+                &owner,
+                ObjectType::PrivateKey,
+                KeyFormatType::PKCS8,
+                ec_material(&key, true, KeyFormatType::PKCS8)?,
+                (Some(supplied), Some(supplied)),
+            )
+            .await?;
+            assert_eq!(
+                stored_algorithms(&kms, &owner, &uid).await?.0,
+                Some(expected)
+            );
+        }
         Ok(())
     }
 }

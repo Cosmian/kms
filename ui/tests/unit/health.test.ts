@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 
 import { fetchClusterStatus, fetchHealth, healthMarker } from "../../src/utils/health";
+import { UnexpectedResponseError } from "../../src/utils/utils";
 
 const SERVER = "https://kms.example.test";
 
@@ -84,7 +85,14 @@ test("fetchHealth aborts a request that does not answer in time", async () => {
     vi.useRealTimers();
 });
 
-test("fetchClusterStatus rejects a body without a node list", async () => {
+test("fetchHealth rejects a non-JSON 200 HTML page", async () => {
+    stubFetch(new Response("<html>SSO portal</html>", { status: 200 }));
+    await expect(fetchHealth(SERVER, 1000)).rejects.toBeInstanceOf(UnexpectedResponseError);
+});
+
+test("fetchClusterStatus rejects a body without a node list or a non-JSON 200 HTML page", async () => {
+    stubFetch(new Response("<html>SSO portal</html>", { status: 200 }));
+    await expect(fetchClusterStatus(SERVER, 1000)).rejects.toBeInstanceOf(UnexpectedResponseError);
     stubFetch(new Response(JSON.stringify({ leader: null }), { status: 200 }));
     await expect(fetchClusterStatus(SERVER, 1000)).rejects.toThrow();
     stubFetch(

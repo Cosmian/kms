@@ -301,7 +301,11 @@ fn unwrap_with_symmetric_key(
     // explicitly specified, use rfc3394_unwrap; otherwise default to RFC 5649
     // (AESKeyWrapPadding) for backward compatibility with stored wrapped keys.
     if block_cipher_mode == Some(BlockCipherMode::GCM) {
-        aes_gcm_unwrap(ciphertext, &unwrap_secret)
+        aes_gcm_unwrap(
+            key_wrapping_data.iv_counter_nonce.as_deref(),
+            ciphertext,
+            &unwrap_secret,
+        )
     } else if block_cipher_mode == Some(BlockCipherMode::NISTKeyWrap) {
         rfc3394_unwrap(ciphertext, &unwrap_secret)
     } else {
@@ -309,37 +313,49 @@ fn unwrap_with_symmetric_key(
     }
 }
 
+fn insufficient_length() -> CryptoError {
+    CryptoError::InvalidSize("Invalid wrapped key - insufficient length.".to_owned())
+}
+
 /// Unwrap a key using AES GCM
 ///
 /// # Arguments
-/// * `ciphertext` - the ciphertext to unwrap
+/// * `iv` - the `IV/Counter/Nonce` of the key wrapping data (KMIP 2.1 §3.3); it must be
+///   12 bytes. When absent, the IV is read from the first 12 bytes of `ciphertext`, the
+///   layout written by releases up to 5.31 and still used for objects stored wrapped by
+///   the server key encryption key. A present IV is authoritative: no fallback.
+/// * `ciphertext` - `ciphertext ‖ tag`, or `IV ‖ ciphertext ‖ tag` when `iv` is `None`
 /// * `unwrap_secret` - the unwrapping key
 ///
 /// # Returns
 /// * `KResult<Vec<u8>>` - the unwrapped key
 fn aes_gcm_unwrap(
+    iv: Option<&[u8]>,
     ciphertext: &[u8],
     unwrap_secret: &Zeroizing<Vec<u8>>,
 ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
-    // unwrap using aes Gcm
-    let len = ciphertext.len();
-    if len < TAG_LENGTH + NONCE_LENGTH {
-        crypto_bail!("Invalid wrapped key - insufficient length.");
-    }
+    let (nonce, ciphertext) = match iv {
+        Some(iv) if iv.len() == NONCE_LENGTH => (iv, ciphertext),
+        Some(iv) => {
+            return Err(CryptoError::InvalidSize(format!(
+                "AES-GCM key unwrapping: the IV/Counter/Nonce must be {NONCE_LENGTH} bytes, got {}",
+                iv.len()
+            )));
+        }
+        None => ciphertext
+            .split_at_checked(NONCE_LENGTH)
+            .ok_or_else(insufficient_length)?,
+    };
+    let (wrapped_key_bytes, tag) = ciphertext
+        .len()
+        .checked_sub(TAG_LENGTH)
+        .and_then(|n| ciphertext.split_at_checked(n))
+        .ok_or_else(insufficient_length)?;
     let aead = SymCipher::from_algorithm_and_key_size(
         CryptographicAlgorithm::AES,
         Some(BlockCipherMode::GCM),
         unwrap_secret.len(),
     )?;
-    let nonce = ciphertext
-        .get(..NONCE_LENGTH)
-        .ok_or_else(|| CryptoError::IndexingSlicing("unwrap: nonce".to_owned()))?;
-    let wrapped_key_bytes = ciphertext
-        .get(NONCE_LENGTH..len - TAG_LENGTH)
-        .ok_or_else(|| CryptoError::IndexingSlicing("unwrap: wrapped_key_bytes".to_owned()))?;
-    let tag = ciphertext
-        .get(len - TAG_LENGTH..)
-        .ok_or_else(|| CryptoError::IndexingSlicing("unwrap: tag".to_owned()))?;
     decrypt(
         aead,
         unwrap_secret,

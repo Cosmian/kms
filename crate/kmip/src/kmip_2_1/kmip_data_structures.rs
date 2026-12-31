@@ -29,8 +29,8 @@ use crate::{
     SafeBigInt, SensitiveBytes,
     error::KmipError,
     kmip_0::kmip_types::{
-        DRBGAlgorithm, DestroyAction, ErrorReason, FIPS186Variation, HashingAlgorithm,
-        RNGAlgorithm, ShreddingAlgorithm, UnwrapMode,
+        BlockCipherMode, DRBGAlgorithm, DestroyAction, ErrorReason, FIPS186Variation,
+        HashingAlgorithm, RNGAlgorithm, ShreddingAlgorithm, UnwrapMode,
     },
     kmip_2_1::kmip_types::ItemType,
     pad_be_bytes,
@@ -307,6 +307,31 @@ impl KeyBlock {
                 ErrorReason::Invalid_Object_Type,
                 "wrapped_key_bytes: the key is not wrapped".to_owned(),
             )),
+        }
+    }
+
+    /// Return `IV/Counter/Nonce ‖ wrapped key bytes` for an AES-GCM wrapped key, or the
+    /// wrapped key bytes alone otherwise (other modes, or no or an empty IV).
+    ///
+    /// AES-GCM key wrapping carries its IV in the Key Wrapping Data (KMIP 2.1 §3.3). Byte-only
+    /// outputs (raw or base64 export files, a Google CSE wrapped key) have nowhere to put it,
+    /// so they use this embedded layout, which the unwrap path still reads when the Key
+    /// Wrapping Data has no IV. Other wrapping modes never read an embedded IV, so prepending
+    /// theirs would make the output unusable.
+    pub fn wrapped_key_bytes_with_iv(&self) -> Result<Zeroizing<Vec<u8>>, KmipError> {
+        let wrapped = self.wrapped_key_bytes()?;
+        let gcm_iv = self.key_wrapping_data.as_ref().and_then(|kwd| {
+            let mode = kwd
+                .encryption_key_information
+                .as_ref()?
+                .cryptographic_parameters
+                .as_ref()?
+                .block_cipher_mode;
+            (mode == Some(BlockCipherMode::GCM)).then_some(kwd.iv_counter_nonce.as_deref()?)
+        });
+        match gcm_iv {
+            Some(iv) if !iv.is_empty() => Ok(Zeroizing::new([iv, wrapped.as_slice()].concat())),
+            _ => Ok(wrapped),
         }
     }
 
@@ -2043,4 +2068,114 @@ pub struct ProfileVersion {
     pub profile_version_major: i32,
     /// Minor version number of the profile.
     pub profile_version_minor: i32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{KeyBlock, KeyMaterial, KeyValue, KeyWrappingData};
+    use crate::{
+        error::KmipError,
+        kmip_0::kmip_types::{BlockCipherMode, ErrorReason},
+        kmip_2_1::kmip_types::{
+            CryptographicParameters, EncryptionKeyInformation, KeyFormatType, UniqueIdentifier,
+        },
+    };
+
+    fn key_block(key_value: KeyValue, key_wrapping_data: Option<KeyWrappingData>) -> KeyBlock {
+        KeyBlock {
+            key_format_type: KeyFormatType::Raw,
+            key_compression_type: None,
+            key_value: Some(key_value),
+            cryptographic_algorithm: None,
+            cryptographic_length: None,
+            key_wrapping_data,
+        }
+    }
+
+    fn wrapping_data(mode: BlockCipherMode, iv: Option<Vec<u8>>) -> KeyWrappingData {
+        KeyWrappingData {
+            encryption_key_information: Some(EncryptionKeyInformation {
+                unique_identifier: UniqueIdentifier::TextString("kek".to_owned()),
+                cryptographic_parameters: Some(CryptographicParameters {
+                    block_cipher_mode: Some(mode),
+                    ..Default::default()
+                }),
+            }),
+            iv_counter_nonce: iv,
+            ..Default::default()
+        }
+    }
+
+    fn with_iv(iv: Option<Vec<u8>>) -> KeyWrappingData {
+        wrapping_data(BlockCipherMode::GCM, iv)
+    }
+
+    fn wrapped(bytes: &[u8]) -> KeyValue {
+        KeyValue::ByteString(bytes.into())
+    }
+
+    #[test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "tests: a failed assertion is the failure signal"
+    )]
+    fn wrapped_key_bytes_with_iv_prepends_the_iv() -> Result<(), KmipError> {
+        let block = key_block(wrapped(&[1, 2, 3]), Some(with_iv(Some(vec![9; 12]))));
+        let mut expected = vec![9; 12];
+        expected.extend_from_slice(&[1, 2, 3]);
+        assert_eq!(block.wrapped_key_bytes_with_iv()?.as_slice(), expected);
+        Ok(())
+    }
+
+    #[test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "tests: a failed assertion is the failure signal"
+    )]
+    fn wrapped_key_bytes_with_iv_without_iv_returns_the_bytes() -> Result<(), KmipError> {
+        for key_wrapping_data in [None, Some(with_iv(None)), Some(with_iv(Some(Vec::new())))] {
+            let block = key_block(wrapped(&[1, 2, 3]), key_wrapping_data);
+            assert_eq!(block.wrapped_key_bytes_with_iv()?.as_slice(), [1, 2, 3]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "tests: a failed assertion is the failure signal"
+    )]
+    fn wrapped_key_bytes_with_iv_ignores_the_iv_of_other_modes() -> Result<(), KmipError> {
+        let no_mode = KeyWrappingData {
+            iv_counter_nonce: Some(vec![9; 12]),
+            ..Default::default()
+        };
+        for key_wrapping_data in [
+            wrapping_data(BlockCipherMode::NISTKeyWrap, Some(vec![9; 12])),
+            wrapping_data(BlockCipherMode::AESKeyWrapPadding, Some(vec![9; 16])),
+            no_mode,
+        ] {
+            let block = key_block(wrapped(&[1, 2, 3]), Some(key_wrapping_data));
+            assert_eq!(block.wrapped_key_bytes_with_iv()?.as_slice(), [1, 2, 3]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn wrapped_key_bytes_with_iv_rejects_an_unwrapped_key() {
+        let block = key_block(
+            KeyValue::Structure {
+                key_material: KeyMaterial::ByteString(vec![1, 2, 3].into()),
+                attributes: None,
+            },
+            Some(with_iv(Some(vec![9; 12]))),
+        );
+        assert!(matches!(
+            block.wrapped_key_bytes_with_iv(),
+            Err(KmipError::InvalidKmip21Value(
+                ErrorReason::Invalid_Object_Type,
+                _
+            ))
+        ));
+    }
 }

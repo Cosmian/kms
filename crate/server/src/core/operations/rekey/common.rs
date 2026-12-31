@@ -39,8 +39,8 @@ use crate::{
         operations::key_ops::ObjectLifecycleExt,
         uid_utils::ObjectHandle,
         wrapping::{
-            LocalWrappingKey, bind_to_row, is_server_kek, unwrap_stored_object, wrap_and_cache,
-            wrap_object, wrap_with_local_key,
+            LocalWrappingKey, bind_to_row, embed_gcm_iv_at_rest, is_server_kek,
+            unwrap_stored_object, wrap_and_cache, wrap_object, wrap_with_local_key,
         },
     },
     error::KmsError,
@@ -245,6 +245,7 @@ impl KMS {
                 user,
             ))
             .await?;
+            embed_gcm_iv_at_rest(&mut replacement.object)?;
             self.database
                 .unwrapped_cache()
                 .insert(
@@ -380,7 +381,8 @@ impl KMS {
             }
         } else {
             wrap_object(dep_object, &spec, self, owner).await
-        };
+        }
+        .and_then(|()| embed_gcm_iv_at_rest(dep_object));
         if let Err(e) = result {
             warn!("failed to re-wrap dependant {dep_uid} with new key: {e}, skipping");
             return Ok(None);

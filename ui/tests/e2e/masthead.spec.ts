@@ -1,7 +1,7 @@
 /**
  * PatternFly-style masthead and footer HSM status E2E tests.
  */
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { UI_READY_TIMEOUT, gotoAndWait, selectOption } from "./helpers";
 
 const LAPTOP_VIEWPORTS = [
@@ -12,6 +12,34 @@ const LAPTOP_VIEWPORTS = [
     { name: "1920x1080", width: 1920, height: 1080 },
     { name: "2560x1440", width: 2560, height: 1440 },
 ] as const;
+
+/** Shipped `blank` theme: a long product name and a 240x56 wordmark. */
+const WHITE_LABEL_BRANDING = {
+    title: "Your Brand",
+    logoAlt: "Your Brand Key Management",
+    logoLightUrl: "/ui/themes/blank/logo-light.svg",
+    logoDarkUrl: "/ui/themes/blank/logo-dark.svg",
+};
+
+async function expectHeaderZonesApart(page: Page, viewportWidth: number) {
+    await expect(page.getByTestId("user-menu-trigger")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+    const brand = await page.getByTestId("header-home-link").boundingBox();
+    const search = await page.getByTestId("quick-jump-trigger").boundingBox();
+    const actions = await page.getByTestId("header-actions").boundingBox();
+    if (!brand || !search || !actions) throw new Error("header region has no layout box");
+    expect(brand.x + brand.width).toBeLessThanOrEqual(search.x);
+    expect(search.x + search.width).toBeLessThanOrEqual(actions.x);
+    expect(actions.x + actions.width).toBeLessThanOrEqual(viewportWidth);
+    const shortcut = page.getByTestId("quick-jump-shortcut");
+    if (await shortcut.isVisible()) {
+        const hint = await shortcut.boundingBox();
+        if (!hint) throw new Error("quick jump shortcut has no layout box");
+        expect(hint.x + hint.width).toBeLessThanOrEqual(search.x + search.width);
+    }
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    expect(overflow).toBe(false);
+}
 
 test.describe("Masthead utilities, user menu and footer HSM", () => {
     test("brand logo navigates back to /ui/locate", async ({ page }) => {
@@ -40,21 +68,107 @@ test.describe("Masthead utilities, user menu and footer HSM", () => {
         await expect(page.locator("html")).toHaveAttribute("lang", "fr");
     });
 
-    test("Help dropdown lists docs, API docs and opens Quick jump", async ({ page }) => {
+    test("Help dropdown lists docs, API docs and Guided tour (without Quick jump)", async ({ page }) => {
         await gotoAndWait(page, "/ui/locate");
         await page.getByTestId("help-menu-trigger").click();
         await expect(page.getByTestId("help-docs-link")).toBeVisible();
         await expect(page.getByTestId("help-api-docs-link")).toHaveAttribute("href", "/swagger");
+        await expect(page.getByTestId("help-quick-jump")).toHaveCount(0);
+        await expect(page.getByTestId("help-guided-tour")).toBeVisible();
 
-        await page.getByTestId("help-quick-jump").click();
-        await expect(page.getByTestId("quick-jump-input")).toBeFocused();
+        await page.getByTestId("help-guided-tour").click();
+        await expect(page.getByTestId("tour-step-welcome")).toBeVisible();
+        await page.getByTestId("tour-decline-btn").click();
+        await expect(page.getByTestId("tour-step-welcome")).toBeHidden();
     });
 
-    test("User menu shows identity and auth method", async ({ page }) => {
+    test("Guided tour walks all 4 passes and shows a temporary fictitious HSM preview when no HSM is configured", async ({ page }) => {
+        await page.route("**/server-info", async (route) => {
+            const response = await route.fetch();
+            const info = (await response.json()) as Record<string, unknown>;
+            await route.fulfill({ response, json: { ...info, hsm_instances: [] } });
+        });
+
+        await gotoAndWait(page, "/ui/locate");
+        await expect(page.getByTestId("footer-hsm")).toHaveCount(0);
+        await expect(page.getByTestId("footer-hsm-preview")).toHaveCount(0);
+
+        await page.getByTestId("help-menu-trigger").click();
+        await page.getByTestId("help-guided-tour").click();
+        await expect(page.getByTestId("tour-step-welcome")).toBeVisible();
+
+        await page.getByTestId("tour-next-btn").click();
+        await expect(page.getByTestId("tour-step-quick-jump")).toBeVisible();
+
+        await page.getByTestId("tour-next-btn").click();
+        await expect(page.getByTestId("tour-step-utilities")).toBeVisible();
+
+        await page.getByTestId("tour-next-btn").click();
+        await expect(page.getByTestId("tour-step-user-menu")).toBeVisible();
+
+        await page.getByTestId("tour-next-btn").click();
+        await expect(page.getByTestId("tour-step-hsm")).toBeVisible();
+        await expect(page.getByTestId("footer-hsm-preview")).toBeVisible();
+
+        await page.getByTestId("tour-finish-btn").click();
+        await expect(page.getByTestId("tour-step-hsm")).toBeHidden();
+        await expect(page.getByTestId("footer-hsm-preview")).toHaveCount(0);
+    });
+
+    test("Guided tour highlights the real footer HSM when configured and closes on Escape", async ({ page }) => {
+        await page.route("**/server-info", async (route) => {
+            const response = await route.fetch();
+            const info = (await response.json()) as Record<string, unknown>;
+            await route.fulfill({
+                response,
+                json: {
+                    ...info,
+                    hsm_instances: [{ prefix: "hsm::softhsm2_1", model: "SoftHSM2", slots: [{ slot_id: 0, accessible: true }] }],
+                },
+            });
+        });
+
+        await gotoAndWait(page, "/ui/locate");
+        await expect(page.getByTestId("footer-hsm")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+
+        await page.getByTestId("help-menu-trigger").click();
+        await page.getByTestId("help-guided-tour").click();
+        await page.getByTestId("tour-next-btn").click(); // quick-jump
+        await page.getByTestId("tour-next-btn").click(); // utilities
+        await page.getByTestId("tour-next-btn").click(); // user-menu
+        await page.getByTestId("tour-next-btn").click(); // hsm
+
+        await expect(page.getByTestId("tour-step-hsm")).toBeVisible();
+        await expect(page.getByTestId("footer-hsm-preview")).toHaveCount(0);
+
+        await page.keyboard.press("Escape");
+        await expect(page.getByTestId("tour-step-hsm")).toBeHidden();
+    });
+
+    test("User menu shows identity, auth method and permissions checklist", async ({ page }) => {
+        await page.route("**/access/crypto_officer/status", (route) =>
+            route.fulfill({
+                status: 200,
+                contentType: "application/json",
+                body: JSON.stringify({
+                    enabled: true,
+                    users: ["admin"],
+                    active_co_users: ["admin"],
+                    custodians_count: 1,
+                    require_ceremony: true,
+                    ceremony_activated: true,
+                    is_crypto_officer: true,
+                }),
+            }),
+        );
+
         await gotoAndWait(page, "/ui/locate");
         await page.getByTestId("user-menu-trigger").click();
         await expect(page.getByTestId("user-menu-identity")).toBeVisible();
         await expect(page.getByTestId("user-menu-auth-tag")).toBeVisible();
+        await expect(page.getByTestId("user-menu-create-perm")).toBeVisible();
+        await expect(page.getByTestId("user-menu-co-status")).toContainText("Crypto Officer");
+        await expect(page.getByTestId("user-menu-privileged-perm")).toBeVisible();
     });
 
     test("HSM instances render in the footer and link to /ui/hsm-status", async ({ page }) => {
@@ -118,7 +232,7 @@ test.describe("Masthead utilities, user menu and footer HSM", () => {
         await expect(trigger).toBeFocused();
     });
 
-    test("narrow viewports (640 px and 375 px) keep Quick jump, overflow and User menu onscreen and clickable", async ({ page }) => {
+    test("narrow viewports (640 px and 375 px) collapse utilities into the kebab without overlapping controls", async ({ page }) => {
         await page.route("**/me", (route) =>
             route.fulfill({
                 status: 200,
@@ -132,16 +246,19 @@ test.describe("Masthead utilities, user menu and footer HSM", () => {
             await gotoAndWait(page, "/ui/locate");
             await expect(page.getByTestId("preferences-menu-trigger")).toBeHidden();
 
+            const brand = page.getByTestId("header-home-link");
             const search = page.getByTestId("quick-jump-trigger");
             const overflow = page.getByTestId("header-overflow-trigger");
             const user = page.getByTestId("user-menu-trigger");
             await expect(overflow).toBeVisible();
             await expect(user).toBeVisible();
 
+            const brandBox = await brand.boundingBox();
             const searchBox = await search.boundingBox();
             const overflowBox = await overflow.boundingBox();
             const userBox = await user.boundingBox();
-            if (!searchBox || !overflowBox || !userBox) throw new Error("header control has no layout box");
+            if (!brandBox || !searchBox || !overflowBox || !userBox) throw new Error("header control has no layout box");
+            expect(brandBox.x + brandBox.width).toBeLessThanOrEqual(searchBox.x);
             expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(overflowBox.x);
             expect(overflowBox.x + overflowBox.width).toBeLessThanOrEqual(userBox.x);
             expect(userBox.x + userBox.width).toBeLessThanOrEqual(width);
@@ -162,18 +279,33 @@ test.describe("Masthead utilities, user menu and footer HSM", () => {
         test(`no header overlap or horizontal overflow at ${vp.name}`, async ({ page }) => {
             await page.setViewportSize({ width: vp.width, height: vp.height });
             await gotoAndWait(page, "/ui/locate");
-            await expect(page.getByTestId("user-menu-trigger")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+            await expectHeaderZonesApart(page, vp.width);
+        });
+    }
 
-            const brand = await page.getByTestId("header-home-link").boundingBox();
-            const search = await page.getByTestId("quick-jump-trigger").boundingBox();
-            const actions = await page.getByTestId("header-actions").boundingBox();
-            if (!brand || !search || !actions) throw new Error("header region has no layout box");
-            expect(brand.x + brand.width).toBeLessThanOrEqual(search.x);
-            expect(search.x + search.width).toBeLessThanOrEqual(actions.x);
-            expect(actions.x + actions.width).toBeLessThanOrEqual(vp.width);
-
-            const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
-            expect(overflow).toBe(false);
+    for (const { width, fontPx } of [{ width: 1024 }, { width: 768 }, { width: 768, fontPx: 12 }]) {
+        const font = fontPx ? ` with a ${fontPx} px browser font` : "";
+        test(`a white-label long name and wide logo keep the header intact at ${width}px${font}`, async ({ page }) => {
+            if (fontPx) {
+                // Chrome's "Small" font setting: rem breakpoints start earlier, so `lg` applies at 768 px.
+                const cdp = await page.context().newCDPSession(page);
+                await cdp.send("Page.setFontSizes", { fontSizes: { standard: fontPx, fixed: fontPx } });
+            }
+            await page.route("**/ui/branding.json*", (route) => route.fulfill({ json: WHITE_LABEL_BRANDING }));
+            await page.route("**/me", (route) => route.fulfill({ json: { user: "jean-baptiste.delacroix@eviden.com" } }));
+            await page.setViewportSize({ width, height: 800 });
+            await gotoAndWait(page, "/ui/locate");
+            const title = page.getByTestId("header-title-short");
+            await expect(title).toBeVisible();
+            await expect(title).toHaveText(WHITE_LABEL_BRANDING.logoAlt);
+            // The fix must shrink the brand, not hide it.
+            const logo = page.getByTestId("header-home-link").locator("img");
+            await expect(logo).toBeVisible();
+            await expect.poll(() => logo.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+            const logoBox = await logo.boundingBox();
+            if (!logoBox) throw new Error("header logo has no layout box");
+            expect(logoBox.width).toBeLessThanOrEqual(192);
+            await expectHeaderZonesApart(page, width);
         });
     }
 });

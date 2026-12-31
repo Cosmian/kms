@@ -4,6 +4,7 @@
         "apiDocumentation": "API 文档",
         "hsmSummary_one": "HSM：{{instances}}（{{count}} 个插槽）",
         "hsmSummary_other": "HSM：{{instances}}（{{count}} 个插槽）",
+        "hsmPreview": "HSM：1（2 个插槽）— 示例",
         "hsmSlots": "插槽 {{slots}}"
     },
     "header": {
@@ -16,12 +17,20 @@
         "language": "语言",
         "help": "帮助",
         "documentation": "文档",
+        "guidedTour": "新功能",
         "userMenu": "用户菜单",
         "userMenuFor": "用户菜单：{{user}}",
         "authNone": "未启用身份认证",
         "moreActions": "更多操作",
         "switchToLight": "切换到浅色模式",
-        "switchToDark": "切换到深色模式"
+        "switchToDark": "切换到深色模式",
+        "permCreateAllowed": "可创建对象",
+        "permCreateDenied": "无法创建对象",
+        "permPrivileged": "特权用户",
+        "coActive": "密码官 (Crypto Officer)",
+        "coCeremonyActive": "密码官（已激活）",
+        "coCeremonyInactive": "密码官（仪式未激活）",
+        "coNotAssigned": "非密码官"
     },
     "main": {
         "devUnrestricted": "正在运行 DEV 无限制模式",
@@ -73,5 +82,22 @@
         "noResults": "没有匹配的页面或工具。",
         "truncated": "仅显示前 {{count}} 个结果，请缩小搜索范围以查看更多。",
         "hint": "↑ ↓ 选择 · Enter 打开 · Esc 关闭"
+    },
+    "tour": {
+        "welcomeTitle": "KMS 界面布局已更新",
+        "welcomeDescription": "我们优化了顶部栏布局，让导航更快捷，并在小屏幕上留出更多操作空间。点击「下一步」快速了解主要变动。",
+        "notNow": "关闭",
+        "previous": "上一步",
+        "next": "下一步",
+        "finish": "完成",
+        "quickJumpTitle": "快速跳转（{{shortcut}}）",
+        "quickJumpDescription": "无需浏览左侧菜单，通过键盘即可快速打开任意页面或密码学工具。",
+        "utilitiesTitle": "下载 CLI、偏好设置与帮助",
+        "utilitiesDescription": "在此可下载 CLI，在「偏好设置」中切换主题或语言，或通过「帮助」查看文档及重新打开本导览。",
+        "userMenuTitle": "用户菜单与权限",
+        "userMenuDescription": "打开此菜单可查看您的身份信息、身份认证方式、密码官状态和对象创建权限，或点击「退出登录」。",
+        "hsmTitle": "HSM 状态已移至页脚",
+        "hsmDescription": "已配置的 HSM 实例和插槽已从顶部栏移至底部页脚。悬停可查看插槽详情，点击可前往「HSM 状态」页面。",
+        "hsmDescriptionEmpty": "当前部署未配置 HSM。配置后，其状态将显示在底部页脚，不再位于顶部栏。"
     }
 }

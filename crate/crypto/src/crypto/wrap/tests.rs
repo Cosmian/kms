@@ -85,10 +85,17 @@ fn test_aes_gcm_wrapped_blob_boundaries() -> CryptoResult<()> {
         let key_bytes = key.key_block()?.key_bytes()?;
         for plaintext_len in [0, 1, 32] {
             let plaintext = KmsRng::new().random_vec(plaintext_len)?;
-            let wrapped = wrap(&key, &wrapping_data, &plaintext, &KmsRng::new())?;
-            assert_eq!(wrapped.len(), 12 + plaintext_len + 16);
-            let decrypted =
-                aes_gcm_decrypt(&general_purpose::STANDARD.encode(&wrapped), &key_bytes)?;
+            let mut wrapping_data = wrapping_data.clone();
+            let wrapped = wrap(&key, &mut wrapping_data, &plaintext, &KmsRng::new())?;
+            assert_eq!(wrapped.len(), plaintext_len + 16);
+            let Some(iv) = wrapping_data.iv_counter_nonce.as_deref() else {
+                crypto_bail!("AES-GCM wrapping must set the IV/Counter/Nonce");
+            };
+            assert_eq!(iv.len(), 12);
+            let decrypted = aes_gcm_decrypt(
+                &general_purpose::STANDARD.encode([iv, wrapped.as_slice()].concat()),
+                &key_bytes,
+            )?;
             assert!(openssl::memcmp::eq(&decrypted, &plaintext));
             let KeyValue::Structure {
                 key_material: KeyMaterial::ByteString(unwrapped),
@@ -120,8 +127,131 @@ fn test_aes_gcm_rejects_truncated_wrapped_blobs() -> CryptoResult<()> {
         ));
         assert!(matches!(
             unwrap(&key, &wrapping_data, &wrapped, KeyFormatType::Raw),
-            Err(CryptoError::Default(message))
+            Err(CryptoError::InvalidSize(message))
                 if message == "Invalid wrapped key - insufficient length."
+        ));
+    }
+    Ok(())
+}
+
+// AES-GCM key-wrapping KAT computed with Python `cryptography`
+// (`AESGCM(KAT_KEK).encrypt(KAT_IV, KAT_KEY, None)`), an implementation independent of OpenSSL
+// through this crate: it stands for a key wrapped by another KMIP client.
+const KAT_KEK: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+const KAT_KEY: &str = "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f";
+const KAT_IV: &str = "cafebabefacedbaddecaf888";
+const KAT_CT_TAG: &str = "cae2e265ee3f095c0e4217963750c7705d7192028b4c3c2316865e2ae2d43ba0\
+                          a11a948048a70c349a2f29c0260d3e39";
+
+fn hex_bytes(hex_str: &str) -> CryptoResult<Vec<u8>> {
+    hex::decode(hex_str).map_err(|e| CryptoError::ConversionError(e.to_string()))
+}
+
+/// The KAT KEK and GCM key wrapping data carrying `iv` in `IV/Counter/Nonce`.
+fn gcm_kat_kek(iv: Option<Vec<u8>>) -> CryptoResult<(Object, KeyWrappingData)> {
+    let (_, mut wrapping_data) = gcm_wrapping_key(32)?;
+    wrapping_data.iv_counter_nonce = iv;
+    let kek = create_symmetric_key_kmip_object(
+        VENDOR_ID_COSMIAN,
+        &hex_bytes(KAT_KEK)?,
+        &Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            cryptographic_usage_mask: Some(
+                CryptographicUsageMask::WrapKey | CryptographicUsageMask::UnwrapKey,
+            ),
+            ..Default::default()
+        },
+    )?;
+    Ok((kek, wrapping_data))
+}
+
+fn unwrap_raw(
+    kek: &Object,
+    wrapping_data: &KeyWrappingData,
+    wrapped: &[u8],
+) -> CryptoResult<Zeroizing<Vec<u8>>> {
+    let KeyValue::Structure {
+        key_material: KeyMaterial::ByteString(unwrapped),
+        ..
+    } = unwrap(kek, wrapping_data, wrapped, KeyFormatType::Raw)?
+    else {
+        crypto_bail!("Expected unwrapped raw key bytes");
+    };
+    Ok(unwrapped.into())
+}
+
+#[test]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "tests: a failed assertion is the failure signal"
+)]
+fn test_aes_gcm_unwrap_spec_kat() -> CryptoResult<()> {
+    let iv = hex_bytes(KAT_IV)?;
+    let ct_tag = hex_bytes(KAT_CT_TAG)?;
+    let (kek, wrapping_data) = gcm_kat_kek(Some(iv.clone()))?;
+    assert_eq!(
+        unwrap_raw(&kek, &wrapping_data, &ct_tag)?.as_slice(),
+        hex_bytes(KAT_KEY)?
+    );
+
+    // an IV in the key wrapping data is authoritative: the legacy layout is not tried
+    crypto_ensure!(
+        unwrap_raw(&kek, &wrapping_data, &[iv.as_slice(), &ct_tag].concat()).is_err(),
+        "legacy layout accepted with an IV in the key wrapping data"
+    );
+
+    // shorter than the tag
+    assert!(matches!(
+        unwrap_raw(&kek, &wrapping_data, &ct_tag[..15]),
+        Err(CryptoError::InvalidSize(message))
+            if message == "Invalid wrapped key - insufficient length."
+    ));
+
+    // empty plaintext: the wrapped bytes are the tag alone
+    let mut wrapping_data = wrapping_data;
+    let tag_only = wrap(&kek, &mut wrapping_data, &[], &KmsRng::new())?;
+    assert_eq!(tag_only.len(), 16);
+    assert!(unwrap_raw(&kek, &wrapping_data, &tag_only)?.is_empty());
+    Ok(())
+}
+
+#[test]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "tests: a failed assertion is the failure signal"
+)]
+fn test_aes_gcm_unwrap_legacy_kat() -> CryptoResult<()> {
+    // releases up to 5.31 wrote IV ‖ ciphertext ‖ tag with no IV in the key wrapping data
+    let mut legacy = [hex_bytes(KAT_IV)?, hex_bytes(KAT_CT_TAG)?].concat();
+    let (kek, wrapping_data) = gcm_kat_kek(None)?;
+    assert_eq!(
+        unwrap_raw(&kek, &wrapping_data, &legacy)?.as_slice(),
+        hex_bytes(KAT_KEY)?
+    );
+    if let Some(byte) = legacy.get_mut(12) {
+        *byte ^= 1;
+    }
+    crypto_ensure!(
+        unwrap_raw(&kek, &wrapping_data, &legacy).is_err(),
+        "tampered ciphertext accepted"
+    );
+    Ok(())
+}
+
+#[test]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "tests: a failed assertion is the failure signal"
+)]
+fn test_aes_gcm_unwrap_rejects_wrong_length_iv() -> CryptoResult<()> {
+    let ct_tag = hex_bytes(KAT_CT_TAG)?;
+    for iv_len in [0, 1, 8, 11, 13, 16] {
+        let (kek, wrapping_data) = gcm_kat_kek(Some(vec![0xa5; iv_len]))?;
+        let expected =
+            format!("AES-GCM key unwrapping: the IV/Counter/Nonce must be 12 bytes, got {iv_len}");
+        assert!(matches!(
+            unwrap_raw(&kek, &wrapping_data, &ct_tag),
+            Err(CryptoError::InvalidSize(m)) if m == expected
         ));
     }
     Ok(())
@@ -227,7 +357,13 @@ fn test_wrap_unwrap_rsa_pkcs1v15() -> CryptoResult<()> {
         ..Default::default()
     };
     let plaintext = KmsRng::new().random_vec(32)?;
-    let ciphertext = wrap(&public_object, &wrapping_data, &plaintext, &KmsRng::new())?;
+    let mut wrapping_data = wrapping_data;
+    let ciphertext = wrap(
+        &public_object,
+        &mut wrapping_data,
+        &plaintext,
+        &KmsRng::new(),
+    )?;
     assert_eq!(ciphertext.len(), 256);
     let KeyValue::Structure {
         key_material: KeyMaterial::ByteString(unwrapped),
@@ -520,6 +656,40 @@ fn test_wrap_unwrap_aes_gcm_all_kek_sizes() -> CryptoResult<()> {
         let Some(KeyValue::ByteString(_)) = &dek.key_block()?.key_value else {
             crypto_bail!("Key value is not a byte string");
         };
+        // KMIP 2.1 §3.3: the IV is in the key wrapping data
+        let Some(kwd) = dek.key_block()?.key_wrapping_data.clone() else {
+            crypto_bail!("Key wrapping data is missing");
+        };
+        crypto_ensure!(
+            kwd.iv_counter_nonce.as_ref().map(Vec::len) == Some(12),
+            "IV/Counter/Nonce, KEK of {kek_len} bytes"
+        );
+
+        // a tampered tag, or the IV of another wrap, fails the unwrap
+        let mut tampered = dek.clone();
+        if let Some(KeyValue::ByteString(bytes)) = &mut tampered.key_block_mut()?.key_value
+            && let Some(last) = bytes.last_mut()
+        {
+            *last ^= 1;
+        }
+        crypto_ensure!(
+            unwrap_key_block(tampered.key_block_mut()?, &kek).is_err(),
+            "tampered tag accepted"
+        );
+        let mut other = KeyWrappingData {
+            iv_counter_nonce: None,
+            ..kwd.clone()
+        };
+        wrap(&kek, &mut other, &dek_bytes, &KmsRng::new())?;
+        let mut swapped_iv = dek.clone();
+        if let Some(swapped_kwd) = &mut swapped_iv.key_block_mut()?.key_wrapping_data {
+            swapped_kwd.iv_counter_nonce = other.iv_counter_nonce;
+        }
+        crypto_ensure!(
+            unwrap_key_block(swapped_iv.key_block_mut()?, &kek).is_err(),
+            "IV of another wrap accepted"
+        );
+
         unwrap_key_block(dek.key_block_mut()?, &kek)?;
         crypto_ensure!(
             dek.key_block()? == &original_key_block,
@@ -867,9 +1037,9 @@ fn test_wrap_unwrap_refuses_non_aes_symmetric_kek() -> CryptoResult<()> {
             },
         )?;
         let expected = format!("key wrapping with a {alg} key is not supported");
-        let wrapping_data = KeyWrappingData::default();
+        let mut wrapping_data = KeyWrappingData::default();
         assert!(matches!(
-            wrap(&kek, &wrapping_data, &[0_u8; 32], &KmsRng::new()),
+            wrap(&kek, &mut wrapping_data, &[0_u8; 32], &KmsRng::new()),
             Err(CryptoError::NotSupported(m)) if m == expected
         ));
         assert!(matches!(

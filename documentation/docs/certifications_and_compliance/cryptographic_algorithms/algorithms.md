@@ -203,6 +203,7 @@ The KMS wraps keys on `Export` and unwraps them on `Import`. The (un)wrapping ke
 | -------------------- | ------------------------------------ | --------- | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | AES-KWP              | AES 128, 192, 256                    | Yes       | NIST SP 800-38F, RFC 5649                       | AES key wrap with padding. Also `Encrypt`/`Decrypt` with `Block Cipher Mode` `AESKeyWrapPadding`.               |
 | AES-KW               | AES 128, 192, 256                    | Yes       | NIST SP 800-38F, RFC 3394                       | AES key wrap without padding, kept for legacy compatibility. Also `Block Cipher Mode` `NISTKeyWrap`.            |
+| AES-GCM              | AES 128, 192, 256                    | Yes       | NIST SP 800-38D, SP 800-38F; KMIP 2.1 §3.3      | `Block Cipher Mode` `GCM`. The 12-byte IV is in the Key Wrapping Data. See [below](#aes-gcm-key-wrapping).      |
 | CKM_RSA_AES_KEY_WRAP | RSA 2048, 3072 or 4096 bits          | Yes       | PKCS#11 v2.40, NIST SP 800-56B Rev. 2, SP 800-38F | RSA OAEP wraps an ephemeral AES key, which wraps the key with AES-KWP. See [below](#ckm_rsa_aes_key_wrap).    |
 | CKM_RSA_PKCS_OAEP    | RSA 2048, 3072 or 4096 bits          | Yes       | NIST SP 800-56B Rev. 2                          | See [CKM_RSA_PKCS_OAEP](#ckm_rsa_pkcs_oaep).                                                                    |
 | CKM_RSA_PKCS         | RSA                                  | No        | PKCS#11 v2.40 (PKCS #1 v1.5)                    | Removed from the NIST approved key-wrapping algorithms in FIPS 140-3.                                           |
@@ -214,6 +215,18 @@ Any encryption scheme of the previous sections can wrap keys as well, except Cam
 ### AES-KWP
 
 Symmetric key wrapping with padding, as defined in [RFC 5649](https://tools.ietf.org/html/rfc5649), standardized as PKCS#11 `CKM_AES_KEY_WRAP_PAD` and described in [NIST SP 800-38F](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-38F.pdf). AES-KW ([RFC 3394](https://tools.ietf.org/html/rfc3394)) is the variant without padding; prefer AES-KWP for new applications.
+
+### AES-GCM key wrapping
+
+AES-GCM ([NIST SP 800-38D](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-38d.pdf), approved for key wrapping by [NIST SP 800-38F](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-38F.pdf) §3.1) wraps a key with a 12-byte IV drawn by the OpenSSL provider and a 16-byte tag, with no additional authenticated data. With a software wrapping key, the layout follows the Key Wrapping Data of [KMIP 2.1 §3.3](https://docs.oasis-open.org/kmip/kmip-spec/v2.1/os/kmip-spec-v2.1-os.html#_Toc57115549):
+
+- `Get` and `Export` return the IV in `IV/Counter/Nonce` and `ciphertext ‖ tag` as the wrapped Key Value.
+- `Register` and `Import` accept that layout. A Key Wrapping Data without `IV/Counter/Nonce` is read as the layout of releases up to 5.31: `IV ‖ ciphertext ‖ tag` in the Key Value.
+- An `IV/Counter/Nonce` that is not 12 bytes fails with `Cryptographic_Failure` when the key is unwrapped: on `Import` or `Get` with the `Not Wrapped` Key Wrap Type, or when the server uses the key. A wrapped Key Value too short to hold the tag fails the same way.
+- Objects the server wraps with its `key_encryption_key`, and keys that `ReKey` re-wraps under the new wrapping key, keep `IV ‖ ciphertext ‖ tag` at rest, so that a server of the previous release can still read them. `Get` without a Key Wrapping Specification returns them in that layout.
+- A key that is registered or imported already wrapped is stored as received. If it carries its IV in `IV/Counter/Nonce`, a server of the previous release cannot unwrap it after a downgrade; upgrading again makes it usable.
+- `ckms` and Web UI exports in the `raw` and `base64` formats write `IV ‖ ciphertext ‖ tag`: these formats cannot carry the Key Wrapping Data. The `json-ttlv` format keeps the KMIP layout.
+- A wrapping key stored in an HSM still writes and reads `IV ‖ ciphertext ‖ tag` in the Key Value.
 
 ### CKM_RSA_AES_KEY_WRAP
 

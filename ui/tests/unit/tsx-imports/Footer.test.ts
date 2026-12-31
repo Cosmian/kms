@@ -44,4 +44,19 @@ test("uses singular slot label when one slot is configured", () => {
     ];
     smokeRender(React.createElement(Footer, { version: "5.30.0", hsmInstances }));
     expect(screen.getByTestId("footer-hsm")).toHaveTextContent("HSM: 1 (1 slot)");
+    expect(screen.queryByTestId("footer-hsm-preview")).not.toBeInTheDocument();
+});
+
+test("renders a non-clickable fictitious HSM preview only during the tour when no real HSM is configured", () => {
+    const { unmount } = smokeRender(React.createElement(Footer, { version: "5.30.0", showTourHsmPreview: true }));
+    const preview = screen.getByTestId("footer-hsm-preview");
+    expect(preview.tagName).toBe("SPAN");
+    expect(preview).toHaveTextContent("HSM: 1 (2 slots) — example");
+    expect(screen.queryByTestId("footer-hsm")).not.toBeInTheDocument();
+    unmount();
+
+    const hsmInstances: HsmInstanceStatus[] = [{ prefix: "hsm", model: "SoftHSM2", slots: [{ slot_id: 0, accessible: true }] }];
+    smokeRender(React.createElement(Footer, { version: "5.30.0", hsmInstances, showTourHsmPreview: true }));
+    expect(screen.getByTestId("footer-hsm")).toBeInTheDocument();
+    expect(screen.queryByTestId("footer-hsm-preview")).not.toBeInTheDocument();
 });

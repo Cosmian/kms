@@ -6,7 +6,7 @@
 #
 # Provides:
 #   Colors & printing:  RED GREEN YELLOW BLUE NC, print_header/status/warning/error/success/info
-#   Environment:        kms_init_env, get_repo_root, require_cmd, has_cmd, has_env_vars,
+#   Environment:        kms_init_env, get_repo_root, require_cmd, require_node_version, has_cmd, has_env_vars,
 #                       docker_ready, ensure_macos_sdk_env, ensure_macos_frameworks_ldflags,
 #                       setup_test_logging, run_isolated, run_pnpm, wait_for_command,
 #                       wait_for_port, compute_sha256
@@ -209,12 +209,30 @@ retry() {
   done
 }
 
+# Exit unless `node` is at least <major>.<minor>. Fails fast with a clear message instead of
+# letting a too-old Node.js break deep inside a tool (Vitest 5 calls Map.groupBy, absent from Node 20).
+# Usage: require_node_version <major> <minor>
+require_node_version() {
+  local want_major="$1" want_minor="$2" version major minor
+  require_cmd node "Node.js >= ${want_major}.${want_minor} is required."
+  version="$(node --version)"
+  IFS=. read -r major minor _ <<<"${version#v}"
+  if ! [[ "${major}" =~ ^[0-9]+$ && "${minor}" =~ ^[0-9]+$ ]]; then
+    print_error "Cannot parse the Node.js version '${version}'; Node.js >= ${want_major}.${want_minor} is required."
+  fi
+  if [ "${major}" -lt "${want_major}" ] || { [ "${major}" -eq "${want_major}" ] && [ "${minor}" -lt "${want_minor}" ]; }; then
+    print_error "Node.js ${version} is too old: Node.js >= ${want_major}.${want_minor} is required."
+  fi
+}
+
 # Put a Corepack pnpm shim first on PATH.
 #
 # Corepack runs the exact pnpm pinned in ui/package.json "packageManager" and
 # refuses a download whose sha512 does not match; `npm install pnpm` checks nothing.
+# The Node.js minimum matches "engines" in ui/package.json.
 # Usage: ensure_pnpm
 ensure_pnpm() {
+  require_node_version 22 12
   require_cmd corepack "Corepack (bundled with Node.js 22) is required to run the hash-pinned pnpm."
   local shim_dir="${TMPDIR:-/tmp}/kms-corepack-shims"
   mkdir -p "${shim_dir}"

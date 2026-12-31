@@ -41,6 +41,10 @@ for more details.
 
 For the list of supported key formats, please check the [formats page](./formats.md).
 
+Get and Export return the stored Cryptographic Algorithm of an EC key (`EC`, `ECDSA` or `ECDH`) in the Key Block and
+its attributes, whatever the Key Format Type, also when the key is wrapped on export. A PKCS#12 container carries
+no algorithm in its Key Block.
+
 ## Example - A symmetric key
 
 Exporting a symmetric key `027cced1-ff2b-4bd3-a200-db1041583bdc` (go to [Create](./_create.md) to see how to create the
