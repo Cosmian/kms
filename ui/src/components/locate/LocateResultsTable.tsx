@@ -11,11 +11,13 @@ import {
     formatLocateUnixDate,
     isObjectDisabled,
     isPreActiveState,
+    matchesColumnFilterValue,
     resolveDisableToggleAction,
     revokeModeForRow,
     rowToObjectSummary,
     stateI18nKey,
     stateTagColor,
+    type ActiveColumnFilters,
     type LocateObjectRow,
     type LocatePanelTab,
 } from "./locateTypes";
@@ -110,9 +112,9 @@ export interface TableQueryChangePayload {
     page: number;
     pageSize: number;
     hasColumnFilters: boolean;
+    columnFilters: ActiveColumnFilters;
     hasAttributeSort: boolean;
     visibleRows: LocateObjectRow[];
-    totalFiltered: number;
 }
 
 interface LocateResultsTableProps {
@@ -161,12 +163,14 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
     const dragSourceRef = useRef<LocateColumnKey | null>(null);
     const contextAnchorRef = useRef<HTMLDivElement | null>(null);
     const contextTriggerElRef = useRef<HTMLElement | null>(null);
+    const menuActionSelectedRef = useRef(false);
     const [contextRow, setContextRow] = useState<LocateObjectRow | null>(null);
     const [contextOpen, setContextOpen] = useState(false);
 
     const openContextMenuAt = useCallback(
         (x: number, y: number, record: LocateObjectRow, focusFirstItem = false, triggerEl?: HTMLElement | null) => {
             contextTriggerElRef.current = triggerEl ?? null;
+            menuActionSelectedRef.current = false;
             if (contextAnchorRef.current) {
                 contextAnchorRef.current.style.setProperty("left", `${x}px`);
                 contextAnchorRef.current.style.setProperty("top", `${y}px`);
@@ -270,7 +274,6 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                 if (open) onRequestFullEnrich();
             },
         };
-        const normalizeKft = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, "");
 
         return {
             object_id: {
@@ -308,7 +311,7 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                 key: "object_type",
                 filters: customizingColumns ? undefined : typeFilterItems,
                 filterDropdownProps: filterDropdownHandler,
-                onFilter: (val, rec) => (rec.attributes?.ObjectType || naLabel) === val,
+                onFilter: (val, rec) => matchesColumnFilterValue("object_type", val as string, rec, naLabel),
                 sorter: customizingColumns
                     ? false
                     : (a, b) => (a.attributes?.ObjectType ?? "").localeCompare(b.attributes?.ObjectType ?? ""),
@@ -319,7 +322,7 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                 key: "cryptographic_algorithm",
                 filters: customizingColumns ? undefined : distinctAlgos.map((v) => ({ text: v, value: v })),
                 filterDropdownProps: filterDropdownHandler,
-                onFilter: (val, rec) => rec.meta?.cryptographic_algorithm === val,
+                onFilter: (val, rec) => matchesColumnFilterValue("cryptographic_algorithm", val as string, rec, naLabel),
                 sorter: customizingColumns
                     ? false
                     : (a, b) =>
@@ -347,11 +350,7 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                 key: "key_format_type",
                 filters: customizingColumns ? undefined : formatFilterItems,
                 filterDropdownProps: filterDropdownHandler,
-                onFilter: (val, rec) => {
-                    const kft = rec.attributes?.KeyFormatType ?? (rec.meta?.key_format_type as string | undefined);
-                    if (val === naLabel) return !kft;
-                    return kft ? normalizeKft(kft) === normalizeKft(String(val)) : false;
-                },
+                onFilter: (val, rec) => matchesColumnFilterValue("key_format_type", val as string, rec, naLabel),
                 sorter: customizingColumns
                     ? false
                     : (a, b) =>
@@ -368,7 +367,7 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                 dataIndex: "state",
                 key: "state",
                 filters: customizingColumns ? undefined : distinctStates.map((s) => ({ text: t(stateI18nKey(s)), value: s })),
-                onFilter: (val, rec) => (rec.state ?? "Unknown") === val,
+                onFilter: (val, rec) => matchesColumnFilterValue("state", val as string, rec, naLabel),
                 sorter: customizingColumns ? false : (a, b) => (a.state ?? "").localeCompare(b.state ?? ""),
                 render: (s: string | undefined, r) => (
                     <Space size={[4, 4]} wrap>
@@ -476,6 +475,7 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                 key: "crypto",
                 label: <span data-testid="locate-ctx-crypto">{t("workspace.context.useInCrypto")}</span>,
                 onClick: () => {
+                    menuActionSelectedRef.current = true;
                     setContextOpen(false);
                     onSelectRow(contextRow, "crypto");
                 },
@@ -486,6 +486,7 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                 key: "attributes",
                 label: <span data-testid="locate-ctx-attributes">{t("workspace.context.viewAttributes")}</span>,
                 onClick: () => {
+                    menuActionSelectedRef.current = true;
                     setContextOpen(false);
                     onSelectRow(contextRow, "attributes");
                 },
@@ -494,6 +495,7 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                 key: "rotation",
                 label: <span data-testid="locate-ctx-rotation">{t("workspace.context.rotation")}</span>,
                 onClick: () => {
+                    menuActionSelectedRef.current = true;
                     setContextOpen(false);
                     onSelectRow(contextRow, "rotation");
                 },
@@ -502,6 +504,7 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                 key: "access",
                 label: <span data-testid="locate-ctx-access">{t("workspace.context.access")}</span>,
                 onClick: () => {
+                    menuActionSelectedRef.current = true;
                     setContextOpen(false);
                     onSelectRow(contextRow, "access");
                 },
@@ -510,6 +513,7 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                 key: "lifecycle",
                 label: <span data-testid="locate-ctx-lifecycle">{t("workspace.context.lifecycle")}</span>,
                 onClick: () => {
+                    menuActionSelectedRef.current = true;
                     setContextOpen(false);
                     onSelectRow(contextRow, "lifecycle");
                 },
@@ -573,8 +577,9 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                 key: "revoke",
                 label: <span data-testid="locate-ctx-revoke">{t("workspace.lifecycle.revoke")}</span>,
                 onClick: () => {
+                    menuActionSelectedRef.current = true;
                     setContextOpen(false);
-                    lifecycle.onOpenDialog("revoke", contextRow);
+                    lifecycle.onOpenDialog("revoke", contextRow, contextTriggerElRef.current);
                 },
             });
         }
@@ -590,9 +595,10 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                 </span>
             ),
             onClick: () => {
+                menuActionSelectedRef.current = true;
                 setContextOpen(false);
                 if (destroyAllowed) {
-                    lifecycle.onOpenDialog("destroy", contextRow);
+                    lifecycle.onOpenDialog("destroy", contextRow, contextTriggerElRef.current);
                 }
             },
         });
@@ -618,13 +624,13 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                 open={contextOpen}
                 onOpenChange={(open) => {
                     setContextOpen(open);
-                    if (!open && contextTriggerElRef.current) {
+                    if (!open && !menuActionSelectedRef.current && contextTriggerElRef.current) {
                         const target = contextTriggerElRef.current;
                         setTimeout(() => {
-                            if (document.activeElement === document.body || !document.activeElement) {
+                            if (target.isConnected) {
                                 target.focus();
                             }
-                        }, 0);
+                        }, 30);
                     }
                 }}
                 trigger={["click"]}
@@ -651,9 +657,9 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                         page: nextPage,
                         pageSize: nextSize,
                         hasColumnFilters,
+                        columnFilters: filters as ActiveColumnFilters,
                         hasAttributeSort,
                         visibleRows: extra.currentDataSource.slice(start, start + nextSize),
-                        totalFiltered: extra.currentDataSource.length,
                     });
                 }}
                 rowClassName={(record) => `cursor-pointer ${record.object_id === selectedUid ? "kms-locate-selected-row" : ""}`.trim()}

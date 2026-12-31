@@ -27,11 +27,13 @@ import { LocateDetailPanel, type LocateLifecycleHandlers } from "../locate/Locat
 import { LocateLifecycleDialog, type PendingLifecycleDialog } from "../locate/LocateLifecycleDialog";
 import { LocateResultsTable, type TableQueryChangePayload } from "../locate/LocateResultsTable";
 import {
+    type ActiveColumnFilters,
     type LocateObjectRow,
     type LocatePanelTab,
     isObjectDisabled,
     normalizeLocateState,
     pairedKeyUid,
+    rowMatchesColumnFilters,
     rowToObjectSummary,
 } from "../locate/locateTypes";
 
@@ -112,6 +114,7 @@ const MIN_SPLITTER_RESULTS_WIDTH = 680;
 
 interface CachedLocateSession {
     hasSearched: boolean;
+    loadedBatches: number;
     formValues: LocateFormData;
     objects?: LocateObjectRow[];
     result?: LocateResult;
@@ -188,16 +191,22 @@ const LocateForm: React.FC = () => {
     const [pendingDialog, setPendingDialog] = useState<PendingLifecycleDialog | null>(null);
     const [rekeyNewUidBySource, setRekeyNewUidBySource] = useState<Record<string, string>>({});
     const [hasColumnFilters, setHasColumnFilters] = useState(false);
+    const [activeColumnFilters, setActiveColumnFilters] = useState<ActiveColumnFilters>({});
     const [hasAttributeSort, setHasAttributeSort] = useState(false);
-    const [tableFilteredCount, setTableFilteredCount] = useState<number | null>(null);
     const [enrichProgress, setEnrichProgress] = useState<{ done: number; total: number } | null>(null);
     const [measuredResultsWidth, setMeasuredResultsWidth] = useState<number>(0);
     const [hasSearched, setHasSearched] = useState(() => Boolean(initialSession?.hasSearched));
+    const [loadedBatches, setLoadedBatches] = useState(() => initialSession?.loadedBatches ?? 1);
     const enrichAbortRef = useRef<AbortController | null>(null);
     const fullEnrichRunningRef = useRef(false);
     const didAutoRestoreRef = useRef(false);
+    const searchRunIdRef = useRef(0);
     const objectsRef = useRef<LocatedRow[] | undefined>(objects);
     objectsRef.current = objects;
+    const currentPageRef = useRef(currentPage);
+    currentPageRef.current = currentPage;
+    const pageSizeRef = useRef(pageSize);
+    pageSizeRef.current = pageSize;
 
     // How to fetch the next Locate batch of the current search, and from which offset.
     const nextBatchRef = useRef<{ fetchBatch: LocateBatchFetcher; offset: number } | undefined>(undefined);
@@ -214,6 +223,7 @@ const LocateForm: React.FC = () => {
         if (!hasSearched && !objects && !result) return;
         setLocateSessionCache<CachedLocateSession>({
             hasSearched,
+            loadedBatches,
             formValues: form.getFieldsValue(true),
             objects,
             result,
@@ -224,7 +234,7 @@ const LocateForm: React.FC = () => {
             currentPage,
             pageSize,
         });
-    }, [activeTab, canLoadMore, currentPage, form, hasSearched, objects, pageSize, quickFilter, result, selectedUid]);
+    }, [activeTab, canLoadMore, currentPage, form, hasSearched, loadedBatches, objects, pageSize, quickFilter, result, selectedUid]);
 
     useEffect(() => {
         return () => {
@@ -465,39 +475,112 @@ const LocateForm: React.FC = () => {
         return { ids, hasMore: locateHasMore(ids.length, LOCATE_BATCH_SIZE, resp.LocatedItems) };
     };
 
-    // Show the first batch of a search and remember how to fetch the next ones.
-    const showFirstBatch = (fetchBatch: LocateBatchFetcher, batch: LocateBatch, restore?: CachedLocateSession) => {
-        nextBatchRef.current = batch.hasMore ? { fetchBatch, offset: batch.returned } : undefined;
-        setCanLoadMore(batch.hasMore);
-        setObjects(batch.rows);
-        setResult({ kind: "located", count: batch.rows.length });
-        if (restore?.selectedUid && !batch.rows.some((r) => r.object_id === restore.selectedUid)) {
+    // Fetch up to `targetBatches` batches (used on return restore when Load more had loaded > 1 batch — S1).
+    const collectBatches = async (
+        fetchBatch: LocateBatchFetcher,
+        firstBatch: LocateBatch,
+        targetBatches: number,
+        isStale: () => boolean,
+    ): Promise<{ rows: LocateObjectRow[]; nextOffset: number; hasMore: boolean; countBatches: number }> => {
+        let rows = firstBatch.rows;
+        let nextOffset = firstBatch.returned;
+        let hasMore = firstBatch.hasMore;
+        let countBatches = 1;
+        while (countBatches < targetBatches && hasMore) {
+            const extra = await fetchBatch(nextOffset);
+            if (isStale()) return { rows, nextOffset, hasMore, countBatches };
+            const seen = new Set(rows.map((r) => r.object_id));
+            rows = [...rows, ...extra.rows.filter((r) => !seen.has(r.object_id))];
+            nextOffset += extra.returned;
+            hasMore = extra.hasMore;
+            countBatches += 1;
+        }
+        return { rows, nextOffset, hasMore, countBatches };
+    };
+
+    const commitLocatedList = (
+        rows: LocateObjectRow[],
+        opts: {
+            fetchBatch?: LocateBatchFetcher;
+            nextOffset?: number;
+            hasMore?: boolean;
+            countBatches?: number;
+            restore?: CachedLocateSession;
+        },
+    ) => {
+        const hasMore = Boolean(opts.hasMore && opts.fetchBatch);
+        nextBatchRef.current =
+            hasMore && opts.fetchBatch ? { fetchBatch: opts.fetchBatch, offset: opts.nextOffset ?? rows.length } : undefined;
+        setCanLoadMore(hasMore);
+        setLoadedBatches(opts.countBatches ?? 1);
+        objectsRef.current = rows;
+        setObjects(rows);
+        setResult({ kind: "located", count: rows.length });
+
+        const targetSize = opts.restore?.pageSize ?? pageSizeRef.current;
+        const maxPage = Math.max(1, Math.ceil(rows.length / targetSize));
+        const desiredPage = opts.restore?.currentPage ?? 1;
+        const clampedPage = Math.min(desiredPage, maxPage);
+        if (clampedPage !== currentPageRef.current) {
+            currentPageRef.current = clampedPage;
+            setCurrentPage(clampedPage);
+        }
+
+        if (opts.restore?.selectedUid && !rows.some((r) => r.object_id === opts.restore?.selectedUid)) {
             setSelectedUid(null);
+        }
+
+        const activeFilter = (opts.restore?.quickFilter ?? quickFilter).trim();
+        if (activeFilter !== "") {
+            void enrichRowsWithProgress(rows, true);
+        } else {
+            const start = (clampedPage - 1) * targetSize;
+            const pageSlice = rows.slice(start, start + targetSize);
+            const selectedRowInList = opts.restore?.selectedUid ? rows.find((r) => r.object_id === opts.restore?.selectedUid) : undefined;
+            const toEnrich =
+                selectedRowInList && !pageSlice.some((r) => r.object_id === selectedRowInList.object_id)
+                    ? [selectedRowInList, ...pageSlice]
+                    : pageSlice;
+            void enrichVisibleRows(toEnrich);
         }
     };
 
     const loadMore = async () => {
         const next = nextBatchRef.current;
         if (!next) return;
+        const runIdAtStart = searchRunIdRef.current;
         setIsLoadingMore(true);
         try {
             const batch = await next.fetchBatch(next.offset);
-            if (nextBatchRef.current !== next) return; // a new search started meanwhile
-            // Objects created between two batches shift the offsets: skip rows already listed.
-            const currentRows = objects ?? [];
-            const known = new Set(currentRows.map((row) => row.object_id));
+            if (nextBatchRef.current !== next || searchRunIdRef.current !== runIdAtStart) return;
+            // Read current rows AFTER await so concurrent edits (Disable, Archive, Revoke, page change) are preserved (S3).
+            const latestRows = objectsRef.current ?? [];
+            const known = new Set(latestRows.map((row) => row.object_id));
             const added = batch.rows.filter((row) => !known.has(row.object_id));
-            const mergedRows = [...currentRows, ...added];
+            const mergedNow = [...latestRows, ...added];
+            objectsRef.current = mergedNow;
             nextBatchRef.current = batch.hasMore ? { fetchBatch: next.fetchBatch, offset: next.offset + batch.returned } : undefined;
             setCanLoadMore(batch.hasMore);
-            setObjects(mergedRows);
-            setResult({ kind: "located", count: mergedRows.length });
-            // When a filter or attribute sort is active, load details for the newly appended rows too (R5).
+            setLoadedBatches((n) => n + 1);
+            setObjects((prev) => {
+                const base = prev ?? [];
+                const seen = new Set(base.map((r) => r.object_id));
+                return [...base, ...batch.rows.filter((r) => !seen.has(r.object_id))];
+            });
+            setResult({ kind: "located", count: mergedNow.length });
+            // Enrich newly appended rows on active filter/sort (R5), or enrich the currently visible page slice (S3).
             if (quickFilter.trim() !== "" || hasColumnFilters || hasAttributeSort) {
-                void enrichRowsWithProgress(mergedRows, true);
+                void enrichRowsWithProgress(mergedNow, true);
+            } else {
+                const p = currentPageRef.current;
+                const s = pageSizeRef.current;
+                const start = (p - 1) * s;
+                void enrichVisibleRows(mergedNow.slice(start, start + s));
             }
         } catch (e) {
-            setResult({ kind: "error", text: t("errorLocatingObject", { error: String(e) }) });
+            if (searchRunIdRef.current === runIdAtStart) {
+                setResult({ kind: "error", text: t("errorLocatingObject", { error: String(e) }) });
+            }
         } finally {
             setIsLoadingMore(false);
         }
@@ -513,6 +596,8 @@ const LocateForm: React.FC = () => {
     };
 
     const executeSearch = async (values: LocateFormData, restore?: CachedLocateSession) => {
+        const mySearchId = ++searchRunIdRef.current;
+        const isStaleSearch = () => mySearchId !== searchRunIdRef.current;
         enrichAbortRef.current?.abort();
         fullEnrichRunningRef.current = false;
         setEnrichProgress(null);
@@ -524,9 +609,11 @@ const LocateForm: React.FC = () => {
             setObjects(undefined);
             setSelectedUid(null);
             setCurrentPage(1);
+            currentPageRef.current = 1;
             setHasColumnFilters(false);
+            setActiveColumnFilters({});
             setHasAttributeSort(false);
-            setTableFilteredCount(null);
+            setLoadedBatches(1);
             nextBatchRef.current = undefined;
             setCanLoadMore(false);
         }
@@ -606,8 +693,8 @@ const LocateForm: React.FC = () => {
                                 }
                             }
                         }
-                        setObjects(enriched);
-                        setResult({ kind: "located", count: enriched.length });
+                        if (isStaleSearch()) return;
+                        commitLocatedList(enriched, { restore });
                         return;
                     }
 
@@ -672,7 +759,17 @@ const LocateForm: React.FC = () => {
                         const { ids, hasMore } = offset === 0 ? firstLocated : await locateBatch(offset);
                         return { rows: await toRows(intersect(ids)), returned: ids.length, hasMore };
                     };
-                    showFirstBatch(fetchBatch, await fetchBatch(0), restore);
+                    const firstBatch = await fetchBatch(0);
+                    if (isStaleSearch()) return;
+                    const collected = await collectBatches(fetchBatch, firstBatch, restore?.loadedBatches ?? 1, isStaleSearch);
+                    if (isStaleSearch()) return;
+                    commitLocatedList(collected.rows, {
+                        fetchBatch,
+                        nextOffset: collected.nextOffset,
+                        hasMore: collected.hasMore,
+                        countBatches: collected.countBatches,
+                        restore,
+                    });
                     return;
                 } catch {
                     // Fall back to Locate below
@@ -700,23 +797,17 @@ const LocateForm: React.FC = () => {
                 return { rows, returned: ids.length, hasMore };
             };
             const general = await fetchGeneral(0);
+            if (isStaleSearch()) return;
             if (general.returned) {
-                showFirstBatch(fetchGeneral, general, restore);
-                const activeFilter = (restore?.quickFilter ?? quickFilter).trim();
-                const targetPage = restore?.currentPage ?? 1;
-                const targetSize = restore?.pageSize ?? LOCATE_ENRICH_DEFAULT_PAGE_SIZE;
-                const start = (targetPage - 1) * targetSize;
-                const sliceToEnrich = general.rows.slice(start, start + targetSize);
-                const selectedInRows = restore?.selectedUid ? general.rows.find((r) => r.object_id === restore.selectedUid) : undefined;
-                if (activeFilter !== "") {
-                    void enrichRowsWithProgress(general.rows, true);
-                } else {
-                    const initialSlice =
-                        selectedInRows && !sliceToEnrich.some((r) => r.object_id === selectedInRows.object_id)
-                            ? [selectedInRows, ...sliceToEnrich]
-                            : sliceToEnrich;
-                    void enrichVisibleRows(initialSlice);
-                }
+                const collected = await collectBatches(fetchGeneral, general, restore?.loadedBatches ?? 1, isStaleSearch);
+                if (isStaleSearch()) return;
+                commitLocatedList(collected.rows, {
+                    fetchBatch: fetchGeneral,
+                    nextOffset: collected.nextOffset,
+                    hasMore: collected.hasMore,
+                    countBatches: collected.countBatches,
+                    restore,
+                });
                 return;
             } else {
                 // No KMIP Locate results with no filters: fallback to /access/owned for a basic listing
@@ -736,19 +827,8 @@ const LocateForm: React.FC = () => {
                 if (noCriteria) {
                     try {
                         const merged = await ownedFallbackNoCriteria(serverUrl);
-                        setObjects(merged);
-                        setResult({ kind: "located", count: merged.length });
-                        if (restore?.selectedUid && !merged.some((r) => r.object_id === restore.selectedUid)) {
-                            setSelectedUid(null);
-                        }
-                        if ((restore?.quickFilter ?? quickFilter).trim() !== "") {
-                            void enrichRowsWithProgress(merged, true);
-                        } else {
-                            const targetPage = restore?.currentPage ?? 1;
-                            const targetSize = restore?.pageSize ?? pageSize;
-                            const start = (targetPage - 1) * targetSize;
-                            void enrichVisibleRows(merged.slice(start, start + targetSize));
-                        }
+                        if (isStaleSearch()) return;
+                        commitLocatedList(merged, { restore });
                         return;
                     } catch {
                         /* owned fallback failed */
@@ -819,12 +899,28 @@ const LocateForm: React.FC = () => {
                             }
                             return { rows: filtered, returned: ids.length, hasMore };
                         };
-                        showFirstBatch(fetchWithoutKft, await fetchWithoutKft(0), restore);
+                        const firstWithoutKft = await fetchWithoutKft(0);
+                        if (isStaleSearch()) return;
+                        const collectedWithoutKft = await collectBatches(
+                            fetchWithoutKft,
+                            firstWithoutKft,
+                            restore?.loadedBatches ?? 1,
+                            isStaleSearch,
+                        );
+                        if (isStaleSearch()) return;
+                        commitLocatedList(collectedWithoutKft.rows, {
+                            fetchBatch: fetchWithoutKft,
+                            nextOffset: collectedWithoutKft.nextOffset,
+                            hasMore: collectedWithoutKft.hasMore,
+                            countBatches: collectedWithoutKft.countBatches,
+                            restore,
+                        });
                         return;
                     } catch (e) {
                         console.error("Fallback Locate without KFT failed:", e);
                     }
                 }
+                if (isStaleSearch()) return;
                 // Still nothing: show explicit 0 objects
                 setObjects([]);
                 if (restore?.selectedUid) setSelectedUid(null);
@@ -832,6 +928,7 @@ const LocateForm: React.FC = () => {
             }
             // set by post-filtering to reflect visible rows
         } catch (e) {
+            if (isStaleSearch()) return;
             const msg = String(e || "");
             if (msg.startsWith("401:") || msg.startsWith("403:")) {
                 setResult({ kind: "message", text: t("authRequired") });
@@ -839,7 +936,7 @@ const LocateForm: React.FC = () => {
                 setResult({ kind: "error", text: t("errorLocatingObject", { error: String(e) }) });
             }
         } finally {
-            if (!restore) {
+            if (!restore && !isStaleSearch()) {
                 setIsLoading(false);
             }
         }
@@ -968,8 +1065,8 @@ const LocateForm: React.FC = () => {
                 await handleRefreshRow(row.object_id);
                 setResult({ kind: "message", text: t("actionCompleted") });
             },
-            onOpenDialog: (kind, row) => {
-                setPendingDialog({ kind, row });
+            onOpenDialog: (kind, row, returnFocusEl) => {
+                setPendingDialog({ kind, row, returnFocusEl });
             },
             onRefreshRow: handleRefreshRow,
         }),
@@ -995,6 +1092,12 @@ const LocateForm: React.FC = () => {
             return haystack.includes(q);
         });
     }, [deferredQuickFilter, objects]);
+
+    const columnFilteredRows = useMemo(() => {
+        if (!hasColumnFilters) return filteredRows;
+        const naLabel = t("common:na");
+        return filteredRows.filter((row) => rowMatchesColumnFilters(row, activeColumnFilters, naLabel));
+    }, [activeColumnFilters, filteredRows, hasColumnFilters, t]);
 
     const selectedRow = useMemo(
         () => (selectedUid && objects ? (objects.find((r) => r.object_id === selectedUid) ?? null) : null),
@@ -1046,11 +1149,13 @@ const LocateForm: React.FC = () => {
 
     const handleTableQueryChange = useCallback(
         (payload: TableQueryChangePayload) => {
+            currentPageRef.current = payload.page;
+            pageSizeRef.current = payload.pageSize;
             setCurrentPage(payload.page);
             setPageSize(payload.pageSize);
             setHasColumnFilters(payload.hasColumnFilters);
+            setActiveColumnFilters(payload.columnFilters);
             setHasAttributeSort(payload.hasAttributeSort);
-            setTableFilteredCount(payload.hasColumnFilters ? payload.totalFiltered : null);
             if (payload.hasColumnFilters || payload.hasAttributeSort) {
                 const list = objectsRef.current;
                 if (list && list.some((r) => r.meta === undefined)) {
@@ -1207,7 +1312,7 @@ const LocateForm: React.FC = () => {
                                         {result.kind === "located"
                                             ? quickFilter.trim() !== "" || hasColumnFilters
                                                 ? t("workspace.filteredObjectsCount", {
-                                                      shown: tableFilteredCount ?? filteredRows.length,
+                                                      shown: columnFilteredRows.length,
                                                       total: objects?.length ?? result.count,
                                                   })
                                                 : t("objectsLocated", { count: result.count })

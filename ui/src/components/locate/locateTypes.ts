@@ -218,3 +218,39 @@ export function pairedKeyUid(row: LocateObjectRow): string | undefined {
     if (typeof priv === "string" && priv.length > 0 && priv !== row.object_id) return priv;
     return undefined;
 }
+
+export type ActiveColumnFilters = Record<string, ReadonlyArray<string | number | boolean> | null | undefined>;
+
+export function matchesColumnFilterValue(
+    colKey: string,
+    filterVal: string | number | boolean,
+    row: LocateObjectRow,
+    naLabel: string,
+): boolean {
+    const normalizeKft = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, "");
+    switch (colKey) {
+        case "object_type":
+            return (row.attributes?.ObjectType || naLabel) === filterVal;
+        case "cryptographic_algorithm":
+            return row.meta?.cryptographic_algorithm === filterVal;
+        case "key_format_type": {
+            const kft = row.attributes?.KeyFormatType ?? (row.meta?.key_format_type as string | undefined);
+            if (filterVal === naLabel) return !kft;
+            return kft ? normalizeKft(kft) === normalizeKft(String(filterVal)) : false;
+        }
+        case "state":
+            return (row.state ?? "Unknown") === filterVal;
+        default:
+            return true;
+    }
+}
+
+export function rowMatchesColumnFilters(row: LocateObjectRow, filters: ActiveColumnFilters, naLabel: string): boolean {
+    for (const [colKey, values] of Object.entries(filters)) {
+        if (!Array.isArray(values) || values.length === 0) continue;
+        if (!values.some((v) => matchesColumnFilterValue(colKey, v, row, naLabel))) {
+            return false;
+        }
+    }
+    return true;
+}

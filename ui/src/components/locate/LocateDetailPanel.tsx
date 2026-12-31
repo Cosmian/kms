@@ -39,7 +39,7 @@ export interface LocateLifecycleHandlers {
     onActivate: (uid: string) => Promise<void>;
     onToggleDisable: (row: LocateObjectRow) => Promise<void>;
     onToggleArchive: (row: LocateObjectRow) => Promise<void>;
-    onOpenDialog: (kind: LifecycleDialogKind, row: LocateObjectRow) => void;
+    onOpenDialog: (kind: LifecycleDialogKind, row: LocateObjectRow, returnFocusEl?: HTMLElement | null) => void;
     onRefreshRow: (uid: string) => Promise<void>;
 }
 

@@ -8,6 +8,7 @@ export type LifecycleDialogKind = "rekey" | "revoke" | "destroy";
 export interface PendingLifecycleDialog {
     kind: LifecycleDialogKind;
     row: LocateObjectRow;
+    returnFocusEl?: HTMLElement | null;
 }
 
 interface LocateLifecycleDialogProps {
@@ -136,7 +137,11 @@ export const LocateLifecycleDialog: React.FC<LocateLifecycleDialogProps> = ({
                 if (!submitting) onClose();
             }}
             afterOpenChange={(open) => {
-                if (open) cancelBtnRef.current?.focus();
+                if (open) {
+                    cancelBtnRef.current?.focus();
+                } else if (lastDialogRef.current?.returnFocusEl?.isConnected) {
+                    lastDialogRef.current.returnFocusEl.focus();
+                }
             }}
             footer={
                 <div className="flex justify-end gap-2">
