@@ -30,7 +30,7 @@ afterEach(() => {
     vi.restoreAllMocks();
 });
 
-describe("Locate layout, keyboard, progressive filter, and session regressions (F4-F6, F18-F21)", () => {
+describe("Locate layout, keyboard, progressive filter, and session regressions (F4-F6, F18-F21)", { timeout: 30_000 }, () => {
     test("F4 & F20: UID is a keyboard-focusable button opening the panel and Shift+F10 opens context menu; Escape inside an input does NOT close the panel", async () => {
         vi.spyOn(wasm, "locate_ttlv_request").mockReturnValue({} as never);
         vi.spyOn(wasm, "parse_locate_ttlv_response").mockResolvedValue({

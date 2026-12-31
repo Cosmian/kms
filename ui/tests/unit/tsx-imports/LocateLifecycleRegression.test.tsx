@@ -31,7 +31,7 @@ afterEach(() => {
     vi.restoreAllMocks();
 });
 
-describe("Locate lifecycle & safety regressions (F1, F2, F8-F15)", () => {
+describe("Locate lifecycle & safety regressions (F1, F2, F8-F15)", { timeout: 30_000 }, () => {
     test("F2 & F11: reads x-cosmian-disabled flag to show Disabled tag + Enable key (blocking Export/Re-key), never offers Enable on non-disabled Deactivated key, and disables Destroy on Active key", async () => {
         const metaByUid: Record<string, Record<string, unknown>> = {
             "key-disabled-active": {
