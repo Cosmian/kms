@@ -69,13 +69,14 @@ and an equivalent of Spock delta-apply for `gcm_invocations.count`; it is not va
 
 - `wal_level = logical`
 - `track_commit_timestamp = on`
-- Every public KMS table in the replication set except `cluster_nodes`, including the lifecycle event tables
-  `object_state_events` and `object_state_event_tombstones`, and delta-apply on `gcm_invocations.count`. With Spock, run
-  on every node:
+- Every public KMS table in the replication set except the node-local `cluster_nodes` and
+  `object_creation_conflicts`, including the lifecycle event tables `object_state_events` and
+  `object_state_event_tombstones`, and delta-apply on `gcm_invocations.count`. With Spock, run on every node:
 
   ```sql
   SELECT spock.repset_add_all_tables('default', ARRAY['public']);
   SELECT spock.repset_remove_table('default', 'cluster_nodes');
+  SELECT spock.repset_remove_table('default', 'object_creation_conflicts');
   ALTER TABLE gcm_invocations ALTER COLUMN count
     SET (log_old_value = true, delta_apply_function = spock.delta_apply);
   ```

@@ -953,6 +953,10 @@ Crate path: `crate/server`
 | `trace` | `ApplicationSpecificInformation: {asi}` | `src/core/operations/attributes/add.rs` | `asi` | - |
 | `trace` | `ModifyAttribute: ApplicationSpecificInformation: {}` | `src/core/operations/attributes/modify.rs` | - | - |
 | `trace` | `Set Attribute: ApplicationSpecificInformation: {}` | `src/core/operations/attributes/set.rs` | - | - |
+| `error` | `` [creation-conflict] the UID `{}` was created in two regions with different content; replication kept one of them. The discarded one is kept as the Deactivated object `{}`: decrypt the data it protects with this UID, re-encrypt it, then destroy that object (see multi_region.md) `` | `src/core/creation_conflicts.rs` | - | - |
+| `warn` | `[creation-conflict] failed to list the staged creation conflicts: {e}` | `src/core/creation_conflicts.rs` | `e` | - |
+| `warn` | `` [creation-conflict] failed to publish the copy `{}` of `{}`: {e} `` | `src/core/creation_conflicts.rs` | `e` | - |
+| `debug` | `` [creation-conflict] copy `{}` of `{}` already published: nothing written `` | `src/core/creation_conflicts.rs` | - | - |
 
 ### `cosmian_kms_server_database`
 
@@ -1054,6 +1058,7 @@ Crate path: `crate/server_database`
 | `warn` | `Failed to purge old expiry warnings: {e}` | `src/stores/sql/mysql.rs` | `e`: database error | Same as above, table `event_expiry_warnings`. |
 | `warn` | `Failed to purge old expiry warnings: {e}` | `src/stores/sql/pgsql.rs` | `e`: database error | Same as above, table `event_expiry_warnings`. |
 | `warn` | `Skipping unreadable entry {field} of {key}: {e}` | `src/stores/redis/redis_with_findex.rs` | `field`: entry id; `key`: hash (`events:subscriptions`, `events:dead_letters`, `events:expiry_warnings`); `e`: decryption or JSON error | The entry cannot be decrypted with the database key (written with another key, or altered) and is left out of the listing. Security: investigate an unexpected occurrence. |
+| `warn` | `[creation-conflict] staged creation skipped: a column cannot be decoded` | `src/stores/sql/pgsql.rs` | - | - |
 
 ### `cosmian_kms_crypto`
 

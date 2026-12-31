@@ -199,6 +199,12 @@ pub struct OtelMetrics {
     ///
     /// Labelled with `uid`, `algorithm`, and `threshold` (1, 7, or 30 days).
     pub key_rotation_warning_total: Counter<u64>,
+
+    /// Count of creations discarded by multi-region replication and published as Deactivated
+    /// copies (#1906). Any increase means a split brain: data depends on a copy until re-encrypted.
+    ///
+    /// No label: the UIDs are in the error log, and a per-UID series would be unbounded.
+    pub region_creation_conflicts_total: Counter<u64>,
 }
 
 impl OtelMetrics {
@@ -387,6 +393,14 @@ impl OtelMetrics {
             "{warning}"
         );
 
+        let region_creation_conflicts_total = metric!(
+            meter,
+            u64_counter,
+            "kms.region.creation_conflicts.total",
+            "Total number of creations discarded by multi-region replication and published as Deactivated copies",
+            "{conflict}"
+        );
+
         // Seed server start time on startup
         let start_time = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -428,6 +442,7 @@ impl OtelMetrics {
             hsm_operations_total,
             key_auto_rotation_total,
             key_rotation_warning_total,
+            region_creation_conflicts_total,
         })
     }
 
@@ -787,6 +802,11 @@ impl OtelMetrics {
         );
     }
 
+    /// Record the publication of a creation that multi-region replication discarded.
+    pub fn record_creation_conflict(&self) {
+        self.region_creation_conflicts_total.add(1, &[]);
+    }
+
     /// Record HSM operation.
     ///
     /// `operation` must be a `'static` literal (e.g. `Op::OP_NAME`, `"Wrap"`, `"Unwrap"`).
@@ -861,7 +881,7 @@ impl DbMetricsRecorder for OtelMetrics {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use opentelemetry_sdk::metrics::{
         InMemoryMetricExporter, PeriodicReader,
         data::{AggregatedMetrics, GaugeDataPoint, Metric, MetricData, ScopeMetrics, SumDataPoint},
@@ -876,7 +896,8 @@ mod tests {
 
     // Observing setup: real exporter, values assertable after force_flush()
 
-    fn setup_observing_metrics() -> (OtelMetrics, SdkMeterProvider, InMemoryMetricExporter) {
+    pub(crate) fn setup_observing_metrics()
+    -> (OtelMetrics, SdkMeterProvider, InMemoryMetricExporter) {
         let exporter = InMemoryMetricExporter::default();
         let reader = PeriodicReader::builder(exporter.clone()).build();
         let provider = SdkMeterProvider::builder().with_reader(reader).build();
@@ -886,7 +907,7 @@ mod tests {
     }
 
     /// Sum of all data-point values for a u64 counter metric in the last exported batch.
-    fn last_counter_u64(exporter: &InMemoryMetricExporter, name: &str) -> u64 {
+    pub(crate) fn last_counter_u64(exporter: &InMemoryMetricExporter, name: &str) -> u64 {
         let batches = exporter.get_finished_metrics().unwrap_or_default();
         let Some(last) = batches.last() else {
             return 0;
@@ -1415,6 +1436,23 @@ mod tests {
         let region = data_points(&exporter, "kms.region.is_leader");
         assert_eq!(cluster.get(&no_attrs), Some(&0));
         assert_eq!(region.get(&no_attrs), Some(&1));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_creation_conflicts_counter_counts_each_published_copy() {
+        let (metrics, provider, exporter) = setup_observing_metrics();
+        provider.force_flush().expect("flush");
+        assert_eq!(
+            last_counter_u64(&exporter, "kms.region.creation_conflicts.total"),
+            0
+        );
+        metrics.record_creation_conflict();
+        metrics.record_creation_conflict();
+        provider.force_flush().expect("flush");
+        assert_eq!(
+            last_counter_u64(&exporter, "kms.region.creation_conflicts.total"),
+            2
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

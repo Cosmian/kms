@@ -25,7 +25,7 @@ use tokio_postgres::types::{Json, ToSql};
 use uuid::Uuid;
 
 use crate::{
-    core::{CRON_LOCK_CONNECTIONS, ClusterLockGuard, ClusterNode},
+    core::{CRON_LOCK_CONNECTIONS, ClusterLockGuard, ClusterNode, StagedCreationConflict},
     db_error,
     error::{DbError, DbResult},
     migrate_block_cipher_mode_if_needed,
@@ -520,6 +520,39 @@ async fn install_object_state_event_log(client: &deadpool_postgres::Object) -> D
     Ok(())
 }
 
+/// Decode one row of `select-unpublished-object-creation-conflicts`. The error carries the name
+/// of the column that failed: the row holds key material, and the decoding message (a serde
+/// message can quote the value it rejected) must not be logged.
+fn decode_staged_creation_conflict(
+    row: &tokio_postgres::Row,
+) -> Result<StagedCreationConflict, (&'static str, DbError)> {
+    fn column<E: Into<DbError>>(name: &'static str) -> impl FnOnce(E) -> (&'static str, DbError) {
+        move |e| (name, e.into())
+    }
+    let object_json: String = row.try_get(3).map_err(column("object"))?;
+    let object: Object = serde_json::from_str(&object_json).map_err(column("object"))?;
+    let Json(attributes): Json<Attributes> = row.try_get(4).map_err(column("attributes"))?;
+    let state = row
+        .try_get::<_, Option<String>>(5)
+        .map_err(column("state"))?
+        .map(|s| State::try_from(s.as_str()))
+        .transpose()
+        .map_err(column("state"))?;
+    Ok(StagedCreationConflict {
+        copy_uid: row.try_get(0).map_err(column("copy_uid"))?,
+        object_id: row.try_get(1).map_err(column("object_id"))?,
+        creation_id: row.try_get(2).map_err(column("creation_id"))?,
+        object: migrate_block_cipher_mode_if_needed(object),
+        attributes,
+        state,
+        owner: row
+            .try_get::<_, Option<String>>(6)
+            .map_err(column("owner"))?
+            .unwrap_or_default(),
+        domain: row.try_get(7).map_err(column("domain"))?,
+    })
+}
+
 #[derive(Clone)]
 pub(crate) struct PgPool {
     pool: Pool,
@@ -885,6 +918,98 @@ impl PgPool {
                 is_leader: row.get(3),
             })
             .collect())
+    }
+
+    /// Staged discarded creations not published yet (see [`StagedCreationConflict`]): the
+    /// publication deletes each row it handles.
+    ///
+    /// A row this release cannot decode (for example an object written by a newer release in
+    /// another region) is skipped with a warning naming its `copy_uid` only, so that it does not
+    /// block the publication of the other rows; it stays staged for a release that can read it.
+    pub(crate) async fn list_unpublished_creation_conflicts(
+        &self,
+        limit: i64,
+    ) -> DbResult<Vec<StagedCreationConflict>> {
+        let client = self.pool.get().await.map_err(|e| db_error!(e))?;
+        let rows = client
+            .query(
+                pgsql_query("select-unpublished-object-creation-conflicts")?.as_str(),
+                &[&limit],
+            )
+            .await
+            .map_err(DbError::from)?;
+        Ok(rows
+            .iter()
+            .filter_map(|row| match decode_staged_creation_conflict(row) {
+                Ok(staged) => Some(staged),
+                Err((column, _undisplayed)) => {
+                    let copy_uid = row.try_get::<_, String>(0).unwrap_or_default();
+                    tracing::warn!(
+                        copy_uid,
+                        column,
+                        "[creation-conflict] staged creation skipped: a column cannot be decoded"
+                    );
+                    None
+                }
+            })
+            .collect())
+    }
+
+    /// Delete the staged row, then write the copy of the staged creation, its lifecycle event and
+    /// its attribute index, all in one transaction, as `create` does. When the copy UID already
+    /// exists, only the staged row is deleted. The insert carries the discarded `creation_id`,
+    /// which the derive trigger keeps.
+    ///
+    /// Deleting the staged row leaves the key material in the copy only, so that `Destroy` of
+    /// the copy erases it and a copy removed later is never published again. The deletion comes
+    /// first and gates the insert: a node of the region that listed the row before another node
+    /// published it finds the row gone (the concurrent delete waits for the other transaction)
+    /// and writes nothing, even if the copy was removed in between.
+    pub(crate) async fn publish_creation_conflict_copy(
+        &self,
+        staged: &StagedCreationConflict,
+        object: &Object,
+        attributes: &Attributes,
+        state: State,
+    ) -> DbResult<bool> {
+        let mut client = self.pool.get().await.map_err(|e| db_error!(e))?;
+        let tx = client.transaction().await.map_err(DbError::from)?;
+        let claimed = tx
+            .execute(
+                pgsql_query("delete-object-creation-conflict")?.as_str(),
+                &[&staged.copy_uid],
+            )
+            .await
+            .map_err(DbError::from)?
+            > 0;
+        if !claimed {
+            // Dropping the transaction rolls it back: it wrote nothing.
+            return Ok(false);
+        }
+        let object_json = serde_json::to_string(object).map_err(DbError::from)?;
+        let inserted = tx
+            .query_opt(
+                pgsql_query("insert-object-creation-conflict-copy")?.as_str(),
+                &[
+                    &staged.copy_uid,
+                    &object_json,
+                    &Json(attributes),
+                    &state.to_string(),
+                    &staged.owner,
+                    &object.wrapping_key_uid(),
+                    &staged.domain,
+                    &staged.creation_id,
+                ],
+            )
+            .await
+            .map_err(DbError::from)?
+            .is_some();
+        if inserted {
+            insert_state_event(&tx, &staged.copy_uid, state).await?;
+            write_attribute_index(&tx, &staged.copy_uid, attributes).await?;
+        }
+        tx.commit().await.map_err(DbError::from)?;
+        Ok(inserted)
     }
 
     /// Run a query built by the locate query builders and decode its
@@ -1986,6 +2111,7 @@ impl Migrate for PgPool {
             "create-table-event_expiry_warnings",
             "create-table-object_state_events",
             "create-table-object_state_event_tombstones",
+            "create-table-object_creation_conflicts",
         ] {
             let sql = self.get_query(name)?;
             client.batch_execute(sql).await.map_err(DbError::from)?;
@@ -2012,6 +2138,11 @@ impl Migrate for PgPool {
         // Row write clock read by the lifecycle derive trigger (idempotent).
         client
             .batch_execute(self.get_query("add-column-written-at")?)
+            .await
+            .map_err(DbError::from)?;
+        // Creation identity read by the derive trigger to stage discarded creations (idempotent).
+        client
+            .batch_execute(self.get_query("add-column-creation-id")?)
             .await
             .map_err(DbError::from)?;
         // Add activated_by column to crypto_officer_activations (idempotent).
@@ -2152,6 +2283,7 @@ impl Migrate for PgPool {
                 "clean-table-object_attributes",
                 "clean-table-object_state_event_tombstones",
                 "clean-table-object_state_events",
+                "clean-table-object_creation_conflicts",
                 "clean-table-objects",
                 "clean-table-crls",
                 "clean-table-ui_session_revocations",

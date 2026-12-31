@@ -258,6 +258,19 @@ leader region and leaves it on a follower.
   same-origin updates without last-update-wins. The derive trigger settles those updates with the replicated
   `objects.written_at` wall clock (#1799): it assumes the two-node topology, compares write times rather than commit
   times, and adding the column needs an operator `ALTER TABLE` on every node before the first region upgrades.
+- **NEG-011**: Auto-rotation names successors `<rotate_name>@<generation>`, so two leaders (fencing failed) create
+  the same UID with different key material, and same-UID convergence keeps one row (#1906). The scheme and its
+  lookups are kept; instead `objects.creation_id` identifies each creation, the derive trigger of the region whose
+  row loses stages it in `object_creation_conflicts`, and every region's server publishes it as a Deactivated copy
+  (UID = discarded creation identifier, `ReplacementObjectLink` to the contested UID), logged at ERROR and counted
+  by `kms.region.creation_conflicts.total`. The staging table is node-local: like `cluster_nodes`, operators keep it
+  out of the replication set (`mr_guard_cluster_tables` checks it), and the publication deletes the staged row in
+  the transaction that writes the copy, so that the key material then lives in the copy only (`Destroy` erases it,
+  a removed copy is never published again). Data encrypted with the copy stays decryptable, but its UID changed:
+  the operator must decrypt it with the copy UID and re-encrypt it. Rows written before the column, or while a
+  region runs an older release, are not protected. Like `written_at`, adding the column needs an operator `ALTER TABLE`
+  on every node before the first region upgrades. A per-key rotation claim was rejected: it narrows the window but
+  cannot close it during a partition.
 
 ## Alternatives Considered
 

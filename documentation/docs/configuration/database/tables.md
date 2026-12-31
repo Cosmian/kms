@@ -9,7 +9,7 @@ The Redis-with-Findex backend does not use relational tables; see [Redis with Fi
 
 ## Overview
 
-The KMS object-store schema has fourteen tables shared by all SQL backends, plus `object_state_events` and `object_state_event_tombstones` on PostgreSQL, and `kms_migration_lock`, `kms_cron_locks` and `kms_cron_leases` on MySQL, MariaDB, and Percona XtraDB Cluster. The optional [PostgreSQL audit backend](#postgresql-audit-database) adds `kms_audit_events` and `kms_audit_control` in its own separate database.
+The KMS object-store schema has fourteen tables shared by all SQL backends, plus `object_state_events`, `object_state_event_tombstones` and `object_creation_conflicts` on PostgreSQL, and `kms_migration_lock`, `kms_cron_locks` and `kms_cron_leases` on MySQL, MariaDB, and Percona XtraDB Cluster. The optional [PostgreSQL audit backend](#postgresql-audit-database) adds `kms_audit_events` and `kms_audit_control` in its own separate database.
 
 | Table | Purpose |
 | ----- | ------- |
@@ -27,6 +27,7 @@ The KMS object-store schema has fourteen tables shared by all SQL backends, plus
 | `derivation_reservations` | Every NIST800-108-C key derivation ever made from an HSM master key, so that none is made twice |
 | `cluster_nodes` | Recent node heartbeats, KMS version, and elected leader |
 | `object_state_events`, `object_state_event_tombstones` | Insert-only object lifecycle log from which `objects.state` is derived (PostgreSQL only) |
+| `object_creation_conflicts` | Objects created with the same UID in two regions whose row replication discarded, kept on the node until the server publishes them as Deactivated copies (PostgreSQL only, not replicated) |
 | `kms_migration_lock` | Startup migration coordination row (MySQL, MariaDB, and Percona XtraDB Cluster only) |
 | `kms_cron_locks` | Row locks of the previous release's scheduled jobs when `GET_LOCK` is refused; no longer used (MySQL, MariaDB, and Percona XtraDB Cluster only) |
 | `kms_cron_leases` | Scheduled-job TTL leases (MySQL, MariaDB, and Percona XtraDB Cluster only, when `GET_LOCK` is refused) |
@@ -51,6 +52,7 @@ The central table. One row per KMIP object.
 | `domain` | `VARCHAR(255) NOT NULL DEFAULT ''` | OPA authorization domain stamped from the creator's identity; empty for legacy or domainless objects. |
 | `version` | `BIGINT NOT NULL DEFAULT 0` (PG/MySQL) / `INTEGER NOT NULL DEFAULT 0` (SQLite) | Optimistic-lock counter, incremented on every write; key rotation commits only if the version it read is still current. |
 | `written_at` | `TIMESTAMPTZ` (PG only, nullable) | Time of the last local write of the row, set by the lifecycle derive trigger and replicated with the row. See **Replication (`written_at`)** below. |
+| `creation_id` | `VARCHAR(36)` (PG only, nullable) | Identifier of the creation that wrote the row: a random UUID drawn by the lifecycle derive trigger on a local insert, kept by every update and replicated with the row. See **Replication (`creation_id`)** below. |
 
 **Downgrade (OPA domain).** The additive column is ignored by older KMS versions and existing object data remains intact. However, older versions do not enforce OPA domain policies; disable OPA and verify that standard access rights provide the required authorization before downgrading.
 
@@ -70,6 +72,10 @@ Indexes are created at server startup. On an existing large database, the first 
 **Replication (`written_at`).** PostgreSQL only; MySQL and SQLite do not have the column (Galera certifies writes instead of keeping the last one). In a cluster the instances share the row. Under Spock the column replicates with the row (whole-row last-update-wins). A replicated update is applied without last-update-wins when the local row was last written by replication from the same region, which a lifecycle re-derivation does to a newer local row; the derive trigger then keeps the local row when the incoming `written_at` is older, so an identifier written in two regions before replication settled converges. Only rows rewritten that way (a `written_at` later than the row's own commit timestamp) are compared, so a region whose clock steps back still replicates its updates. The comparison uses the regions' wall clocks (keep them synchronized) and write times rather than commit times: two writes closer than one transaction's duration can still keep different rows. Rows with a NULL `written_at` are not compared. Existing multi-region deployments must add the column on every node before upgrading any region (see [Multi-region active-active deployment](./multi_region.md#which-tables-are-replicated)).
 
 **Downgrade (`written_at`).** SAFE for single-node and cluster deployments: the previous release writes `objects` with explicit column lists and ignores the column. A previous release that reinstalls its own derive trigger stops maintaining `written_at`; rows it updates keep their previous value and rows it creates have none (NULL, not compared), so in a multi-region deployment the same-identifier case above can diverge again, as documented for the lifecycle triggers below. Upgrade every region before relying on convergence.
+
+**Replication (`creation_id`).** PostgreSQL only; MySQL and SQLite do not have the column. A local insert draws the value unless the writer sets it (the server sets it only on the copies described in [`object_creation_conflicts`](#object_creation_conflicts)); no statement of the KMS updates it, and an upsert of an existing row keeps it. The value is not secret. Under Spock it replicates with the row. When a replicated update carries a `creation_id` different from the local row's, the same UID was created independently in two regions, for example by two leaders rotating the same key to `<name>@<generation>` during a split brain: the derive trigger stages the row that convergence discards in `object_creation_conflicts`. Rows with a NULL `creation_id` (written before the upgrade, or by an older release) are not compared. The column is added at startup by `ADD COLUMN IF NOT EXISTS` (no table rewrite). On Spock the DDL is not replicated, and Spock discards a replicated row carrying a column the receiving node lacks: existing multi-region deployments must add the column on every node before upgrading any region (see [Multi-region active-active deployment](./multi_region.md#which-tables-are-replicated)).
+
+**Downgrade (`creation_id`).** SAFE for single-node and cluster deployments: the previous release writes `objects` with explicit column lists and ignores the column. Started on a database this release wrote, the previous release leaves the schema and the triggers untouched (newer compatible writer), so the derive trigger keeps drawing `creation_id` and staging discarded creations; the copies are published at the next start of this release. A database that runs an older release's derive trigger (a region not upgraded yet) draws no `creation_id`: rows created there have none (NULL, not compared), so in a multi-region deployment a UID created in two regions while releases are mixed is converged as before, without keeping the discarded row. Upgrade every region before relying on this protection.
 
 **Downgrade (Usage Limits).** The current release consumes the KMIP `Usage Limits` budget of an object by decrementing `UsageLimitsCount` and never changes `UsageLimitsTotal`, the configured budget; both are stored in the `attributes` column and in the key block attributes. The remaining budget is the smaller of the Count and the Total, or the Total when the Count is absent. Releases before it ignore the Count and decrement and enforce the Total only. After an upgrade, objects written by such a release therefore keep their remaining budget, including those carrying a stale Count above their decremented Total. The downgrade verdict is DEGRADED:
 
@@ -382,6 +388,29 @@ If a UID is reused, surviving events can override the replacement object's state
 
 The startup reconcile is one set-based pass over `objects` and the surviving events: its cost grows linearly with the object and event counts, and events are not compacted. Each startup step that scans data logs its duration at INFO (`PostgreSQL startup step done`), as do the trigger check (`PostgreSQL lifecycle triggers up to date` or `installed`) and the whole schema check (`PostgreSQL schema ensured`).
 
+## `object_creation_conflicts`
+
+PostgreSQL only. In a multi-region deployment, an object created with the same UID in two regions before either creation replicated keeps one row in every region (see `objects.creation_id`). The derive trigger of the region whose row is discarded inserts that row here, in the replication apply session, before it is overwritten. The server publishes each row, every minute, as a new object under `copy_uid`, and deletes the row in the same transaction: same key material, owner and domain, Deactivated (or Compromised or Destroyed when the discarded row already was), without Name, rotation attributes or tags, with a `ReplacementObjectLink` to the contested UID, and with the discarded `creation_id`. It then logs the two UIDs at ERROR level and increments `kms.region.creation_conflicts.total`. Access rights granted on the contested UID are not copied: only the owner can use the copy until it grants some. The operator procedure is in [Multi-region active-active deployment](./multi_region.md#objects-created-with-the-same-uid-in-two-regions).
+
+| Column | Type | Description |
+| ------ | ---- | ----------- |
+| `copy_uid` | `VARCHAR(128)` | Primary key. UID of the copy: the discarded `creation_id`, so that the nodes publishing the same staged row write one copy. |
+| `object_id` | `VARCHAR(128)` | The contested `objects.id`. |
+| `creation_id` | `VARCHAR(36)` | `objects.creation_id` of the discarded row. |
+| `object` | `VARCHAR` | The discarded serialized KMIP object, with its key material. |
+| `attributes` | `jsonb` | The discarded row's attributes. |
+| `state` | `VARCHAR(32)` | The discarded row's lifecycle state. |
+| `owner` | `VARCHAR(255)` | The discarded row's owner. |
+| `wrapping_key_id` | `VARCHAR(128)` | The discarded row's wrapping key UID. |
+| `domain` | `VARCHAR(255) NOT NULL DEFAULT ''` | The discarded row's authorization domain. |
+| `detected_at` | `TIMESTAMPTZ` | When the row was staged. |
+
+The table holds key material like `objects`, and is protected the same way (database access, wrapping of the stored keys), but only until publication: the server deletes each row in the transaction that writes its copy, and writes the copy only when that deletion found the row, so that a node that listed the row before another node of the region published it writes nothing. The key material then lives in the copy only, so `Destroy` of the copy erases it, and a copy destroyed or removed is never published again. A row stays only while no node of the region runs this release, or when it cannot be decoded (a warning names its `copy_uid`).
+
+**Replication.** Node-local: the table must stay out of the Spock replication set, like `cluster_nodes` (`mr_guard_cluster_tables` fails otherwise, and `mr_guard_replication_set_complete` does not require it). Only the region whose row lost stages the discarded creation, and its rows are deleted by the publication, so replicating them would only send their deletions to the other regions and copy key material into a region rebuilt with `synchronize_data`. The copies are written to `objects` by an ordinary session and replicate. If two regions ever write the same copy before replication settles, the two copies carry the same `creation_id` and converge like any concurrent write, without being staged again. A deployment wired before this table existed does not replicate it; if it was added since (by running `spock.repset_add_all_tables` again, or by automatic DDL replication), remove it on every node: `SELECT spock.repset_remove_table('default', 'object_creation_conflicts');` (see [Multi-region active-active deployment](./multi_region.md#which-tables-are-replicated)).
+
+**Downgrade.** SAFE. An older release ignores the table. A database that runs an older release's derive trigger stages nothing; on a database this release wrote, the older release leaves the trigger, which keeps staging, and the staged rows, with their key material, wait on that node for the next start of this release, which publishes and deletes them. Copies already published are ordinary Deactivated objects.
+
 ## `crls`
 
 Stores the most recently generated CRL for each issuer CA, persisted so that the
@@ -641,6 +670,7 @@ In a multi-region active-active deployment each region keeps its own rows: remov
 - `event_dead_letters.subscription_id` logically references `event_subscriptions.id` (or a `config:<n>` webhook of `kms.toml`).
 - `objects.owner` and `read_access.userid` hold user identifiers.
   Users are authenticated identities and are **not** stored in a dedicated table.
+- `object_creation_conflicts.object_id` logically references `objects.id` (the contested UID), and `object_creation_conflicts.copy_uid` the `objects.id` of the published copy.
 - `parameters`, `crypto_officer_activations` and `derivation_reservations` are standalone and do not reference `objects`.
 - `cluster_nodes` is a standalone, ephemeral registry; it does not reference `objects`.
 

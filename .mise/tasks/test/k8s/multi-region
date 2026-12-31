@@ -129,6 +129,8 @@ wire_spock() {
     spock_psql "pgedge${n}" "SELECT spock.node_create(node_name := 'n${n}', dsn := 'host=pgedge${n} ${SPOCK_DSN}');"
     spock_psql "pgedge${n}" "SELECT spock.repset_add_all_tables('default', ARRAY['public']);"
     spock_psql "pgedge${n}" "SELECT spock.repset_remove_table('default', 'cluster_nodes');"
+    # Node-local staging table of 5.32.0 (#1906); absent from an older image.
+    spock_psql "pgedge${n}" "SELECT spock.repset_remove_table('default', 'object_creation_conflicts') WHERE to_regclass('public.object_creation_conflicts') IS NOT NULL;"
     spock_psql "pgedge${n}" "ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_apply_function = spock.delta_apply);"
   done
   spock_psql pgedge1 "SELECT spock.sub_create(subscription_name := 'sub_n1_n2', provider_dsn := 'host=pgedge2 ${SPOCK_DSN}');"

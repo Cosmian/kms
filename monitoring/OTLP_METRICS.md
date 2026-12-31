@@ -184,11 +184,12 @@ These attributes are never exported as metric labels.
 
 ### Cluster
 
-| Metric                  | Type  | Labels |
-| ----------------------- | ----- | ------ |
-| `kms.cluster.nodes`     | gauge | —      |
-| `kms.cluster.is_leader` | gauge | —      |
-| `kms.region.is_leader`  | gauge | —      |
+| Metric                                | Type    | Labels |
+| ------------------------------------- | ------- | ------ |
+| `kms.cluster.nodes`                   | gauge   | —      |
+| `kms.cluster.is_leader`               | gauge   | —      |
+| `kms.region.is_leader`                | gauge   | —      |
+| `kms.region.creation_conflicts.total` | counter | —      |
 
 `kms.cluster.nodes` is the number of nodes with a heartbeat in the last 15 s, refreshed every 5 s.
 
@@ -199,6 +200,11 @@ which has no heartbeat.
 `kms.region.is_leader` is `1` when the server runs in the leader region (`region_role = leader`, the default) and `0`
 in a follower region. Only the leader region generates CRLs, activates or revokes Crypto Officer ceremonies, and runs
 key auto-rotation. It is set when the server starts.
+
+`kms.region.creation_conflicts.total` counts the objects created with the same UID in two regions (for example by two
+leaders rotating the same key) whose discarded row the server published as a Deactivated copy (PostgreSQL with Spock
+only). Any increase means a split brain: the error log names the contested and copy UIDs, and the data encrypted with
+the copy must be re-encrypted (see [multi_region.md](../documentation/docs/configuration/database/multi_region.md#objects-created-with-the-same-uid-in-two-regions)).
 
 ### Cache
 
