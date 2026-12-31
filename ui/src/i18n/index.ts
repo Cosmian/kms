@@ -100,6 +100,9 @@ export async function changeAppLocale(locale: SupportedLocale, options?: ChangeL
     }
     await i18n.changeLanguage(locale);
     dayjs.locale(bundle.dayjsLocale);
+    if (typeof document !== "undefined") {
+        document.documentElement.lang = locale;
+    }
     if (options?.persist ?? true) {
         persistLocalePreference(locale);
     }
