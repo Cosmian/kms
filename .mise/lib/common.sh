@@ -6,7 +6,7 @@
 #
 # Provides:
 #   Colors & printing:  RED GREEN YELLOW BLUE NC, print_header/status/warning/error/success/info
-#   Environment:        kms_init_env, get_repo_root, require_cmd, has_cmd, has_env_vars,
+#   Environment:        kms_init_env, get_repo_root, require_cmd, require_node_version, has_cmd, has_env_vars,
 #                       docker_ready, ensure_macos_sdk_env, ensure_macos_frameworks_ldflags,
 #                       setup_test_logging, run_isolated, run_pnpm, wait_for_command,
 #                       wait_for_port, compute_sha256
