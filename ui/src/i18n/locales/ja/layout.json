@@ -4,6 +4,7 @@
         "apiDocumentation": "API ドキュメント",
         "hsmSummary_one": "HSM: {{instances}}（{{count}} スロット）",
         "hsmSummary_other": "HSM: {{instances}}（{{count}} スロット）",
+        "hsmPreview": "HSM: 1（2 スロット）— 表示例",
         "hsmSlots": "スロット {{slots}}"
     },
     "header": {
@@ -16,12 +17,20 @@
         "language": "言語",
         "help": "ヘルプ",
         "documentation": "ドキュメント",
+        "guidedTour": "新機能",
         "userMenu": "ユーザーメニュー",
         "userMenuFor": "ユーザーメニュー: {{user}}",
         "authNone": "認証なし",
         "moreActions": "その他の操作",
         "switchToLight": "ライトモードに切り替え",
-        "switchToDark": "ダークモードに切り替え"
+        "switchToDark": "ダークモードに切り替え",
+        "permCreateAllowed": "オブジェクトの作成可能",
+        "permCreateDenied": "オブジェクトの作成不可",
+        "permPrivileged": "特権ユーザー",
+        "coActive": "暗号責任者 (Crypto Officer)",
+        "coCeremonyActive": "暗号責任者（有効）",
+        "coCeremonyInactive": "暗号責任者（セレモニー未実施）",
+        "coNotAssigned": "暗号責任者ではない"
     },
     "main": {
         "devUnrestricted": "DEV 無制限モードで実行中",
@@ -73,5 +82,22 @@
         "noResults": "一致するページまたはツールはありません。",
         "truncated": "最初の {{count}} 件を表示しています。さらに表示するには検索を絞り込んでください。",
         "hint": "↑ ↓ で移動 · Enter で開く · Esc で閉じる"
+    },
+    "tour": {
+        "welcomeTitle": "KMS インターフェースが刷新されました",
+        "welcomeDescription": "ヘッダーを整理し、操作をより速く、小さめの画面でも見やすくしました。主な変更点を短いツアーでご案内します。",
+        "notNow": "閉じる",
+        "previous": "前へ",
+        "next": "次へ",
+        "finish": "完了",
+        "quickJumpTitle": "クイックジャンプ ({{shortcut}})",
+        "quickJumpDescription": "サイドバーをたどらずに、キーボードから任意のページや暗号ツールへすばやく移動できます。",
+        "utilitiesTitle": "CLI ダウンロード・設定・ヘルプ",
+        "utilitiesDescription": "ここから CLI をダウンロードできるほか、「設定」でテーマや言語を切り替え、「ヘルプ」からドキュメントやこのツアーを開けます。",
+        "userMenuTitle": "ユーザーメニューと権限",
+        "userMenuDescription": "このメニューでは、ユーザー ID、認証方式、暗号責任者の状態、作成権限の確認やログアウトができます。",
+        "hsmTitle": "HSM ステータスがフッターに移動しました",
+        "hsmDescription": "設定済みの HSM インスタンスとスロットは、ヘッダーではなくフッターに表示されます。ホバーでスロットの詳細を確認でき、クリックすると「HSM ステータス」を開けます。",
+        "hsmDescriptionEmpty": "この環境には HSM が設定されていません。設定されている場合は、ヘッダーではなくフッターに表示されます。"
     }
 }

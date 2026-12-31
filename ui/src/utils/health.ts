@@ -1,4 +1,4 @@
-import { getNoTTLVRequest, stripHtml } from "./utils";
+import { getNoTTLVRequest, parseJsonResponse, stripHtml, UnexpectedResponseError } from "./utils";
 
 type HealthStatus = "UP" | "DEGRADED" | "DOWN";
 
@@ -33,9 +33,6 @@ export interface ClusterStatus {
     nodes: ClusterNode[];
     leader: string | null;
 }
-
-/** The server, or a proxy in front of it, answered with a body that is not the expected JSON. */
-export class UnexpectedResponseError extends Error {}
 
 const STATUSES: readonly string[] = ["UP", "DEGRADED", "DOWN"];
 
@@ -88,7 +85,7 @@ export const fetchHealth = async (serverUrl: string, timeoutMs: number): Promise
         if (response.status !== 200 && response.status !== 503) {
             throw new Error(`${response.status}: ${stripHtml(await response.text())}`);
         }
-        const body: unknown = await response.json();
+        const body: unknown = await parseJsonResponse(response);
         if (!isHealthResponse(body)) {
             throw new UnexpectedResponseError();
         }

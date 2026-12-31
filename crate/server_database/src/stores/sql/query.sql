@@ -62,6 +62,9 @@ ALTER TABLE objects ADD COLUMN IF NOT EXISTS written_at TIMESTAMPTZ;
 -- name: add-column-creation-id
 ALTER TABLE objects ADD COLUMN IF NOT EXISTS creation_id VARCHAR(36);
 
+-- name: add-column-object_state_events-attributes
+ALTER TABLE object_state_events ADD COLUMN IF NOT EXISTS attributes jsonb;
+
 -- name: has-table-objects
 SELECT to_regclass('objects') IS NOT NULL;
 
@@ -683,11 +686,14 @@ DELETE FROM object_creation_conflicts;
 -- name: create-index-object_state_events-object_id
 CREATE INDEX IF NOT EXISTS idx_object_state_events_object_id ON object_state_events (object_id);
 
+-- `attributes` keeps the end-of-life attributes the merge trigger rebuilds a conflicting row from.
 -- name: insert-object-state-event
-INSERT INTO object_state_events (event_id, object_id, state, object, wrapping_key_id)
+INSERT INTO object_state_events (event_id, object_id, state, object, wrapping_key_id, attributes)
 SELECT gen_random_uuid(), id, $2::varchar,
        CASE WHEN $2::varchar IN ('Destroyed', 'Destroyed_Compromised') THEN object END,
-       CASE WHEN $2::varchar IN ('Destroyed', 'Destroyed_Compromised') THEN wrapping_key_id END
+       CASE WHEN $2::varchar IN ('Destroyed', 'Destroyed_Compromised') THEN wrapping_key_id END,
+       CASE WHEN $2::varchar IN ('Deactivated', 'Compromised', 'Destroyed', 'Destroyed_Compromised')
+            THEN attributes END
 FROM objects WHERE id = $1;
 
 -- name: tombstone-object-state-events
@@ -732,7 +738,8 @@ SELECT coalesce(
          OR (t.tgrelid = to_regclass('object_state_events')
              AND t.tgname = 'trg_object_state_events_apply')
          OR (t.tgrelid = to_regclass('object_state_event_tombstones')
-             AND t.tgname = 'trg_object_state_event_tombstones_apply'))) = 3
+             AND t.tgname = 'trg_object_state_event_tombstones_apply')
+         OR (t.tgrelid = to_regclass('objects') AND t.tgname = 'trg_objects_attributes_remerge'))) = 4
     AND to_regprocedure('kms_state_phase(text)') IS NOT NULL
     AND to_regprocedure('kms_state_join(text,text)') IS NOT NULL
     AND to_regprocedure('kms_effective_state(varchar)') IS NOT NULL

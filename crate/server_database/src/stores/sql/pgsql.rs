@@ -648,7 +648,7 @@ impl PgPool {
     /// not hold the cross-instance lock. Each object is rewritten in its own transaction behind a
     /// row lock and a version re-check, so concurrent instances are safe and an interrupted run
     /// resumes at the next start.
-    async fn reconcile_attribute_index(&self) -> DbResult<()> {
+    pub(crate) async fn reconcile_attribute_index(&self) -> DbResult<()> {
         let started = std::time::Instant::now();
         let mut client = pg_get_client(&self.pool).await?;
         client
@@ -2163,6 +2163,11 @@ impl Migrate for PgPool {
         // Creation identity read by the derive trigger to stage discarded creations (idempotent).
         client
             .batch_execute(self.get_query("add-column-creation-id")?)
+            .await
+            .map_err(DbError::from)?;
+        // End-of-life attributes snapshot read by the lifecycle merge trigger (idempotent).
+        client
+            .batch_execute(self.get_query("add-column-object_state_events-attributes")?)
             .await
             .map_err(DbError::from)?;
         // Add activated_by column to crypto_officer_activations (idempotent).

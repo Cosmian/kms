@@ -95,8 +95,9 @@ Example:
 
 - `title`: Sets `document.title`.
 - `faviconUrl`: URL for the page favicon.
-- `logoAlt`: Used as the header label and `<img alt>`.
-- `logoLightUrl` / `logoDarkUrl`: Header logo depending on light/dark mode.
+- `logoAlt`: Used as the header label and `<img alt>`. Long labels end with an ellipsis instead of pushing the header controls aside.
+- `shortTitle` *(optional)*: Compact header label shown below `1920 px`. When absent or empty, defaults to `"KMS"` for the built-in branding, or falls back to `logoAlt` when customized.
+- `logoLightUrl` / `logoDarkUrl`: Header logo depending on light/dark mode. The header shows it at most `192 px` wide, scaling wider logos down.
 - `loginTitle` / `loginSubtitle`: Login page texts.
 - `backgroundImageUrl`: Login background image.
 - `loginCardColor`: CSS background color of the card overlaid on the login background. Accepts any CSS color value (e.g. `"rgba(0,87,255,0.3)"`, `"#0057ff4d"`). Defaults to `"rgba(126,34,206,0.3)"` (semi-transparent purple).

@@ -1,7 +1,7 @@
 import { Alert, Button, Card, Form, Input, Select, Space } from "antd";
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { downloadFile } from "../../utils/utils";
+import { downloadFile, stripHtml } from "../../utils/utils";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
 import { useAuth } from "../../contexts/useAuth";
@@ -40,7 +40,7 @@ const CertificateGenerateCrlForm: React.FC = () => {
                 if (response.status === 404) {
                     throw new Error(t("certificateGenerateCrl.error404", { issuerId: values.issuerCertificateId }));
                 }
-                throw new Error(`${response.status}: ${errorText}`);
+                throw new Error(`${response.status}: ${stripHtml(errorText)}`);
             }
 
             // The public endpoint always returns DER bytes.

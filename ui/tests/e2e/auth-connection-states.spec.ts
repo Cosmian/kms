@@ -3,7 +3,7 @@
  *
  * These tests verify the five UI connection states introduced in this branch:
  *
- *   1. DEV unrestricted mode  — VITE_DEV_MODE=true banner visible in header.
+ *   1. DEV unrestricted mode  — VITE_DEV_MODE=true banner visible at the top of the page.
  *   2. No-auth mode           — warning banner when KMS runs without authentication.
  *   3. Authenticated redirect — GET /ui/login redirects to /locate.
  *   4. Server-info footer     — version and health are fetched and displayed.
@@ -19,7 +19,7 @@ import { expect, test } from "@playwright/test";
 import { UI_READY_TIMEOUT, gotoAndWait } from "./helpers";
 
 test.describe("Auth / connection states", () => {
-    test("DEV unrestricted mode banner is visible in the header", async ({ page }) => {
+    test("DEV unrestricted mode banner is visible at the top of the page", async ({ page }) => {
         await gotoAndWait(page, "/ui/locate");
         // The "DEV unrestricted mode running" Alert is rendered only when the UI
         // is built with VITE_DEV_MODE=true, which is the standard CI build.
