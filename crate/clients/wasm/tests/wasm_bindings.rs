@@ -1088,6 +1088,8 @@ fn test_fpe_requests() {
         false,
         JsValue::UNDEFINED,
     ));
+    let [none_req, blank_req, named_req] =
+        [none_req, blank_req, named_req].map(without_activation_date);
     assert_eq!(blank_req, none_req);
     assert_ne!(named_req, none_req);
     let r = w::encrypt_fpe_ttlv_request("kid", vec![1, 2, 3], None, None);
@@ -1143,6 +1145,22 @@ fn test_hash_requests() {
 
 fn to_json(value: Result<JsValue, JsValue>) -> serde_json::Value {
     serde_wasm_bindgen::from_value(value.unwrap()).unwrap()
+}
+
+/// Drops the `ActivationDate` (set to "now") so requests built across a second boundary compare equal.
+fn without_activation_date(mut value: serde_json::Value) -> serde_json::Value {
+    fn strip(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Array(items) => {
+                items.retain(|item| item["tag"] != "ActivationDate");
+                items.iter_mut().for_each(strip);
+            }
+            serde_json::Value::Object(map) => map.values_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    strip(&mut value);
+    value
 }
 
 fn options(value: Result<JsValue, JsValue>) -> Vec<(String, String)> {
