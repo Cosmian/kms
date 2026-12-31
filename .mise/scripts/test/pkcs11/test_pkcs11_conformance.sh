@@ -91,8 +91,17 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 print_header "Starting a plain KMS server (sqlite, no HSM)"
-KMS_PORT_PICKED="$(kms_pick_free_port)"
-kms_write_config "${KMS_PORT_PICKED}" "${WORK_DIR}/kms-data"
+# Complete fixture copied to the work dir; only the per-run values are substituted.
+KMS_PORT="$(kms_pick_free_port)"
+KMS_URL="http://127.0.0.1:${KMS_PORT}"
+KMS_CONFIG_FILE="${WORK_DIR}/kms.toml"
+# shellcheck disable=SC2034  # read by kms_start_from_bin
+KMS_LOG_FILE="${WORK_DIR}/kms.log"
+mkdir -p "${WORK_DIR}/kms-data"
+cp "$(get_repo_root)/test_configs/server/auth/none.toml" "${KMS_CONFIG_FILE}"
+set_toml_value "${KMS_CONFIG_FILE}" port "${KMS_PORT}"
+set_toml_value "${KMS_CONFIG_FILE}" hostname '"127.0.0.1"'
+set_toml_value "${KMS_CONFIG_FILE}" sqlite_path "\"${WORK_DIR}/kms-data\""
 kms_start_from_bin "${KMS_BIN}"
 kms_write_ckms_conf "${KMS_URL}"
 export CKMS_CONF="${KMS_CKMS_CONF}"

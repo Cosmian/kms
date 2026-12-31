@@ -42,6 +42,7 @@
     "noFilter": "无筛选",
     "pleaseEnter": "请输入{{value}}",
     "pleaseSelect": "请选择{{value}}",
+    "invalidNumber": "请输入有效的数字",
     "hashMapDisplay": "HashMap 显示",
     "hashMapPreview": "HashMap 预览",
     "copyJson": "复制 JSON",

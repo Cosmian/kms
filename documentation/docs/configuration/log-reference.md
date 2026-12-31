@@ -552,7 +552,6 @@ Crate path: `crate/server`
 | `warn` | `Auto-CRL: CRL regeneration failed for issuer '{issuer_id}': {e}` | `src/core/operations/revoke.rs` | `issuer_id`, `e` | Signing or DB error during auto-regen; Revoke still succeeds. |
 | `trace` | `Found {} revoked certificate(s) for issuer '{}'` | `src/core/operations/generate_crl.rs` | - | - |
 | `warn` | `Failed to load CRL from database for issuer '{issuer_id}': {e}` | `src/core/operations/generate_crl.rs` | `issuer_id`, `e` | - |
-| `warn` | `Failed to persist CRL to database for issuer '{issuer_certificate_id}': {e}` | `src/core/operations/generate_crl.rs` | `issuer_certificate_id`, `e` | - |
 | `warn` | `[crl-refresh-cron] CRL refresh failed for '{issuer_id}': {e}` | `src/cron.rs` | `issuer_id`, `e` | - |
 | `warn` | `[crl-refresh-cron] Failed to build runtime: {e}` | `src/cron.rs` | `e` | - |
 | `warn` | `[crl-refresh-cron] Failed to list CRL issuers from DB: {e}` | `src/cron.rs` | `e` | - |
@@ -847,7 +846,6 @@ Crate path: `crate/server`
 | `debug` | `[certificate-expiry] Skipping the scan on follower region` | `src/cron.rs` | - | - |
 | `info` | `certificate.expiry.warning: {} expires within {threshold_days} day(s)` | `src/core/operations/certificate_expiry.rs` | `threshold_days` | - |
 | `info` | `GET /support/bundle {user}` | `src/routes/support_bundle.rs` | `user` | - |
-| `warn` | `` vault pki: mount `{}` refused a CSR from `{user}`: {reason} `` | `src/routes/spire/pki.rs` | `user`, `reason` | - |
 | `info` | `Vault-compatible API enabled: transit at {transit_scope_path}, PKI at {}, auth proxy at /v1/auth` | `src/start_kms_server.rs` | `transit_scope_path` | - |
 | `debug` | `vault pki sign-intermediate: requested_validity_days={days}` | `src/routes/spire/pki.rs` | `days` | - |
 | `warn` | `CBOM: certificate {uid} is not valid DER, classified from its attributes: {e}` | `src/core/inventory/mod.rs` | `uid`, `e` | - |
@@ -894,7 +892,6 @@ Crate path: `crate/server`
 | `warn` | `[auto-rotate] Cannot record the renewal warning of {uid}: {e}` | `src/core/operations/auto_rotate.rs` | `uid`: key whose rotation is due; `e`: database error | The `expiring` warning is not sent this run; the next scheduled run retries it. |
 | `warn` | `[events] event {} not delivered to {}: {SATURATED}` | `src/core/events/dispatcher.rs` | event id, webhook URL, `SATURATED`: fixed reason text | The webhook already has 8 deliveries in flight (slow or unreachable receiver); the event is stored as a dead letter at once. |
 | `debug` | `alternative names not reported: {e}` | `src/core/operations/attributes/get.rs` | `e` | - |
-| `debug` | `certificate metadata of {} not derived: {e}` | `src/core/operations/attributes/get.rs` | `e` | - |
 | `debug` | `Created Key Pair with cryptographic algorithm {:?}` | `src/core/operations/create_key_pair.rs` | - | - |
 | `debug` | `Created Object of type {:?}` | `src/core/operations/create.rs` | - | - |
 | `error` | `KEY_{}: object {action}d by an administrator` | `src/core/operations/disable_key.rs` | `action` | - |
@@ -933,12 +930,10 @@ Crate path: `crate/server`
 | `warn` | `` AWS XKS: skipping reconcile for key `{uid}` (grant check failed: {error}) `` | `src/start_kms_server.rs` | `uid`, `error` | - |
 | `warn` | `` AWS XKS: skipping reconcile for key `{uid}` (object lookup failed: {error}) `` | `src/start_kms_server.rs` | `uid`, `error` | - |
 | `warn` | `cannot listen to SIGHUP, the HSM configuration can only be reloaded with POST /hsm/reload: {e}` | `src/core/kms/hsm_reload.rs` | `e`: signal registration error | Startup; `SIGHUP` then keeps its default action (terminate) |
-| `warn` | `HSM configuration reload refused ({}), the previous configuration is kept: {e}` | `src/core/kms/hsm_reload.rs` | `{}`: trigger (`sighup` or `api`); `e`: refusal reason | Never contains a PIN; nothing changed |
 | `warn` | `HSM configuration reload refused: its audit intent cannot be recorded` | `src/core/kms/hsm_reload.rs` | - | Fail-closed audit: the `SIGHUP` reload is not applied |
 | `warn` | `HSM configuration reload: cannot load the configuration: {e}` | `src/core/kms/hsm_reload.rs` | `e`: load or parse error, with its line, values redacted | The API answer only says the configuration cannot be loaded |
 | `warn` | `HSM configuration reload: failed to write its audit event` | `src/core/kms/hsm_reload.rs` | - | The reload result stands; check the audit backend |
 | `warn` | `HSM configuration reload: restoring HSM slots failed: {undo_error}` | `src/core/kms/hsm_reload.rs` | `undo_error`: HSM error while restoring the previous slots | Security: an HSM instance may run with a partial configuration; restart the KMS |
-| `warn` | `HSM configuration reload: restoring the previous configuration failed: {restore_error}` | `src/core/kms/hsm_reload.rs` | `restore_error`: error of the rollback after failed wrapping checks | Security: restart the KMS |
 | `warn` | `HSM instance '{}': the PIN of slot(s) {:?} could not be checked: another session keeps the token logged in` | `src/core/kms/hsm_reload.rs` | `{}`: HSM instance prefix; `{:?}`: slot ids | The reload is applied; check the PIN with an operation on the slot |
 | `info` | `` AWS XKS: backfilled `{AWS_XKS_SYSTEM_TAG}` on {stamped} existing key(s) already granted to `{AWS_XKS_SERVICE_USER}` `` | `src/start_kms_server.rs` | `AWS_XKS_SYSTEM_TAG`, `stamped`, `AWS_XKS_SERVICE_USER` | - |
 | `info` | `HSM configuration reloaded ({}): added {:?}, removed {:?}, changed {:?}; every other setting keeps its startup value` | `src/core/kms/hsm_reload.rs` | `{}`: trigger; then the added, removed and changed HSM instance prefixes | Never contains a PIN |
@@ -953,6 +948,17 @@ Crate path: `crate/server`
 | `trace` | `ApplicationSpecificInformation: {asi}` | `src/core/operations/attributes/add.rs` | `asi` | - |
 | `trace` | `ModifyAttribute: ApplicationSpecificInformation: {}` | `src/core/operations/attributes/modify.rs` | - | - |
 | `trace` | `Set Attribute: ApplicationSpecificInformation: {}` | `src/core/operations/attributes/set.rs` | - | - |
+| `warn` | `` AWS XKS: cannot read the grants of legacy-tagged key `{uid}`: {error} `` | `src/start_kms_server.rs` | `uid`, `error` | - |
+| `warn` | `` AWS XKS: cannot read the tags of legacy-tagged key `{uid}`: {error} `` | `src/start_kms_server.rs` | `uid`, `error` | - |
+| `warn` | `certificate metadata of {} not derived: {e}` | `src/core/operations/attributes/get.rs` | `e` | - |
+| `warn` | `CMC: revoke of {uid} failed: {}` | `src/core/operations/cmc.rs` | `uid` | - |
+| `warn` | `CMS verify: cannot encode the signer certificate: {e}` | `src/routes/cms/mod.rs` | `e` | - |
+| `warn` | `CMS verify: cannot parse the signer certificate: {e}` | `src/routes/cms/mod.rs` | `e` | - |
+| `warn` | `distribution KEK check on {kek_uid} failed: {e}` | `src/core/operations/export_get.rs` | `kek_uid`, `e` | - |
+| `warn` | `` vault pki: mount `{}` refused a CSR from `{user}`: {e} `` | `src/routes/spire/pki.rs` | `user`, `e` | - |
+| `warn` | `{action}: key {id} not {action}d: {e}` | `src/core/operations/disable_key.rs` | `action`, `id`, `e` | - |
+| `warn` | `CBOM: the public key of certificate {} cannot be read, classified unknown: {e}` | `src/core/inventory/mod.rs` | `e` | - |
+| `warn` | `HSM configuration reload {outcome} ({}): {e}` | `src/core/kms/hsm_reload.rs` | `outcome`, `e` | - |
 
 ### `cosmian_kms_server_database`
 
@@ -1039,9 +1045,6 @@ Crate path: `crate/server_database`
 | `info` | `attribute index: reconciled {total} objects in {:?}` | `src/stores/sql/mysql.rs` | `total` | Startup reconciliation of the attribute index finished. |
 | `info` | `attribute index: reconciled {total} objects in {:?}` | `src/stores/sql/pgsql.rs` | `total` | Startup reconciliation of the attribute index finished. |
 | `info` | `attribute index: reconciled {total} objects in {:?}` | `src/stores/sql/sqlite.rs` | `total` | Startup reconciliation of the attribute index finished. |
-| `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/mysql.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
-| `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/pgsql.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
-| `info` | `attribute index: {count} objects reindexed ({total} so far)` | `src/stores/sql/sqlite.rs` | `count`, `total` | Progress of the attribute index rebuild at startup (only objects whose index is missing or stale). |
 | `warn` | `SQLite WAL checkpoint failed: {e}` | `src/stores/sql/sqlite.rs` | `e` | - |
 | `warn` | `SQLite WAL checkpoint skipped: database not in WAL mode` | `src/stores/sql/sqlite.rs` | - | - |
 | `debug` | `SQLite inline WAL checkpoint failed: {e}` | `src/stores/sql/sqlite.rs` | `e` | - |
@@ -1054,6 +1057,14 @@ Crate path: `crate/server_database`
 | `warn` | `Failed to purge old expiry warnings: {e}` | `src/stores/sql/mysql.rs` | `e`: database error | Same as above, table `event_expiry_warnings`. |
 | `warn` | `Failed to purge old expiry warnings: {e}` | `src/stores/sql/pgsql.rs` | `e`: database error | Same as above, table `event_expiry_warnings`. |
 | `warn` | `Skipping unreadable entry {field} of {key}: {e}` | `src/stores/redis/redis_with_findex.rs` | `field`: entry id; `key`: hash (`events:subscriptions`, `events:dead_letters`, `events:expiry_warnings`); `e`: decryption or JSON error | The entry cannot be decrypted with the database key (written with another key, or altered) and is left out of the listing. Security: investigate an unexpected occurrence. |
+| `warn` | `attribute index: reconciled {total} objects in {:?}, {failed} not indexed (Locate misses them until the next start)` | `src/stores/sql/mysql.rs` | `total`, `failed` | - |
+| `warn` | `attribute index: reconciled {total} objects in {:?}, {failed} not indexed (Locate misses them until the next start)` | `src/stores/sql/pgsql.rs` | `total`, `failed` | - |
+| `warn` | `attribute index: reconciled {total} objects in {:?}, {failed} not indexed (Locate misses them until the next start)` | `src/stores/sql/sqlite.rs` | `total`, `failed` | - |
+| `warn` | `attribute keywords not indexed, Locate on its attributes misses the object: {e}` | `src/stores/redis/objects_db.rs` | `e` | - |
+| `info` | `attribute index: orphan rows purged in {:?}` | `src/stores/sql/mysql.rs` | - | - |
+| `info` | `attribute index: {count} objects checked ({total} so far)` | `src/stores/sql/mysql.rs` | `count`, `total` | - |
+| `info` | `attribute index: {count} objects checked ({total} so far)` | `src/stores/sql/pgsql.rs` | `count`, `total` | - |
+| `info` | `attribute index: {count} objects checked ({total} so far)` | `src/stores/sql/sqlite.rs` | `count`, `total` | - |
 
 ### `cosmian_kms_crypto`
 
@@ -1123,6 +1134,7 @@ Crate path: `crate/crypto`
 | `error` | `Error verifying digest ({:?}) signature: {} bytes, data: {} bytes, error: {err:?}` | `src/crypto/rsa/verify.rs` | `err` | ×2 in this file |
 | `error` | `Error verifying raw ({:?}) signature: {} bytes, data: {} bytes, error: {err:?}` | `src/crypto/rsa/verify.rs` | `err` | - |
 | `trace` | `AES-CCM decrypt failed: {e}` | `src/crypto/symmetric/aes_ccm.rs` | `e` | - |
+| `debug` | `DSA verify: {e}` | `src/crypto/ffc.rs` | `e` | ×2 in this file |
 
 ### `cosmian_kmip`
 
@@ -1348,6 +1360,7 @@ Crate path: `crate/hsm/base_hsm`
 | `warn` | `could not hide OPENSSL_CONF from msvcrt-based PKCS#11 libraries: {e}` | `src/hsm_lib.rs` | `e` | - |
 | `warn` | `{e}` | `src/slots.rs` | `e` | - |
 | `warn` | `Failed to destroy a temporary HSM session object: {e}` | `src/session/sp800_108.rs` | `e`: PKCS#11 error | The derived session object may stay on the HSM until the session closes |
+| `warn` | `HSS: could not destroy the rejected key {handle}: {err}` | `src/session/hss.rs` | `handle`, `err` | - |
 
 ---
 

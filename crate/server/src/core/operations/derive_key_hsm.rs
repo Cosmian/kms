@@ -26,11 +26,11 @@ use cosmian_kms_server_database::reexport::{
                 LinkType, LinkedObjectIdentifier, UniqueIdentifier, WrappingMethod,
             },
         },
+        time_normalize,
     },
     cosmian_kms_interfaces::{CryptoAlgorithm, Sp800108Derivation},
 };
 use cosmian_logger::debug;
-use time::OffsetDateTime;
 
 use super::derive_key::requested_derived_object_id;
 use crate::{
@@ -109,7 +109,8 @@ pub(crate) async fn derive_key_nist800_108c(
             "DeriveKey: NIST800-108-C derives a SymmetricKey".to_owned()
         ));
     }
-    let mut attributes = request.attributes.clone();
+    let uid = requested_derived_object_id(&request.attributes);
+    let mut attributes = request.attributes;
     if attributes
         .cryptographic_algorithm
         .is_some_and(|algorithm| algorithm != CryptographicAlgorithm::AES)
@@ -146,7 +147,6 @@ pub(crate) async fn derive_key_nist800_108c(
         .unwrap_or_else(|| base_handle.as_str().to_owned());
     check_master_key(kms, user, &base_uid).await?;
 
-    let uid = requested_derived_object_id(&request.attributes);
     // An `hsm::` identifier would route the create to the HSM, which would ignore the wrapped
     // blob and generate an unrelated random key: the derived key is stored in the database.
     if ObjectHandle::from(uid.as_str()).is_hsm() {
@@ -190,10 +190,7 @@ pub(crate) async fn derive_key_nist800_108c(
             &derived.tags,
             &request_domain(),
         )
-        .await
-        .map_err(|e| {
-            KmsError::InvalidRequest(format!("DeriveKey: failed to store derived object: {e}"))
-        })?;
+        .await?;
     debug!("DeriveKey NIST800-108-C stored {uid}");
     Ok(DeriveKeyResponse {
         unique_identifier: UniqueIdentifier::TextString(uid),
@@ -273,7 +270,7 @@ fn label_digest(label: &[u8]) -> String {
 /// for a key since destroyed or removed, is refused without naming the existing key.
 /// The returned attributes carry the lifecycle state, the derivation metadata, the
 /// `DerivationBaseObjectLink` and the `_derived_from` tag.
-pub(crate) async fn derive_hsm_bound_key(
+async fn derive_hsm_bound_key(
     kms: &KMS,
     user: &UserId,
     derivation: &HsmDerivation<'_>,
@@ -338,9 +335,7 @@ pub(crate) async fn derive_hsm_bound_key(
     };
 
     let vendor_id = kms.vendor_id();
-    let now = OffsetDateTime::now_utc()
-        .replace_millisecond(0)
-        .map_err(|e| KmsError::InvalidRequest(e.to_string()))?;
+    let now = time_normalize()?;
     let length = i32::try_from(length_in_bits)?;
     let mut attributes = Attributes {
         object_type: Some(ObjectType::SymmetricKey),

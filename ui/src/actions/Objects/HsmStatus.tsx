@@ -4,21 +4,11 @@ import type { TFunction } from "i18next";
 import React, { useCallback, useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { useOutletContext } from "react-router-dom";
+import type { HsmInstanceStatus, HsmSlotStatus } from "../../components/layout/Footer";
 import type { LayoutOutletContext } from "../../components/layout/NonFipsRoute";
 import { useAuth } from "../../contexts/useAuth";
 import { describeHsmReload, type HsmReloadChanges, uncheckedPins } from "../../utils/hsmReload";
 import { getNoTTLVRequest, postNoTTLVRequest } from "../../utils/utils";
-
-interface HsmSlotStatus {
-    slot_id: number;
-    accessible: boolean;
-}
-
-interface HsmInstanceStatus {
-    prefix: string;
-    model: string;
-    slots: HsmSlotStatus[];
-}
 
 const makeSlotColumns = (prefix: string, t: TFunction) => [
     {

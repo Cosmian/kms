@@ -1,8 +1,9 @@
 ---
 name: Release setup
 description: >
-  Toolchain of the credential-free release builder run by the shared
-  release-prepare.yml workflow of Cosmian/reusable_workflows: Rust, mise and the
+  Toolchain of the credential-free builders (the shared release-prepare.yml
+  workflow of Cosmian/reusable_workflows, generated-docs.yml and
+  maint-rustsec-autofix.yml): Rust, mise and the
   proof that dependency code receives no release credential. Must run after
   actions/checkout.
 

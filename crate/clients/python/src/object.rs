@@ -23,8 +23,9 @@ impl KmsObject {
         self.0.object_type.to_string()
     }
 
-    /// The key material (symmetric keys) or the encoded key (PKCS#8 / SPKI DER for asymmetric
-    /// keys), or the DER certificate for a certificate.
+    /// The key bytes as stored or as exported (DER for asymmetric keys, e.g. PKCS#8 / SPKI with
+    /// `export_object(..., "PKCS8")`), or the DER certificate for a certificate.
+    /// Raises for a wrapped key or a Transparent key format.
     fn key_block<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
         if let Object::Certificate(certificate) = &self.0.object {
             return Ok(PyBytes::new(py, &certificate.certificate_value));

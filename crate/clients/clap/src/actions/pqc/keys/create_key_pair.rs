@@ -156,11 +156,6 @@ impl PqcAlgorithm {
     }
 }
 
-#[cfg(feature = "non-fips")]
-fn parse_hss_parameters(s: &str) -> Result<HssParameters, String> {
-    s.parse::<HssParameters>().map_err(|e| e.to_string())
-}
-
 /// Create a new post-quantum key pair (ML-KEM, ML-DSA, SLH-DSA, or HSS/LMS on an HSM).
 #[derive(Parser)]
 #[clap(verbatim_doc_comment)]
@@ -182,10 +177,10 @@ pub struct CreatePqcKeyPairAction {
     /// comma-separated, each `<LMS type>/<LM-OTS type>` (IANA names), e.g.
     /// `LMS_SHA256_M32_H10/LMOTS_SHA256_N32_W4,LMS_SHA256_M32_H5/LMOTS_SHA256_N32_W8`
     #[cfg(feature = "non-fips")]
-    #[clap(long = "hss-parameters", value_name = "LEVELS", value_parser = parse_hss_parameters)]
+    #[clap(long = "hss-parameters", value_name = "LEVELS", value_parser = clap::value_parser!(HssParameters))]
     pub(crate) hss_parameters: Option<HssParameters>,
 
-    /// The HSM private key id `hsm::<slot>::<key id>`, required with `hss-lms`
+    /// The HSM private key id `hsm::[<model>::]<slot>::<key id>`, required with `hss-lms`
     /// (HSS/LMS keys are only created on an HSM).
     #[cfg(feature = "non-fips")]
     #[clap(required = false)]
@@ -214,7 +209,7 @@ impl CreatePqcKeyPairAction {
             else {
                 crate::cli_bail!(
                     "hss-lms requires --hss-parameters and the HSM private key id \
-                         (hsm::<slot>::<key id>)"
+                         (hsm::[<model>::]<slot>::<key id>)"
                 );
             };
             create_hss_lms_key_pair_request(

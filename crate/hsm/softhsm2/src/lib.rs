@@ -78,27 +78,13 @@ pub type OtherHsm = cosmian_kms_base_hsm::BaseHsm<OtherCapabilityProvider>;
 
 #[cfg(test)]
 mod key_distribution_status_tests {
-    use cosmian_kms_base_hsm::hsm_capabilities::HsmProvider;
+    use cosmian_kms_base_hsm::test_helpers::assert_key_distribution_disabled;
 
     use super::{OtherCapabilityProvider, SofthsmCapabilityProvider};
 
-    /// Key distribution is validated on Kryoptic and Proteccio only. These models have not been
-    /// measured, so they stay disabled (fail closed) and the KMS refuses them. Enable them only
-    /// after `tests_shared::key_distribution_matches_capability` reports them as working on the
-    /// hardware.
     #[test]
     fn key_distribution_is_disabled_until_validated() {
-        assert!(
-            !SofthsmCapabilityProvider::capabilities()
-                .key_distribution
-                .supports_key_templates,
-            "SoftHSM2 must keep key distribution disabled until it is validated on hardware"
-        );
-        assert!(
-            !OtherCapabilityProvider::capabilities()
-                .key_distribution
-                .supports_key_templates,
-            "the `other` model must keep key distribution disabled until it is validated on hardware"
-        );
+        assert_key_distribution_disabled::<SofthsmCapabilityProvider>("SoftHSM2");
+        assert_key_distribution_disabled::<OtherCapabilityProvider>("the `other` model");
     }
 }

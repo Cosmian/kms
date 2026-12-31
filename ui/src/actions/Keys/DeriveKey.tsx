@@ -17,9 +17,6 @@ const HASHING_ALGORITHMS = [
     { label: "SHA-256", value: "SHA256" },
     { label: "SHA-384", value: "SHA384" },
     { label: "SHA-512", value: "SHA512" },
-    { label: "SHA3-256", value: "SHA3256" },
-    { label: "SHA3-384", value: "SHA3384" },
-    { label: "SHA3-512", value: "SHA3512" },
 ];
 
 const SYMMETRIC_ALGORITHMS = [
@@ -535,7 +532,7 @@ const DeriveKeyForm: React.FC = () => {
                                                         return bytes === 16
                                                             ? Promise.resolve()
                                                             : Promise.reject(new Error(t("deriveKey.ivLengthError", { bytes: 16 })));
-                                                    // The digest size is the last 3 digits of the value: SHA256, SHA3384, …
+                                                    // The digest size is the last 3 digits of the value: SHA256, SHA384, SHA512
                                                     const prfBytes =
                                                         form.getFieldValue("prf") === "CMAC"
                                                             ? 16
@@ -569,12 +566,8 @@ const DeriveKeyForm: React.FC = () => {
                                     >
                                         <Select
                                             data-testid="hashing-algorithm-select"
-                                            // The server's SP 800-108 HMAC PRFs are SHA-1 and SHA-2 only
-                                            options={
-                                                isSp800108
-                                                    ? HASHING_ALGORITHMS.filter((o) => !o.value.startsWith("SHA3"))
-                                                    : HASHING_ALGORITHMS
-                                            }
+                                            // The server derives with SHA-1 and SHA-2 only (no SHA3)
+                                            options={HASHING_ALGORITHMS}
                                         />
                                     </Form.Item>
                                 )}

@@ -19,7 +19,7 @@
 mod signer;
 
 use std::{
-    sync::Mutex,
+    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -40,7 +40,7 @@ const QUERY_CONTENT_TYPE: &str = "application/timestamp-query";
 const REPLY_CONTENT_TYPE: &str = "application/timestamp-reply";
 
 /// The last serial number time component handed out by this process.
-static LAST_SERIAL_NANOS: Mutex<u64> = Mutex::new(0);
+static LAST_SERIAL_NANOS: AtomicU64 = AtomicU64::new(0);
 
 /// A serial number unique within the TSA (RFC 3161 §2.4.2): 8 octets of nanoseconds since the
 /// Unix epoch, strictly increasing within the process, then 8 random octets so that several
@@ -55,10 +55,18 @@ fn next_serial() -> KResult<[u8; 16]> {
         .duration_since(UNIX_EPOCH)
         .map_err(|e| clock_error(&e))?;
     let now = u64::try_from(elapsed.as_nanos()).map_err(|e| clock_error(&e))?;
-    let nanos = {
-        let mut last = LAST_SERIAL_NANOS.lock().map_err(|e| clock_error(&e))?;
-        *last = now.max(last.saturating_add(1));
-        *last
+    let mut last = LAST_SERIAL_NANOS.load(Ordering::SeqCst);
+    let nanos = loop {
+        let candidate = now.max(last.saturating_add(1));
+        match LAST_SERIAL_NANOS.compare_exchange_weak(
+            last,
+            candidate,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        ) {
+            Ok(_) => break candidate,
+            Err(current) => last = current,
+        }
     };
     let mut serial = [0_u8; 16];
     serial[..8].copy_from_slice(&nanos.to_be_bytes());

@@ -20,6 +20,7 @@ use cosmian_kms_server_database::reexport::{
     },
 };
 use cosmian_logger::trace;
+use futures::{StreamExt, TryStreamExt, stream};
 
 use super::{KMS, with_indexed_tags};
 use crate::{
@@ -291,6 +292,9 @@ async fn import_rekeyed_master_keys(
     Ok(())
 }
 
+/// User keys whose enabled state a master rekey pre-checks concurrently.
+const USK_PRECHECK_CONCURRENCY: usize = 8;
+
 /// Updates user secret keys for actions like rekeying or pruning.
 async fn update_all_active_usk(
     kmip_server: &KMS,
@@ -303,11 +307,17 @@ async fn update_all_active_usk(
 
     if let Some(uids) = &res {
         // All-or-nothing: a disabled user key refuses `Get`, so stop before any key is replaced.
-        for usk_uid in uids {
-            if let Some(owm) = kmip_server.database.retrieve_object_arc(usk_uid).await? {
-                ensure_enabled(&owm)?;
-            }
-        }
+        // read-only pre-check: the reads run concurrently (bounded)
+        stream::iter(uids)
+            .map(|usk_uid| async move {
+                if let Some(owm) = kmip_server.database.retrieve_object_arc(usk_uid).await? {
+                    ensure_enabled(&owm)?;
+                }
+                KResult::Ok(())
+            })
+            .buffer_unordered(USK_PRECHECK_CONCURRENCY)
+            .try_collect::<()>()
+            .await?;
         let mut handler = UserDecryptionKeysHandler::instantiate(cover_crypt, msk);
         for usk_uid in uids {
             update_usk(&mut handler, usk_uid, kmip_server, owner).await?;

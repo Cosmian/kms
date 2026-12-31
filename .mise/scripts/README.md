@@ -32,6 +32,8 @@ The most common flags (accepted by most tasks):
 
 ## test
 
+The tables below are an overview; [`.mise/tasks/test/README.md`](../tasks/test/README.md) is the complete list of `test:*` tasks.
+
 ### Database backends
 
 | Task | Default variant | Description |
@@ -185,11 +187,12 @@ mise test:obs --suite filebeat      # Filebeat → Elasticsearch
 
 | Task | Description |
 |------|-------------|
-| `dev:vectors-rekey` | Generate ReKey and ReKeyKeyPair test vectors into `test_data/` |
+| `dev:vectors-rekey` | Generate ReKey and ReKeyKeyPair test vectors into `test_vectors/` |
 | `dev:ci-uncovered-tasks` | Inventory the mise tasks no CI workflow runs, directly or through another task (`--strict` exits 1 if any) |
 | `dev:ci-ignored-tests` | Inventory the `#[ignore]` Rust tests no `cargo test --ignored` in any MISE task, script or lib runs (`--ci`: only those a CI workflow reaches; `--strict` exits 1 if any) |
 | `dev:ci-orphan-suites` | Inventory the test suites no CI job runs: Rust integration targets (`tests/*.rs`), UI Vitest configs, Python unittest/pytest files, shell scripts under `.mise/scripts/test/` that no other file names, `test:*` tasks no CI job runs (unless `#CI local-only: <reason>`) and `#[ignore]` tests no CI `cargo test --ignored` runs (unless `local-only: <why>` or `child of <test>`) (`--strict` exits 1 if any; run by `main.yml`) |
 | `dev:python-tests` | Run the stdlib-only unit tests of the MISE helper scripts (`kmip_json`, k8s HSM image loading, test-data migration, the CI coverage guard, the PKCS#11 library checker); run by `main.yml` |
+| `dev:migrate-test-data` | Port the branch's `test_data` `vectors/` and `configs/` changes to `test_vectors/` and `test_configs/`, then take develop's `test_data` pointer |
 | `test` / `test:_default` | Run all tests sequentially |
 
 ---
@@ -242,6 +245,7 @@ mise test:obs --suite filebeat      # Filebeat → Elasticsearch
 | `bench:load` | Load-test benchmark (optionally with Criterion micro-benchmarks) |
 | `bench:hsm` | Load-test benchmark with SoftHSM2-backed key encryption key |
 | `bench:flamegraph` | CPU-scaling flamegraph (requires Linux `perf`) |
+| `bench:ab` | Same-machine A/B of `bench:load`: a base ref and the current checkout built from source (and optionally a published package), measured back to back |
 
 ---
 

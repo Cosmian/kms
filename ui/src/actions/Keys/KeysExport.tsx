@@ -243,7 +243,7 @@ const KeyExportForm: React.FC<KeyExportFormProps> = ({ key_type }) => {
 
                     <Card>
                         <Form.Item name="allowRevoked" valuePropName="checked">
-                            <Checkbox>{t("keysExport.allowRevoked")}</Checkbox>
+                            <Checkbox data-testid="export-allow-destroyed">{t("keysExport.allowRevoked")}</Checkbox>
                         </Form.Item>
                     </Card>
 

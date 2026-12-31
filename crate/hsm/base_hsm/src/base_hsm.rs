@@ -168,7 +168,7 @@ impl SlotDiff {
 }
 
 /// PIN equality in constant time for PINs of equal length.
-fn same_pin(a: Option<&String>, b: Option<&String>) -> bool {
+fn same_pin(a: Option<&str>, b: Option<&str>) -> bool {
     match (a, b) {
         (None, None) => true,
         (Some(a), Some(b)) => a.len() == b.len() && openssl::memcmp::eq(a.as_bytes(), b.as_bytes()),
@@ -187,7 +187,9 @@ pub fn diff_slots<S: std::hash::BuildHasher>(
     for (slot, pin) in new {
         match old.get(slot) {
             None => diff.added.push(*slot),
-            Some(old_pin) if !same_pin(old_pin.as_ref(), pin.as_ref()) => diff.changed.push(*slot),
+            Some(old_pin) if !same_pin(old_pin.as_deref(), pin.as_deref()) => {
+                diff.changed.push(*slot);
+            }
             Some(_) => {}
         }
     }
@@ -222,8 +224,8 @@ fn first_refused_again(
         refused.get(slot).is_some_and(|(refused_pin, at)| {
             now.saturating_duration_since(*at) < REFUSED_PIN_RETRY_DELAY
                 && same_pin(
-                    Some(&**refused_pin),
-                    passwords.get(slot).and_then(Option::as_ref),
+                    Some(refused_pin.as_str()),
+                    passwords.get(slot).and_then(Option::as_deref),
                 )
         })
     })
@@ -332,10 +334,13 @@ impl<P: HsmProvider> BaseHsm<P> {
             )));
         }
 
-        let mut drained = Vec::with_capacity(retiring.len());
-        for (_, manager) in &retiring {
-            drained.push(manager.drain(SLOT_DRAIN_TIMEOUT).await?);
-        }
+        // concurrently: one SLOT_DRAIN_TIMEOUT bound for all slots, and a shorter freeze
+        let drained = futures::future::try_join_all(
+            retiring
+                .iter()
+                .map(|(_, manager)| manager.drain(SLOT_DRAIN_TIMEOUT)),
+        )
+        .await?;
 
         let changed: Vec<Arc<SlotManager>> = retiring
             .iter()

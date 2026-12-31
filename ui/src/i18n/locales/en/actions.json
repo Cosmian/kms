@@ -85,6 +85,8 @@
         "vendorAttribute": "Custom (Vendor) Attribute",
         "vendorIdentification": "Vendor Identification",
         "vendorAttributeName": "Attribute Name",
+        "pleaseEnterVendorIdentification": "Please enter the vendor identification",
+        "pleaseEnterVendorAttributeName": "Please enter the attribute name",
         "vendorAttributeType": "Value Type",
         "vendorAttributeValueHelp": "Value in the chosen type: hex for bytes, Unix seconds for date-time"
     },
@@ -147,6 +149,7 @@
         "nonceIv": "Nonce/IV",
         "nonceHelp": "Optional: random value will be generated if not provided (hex string)",
         "enterNonce": "Enter nonce in hex format",
+        "nonceHexError": "The nonce must be an even number of hex digits",
         "authenticationData": "Authentication Data",
         "authenticationDataHelp": "Optional: additional authentication data (hex string)",
         "enterAuthenticationData": "Enter authentication data in hex format",
@@ -2272,7 +2275,9 @@
         "enterOutputFile": "Enter the output file name",
         "submit": "Request time-stamp",
         "responseTitle": "Time-stamp result",
-        "success": "Time-stamp response downloaded as {{filename}}"
+        "success": "Time-stamp response downloaded as {{filename}}",
+        "refused": "The time-stamp request was refused (status {{status}})",
+        "invalidReply": "The time-stamp reply is malformed or does not match the request"
     },
     "certificateCms": {
         "title": "CMS (RFC 5652)",

@@ -24,7 +24,7 @@ pub enum AtomicOperation {
     /// `domain` is the OPA domain stamped on the new row (`""` = none), so domain-scoped
     /// authorization rules also match objects created in a batch.
     Create((String, UserId, Object, Attributes, HashSet<String>, String)),
-    /// Upsert (uid, object, attributes, tags, state, domain) - the state be updated.
+    /// Upsert (uid, object, attributes, tags, state, domain) - the state is updated.
     /// `domain` is stamped only when the upsert inserts a new row; an existing object keeps
     /// its stored domain, so an upsert can never move an object to another domain.
     Upsert(
@@ -270,7 +270,8 @@ pub trait ObjectsStore {
     ///
     /// The default implementation applies `options` after [`Self::find`] has
     /// returned every match; SQL stores override it to filter and limit in the
-    /// query itself.
+    /// query itself. It cannot evaluate `options.date_ranges` and returns no row
+    /// when any is set.
     async fn find_with_options(
         &self,
         researched_attributes: Option<&Attributes>,
@@ -280,6 +281,10 @@ pub trait ObjectsStore {
         vendor_id: &str,
         options: &FindOptions,
     ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
+        // `apply()` cannot filter on dates: answering anyway would return rows outside the range
+        if !options.date_ranges.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut rows = self
             .find(
                 researched_attributes,
@@ -577,7 +582,8 @@ pub trait ObjectsStore {
     ///
     /// The default implementation applies `options` after [`Self::find_all`]
     /// has returned every match; SQL stores override it to filter and limit in
-    /// the query itself.
+    /// the query itself. It cannot evaluate `options.date_ranges` and returns no
+    /// row when any is set.
     async fn find_all_with_options(
         &self,
         researched_attributes: Option<&Attributes>,
@@ -585,6 +591,9 @@ pub trait ObjectsStore {
         vendor_id: &str,
         options: &FindOptions,
     ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
+        if !options.date_ranges.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut rows = self
             .find_all(researched_attributes, state, vendor_id)
             .await?;

@@ -65,7 +65,7 @@ jobs:
   cargo-deny:
     permissions:
       contents: read
-    uses: Cosmian/reusable_workflows/.github/workflows/cargo-audit.yml@2b366440fdc7363575b958ad9367763787926a17 # develop
+    uses: Cosmian/reusable_workflows/.github/workflows/cargo-audit.yml@7db1a8715403fc9266aaafae7557c5efecbe4a9c # develop
     name: Security Audit
 
   supply-chain:

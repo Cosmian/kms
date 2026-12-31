@@ -70,7 +70,47 @@ test.describe("Non-FIPS algorithms", () => {
         expect(fs.readFileSync(decPath!).toString("utf-8")).toBe(PLAINTEXT);
     });
 
+    test("ARIA-GCM decrypt with another ARIA key fails", async ({ page }) => {
+        const keyId = await createSymKeyWithAlgorithm(page, "ARIA");
+        const otherKeyId = await createSymKeyWithAlgorithm(page, "ARIA");
+
+        const plainFile = writeTempFile("aria-wrong-key.txt", PLAINTEXT);
+        await gotoAndWait(page, "/ui/sym/encrypt");
+        await uploadFile(page, plainFile);
+        await page.fill('input[placeholder="Enter key ID"]', keyId);
+        await selectOption(page, "sym-encrypt-algorithm", "ARIA-GCM");
+        const { download: encDownload } = await submitAndWaitForDownload(page);
+        const encPath = await encDownload.path();
+        expect(encPath).not.toBeNull();
+
+        await gotoAndWait(page, "/ui/sym/decrypt");
+        await uploadFile(page, encPath!);
+        await page.fill('input[placeholder="Enter key ID"]', otherKeyId);
+        await selectOption(page, "sym-decrypt-algorithm", "ARIA-GCM");
+        expect(await submitAndWaitForResponse(page)).toMatch(/error/i);
+    });
+
     test("create a Brainpool P-256r1 key pair", async ({ page }) => {
         await createEcKeyPair(page, "Brainpool P-256r1");
     });
+});
+
+test.describe("Non-FIPS algorithms in FIPS builds", () => {
+    test.skip(!FIPS_MODE, "FIPS builds only");
+
+    for (const [path, testId, labels] of [
+        ["/ui/sym/keys/create", "sym-algorithm-select", ["Camellia", "ARIA", "SM4"]],
+        ["/ui/ec/keys/create", "ec-curve-select", ["Brainpool"]],
+    ] as const) {
+        test(`${testId} does not offer ${labels.join(", ")}`, async ({ page }) => {
+            await gotoAndWait(page, path);
+            await page.locator(`[data-testid="${testId}"] .ant-select-selector`).click({ force: true });
+            // rendered items, not the hidden a11y options of the virtual list
+            const options = page.locator(".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option");
+            await expect(options.first()).toBeVisible();
+            for (const label of labels) {
+                await expect(options.filter({ hasText: label })).toHaveCount(0);
+            }
+        });
+    }
 });

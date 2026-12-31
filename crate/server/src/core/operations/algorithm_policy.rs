@@ -254,7 +254,7 @@ pub(crate) fn enforce_kmip_algorithm_policy_for_public_key<T: HasPublic>(
     .map_err(|e| wrap_policy_error(e, operation_tag, "denied by algorithm policy"))
 }
 
-/// The KMIP Digital Signature Algorithm (KMIP 2.1 §11.17) of an X.509 signature algorithm NID.
+/// The KMIP Digital Signature Algorithm (KMIP 2.1 §11.16) of an X.509 signature algorithm NID.
 pub(crate) fn digital_signature_algorithm_of(nid: Nid) -> Option<DigitalSignatureAlgorithm> {
     Some(match nid {
         Nid::MD5WITHRSAENCRYPTION => DigitalSignatureAlgorithm::MD5WithRSAEncryption,

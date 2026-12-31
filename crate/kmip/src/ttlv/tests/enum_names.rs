@@ -123,18 +123,13 @@ fn enum_names_are_unchanged() {
         .iter()
         .filter(|line| !golden.contains(&line.as_str()))
         .collect();
-    if !changed.is_empty() {
-        let path = std::env::temp_dir().join("enum_names.golden.actual");
-        drop(std::fs::write(&path, actual.join("\n") + "\n"));
-        panic!(
-            "persisted enumeration names changed or are missing from enum_names.golden (actual \
-             list written to {}):\n{}",
-            path.display(),
-            changed
-                .iter()
-                .map(|s| s.as_str())
-                .collect::<Vec<_>>()
-                .join("\n")
-        );
-    }
+    assert!(
+        changed.is_empty(),
+        "persisted enumeration names changed or are missing from enum_names.golden:\n{}",
+        changed
+            .iter()
+            .map(|s| s.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
 }

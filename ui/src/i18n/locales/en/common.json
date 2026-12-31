@@ -42,6 +42,7 @@
     "noFilter": "No filter",
     "pleaseEnter": "Please enter {{value}}",
     "pleaseSelect": "Please select {{value}}",
+    "invalidNumber": "Please enter a valid number",
     "hashMapDisplay": "HashMap Display",
     "hashMapPreview": "HashMap Preview",
     "copyJson": "Copy JSON",
