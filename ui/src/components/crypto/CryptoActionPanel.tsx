@@ -19,7 +19,13 @@ import { useAuth } from "../../contexts/useAuth";
 import { buildFpeAuthenticatedData, type FpeDataType, parseFpeTweakHex } from "../../utils/fpe";
 import { unpackKemEncapsulation } from "../../utils/kem";
 import { kemDemDecrypt, kemDemEncrypt, parseKemDem } from "../../utils/kemDem";
-import { type CryptoVerb, type KmsObjectSummary, type StudioHandoff, getKeyCapabilities } from "../../utils/keyCapabilities";
+import {
+    type CryptoFamily,
+    type CryptoVerb,
+    type KmsObjectSummary,
+    type StudioHandoff,
+    getKeyCapabilities,
+} from "../../utils/keyCapabilities";
 import {
     MAX_UPLOAD_SIZE_BYTES,
     decodeUploadedSignature,
@@ -130,6 +136,68 @@ function decodeStrictUtf8(bytes: Uint8Array): string | null {
     }
 }
 
+interface ExecutionSnapshot {
+    keyId: string;
+    family: CryptoFamily | undefined;
+    verb: CryptoVerb;
+    effectiveInputMode: "text" | "file";
+    payload: string;
+    fileBytes: Uint8Array | null;
+    fileRevision: number;
+    sigInputMode: "text" | "file";
+    signatureText: string;
+    sigFileBytes: Uint8Array | null;
+    sigFileRevision: number;
+    symAlgo: SymMode;
+    symNonce: string;
+    symAad: string;
+    rsaAlgo: RsaMode;
+    rsaHash: RsaHash;
+    digested: boolean;
+    fpeDataType: FpeDataType;
+    fpeAlphabet: string;
+    fpeTweak: string;
+    macSubMode: "compute" | "verify";
+    macType: MacType;
+    macHash: string;
+    macDataEncoding: "utf8" | "hex";
+    macTagHex: string;
+    hashAlgo: string;
+}
+
+function snapshotsMatch(a: ExecutionSnapshot, b: ExecutionSnapshot, opts?: { allowInitialFamilyResolution?: boolean }): boolean {
+    const keyMatches = a.verb === "hash" && b.verb === "hash" ? true : a.keyId === b.keyId;
+    const familyMatches =
+        opts?.allowInitialFamilyResolution && (a.family === undefined || b.family === undefined) ? true : a.family === b.family;
+    return (
+        keyMatches &&
+        familyMatches &&
+        a.verb === b.verb &&
+        a.effectiveInputMode === b.effectiveInputMode &&
+        (a.effectiveInputMode === "file" ? a.fileBytes === b.fileBytes && a.fileRevision === b.fileRevision : a.payload === b.payload) &&
+        a.sigInputMode === b.sigInputMode &&
+        (a.verb !== "verify" ||
+            (a.sigInputMode === "file"
+                ? a.sigFileBytes === b.sigFileBytes && a.sigFileRevision === b.sigFileRevision
+                : a.signatureText === b.signatureText)) &&
+        a.symAlgo === b.symAlgo &&
+        a.symNonce === b.symNonce &&
+        a.symAad === b.symAad &&
+        a.rsaAlgo === b.rsaAlgo &&
+        a.rsaHash === b.rsaHash &&
+        a.digested === b.digested &&
+        a.fpeDataType === b.fpeDataType &&
+        a.fpeAlphabet === b.fpeAlphabet &&
+        a.fpeTweak === b.fpeTweak &&
+        a.macSubMode === b.macSubMode &&
+        a.macType === b.macType &&
+        a.macHash === b.macHash &&
+        a.macDataEncoding === b.macDataEncoding &&
+        (a.verb !== "mac" || a.macSubMode !== "verify" || a.macTagHex === b.macTagHex) &&
+        a.hashAlgo === b.hashAlgo
+    );
+}
+
 const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
     object,
     keyId,
@@ -160,11 +228,13 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
     const [payload, setPayload] = useState<string>("");
     const [fileName, setFileName] = useState<string | null>(null);
     const [fileBytes, setFileBytes] = useState<Uint8Array | null>(null);
+    const [fileRevision, setFileRevision] = useState<number>(0);
 
     const [sigInputMode, setSigInputMode] = useState<"text" | "file">("text");
     const [signatureText, setSignatureText] = useState<string>("");
     const [sigFileName, setSigFileName] = useState<string | null>(null);
     const [sigFileBytes, setSigFileBytes] = useState<Uint8Array | null>(null);
+    const [sigFileRevision, setSigFileRevision] = useState<number>(0);
 
     const [symAlgo, setSymAlgo] = useState<SymMode>("AesGcm");
     const [symNonce, setSymNonce] = useState<string>("");
@@ -195,33 +265,12 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
     const [sharedSecretBytes, setSharedSecretBytes] = useState<Uint8Array | null>(null);
     const [revealSecret, setRevealSecret] = useState<boolean>(false);
     const [verifyResult, setVerifyResult] = useState<{ valid: boolean; label: string } | null>(null);
-    const [resultContext, setResultContext] = useState<{
-        keyId: string;
-        verb: CryptoVerb;
-        macSubMode: "compute" | "verify";
-    } | null>(null);
+    const [resultSnapshot, setResultSnapshot] = useState<ExecutionSnapshot | null>(null);
 
-    const runIdRef = useRef<number>(0);
-    const latestContextRef = useRef<{
-        keyId: string;
-        verb: CryptoVerb;
-        macSubMode: "compute" | "verify";
-    }>({
-        keyId: currentKeyId,
-        verb: activeVerb,
-        macSubMode,
-    });
-
-    useLayoutEffect(() => {
-        const prev = latestContextRef.current;
-        const changed =
-            prev.verb !== activeVerb || prev.macSubMode !== macSubMode || (activeVerb !== "hash" && prev.keyId !== currentKeyId);
-        latestContextRef.current = { keyId: currentKeyId, verb: activeVerb, macSubMode };
-        if (changed) {
-            runIdRef.current += 1;
-            setRunning(false);
-        }
-    }, [activeVerb, currentKeyId, macSubMode]);
+    const isFpeFlow = caps?.family === "fpe" && (activeVerb === "encrypt" || activeVerb === "decrypt");
+    const showInputSection = activeVerb !== "encapsulate";
+    const showInputModeToggle = showInputSection && !isFpeFlow;
+    const effectiveInputMode = showInputModeToggle ? inputMode : "text";
 
     useEffect(() => {
         try {
@@ -243,21 +292,14 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
     const rsaAlgoOptions = useMemo(() => RSA_MODES.filter((o) => !isFips || o.fips), [isFips]);
     const rsaHashOptions = useMemo(() => RSA_HASHES.filter((o) => !isFips || o.fips), [isFips]);
 
-    useEffect(() => {
-        if (caps?.family === "sym" && symAlgoOptions.length > 0 && !symAlgoOptions.some((o) => o.value === symAlgo)) {
-            setSymAlgo(symAlgoOptions[0].value);
-        }
-    }, [caps?.family, symAlgo, symAlgoOptions]);
-
-    useEffect(() => {
-        if (
-            (caps?.family === "rsa" || caps?.family === "certificates") &&
-            rsaAlgoOptions.length > 0 &&
-            !rsaAlgoOptions.some((o) => o.value === rsaAlgo)
-        ) {
-            setRsaAlgo(rsaAlgoOptions[0].value);
-        }
-    }, [caps?.family, rsaAlgo, rsaAlgoOptions]);
+    const effectiveSymAlgo: SymMode = useMemo(
+        () => (symAlgoOptions.some((o) => o.value === symAlgo) ? symAlgo : (symAlgoOptions[0]?.value ?? symAlgo)),
+        [symAlgo, symAlgoOptions],
+    );
+    const effectiveRsaAlgo: RsaMode = useMemo(
+        () => (rsaAlgoOptions.some((o) => o.value === rsaAlgo) ? rsaAlgo : (rsaAlgoOptions[0]?.value ?? rsaAlgo)),
+        [rsaAlgo, rsaAlgoOptions],
+    );
 
     useEffect(() => {
         if (fpeDataType === "text") {
@@ -275,18 +317,86 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
         }
     }, [availableVerbs, controlledVerb, internalVerb]);
 
+    const currentSnapshot: ExecutionSnapshot = useMemo(
+        () => ({
+            keyId: activeVerb === "hash" ? "" : currentKeyId,
+            family: caps?.family,
+            verb: activeVerb,
+            effectiveInputMode,
+            payload,
+            fileBytes,
+            fileRevision,
+            sigInputMode,
+            signatureText,
+            sigFileBytes,
+            sigFileRevision,
+            symAlgo: effectiveSymAlgo,
+            symNonce,
+            symAad,
+            rsaAlgo: effectiveRsaAlgo,
+            rsaHash,
+            digested,
+            fpeDataType,
+            fpeAlphabet,
+            fpeTweak,
+            macSubMode,
+            macType,
+            macHash: macType === "HMAC" ? macHash : "",
+            macDataEncoding: effectiveInputMode === "text" ? macDataEncoding : "utf8",
+            macTagHex,
+            hashAlgo,
+        }),
+        [
+            activeVerb,
+            caps?.family,
+            currentKeyId,
+            digested,
+            effectiveInputMode,
+            effectiveRsaAlgo,
+            effectiveSymAlgo,
+            fileBytes,
+            fileRevision,
+            fpeAlphabet,
+            fpeDataType,
+            fpeTweak,
+            hashAlgo,
+            macDataEncoding,
+            macHash,
+            macSubMode,
+            macTagHex,
+            macType,
+            payload,
+            rsaHash,
+            sigFileBytes,
+            sigFileRevision,
+            sigInputMode,
+            signatureText,
+            symAad,
+            symNonce,
+        ],
+    );
+
+    const runIdRef = useRef<number>(0);
+    const latestSnapshotRef = useRef<ExecutionSnapshot>(currentSnapshot);
+
+    useLayoutEffect(() => {
+        const prev = latestSnapshotRef.current;
+        const changed = !snapshotsMatch(prev, currentSnapshot, { allowInitialFamilyResolution: true });
+        latestSnapshotRef.current = currentSnapshot;
+        if (changed) {
+            runIdRef.current += 1;
+            setRunning(false);
+        }
+    }, [currentSnapshot]);
+
     const [appliedHandoffId, setAppliedHandoffId] = useState<number>(0);
 
-    // Clear previous outputs immediately during render as soon as the active key ID, verb, or MAC sub-mode
-    // no longer matches the context that produced the result.
-    const contextMatchesResult =
-        resultContext !== null &&
-        resultContext.verb === activeVerb &&
-        resultContext.macSubMode === macSubMode &&
-        (activeVerb === "hash" || resultContext.keyId === currentKeyId);
+    // Clear previous outputs immediately during render as soon as ANY input, file, option, key, or verb
+    // no longer matches the snapshot that produced the result.
+    const contextMatchesResult = resultSnapshot !== null && snapshotsMatch(resultSnapshot, currentSnapshot);
 
-    if (resultContext !== null && !contextMatchesResult) {
-        setResultContext(null);
+    if (resultSnapshot !== null && !contextMatchesResult) {
+        setResultSnapshot(null);
         setRunning(false);
         setErrorMsg(null);
         setOutputText(null);
@@ -303,6 +413,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
             setInputMode("file");
             setFileBytes(handoff.fileBytes);
             setFileName(handoff.fileName);
+            setFileRevision((n) => n + 1);
             setPayload("");
         } else if (handoff.textPayload !== undefined) {
             setInputMode("text");
@@ -339,9 +450,11 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
         setPayload("");
         setFileName(null);
         setFileBytes(null);
+        setFileRevision((n) => n + 1);
         setSignatureText("");
         setSigFileName(null);
         setSigFileBytes(null);
+        setSigFileRevision((n) => n + 1);
         setMacTagHex("");
         setErrorMsg(null);
         setOutputText(null);
@@ -350,13 +463,8 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
         setSharedSecretBytes(null);
         setRevealSecret(false);
         setVerifyResult(null);
-        setResultContext(null);
+        setResultSnapshot(null);
     };
-
-    const isFpeFlow = caps?.family === "fpe" && (activeVerb === "encrypt" || activeVerb === "decrypt");
-    const showInputSection = activeVerb !== "encapsulate";
-    const showInputModeToggle = showInputSection && !isFpeFlow;
-    const effectiveInputMode = showInputModeToggle ? inputMode : "text";
 
     const readInputBytes = (opts: {
         expectBase64Text?: boolean;
@@ -394,16 +502,25 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
 
     const handleRun = async () => {
         const thisRunId = ++runIdRef.current;
-        const startedVerb = activeVerb;
-        const startedMacSubMode = macSubMode;
-        const initialKeyId = currentKeyId;
-        const isStale = (expectedKeyId = initialKeyId) =>
-            thisRunId !== runIdRef.current ||
-            latestContextRef.current.verb !== startedVerb ||
-            latestContextRef.current.macSubMode !== startedMacSubMode ||
-            (startedVerb !== "hash" && expectedKeyId !== "" && latestContextRef.current.keyId !== expectedKeyId);
+        const startedSnapshot = currentSnapshot;
+        const startedVerb = startedSnapshot.verb;
+        const startedMacSubMode = startedSnapshot.macSubMode;
+        let resolvedFamily: CryptoFamily | undefined = startedSnapshot.family;
+        const isStale = (expectedKeyId = startedSnapshot.keyId) => {
+            if (thisRunId !== runIdRef.current) return true;
+            const expected: ExecutionSnapshot = {
+                ...startedSnapshot,
+                keyId: startedVerb === "hash" ? "" : expectedKeyId,
+                family: resolvedFamily ?? latestSnapshotRef.current.family,
+            };
+            return !snapshotsMatch(expected, latestSnapshotRef.current, { allowInitialFamilyResolution: true });
+        };
         const markResult = (resolvedKeyId: string) => {
-            setResultContext({ keyId: resolvedKeyId, verb: startedVerb, macSubMode: startedMacSubMode });
+            setResultSnapshot({
+                ...startedSnapshot,
+                keyId: startedVerb === "hash" ? "" : resolvedKeyId,
+                family: resolvedFamily ?? latestSnapshotRef.current.family,
+            });
         };
 
         setErrorMsg(null);
@@ -413,10 +530,10 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
         setSharedSecretBytes(null);
         setRevealSecret(false);
         setVerifyResult(null);
-        setResultContext(null);
+        setResultSnapshot(null);
         setRunning(true);
 
-        let targetKeyId = initialKeyId;
+        let targetKeyId = startedSnapshot.keyId;
 
         try {
             // 1. Keyless Hash
@@ -427,6 +544,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                 if (isStale("")) return;
                 if (!respStr) throw new Error(t("cryptoStudio.emptyServerResponse"));
                 const resp = wasm.parse_hash_ttlv_response(respStr) as Record<string, unknown>;
+                if (isStale("")) return;
                 const hashBytes = toUint8Array(resp.data ?? resp.Data);
                 markResult("");
                 setOutputBytes(hashBytes);
@@ -440,9 +558,10 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                 throw new Error(t("cryptoStudio.missingKeyId"));
             }
             targetKeyId = resolvedObj.uid;
+            const resolvedCaps = getKeyCapabilities(resolvedObj, isFips);
+            resolvedFamily = resolvedCaps.family;
             if (isStale(targetKeyId)) return;
 
-            const resolvedCaps = getKeyCapabilities(resolvedObj, isFips);
             if (resolvedCaps.disabledReason) {
                 throw new Error(t(resolvedCaps.disabledReason.key, resolvedCaps.disabledReason.values));
             }
@@ -462,8 +581,8 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
             // 2. Symmetric Encrypt / Decrypt
             if (family === "sym" && startedVerb === "encrypt") {
                 const { bytes, baseName } = readInputBytes({ uid });
-                const unauth = UNAUTHENTICATED_SYM_MODES.has(symAlgo);
-                const callerChoosesNonce = !(isFips && symAlgo === "AesGcm") && !unauth;
+                const unauth = UNAUTHENTICATED_SYM_MODES.has(effectiveSymAlgo);
+                const callerChoosesNonce = !(isFips && effectiveSymAlgo === "AesGcm") && !unauth;
                 let nonceBytes: Uint8Array | undefined;
                 if (callerChoosesNonce && symNonce.trim()) {
                     const cleanNonce = symNonce.trim();
@@ -474,7 +593,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                 }
                 const aadBytes = !unauth && symAad.trim() ? new TextEncoder().encode(symAad) : undefined;
 
-                const req = wasm.encrypt_sym_ttlv_request(uid, undefined, bytes, nonceBytes, aadBytes, symAlgo);
+                const req = wasm.encrypt_sym_ttlv_request(uid, undefined, bytes, nonceBytes, aadBytes, effectiveSymAlgo);
                 const respStr = await sendKmipRequest(req, serverUrl);
                 if (isStale(uid)) return;
                 if (!respStr) throw new Error(t("cryptoStudio.emptyServerResponse"));
@@ -499,10 +618,10 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
 
             if (family === "sym" && startedVerb === "decrypt") {
                 const { bytes, baseName } = readInputBytes({ expectBase64Text: true, uid });
-                const unauth = UNAUTHENTICATED_SYM_MODES.has(symAlgo);
+                const unauth = UNAUTHENTICATED_SYM_MODES.has(effectiveSymAlgo);
                 const aadBytes = !unauth && symAad.trim() ? new TextEncoder().encode(symAad) : undefined;
 
-                const req = wasm.decrypt_sym_ttlv_request(uid, bytes, aadBytes, symAlgo);
+                const req = wasm.decrypt_sym_ttlv_request(uid, bytes, aadBytes, effectiveSymAlgo);
                 const respStr = await sendKmipRequest(req, serverUrl);
                 if (isStale(uid)) return;
                 if (!respStr) throw new Error(t("cryptoStudio.emptyServerResponse"));
@@ -527,8 +646,8 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                 const { bytes, baseName } = readInputBytes({ uid });
                 const req =
                     family === "certificates"
-                        ? wasm.encrypt_certificate_ttlv_request(uid, bytes, undefined, rsaAlgo)
-                        : wasm.encrypt_rsa_ttlv_request(uid, bytes, rsaAlgo, rsaHash);
+                        ? wasm.encrypt_certificate_ttlv_request(uid, bytes, undefined, effectiveRsaAlgo)
+                        : wasm.encrypt_rsa_ttlv_request(uid, bytes, effectiveRsaAlgo, rsaHash);
                 const respStr = await sendKmipRequest(req, serverUrl);
                 if (isStale(uid)) return;
                 if (!respStr) throw new Error(t("cryptoStudio.emptyServerResponse"));
@@ -545,7 +664,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
 
             if (family === "rsa" && startedVerb === "decrypt") {
                 const { bytes, baseName } = readInputBytes({ expectBase64Text: true, uid });
-                const req = wasm.decrypt_rsa_ttlv_request(uid, bytes, rsaAlgo, rsaHash);
+                const req = wasm.decrypt_rsa_ttlv_request(uid, bytes, effectiveRsaAlgo, rsaHash);
                 const respStr = await sendKmipRequest(req, serverUrl);
                 if (isStale(uid)) return;
                 if (!respStr) throw new Error(t("cryptoStudio.emptyServerResponse"));
@@ -872,7 +991,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
             markResult(targetKeyId);
             setErrorMsg(err instanceof Error ? err.message : String(err));
         } finally {
-            if (!isStale(targetKeyId)) {
+            if (thisRunId === runIdRef.current) {
                 setRunning(false);
             }
         }
@@ -883,7 +1002,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
         label: string;
         buildHandoff: () => Omit<StudioHandoff, "id">;
     } | null>(() => {
-        if (!onRoundTrip) return null;
+        if (!onRoundTrip || !contextMatchesResult) return null;
         if (activeVerb === "encrypt" && outputText) {
             return {
                 nextVerb: "decrypt",
@@ -919,11 +1038,11 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
             };
         }
         return null;
-    }, [activeVerb, effectiveInputMode, fileBytes, fileName, macSubMode, onRoundTrip, outputText, payload, t]);
+    }, [activeVerb, contextMatchesResult, effectiveInputMode, fileBytes, fileName, macSubMode, onRoundTrip, outputText, payload, t]);
 
     const fpePrefix = activeVerb === "decrypt" ? "fpeDecrypt" : "fpeEncrypt";
-    const symUnauthenticated = UNAUTHENTICATED_SYM_MODES.has(symAlgo);
-    const symCallerNonce = !(isFips && symAlgo === "AesGcm") && !symUnauthenticated;
+    const symUnauthenticated = UNAUTHENTICATED_SYM_MODES.has(effectiveSymAlgo);
+    const symCallerNonce = !(isFips && effectiveSymAlgo === "AesGcm") && !symUnauthenticated;
 
     return (
         <div className="space-y-4" data-testid="crypto-action-panel">
@@ -964,7 +1083,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                         <Select
                             data-testid="studio-sym-algo"
                             className="w-full"
-                            value={symAlgo}
+                            value={effectiveSymAlgo}
                             options={symAlgoOptions}
                             onChange={(v) => setSymAlgo(v)}
                         />
@@ -1001,12 +1120,12 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                         <Select
                             data-testid="studio-rsa-algo"
                             className="w-full"
-                            value={rsaAlgo}
+                            value={effectiveRsaAlgo}
                             options={rsaAlgoOptions}
                             onChange={(v) => setRsaAlgo(v)}
                         />
                     </div>
-                    {caps.family === "rsa" && rsaAlgo !== "CkmRsaPkcs" && (
+                    {caps.family === "rsa" && effectiveRsaAlgo !== "CkmRsaPkcs" && (
                         <div>
                             <label className="block text-sm font-medium mb-1">{t("cryptoStudio.hashingAlgorithm")}</label>
                             <Select
@@ -1211,10 +1330,16 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                     ) : (
                         <Upload.Dragger
                             data-testid="studio-input-file"
+                            fileList={[]}
                             maxCount={1}
                             showUploadList={false}
                             beforeUpload={(file) => {
                                 if (file.size > MAX_UPLOAD_SIZE_BYTES) {
+                                    const nextRev = fileRevision + 1;
+                                    setFileRevision(nextRev);
+                                    setFileBytes(null);
+                                    setFileName(null);
+                                    setResultSnapshot({ ...currentSnapshot, fileBytes: null, fileRevision: nextRev });
                                     setErrorMsg(
                                         t("common:fileTooLarge", {
                                             size: formatFileSize(file.size),
@@ -1223,9 +1348,12 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                                     );
                                     return Upload.LIST_IGNORE;
                                 }
+                                setFileRevision((n) => n + 1);
+                                setFileBytes(null);
+                                setFileName(file.name);
                                 void file.arrayBuffer().then((buf) => {
                                     setFileBytes(new Uint8Array(buf));
-                                    setFileName(file.name);
+                                    setFileRevision((n) => n + 1);
                                     setErrorMsg(null);
                                 });
                                 return false;
@@ -1271,12 +1399,30 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                     ) : (
                         <Upload.Dragger
                             data-testid="studio-signature-upload"
+                            fileList={[]}
                             maxCount={1}
                             showUploadList={false}
                             beforeUpload={(file) => {
+                                if (file.size > MAX_UPLOAD_SIZE_BYTES) {
+                                    const nextRev = sigFileRevision + 1;
+                                    setSigFileRevision(nextRev);
+                                    setSigFileBytes(null);
+                                    setSigFileName(null);
+                                    setResultSnapshot({ ...currentSnapshot, sigFileBytes: null, sigFileRevision: nextRev });
+                                    setErrorMsg(
+                                        t("common:fileTooLarge", {
+                                            size: formatFileSize(file.size),
+                                            max: formatFileSize(MAX_UPLOAD_SIZE_BYTES),
+                                        }),
+                                    );
+                                    return Upload.LIST_IGNORE;
+                                }
+                                setSigFileRevision((n) => n + 1);
+                                setSigFileBytes(null);
+                                setSigFileName(file.name);
                                 void file.arrayBuffer().then((buf) => {
                                     setSigFileBytes(new Uint8Array(buf));
-                                    setSigFileName(file.name);
+                                    setSigFileRevision((n) => n + 1);
                                 });
                                 return false;
                             }}

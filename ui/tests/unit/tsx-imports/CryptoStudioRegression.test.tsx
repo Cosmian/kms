@@ -2,6 +2,28 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import React from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, test, vi } from "vitest";
+
+let deferSetSearchParams = false;
+
+vi.mock("react-router-dom", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("react-router-dom")>();
+    return {
+        ...actual,
+        useSearchParams: (init?: Parameters<typeof actual.useSearchParams>[0]) => {
+            const [params, setParams] = actual.useSearchParams(init);
+            const wrappedSetParams: typeof setParams = (nextInit, navOpts) => {
+                if (deferSetSearchParams) {
+                    setTimeout(() => {
+                        setParams(nextInit, navOpts);
+                    }, 55);
+                    return;
+                }
+                setParams(nextInit, navOpts);
+            };
+            return [params, wrappedSetParams] as ReturnType<typeof actual.useSearchParams>;
+        },
+    };
+});
 import CryptoStudioPage from "../../../src/actions/Unified/CryptoStudioPage";
 import CryptoActionPanel from "../../../src/components/crypto/CryptoActionPanel";
 import { AuthContext } from "../../../src/contexts/AuthContextDef";
@@ -53,6 +75,7 @@ function wrapRouter(ui: React.ReactElement, initialEntry = "/crypto-studio") {
 }
 
 afterEach(() => {
+    deferSetSearchParams = false;
     vi.restoreAllMocks();
 });
 
@@ -130,7 +153,12 @@ describe("CryptoActionPanel & CryptoStudioPage regressions", () => {
         expect(screen.queryByTestId("studio-output")).not.toBeInTheDocument();
     });
 
-    test("3. round-trip button updates both active verb and input synchronously in the same commit", async () => {
+    test("3. round-trip button never renders a torn frame where input updated before verb when URL sync is async", async () => {
+        // In Vite + BrowserRouter, setSearchParams updates asynchronously (~55 ms) via history/transition,
+        // whereas MemoryRouter updates synchronously inside act(). Defer setSearchParams by 55 ms to verify
+        // local activeVerb updates in the exact same commit as the handoff input (fails without local activeVerb).
+        deferSetSearchParams = true;
+
         vi.spyOn(wasm, "get_attributes_ttlv_request").mockReturnValue({} as never);
         vi.spyOn(wasm, "parse_get_attributes_ttlv_response").mockResolvedValue({
             object_type: "SymmetricKey",
@@ -167,9 +195,156 @@ describe("CryptoActionPanel & CryptoStudioPage regressions", () => {
         const ciphertextB64 = outputEl.textContent ?? "";
         expect(ciphertextB64.length).toBeGreaterThan(0);
 
-        // Click round-trip: both the input value AND the submit button label ("Decrypt") must update immediately.
+        // Immediately after click (before the 55 ms URL update fires), both input AND verb must already be Decrypt.
         fireEvent.click(screen.getByTestId("studio-roundtrip-btn"));
         expect(screen.getByTestId("studio-input-text")).toHaveValue(ciphertextB64);
         expect(screen.getByTestId("studio-submit-btn")).toHaveTextContent(/^Decrypt$/);
+    });
+
+    test("4a. clears signature verdict when message text, signature, or uploaded file changes, and ignores slow reply after edit", async () => {
+        vi.spyOn(wasm, "signature_verify_ttlv_request").mockResolvedValue({} as never);
+        vi.spyOn(utils, "sendKmipRequest").mockResolvedValue("{}");
+        vi.spyOn(wasm, "parse_signature_verify_ttlv_response").mockResolvedValue({
+            ValidityIndicator: "Valid",
+        } as never);
+
+        wrapRouter(<CryptoActionPanel object={KEY_A_PUB} keyId="key-a" verb="verify" hideVerbSelector />);
+
+        // 1) Text input verify -> edit message -> verdict must disappear immediately
+        fireEvent.change(screen.getByTestId("studio-input-text"), { target: { value: "signed message" } });
+        fireEvent.change(screen.getByTestId("studio-signature-input"), { target: { value: "deadbeef" } });
+        fireEvent.click(screen.getByTestId("studio-submit-btn"));
+        expect(await screen.findByTestId("studio-verify-result")).toHaveTextContent(/Signature is valid/i);
+
+        fireEvent.change(screen.getByTestId("studio-input-text"), { target: { value: "tampered message" } });
+        expect(screen.queryByTestId("studio-verify-result")).not.toBeInTheDocument();
+
+        // 2) File input verify -> upload a different file -> verdict must disappear immediately
+        fireEvent.click(screen.getByTestId("studio-input-mode-file"));
+        const fileInput = screen.getByTestId("studio-input-file");
+        const file1 = new File([new Uint8Array([1, 2, 3])], "payload.bin", { type: "application/octet-stream" });
+        await act(async () => {
+            fireEvent.change(fileInput, { target: { files: [file1] } });
+            await file1.arrayBuffer();
+        });
+
+        fireEvent.click(screen.getByTestId("studio-submit-btn"));
+        expect(await screen.findByTestId("studio-verify-result")).toHaveTextContent(/Signature is valid/i);
+
+        // Upload a second file with the SAME filename but different bytes -> verdict must still clear!
+        // Note: rc-upload remounts <input type="file" key={uid}> after each upload, so re-query getByTestId.
+        const file2 = new File([new Uint8Array([9, 9, 9])], "payload.bin", { type: "application/octet-stream" });
+        await act(async () => {
+            fireEvent.change(screen.getByTestId("studio-input-file"), { target: { files: [file2] } });
+            await file2.arrayBuffer();
+        });
+        expect(screen.queryByTestId("studio-verify-result")).not.toBeInTheDocument();
+
+        // 3) Slow server reply arriving AFTER user edits input must be ignored
+        let resolveSlow!: (v: string) => void;
+        vi.spyOn(utils, "sendKmipRequest").mockImplementation(
+            () =>
+                new Promise<string>((r) => {
+                    resolveSlow = r;
+                }),
+        );
+        fireEvent.click(screen.getByTestId("studio-input-mode-text"));
+        fireEvent.change(screen.getByTestId("studio-input-text"), { target: { value: "msg-v1" } });
+        await act(async () => {
+            fireEvent.click(screen.getByTestId("studio-submit-btn"));
+            await Promise.resolve();
+        });
+
+        // Edit message while Verify is in flight
+        fireEvent.change(screen.getByTestId("studio-input-text"), { target: { value: "msg-v2" } });
+
+        await act(async () => {
+            resolveSlow("{}");
+            await Promise.resolve();
+        });
+        expect(screen.queryByTestId("studio-verify-result")).not.toBeInTheDocument();
+    });
+
+    test("4b. clears MAC output and MAC verify verdict when payload, file, MAC tag, or MAC options change", async () => {
+        vi.spyOn(wasm, "mac_ttlv_request").mockReturnValue({} as never);
+        vi.spyOn(wasm, "mac_verify_ttlv_request").mockReturnValue({} as never);
+        const sendSpy = vi
+            .spyOn(utils, "sendKmipRequest")
+            .mockResolvedValue(JSON.stringify({ value: [{ tag: "MACData", value: "aabbccdd" }] }));
+
+        wrapRouter(<CryptoActionPanel object={SYM_KEY_A} keyId="sym-a" verb="mac" hideVerbSelector />);
+
+        // Compute MAC on text -> edit text -> MAC output disappears
+        fireEvent.change(screen.getByTestId("studio-input-text"), { target: { value: "mac-msg-1" } });
+        fireEvent.click(screen.getByTestId("studio-submit-btn"));
+        expect(await screen.findByTestId("studio-output")).toHaveTextContent("aabbccdd");
+
+        fireEvent.change(screen.getByTestId("studio-input-text"), { target: { value: "mac-msg-2" } });
+        expect(screen.queryByTestId("studio-output")).not.toBeInTheDocument();
+
+        // Switch to MAC Verify -> verify valid -> edit MAC tag or message -> verdict disappears
+        sendSpy.mockResolvedValue(JSON.stringify({ value: [{ tag: "ValidityIndicator", value: "Valid" }] }));
+        fireEvent.click(screen.getByTestId("studio-mac-verify"));
+        fireEvent.change(screen.getByTestId("studio-mac-tag-input"), { target: { value: "aabbccdd" } });
+        fireEvent.click(screen.getByTestId("studio-submit-btn"));
+        expect(await screen.findByTestId("studio-verify-result")).toHaveTextContent(/valid/i);
+
+        fireEvent.change(screen.getByTestId("studio-mac-tag-input"), { target: { value: "aabbccde" } });
+        expect(screen.queryByTestId("studio-verify-result")).not.toBeInTheDocument();
+
+        // MAC Verify with file input -> upload new file -> verdict disappears immediately
+        fireEvent.click(screen.getByTestId("studio-input-mode-file"));
+        const fileInput = screen.getByTestId("studio-input-file");
+        const macFile1 = new File([new Uint8Array([10, 20, 30])], "mac.bin", { type: "application/octet-stream" });
+        await act(async () => {
+            fireEvent.change(fileInput, { target: { files: [macFile1] } });
+            await macFile1.arrayBuffer();
+        });
+        fireEvent.change(screen.getByTestId("studio-mac-tag-input"), { target: { value: "aabbccdd" } });
+        fireEvent.click(screen.getByTestId("studio-submit-btn"));
+        expect(await screen.findByTestId("studio-verify-result")).toHaveTextContent(/valid/i);
+
+        const macFile2 = new File([new Uint8Array([40, 50, 60])], "mac.bin", { type: "application/octet-stream" });
+        await act(async () => {
+            fireEvent.change(screen.getByTestId("studio-input-file"), { target: { files: [macFile2] } });
+            await macFile2.arrayBuffer();
+        });
+        expect(screen.queryByTestId("studio-verify-result")).not.toBeInTheDocument();
+    });
+
+    test("5. clearing Object ID hides previous key details and pressing Encrypt stops loading with missing-key error", async () => {
+        vi.spyOn(wasm, "get_attributes_ttlv_request").mockReturnValue({} as never);
+        vi.spyOn(wasm, "parse_get_attributes_ttlv_response").mockResolvedValue({
+            object_type: "SymmetricKey",
+            cryptographic_algorithm: "AES",
+            cryptographic_length: 256,
+            state: "Active",
+        } as never);
+        vi.spyOn(utils, "sendKmipRequest").mockResolvedValue("{}");
+
+        render(
+            <AuthContext.Provider value={AUTH_CTX}>
+                <MemoryRouter initialEntries={["/crypto-studio?verb=encrypt&key=sym-a"]}>
+                    <Routes>
+                        <Route path="/crypto-studio" element={<CryptoStudioPage />} />
+                    </Routes>
+                </MemoryRouter>
+            </AuthContext.Provider>,
+        );
+
+        await waitFor(() => {
+            expect(screen.getByTestId("studio-key-metadata")).toHaveTextContent(/SymmetricKey/);
+        });
+
+        // Clear the Object ID input field: old key details must disappear immediately.
+        fireEvent.change(screen.getByTestId("studio-key-id-input"), { target: { value: "" } });
+        expect(screen.queryByTestId("studio-key-metadata")).not.toBeInTheDocument();
+
+        // Press Encrypt with blank Object ID: must show "Please enter or select a key ID." and NOT stay loading.
+        fireEvent.change(screen.getByTestId("studio-input-text"), { target: { value: "secret" } });
+        fireEvent.click(screen.getByTestId("studio-submit-btn"));
+
+        expect(await screen.findByTestId("studio-error-alert")).toHaveTextContent(/Please enter or select a key ID/i);
+        expect(screen.getByTestId("studio-submit-btn")).not.toHaveClass("ant-btn-loading");
     });
 });

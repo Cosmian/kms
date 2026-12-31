@@ -134,15 +134,15 @@ const CryptoStudioPage: React.FC = () => {
     }, [activeVerb, keyInput, manualFamily, resolveKey, resolvedObject, syncUrl]);
 
     const effectiveObject = useMemo(() => {
-        const expectedUid = keyInput.trim() || urlKey.trim();
-        if (!resolvedObject || (expectedUid && resolvedObject.uid !== expectedUid)) {
+        const expectedUid = keyInput.trim();
+        if (!expectedUid || !resolvedObject || resolvedObject.uid !== expectedUid) {
             return undefined;
         }
         if (resolvedObject.metadataUnavailable) {
             return buildManualFamilySummary(resolvedObject.uid, manualFamily, activeVerb);
         }
         return resolvedObject;
-    }, [activeVerb, keyInput, manualFamily, resolvedObject, urlKey]);
+    }, [activeVerb, keyInput, manualFamily, resolvedObject]);
 
     const manualFamilyOptions = useMemo(() => {
         const opts: { value: Exclude<CryptoFamily, "other">; label: string }[] = [
