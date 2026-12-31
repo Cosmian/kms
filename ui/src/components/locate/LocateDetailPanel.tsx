@@ -488,7 +488,7 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                                     <Button
                                         size="small"
                                         data-testid="locate-manage-access-btn"
-                                        onClick={() => navigate("/access-rights/grant")}
+                                        onClick={() => navigate("/access-rights/grant", { state: { uid: row.object_id } })}
                                     >
                                         {t("workspace.access.manageGrants")}
                                     </Button>
@@ -598,7 +598,11 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                                     )}
 
                                     {exportPath && (
-                                        <Button size="small" data-testid="locate-action-export" onClick={() => navigate(exportPath)}>
+                                        <Button
+                                            size="small"
+                                            data-testid="locate-action-export"
+                                            onClick={() => navigate(exportPath, { state: { uid: row.object_id } })}
+                                        >
                                             {t("workspace.lifecycle.export")}
                                         </Button>
                                     )}

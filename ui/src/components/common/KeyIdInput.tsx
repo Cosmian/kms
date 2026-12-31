@@ -18,8 +18,9 @@
  * ```
  */
 import { Form, FormInstance, Input } from "antd";
-import React from "react";
+import React, { useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import { useLocation } from "react-router-dom";
 import LocateButton from "./LocateButton";
 
 interface KeyIdInputProps {
@@ -56,6 +57,15 @@ const KeyIdInput: React.FC<KeyIdInputProps> = ({
     "data-testid": dataTestId,
 }) => {
     const { t } = useTranslation("common");
+    const location = useLocation();
+    const stateUid = (location.state as { uid?: unknown } | null)?.uid;
+
+    useEffect(() => {
+        if (typeof stateUid === "string" && stateUid.trim() && !form.getFieldValue(fieldName)) {
+            form.setFieldValue(fieldName, stateUid);
+        }
+    }, [fieldName, form, stateUid]);
+
     return (
         <Form.Item label={label} help={help}>
             <div className="flex gap-2 items-center">

@@ -1,6 +1,7 @@
 import { Button, Card, Checkbox, Form, Input, Select, Space } from "antd";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useLocation } from "react-router-dom";
 import { getNoTTLVRequest, postNoTTLVRequest } from "../../utils/utils";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
@@ -19,6 +20,14 @@ const AccessGrantForm: React.FC = () => {
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const [isPrivilegedUser, setIsPrivilegedUser] = useState<boolean | undefined>(undefined);
     const { t } = useTranslation("actions");
+    const location = useLocation();
+    const stateUid = (location.state as { uid?: unknown } | null)?.uid;
+
+    useEffect(() => {
+        if (typeof stateUid === "string" && stateUid.trim() && !form.getFieldValue("unique_identifier")) {
+            form.setFieldValue("unique_identifier", stateUid);
+        }
+    }, [form, stateUid]);
 
     const kmipOperations = useMemo(() => {
         try {

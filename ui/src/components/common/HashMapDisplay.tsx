@@ -12,12 +12,13 @@ interface HashMapDisplayProps {
 
 const HashMapDisplay: React.FC<HashMapDisplayProps> = ({ data }) => {
     const { t } = useTranslation("common");
+    const [messageApi, contextHolder] = message.useMessage();
     // Function to copy Map to clipboard as JSON
     const copyToClipboard = (): void => {
         if (data) {
             const mapObject = Object.fromEntries(data);
-            navigator.clipboard.writeText(JSON.stringify(mapObject, null, 2));
-            message.success(t("copiedToClipboard"));
+            void navigator.clipboard.writeText(JSON.stringify(mapObject, null, 2));
+            void messageApi.success(t("copiedToClipboard"));
         }
     };
 
@@ -86,7 +87,11 @@ const HashMapDisplay: React.FC<HashMapDisplayProps> = ({ data }) => {
         const cleaned = recursivelyCleanEmpty(map);
         const entries = Array.from(cleaned.entries()).sort(([a], [b]) => String(a).localeCompare(String(b)));
         return (
-            <div className="p-2 rounded-md overflow-auto text-sm font-mono border border-gray-300 dark:border-gray-700 bg-gray-100 dark:bg-gray-800">
+            <div
+                tabIndex={0}
+                aria-label={t("hashMapPreview")}
+                className="p-2 rounded-md overflow-auto text-sm font-mono border border-gray-300 dark:border-gray-700 bg-gray-100 dark:bg-gray-800"
+            >
                 <div className="space-y-2">
                     {entries.map(([key, value], index) => (
                         <div key={index} className="flex">
@@ -106,6 +111,7 @@ const HashMapDisplay: React.FC<HashMapDisplayProps> = ({ data }) => {
 
     return (
         <>
+            {contextHolder}
             {data && (
                 <Card
                     title={

@@ -1,5 +1,5 @@
 import { ReloadOutlined, SettingOutlined } from "@ant-design/icons";
-import { Alert, Button, Card, Col, Drawer, Form, Grid, Input, Row, Select, Space, Splitter, Typography, message } from "antd";
+import { Alert, Button, Card, Col, Drawer, Form, Grid, Input, Row, Select, Space, Splitter, Typography } from "antd";
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useOutletContext } from "react-router-dom";
@@ -852,15 +852,11 @@ const LocateForm: React.FC = () => {
 
     const handleToggleLockColumn = useCallback(
         (key: LocateColumnKey) => {
-            const { prefs, limitReached } = toggleLockedColumn(columnPrefs, key);
-            if (limitReached) {
-                void message.warning(t("workspace.maxLockedReached", { max: MAX_LOCKED_COLUMNS }));
-                return;
-            }
+            const { prefs } = toggleLockedColumn(columnPrefs, key);
             saveLocateColumnPrefs(prefs);
             setColumnPrefs(prefs);
         },
-        [columnPrefs, t],
+        [columnPrefs],
     );
 
     const handleReorderColumn = useCallback((sourceKey: LocateColumnKey | null, targetKey: LocateColumnKey) => {

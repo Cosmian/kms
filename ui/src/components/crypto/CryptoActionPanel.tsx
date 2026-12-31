@@ -213,6 +213,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
     const { serverUrl } = useAuth();
     const isFips = useOutletContext<LayoutOutletContext | undefined>()?.isFips ?? true;
     const { macTypes, hashingAlgorithms: macHashingAlgorithms } = useMacOptions();
+    const [messageApi, messageContextHolder] = message.useMessage();
 
     const currentKeyId = (keyId ?? object?.uid ?? "").trim();
     const caps = useMemo(() => (object ? getKeyCapabilities(object, isFips) : null), [isFips, object]);
@@ -454,9 +455,9 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
     const copyText = async (value: string) => {
         try {
             await navigator.clipboard.writeText(value);
-            void message.success(t("common:copiedToClipboard"));
+            void messageApi.success(t("common:copiedToClipboard"));
         } catch {
-            void message.error(t("cryptoStudio.clipboardError"));
+            void messageApi.error(t("cryptoStudio.clipboardError"));
         }
     };
 
@@ -1097,6 +1098,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
 
     return (
         <div className="space-y-4" data-testid="crypto-action-panel">
+            {messageContextHolder}
             {!hideVerbSelector && availableVerbs.length > 1 && (
                 <div>
                     <Segmented

@@ -20,7 +20,7 @@ interface HsmInstanceStatus {
     slots: HsmSlotStatus[];
 }
 
-const makeSlotColumns = (prefix: string, t: TFunction) => [
+const makeSlotColumns = (prefix: string, t: TFunction, onCopySuccess: (msg: string) => void) => [
     {
         title: t("hsmStatus.colSlotId"),
         dataIndex: "slot_id",
@@ -40,7 +40,7 @@ const makeSlotColumns = (prefix: string, t: TFunction) => [
                         icon={<CopyOutlined />}
                         onClick={() => {
                             void navigator.clipboard.writeText(uid).then(() => {
-                                void message.success(t("hsmStatus.copied", { uid }));
+                                onCopySuccess(t("hsmStatus.copied", { uid }));
                             });
                         }}
                     />
@@ -69,6 +69,7 @@ const HsmStatus: React.FC = () => {
     const [reloadResult, setReloadResult] = useState<{ type: "success" | "warning" | "error"; text: string } | undefined>(undefined);
     const { t } = useTranslation("actions");
     const { serverUrl } = useAuth();
+    const [messageApi, messageContextHolder] = message.useMessage();
     // Only an active Crypto Officer may reload; the server enforces it, the button is hidden from other users.
     const canReload = useOutletContext<LayoutOutletContext>().features?.crypto_officer !== false;
 
@@ -108,6 +109,7 @@ const HsmStatus: React.FC = () => {
 
     return (
         <div className="p-6">
+            {messageContextHolder}
             <div className="flex justify-between items-center mb-6">
                 <h1 className="text-2xl font-bold">{t("hsmStatus.title")}</h1>
                 <Space>
@@ -160,7 +162,7 @@ const HsmStatus: React.FC = () => {
                     >
                         <Table<HsmSlotStatus>
                             dataSource={inst.slots}
-                            columns={makeSlotColumns(inst.prefix, t)}
+                            columns={makeSlotColumns(inst.prefix, t, (msg) => void messageApi.success(msg))}
                             rowKey="slot_id"
                             pagination={false}
                             size="small"

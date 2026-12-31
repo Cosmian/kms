@@ -13,10 +13,15 @@ type Props = UploadProps & {
     maxFileSize?: number;
 };
 
-function withSizeLimit(beforeUpload: UploadProps["beforeUpload"], maxFileSize: number, t: TFunction): UploadProps["beforeUpload"] {
+function withSizeLimit(
+    beforeUpload: UploadProps["beforeUpload"],
+    maxFileSize: number,
+    t: TFunction,
+    onError: (msg: string) => void,
+): UploadProps["beforeUpload"] {
     return (file, fileList) => {
         if (file.size > maxFileSize) {
-            message.error(t("fileTooLarge", { size: formatFileSize(file.size), max: formatFileSize(maxFileSize) }));
+            onError(t("fileTooLarge", { size: formatFileSize(file.size), max: formatFileSize(maxFileSize) }));
             return Upload.LIST_IGNORE;
         }
         if (beforeUpload) {
@@ -28,16 +33,28 @@ function withSizeLimit(beforeUpload: UploadProps["beforeUpload"], maxFileSize: n
 
 export const FormUpload: React.FC<Props> = (props) => {
     const { t } = useTranslation("common");
+    const [messageApi, contextHolder] = message.useMessage();
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { value, maxFileSize = MAX_UPLOAD_SIZE_BYTES, beforeUpload, ...rest } = props;
 
-    return <Upload {...rest} beforeUpload={withSizeLimit(beforeUpload, maxFileSize, t)} />;
+    return (
+        <>
+            {contextHolder}
+            <Upload {...rest} beforeUpload={withSizeLimit(beforeUpload, maxFileSize, t, (msg) => void messageApi.error(msg))} />
+        </>
+    );
 };
 
 export const FormUploadDragger: React.FC<Props> = (props) => {
     const { t } = useTranslation("common");
+    const [messageApi, contextHolder] = message.useMessage();
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { value, maxFileSize = MAX_UPLOAD_SIZE_BYTES, beforeUpload, ...rest } = props;
 
-    return <Upload.Dragger {...rest} beforeUpload={withSizeLimit(beforeUpload, maxFileSize, t)} />;
+    return (
+        <>
+            {contextHolder}
+            <Upload.Dragger {...rest} beforeUpload={withSizeLimit(beforeUpload, maxFileSize, t, (msg) => void messageApi.error(msg))} />
+        </>
+    );
 };
