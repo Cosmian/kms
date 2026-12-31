@@ -19,7 +19,7 @@
 #
 # =============================================================================
 
-host_name = "127.0.0.1"
+host_name = "0.0.0.0"
 host_port = 8443
 # The keys mounted under /certs are the public fixtures of the authentication source tree, which
 # Authentication 0.6.0 refuses at startup unless this test-only switch is set.

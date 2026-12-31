@@ -162,12 +162,12 @@ fn children(content: &[u8], max: usize) -> CryptoResult<Vec<Tlv<'_>>> {
 }
 
 /// The single element of `input`, which must have tag `tag`.
-fn single(input: &[u8], tag: u8, what: &str) -> CryptoResult<Vec<u8>> {
+fn single(input: &[u8], tag: u8, what: &str) -> CryptoResult<()> {
     let (item, rest) = read_tlv(input)?;
     if item.tag != tag || !rest.is_empty() {
         crypto_bail!("CMC: {what} is not a single element of the expected type");
     }
-    Ok(item.content.to_vec())
+    Ok(())
 }
 
 fn expect_tag<'a>(item: &Tlv<'a>, tag: u8, what: &str) -> CryptoResult<&'a [u8]> {
@@ -654,11 +654,14 @@ fn verified_crmf(message: &[u8]) -> Result<VerifiedRequest, Rejection> {
     }
     let field = |n: u8| template.iter().find(|field| field.tag == context(n));
     // RFC 5272 §3.2.1.2.2: subject and publicKey MUST be present
-    let subject = field(5)
-        .and_then(|field| children(field.content, 1).ok())
-        .and_then(|name| name.first().copied())
+    let subject =
+        field(5).ok_or_else(|| Rejection::bad_request("the certTemplate has no subject"))?;
+    let subject = children(subject.content, 1)
+        .map_err(|e| Rejection::bad_request(format!("the certTemplate subject: {e}")))?
+        .first()
+        .copied()
         .filter(|name| name.tag == TAG_SEQUENCE)
-        .ok_or_else(|| Rejection::bad_request("the certTemplate has no subject"))?;
+        .ok_or_else(|| Rejection::bad_request("the certTemplate subject is not a Name"))?;
     let public_key = field(6)
         .map(|field| tlv(TAG_SEQUENCE, field.content))
         .ok_or_else(|| Rejection::bad_request("the certTemplate has no publicKey"))?;
@@ -690,25 +693,23 @@ fn verify_crmf_pop(
         // raVerified, keyEncipherment and keyAgreement are not supported
         return Err(unsupported());
     }
-    let malformed = |what: &str| Rejection::bad_request(format!("CRMF POP: {what}"));
-    let fields = children(popo.content, 3).map_err(|e| malformed(&e.to_string()))?;
+    let malformed =
+        |what: &dyn std::fmt::Display| Rejection::bad_request(format!("CRMF POP: {what}"));
+    let fields = children(popo.content, 3).map_err(|e| malformed(&e))?;
     let [algorithm, signature] = fields.as_slice() else {
         return Err(malformed(
-            "poposkInput is not allowed, and a signature is required",
+            &"poposkInput is not allowed, and a signature is required",
         ));
     };
     let algorithm = children(
-        expect_tag(algorithm, TAG_SEQUENCE, "the POP algorithm")
-            .map_err(|e| malformed(&e.to_string()))?,
+        expect_tag(algorithm, TAG_SEQUENCE, "the POP algorithm").map_err(|e| malformed(&e))?,
         2,
     )
-    .map_err(|e| malformed(&e.to_string()))?;
+    .map_err(|e| malformed(&e))?;
     let algorithm = algorithm
         .first()
-        .ok_or_else(|| malformed("no signature algorithm"))
-        .and_then(|oid| {
-            oid_string(oid, "the POP algorithm").map_err(|e| malformed(&e.to_string()))
-        })?;
+        .ok_or_else(|| malformed(&"no signature algorithm"))
+        .and_then(|oid| oid_string(oid, "the POP algorithm").map_err(|e| malformed(&e)))?;
     // OpenSSL verifies with the key whatever algorithm is declared: an EC key declared as RSA
     // would pass, so the declared algorithm must fit the key, as for a CMS signer
     let digest = pop_algorithm(&algorithm)
@@ -721,13 +722,13 @@ fn verify_crmf_pop(
                 format!("POP signature algorithm {algorithm} is not supported for this key"),
             )
         })?;
-    let bits = expect_tag(signature, TAG_BIT_STRING, "the POP signature")
-        .map_err(|e| malformed(&e.to_string()))?;
+    let bits =
+        expect_tag(signature, TAG_BIT_STRING, "the POP signature").map_err(|e| malformed(&e))?;
     let signature = bits
         .split_first()
         .filter(|(unused, _)| **unused == 0)
         .map(|(_, signature)| signature)
-        .ok_or_else(|| malformed("the signature is not a whole number of bytes"))?;
+        .ok_or_else(|| malformed(&"the signature is not a whole number of bytes"))?;
     let failed = |reason: String| Rejection::new(STATUS_FAILED, FAIL_POP_FAILED, reason);
     let valid = Verifier::new(digest, key)
         .and_then(|mut verifier| verifier.verify_oneshot(signature, cert_request))
@@ -912,8 +913,9 @@ fn sign_content(
     }
     let data = MemBio::over(content)?;
     // SAFETY: `cms` is a partial `SignedData` with its signer added; `data` outlives the call.
-    let ok =
-        unsafe { super::cms_ffi::CMS_final(cms.as_ptr(), data.0, ptr::null_mut(), CMS_BINARY) };
+    let ok = unsafe {
+        super::cms_ffi::CMS_final(cms.as_ptr(), data.as_ptr(), ptr::null_mut(), CMS_BINARY)
+    };
     if ok != 1 {
         return Err(openssl::error::ErrorStack::get().into());
     }

@@ -16,7 +16,7 @@ use crate::{
     error::{KmsCliError, result::KmsCliResult},
 };
 
-#[derive(ValueEnum, Debug, Clone, PartialEq, Eq, strum::Display)]
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
 #[strum(serialize_all = "kebab-case")]
 pub enum CHashingAlgorithm {
     SHA1,
@@ -62,7 +62,7 @@ fn mac_parameters(
     let block_cipher_mode = match (mode, hash) {
         (CMacMode::Hmac, Some(h)) => {
             return Ok(CryptographicParameters {
-                hashing_algorithm: Some(h.clone().into()),
+                hashing_algorithm: Some((*h).into()),
                 ..Default::default()
             });
         }

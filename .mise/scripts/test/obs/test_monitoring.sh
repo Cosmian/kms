@@ -152,16 +152,9 @@ kms_bin=$(get_kms_bin)
 KMS_PORT="$(kms_pick_free_port)"
 
 echo "==> Starting KMS on port ${KMS_PORT} with --otlp grpc://127.0.0.1:${OTEL_GRPC_PORT}..."
-kms_write_config "${KMS_PORT}" "$(mktemp -d /tmp/kms-mon-test-XXXXXX)"
-
-# Add OTLP metrics export to the existing [logging] section (avoid duplicate section)
-python3 -c "
-import sys
-config = open('${KMS_CONFIG_FILE}').read()
-# Insert otlp keys after [logging] section header
-config = config.replace('[logging]\n', '[logging]\notlp = \"http://127.0.0.1:${OTEL_GRPC_PORT}\"\notlp_allow_insecure = true\n', 1)
-open('${KMS_CONFIG_FILE}', 'w').write(config)
-"
+kms_config_from_fixture "$(get_repo_root)/test_configs/server/test/monitoring_otlp.toml" \
+  "${KMS_PORT}" "$(mktemp -d /tmp/kms-mon-test-XXXXXX)"
+set_toml_value "${KMS_CONFIG_FILE}" otlp "\"http://127.0.0.1:${OTEL_GRPC_PORT}\""
 
 kms_start_from_bin "${kms_bin}"
 kms_write_ckms_conf "${KMS_URL}" >/dev/null

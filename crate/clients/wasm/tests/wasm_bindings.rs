@@ -1008,8 +1008,26 @@ fn test_parse_create_split_key_and_join_split_key_ttlv_response() {
 
 #[wasm_bindgen_test]
 fn test_fpe_requests() {
-    let r = w::create_fpe_key_ttlv_request(None, vec![], false, JsValue::UNDEFINED);
-    assert!(r.is_ok() || r.is_err());
+    let none_req = to_json(w::create_fpe_key_ttlv_request(
+        None,
+        vec![],
+        false,
+        JsValue::UNDEFINED,
+    ));
+    let blank_req = to_json(w::create_fpe_key_ttlv_request(
+        Some("   ".to_owned()),
+        vec![],
+        false,
+        JsValue::UNDEFINED,
+    ));
+    let named_req = to_json(w::create_fpe_key_ttlv_request(
+        Some("fpe-1".to_owned()),
+        vec![],
+        false,
+        JsValue::UNDEFINED,
+    ));
+    assert_eq!(blank_req, none_req);
+    assert_ne!(named_req, none_req);
     let r = w::encrypt_fpe_ttlv_request("kid", vec![1, 2, 3], None, None);
     assert!(r.is_ok() || r.is_err());
     let r = w::decrypt_fpe_ttlv_request("kid", vec![1, 2, 3], None, None);

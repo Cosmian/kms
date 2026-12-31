@@ -16,7 +16,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::{
 use openssl::pkey::{Id, PKeyRef, Public};
 
 /// Quantum-safety verdict of one asset.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum QuantumSafety {
     /// Broken by a cryptographically relevant quantum computer (Shor).
     Vulnerable,
@@ -29,6 +29,9 @@ pub(crate) enum QuantumSafety {
 }
 
 impl QuantumSafety {
+    /// Every verdict, in the order of the CBOM summary counters.
+    pub(crate) const ALL: [Self; 4] = [Self::Vulnerable, Self::AtRisk, Self::Safe, Self::Unknown];
+
     /// Value of the `cosmian:quantum-safety` property.
     pub(crate) const fn as_str(self) -> &'static str {
         match self {

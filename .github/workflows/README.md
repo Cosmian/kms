@@ -17,13 +17,13 @@ GitHub runs only files placed directly in `.github/workflows/` (subfolders are i
 |Folder|Actions|
 |---|---|
 |`.github/actions/setup/`|`install-mise`, `install-rust`, `setup-nix`, `setup-nix-mise`, `cleanup-runner`, `cache-openssl-buildrs`, `setup-go-kmip`, `apt-install`|
-
-Apt installs on GitHub-hosted runners go through `.github/actions/setup/apt-install` (retries when the Ubuntu mirror is mid-sync); never write a bare `apt-get update` in a workflow step.
-
 |`.github/actions/windows/`|`build-static-openssl`, `vs-ninja`|
 |`.github/actions/k8s/`|`docker-login-ghcr`, `setup-helm-minikube`|
 |`.github/actions/release/`|`push-package-cosmian`, `sign-artifacts`|
+|`.github/actions/release-setup/`|toolchain and credential probe of the credential-free release builder, loaded by the shared `release-prepare.yml` (`setup-action: true`)|
 |`.github/actions/legs/`|one action per `test-group.yml` leg|
+
+Apt installs on GitHub-hosted runners go through `.github/actions/setup/apt-install` (retries when the Ubuntu mirror is mid-sync); never write a bare `apt-get update` in a workflow step.
 
 ## Test pipeline (`main.yml`)
 

@@ -21,6 +21,21 @@ pub fn provision_distribution_kek_on_slot<P: HsmProvider>(
     provision_distribution_kek(&slot, &session, id, value, &[]).map(|_| ())
 }
 
+/// Assert that the HSM model `name` keeps key distribution disabled (fail closed).
+///
+/// Key distribution is validated on Kryoptic and Proteccio only; an unmeasured model stays
+/// disabled and the KMS refuses it. Enable it only after
+/// `tests_shared::key_distribution_matches_capability` reports it as working on the hardware.
+///
+/// # Panics
+/// When `P` advertises key templates.
+pub fn assert_key_distribution_disabled<P: HsmProvider>(name: &str) {
+    assert!(
+        !P::capabilities().key_distribution.supports_key_templates,
+        "{name} must keep key distribution disabled until it is validated on hardware"
+    );
+}
+
 pub fn get_hsm_password() -> HResult<String> {
     let user_password = std::env::var("HSM_USER_PASSWORD").map_err(|e| {
         HError::Default(format!(

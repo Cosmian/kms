@@ -24,7 +24,7 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kms_crypto::openssl::crl::{CrlReasonCode, RevokedEntry, build_crl},
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
-use cosmian_logger::{debug, info, trace, warn};
+use cosmian_logger::{debug, info, trace};
 use openssl::{
     bn::BigNum,
     x509::{X509, X509Crl},
@@ -512,7 +512,9 @@ pub(crate) async fn generate_crl(
             KmsError::ServerError(format!("Failed to format CRL next_update timestamp: {e}"))
         })?;
 
-    // Persist to DB so the public CDP endpoint survives server restarts.
+    // Persist to DB so the public CDP endpoint survives server restarts. A failed write fails
+    // generation: caching a CRL the DB lacks would let the CDP fall back to an older CRL once
+    // the cache entry expires, silently dropping the new revocation.
     let stored = kms
         .database
         .upsert_crl(
@@ -523,14 +525,7 @@ pub(crate) async fn generate_crl(
             &next_update_str,
         )
         .await
-        .unwrap_or_else(|e| {
-            // DB errors must not fail CRL generation — the in-memory cache still works.
-            warn!(
-                issuer_id = issuer_certificate_id,
-                "Failed to persist CRL to database for issuer '{issuer_certificate_id}': {e}"
-            );
-            true
-        });
+        .context("persist CRL")?;
 
     let mut cache = GENERATED_CRL_CACHE.write().await;
     if stored {

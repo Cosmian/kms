@@ -118,13 +118,6 @@ pub(crate) async fn get_usage_allocation(
             format!("{OP_NAME}: {} is past its Protect Stop Date", owm.id()),
         ));
     }
-    if owm.attributes().usage_limits.is_none() {
-        return Err(KmsError::Kmip21Error(
-            ErrorReason::Attribute_Not_Found,
-            format!("{OP_NAME}: {} has no Usage Limits", owm.id()),
-        ));
-    }
-
     kms.update_attributes_versioned(&owm, user, OP_NAME, |current, target| {
         // The conflict may come from a concurrent disable or limit change: re-check.
         ensure_enabled(current)?;

@@ -4275,7 +4275,15 @@ mod data_reference_tests {
             vec![item(hash(b""), false)],
             vec![(0, enumeration(3))],
         )?;
-        assert!(decode_request_message(&kmip_1).is_err());
+        let error = decode_request_message(&kmip_1)
+            .err()
+            .map(|error| error.to_string());
+        assert!(
+            error
+                .as_deref()
+                .is_some_and(|e| e.contains("a KMIP 1.x Data must be a Byte String")),
+            "{error:?}"
+        );
         Ok(())
     }
 }

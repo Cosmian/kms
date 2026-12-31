@@ -1,0 +1,37 @@
+# Test KMS server for the Web UI OIDC end-to-end test (`mise run test:ui:oidc`) against the Auth0
+# demo tenant demo-kms.eu.auth0.com: JWT authentication by that issuer, UI OIDC login, SQLite.
+# Loaded by .mise/scripts/test/ui/test_ui_oidc.sh, which overrides the port, the hostname, the
+# public URL, the SQLite directory, the UI folder, the per-run session salt, the OIDC client
+# values and the client secret (placeholders here: no secret is committed).
+
+vendor_identification = "test_vendor"
+
+[http]
+port = 9998
+hostname = "127.0.0.1"
+kms_public_url = "http://127.0.0.1:9998"
+
+[db]
+database_type = "sqlite"
+sqlite_path = "/tmp/kms_test_ui_oidc"
+clear_database = true
+
+[idp_auth]
+jwt_auth_provider = ["https://demo-kms.eu.auth0.com/,https://demo-kms.eu.auth0.com/.well-known/jwks.json,"]
+
+[ui_config]
+ui_index_html_folder = "ui/dist"
+ui_session_salt = "placeholder-session-salt"
+
+[ui_config.ui_oidc_auth]
+ui_oidc_client_id = "rGRvFjjLDBro8gRwxghKuiu207wKfKyG"
+ui_oidc_client_secret = "placeholder-client-secret"
+ui_oidc_issuer_url = "https://demo-kms.eu.auth0.com/"
+ui_oidc_logout_url = "https://demo-kms.eu.auth0.com/v2/logout"
+
+[logging]
+rust_log = "info,cosmian_kms=debug"
+quiet = false
+log_to_syslog = false
+environment = "development"
+ansi_colors = true

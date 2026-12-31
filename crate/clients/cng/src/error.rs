@@ -65,6 +65,9 @@ pub enum KspError {
     #[error("export not permitted for this key")]
     ExportNotPermitted,
 
+    #[error("key revoked: {0}")]
+    KeyRevoked(String),
+
     #[error("invalid handle")]
     InvalidHandle,
 }
@@ -81,10 +84,23 @@ impl KspError {
             Self::NotSupported(_) => NTE_NOT_SUPPORTED,
             Self::Backend(_) | Self::Internal(_) => NTE_FAIL,
             Self::StringConversion | Self::OutOfMemory => NTE_NO_MEMORY,
-            Self::ExportNotPermitted => NTE_PERM,
+            Self::ExportNotPermitted | Self::KeyRevoked(_) => NTE_PERM,
             Self::InvalidHandle => NTE_INVALID_HANDLE,
         }
     }
 }
 
 pub type KspResult<T> = Result<T, KspError>;
+
+#[cfg(test)]
+mod tests {
+    use super::{KspError, NTE_PERM};
+
+    #[test]
+    fn revoked_key_is_a_permission_error() {
+        assert_eq!(
+            KspError::KeyRevoked(String::new()).to_security_status(),
+            NTE_PERM
+        );
+    }
+}

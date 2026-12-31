@@ -2,9 +2,9 @@
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
   "version": 1,
-  "serialNumber": "urn:uuid:1855c6e0-78d6-43ff-b9f7-d484ca134166",
+  "serialNumber": "urn:uuid:4e4452fa-e8a5-4a1b-a16e-dea3a7ec24d2",
   "metadata": {
-    "timestamp": "2026-12-30T01:15:20.619167+00:00",
+    "timestamp": "2026-12-31T01:18:46.819044+00:00",
     "properties": [
       {
         "name": "sbom_type",
@@ -24,7 +24,7 @@
     ],
     "component": {
       "type": "library",
-      "bom-ref": "/nix/store/y8qqzfqjd2hxd35snw6g1vcm039hmbvq-cosmian-kms-server-dynamic-5.31.0.drv",
+      "bom-ref": "/nix/store/b9q9qz0a8qsjs9dmfjl51sldgiz0bsq9-cosmian-kms-server-dynamic-5.31.0.drv",
       "name": "cosmian-kms-server-dynamic",
       "version": "5.31.0",
       "purl": "pkg:nix/cosmian-kms-server-dynamic@5.31.0",
@@ -32,11 +32,11 @@
       "properties": [
         {
           "name": "nix:output_path",
-          "value": "/nix/store/7dga4wy1fvslzp2w6y4cxn60s3n3j1if-cosmian-kms-server-dynamic-5.31.0"
+          "value": "/nix/store/8mjny2gyigxjn69q6ayv3wrq13ydqlwq-cosmian-kms-server-dynamic-5.31.0"
         },
         {
           "name": "nix:drv_path",
-          "value": "/nix/store/y8qqzfqjd2hxd35snw6g1vcm039hmbvq-cosmian-kms-server-dynamic-5.31.0.drv"
+          "value": "/nix/store/b9q9qz0a8qsjs9dmfjl51sldgiz0bsq9-cosmian-kms-server-dynamic-5.31.0.drv"
         }
       ]
     },
@@ -22481,24 +22481,6 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/brace-expansion@5.1.0",
-      "name": "brace-expansion",
-      "version": "5.1.0",
-      "purl": "pkg:npm/brace-expansion@5.1.0",
-      "properties": [
-        {
-          "name": "cosmian:sbom:cpe_match",
-          "value": "verified-vendor-product"
-        }
-      ],
-      "cpe": "cpe:2.3:a:juliangruber:brace-expansion:5.1.0:*:*:*:*:*:*:*",
-      "group": "juliangruber",
-      "supplier": {
-        "name": "juliangruber"
-      }
-    },
-    {
-      "type": "library",
       "bom-ref": "pkg:npm/brace-expansion@5.1.6",
       "name": "brace-expansion",
       "version": "5.1.6",
@@ -24479,35 +24461,17 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/minimatch@11.0.10",
+      "bom-ref": "pkg:npm/minimatch@11.0.25",
       "name": "minimatch",
-      "version": "11.0.10",
-      "purl": "pkg:npm/minimatch@11.0.10",
+      "version": "11.0.25",
+      "purl": "pkg:npm/minimatch@11.0.25",
       "properties": [
         {
           "name": "cosmian:sbom:cpe_match",
           "value": "verified-vendor-product"
         }
       ],
-      "cpe": "cpe:2.3:a:minimatch_project:minimatch:11.0.10:*:*:*:*:*:*:*",
-      "group": "minimatch_project",
-      "supplier": {
-        "name": "minimatch_project"
-      }
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:npm/minimatch@11.0.21",
-      "name": "minimatch",
-      "version": "11.0.21",
-      "purl": "pkg:npm/minimatch@11.0.21",
-      "properties": [
-        {
-          "name": "cosmian:sbom:cpe_match",
-          "value": "verified-vendor-product"
-        }
-      ],
-      "cpe": "cpe:2.3:a:minimatch_project:minimatch:11.0.21:*:*:*:*:*:*:*",
+      "cpe": "cpe:2.3:a:minimatch_project:minimatch:11.0.25:*:*:*:*:*:*:*",
       "group": "minimatch_project",
       "supplier": {
         "name": "minimatch_project"
@@ -27576,7 +27540,7 @@
   ],
   "dependencies": [
     {
-      "ref": "/nix/store/y8qqzfqjd2hxd35snw6g1vcm039hmbvq-cosmian-kms-server-dynamic-5.31.0.drv",
+      "ref": "/nix/store/b9q9qz0a8qsjs9dmfjl51sldgiz0bsq9-cosmian-kms-server-dynamic-5.31.0.drv",
       "dependsOn": [
         "/nix/store/1pwi54bqklqqxc085w5psnfgy3wxrnyv-openssl-3.6.5.drv"
       ]

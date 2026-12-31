@@ -352,7 +352,7 @@ impl CryptoOpSpec for CmsOpenOp {
         request.cms.len()
     }
 
-    /// Decrypt processes protected data: Active, Deactivated and Compromised keys (KMIP 2.1 §3.31).
+    /// Decrypt processes protected data: Active, Deactivated and Compromised keys (KMIP 2.1 §4.57 State).
     fn accepted_states() -> &'static [State] {
         &[State::Active, State::Deactivated, State::Compromised]
     }
@@ -492,13 +492,9 @@ pub(crate) async fn cms_sign(
     let certificate = ensure_active_certificate(&certificate_owm, true)?;
     cms::ensure_signing_certificate(&certificate)
         .map_err(|e| KmsError::InvalidRequest(format!("CMS sign: {e}")))?;
-    let scheme = certificate
-        .public_key()
-        .ok()
-        .and_then(|public_key| SignatureScheme::of_key(public_key.id()))
-        .ok_or_else(|| {
-            KmsError::InvalidRequest("CMS sign: only RSA and EC keys can sign".to_owned())
-        })?;
+    let scheme = SignatureScheme::of_key(certificate.public_key()?.id()).ok_or_else(|| {
+        KmsError::InvalidRequest("CMS sign: only RSA and EC keys can sign".to_owned())
+    })?;
     enforce_sign_policy(kms, scheme, digest.type_())?;
     Box::pin(kms.perform_crypto_operation::<CmsSignOp>(
         CmsSignRequest {

@@ -54,7 +54,7 @@ agents when editing matching file types (`applyTo` in each file's YAML frontmatt
 | `diagrams.instructions.md` | `documentation/docs/**/diagrams/*.svg`, `documentation/diagram-kit/**`, `.mise/scripts/bench/architecture/*.svg` |
 | `ship-branch.instructions.md` | `.github/skills/ship-branch/**`, `.github/skills/ci-fix/**`, `.github/skills/issue-workflow/**` |
 | `rebase-develop.instructions.md` | `.github/skills/rebase-develop/**` |
-| `algorithm-docs.instructions.md` | `documentation/docs/hsm_support/algorithm_support.md`, `documentation/docs/certifications_and_compliance/cryptographic_algorithms/algorithms.md`, `crate/hsm/**/*.rs`, `crate/crypto/src/**/*.rs` |
+| `algorithm-docs.instructions.md` | `documentation/docs/hsm_support/algorithm_support.md`, `documentation/docs/certifications_and_compliance/cryptographic_algorithms/algorithms.md`, `crate/hsm/**/*.rs`, `crate/crypto/src/**/*.rs`, `crate/server/src/core/operations/**/*.rs`, `crate/kmip/src/kmip_2_1/kmip_types.rs` |
 
 ---
 
@@ -83,8 +83,6 @@ No external OpenSSL needed — `crate/crypto/build.rs` downloads and builds Open
 ## Cardinal coding rules
 
 - No `.unwrap()` in production code — use `?` propagation.
-- `documentation/docs/index.md` mirrors `README.md` sections, images and feature table (see `docs.instructions.md`).
-- Every vendor attribute name (a `VENDOR_ATTR_*` constant or an `x-cosmian-*` name) has a row in `documentation/docs/kmip_support/vendor_attributes.md` (8 columns, in the section of its feature); the `check-vendor-attributes` hook and sync rule 4.14 enforce it.
 - `#[cfg(feature = "non-fips")]` on a function, module, `impl`, struct field, enum variant or match arm; never on statements/blocks inside a function body, never `cfg!(..)` at runtime.
 - Every `unsafe` block requires a `// SAFETY:` comment.
 - Zero Clippy warnings and zero clippy suppressions in non-test source; tests may use only `#[expect(<lint>, reason = "…")]` — fix the lint instead (see `rust.instructions.md` § Clippy and lint suppression; idioms: `.github/skills/rust-best-practices/SKILL.md`).
@@ -102,6 +100,8 @@ No external OpenSSL needed — `crate/crypto/build.rs` downloads and builds Open
 - Benchmark threshold: the `bench:compare` regression threshold is 5% and is a project decision — never raise, split or relax it, exclude benchmarks, or widen the noise rule to turn a benchmark run green; report the flagged benchmark and its delta instead (`.mise/tasks/bench/README.md`).
 - Commit subjects: conventional-commit type + descriptive subject; never `fix: PR review`, `fix: commit`.
 
+Documentation: `documentation/docs/index.md` mirrors `README.md`, and every vendor attribute has a row in `vendor_attributes.md` (sync rule 4.14); see `docs.instructions.md`.
+
 ## Feature rollout order & commit layering
 
 For any feature spanning server + CLI/UI: use one branch and one PR, but make independent
@@ -113,7 +113,7 @@ it and apply the layering to subsequent commits.
 
 ## Shipping (branch → commit → push → CI)
 
-Never commit on `develop`/`main`; never bypass pre-commit or pre-push hooks (`--no-verify`, `SKIP`): fix them at the cause. CI runs only on `pull_request`, so open the PR and follow it until green. The PR body carries `Fixes #N` (bug) or `Closes #N` for the confirmed issue it resolves, `Refs #N` for partial work. Use `/ship-branch`; rules in `.github/instructions/ship-branch.instructions.md`.
+Never commit on `develop`/`main`; never bypass pre-commit or pre-push hooks (`--no-verify`, `SKIP`): fix them at the cause. CI runs only on `pull_request`, so open the PR and follow it until green. The PR body links the issue per `/kms-pr-description`. Use `/ship-branch`; rules in `.github/instructions/ship-branch.instructions.md`.
 
 ## Force-push prohibition
 

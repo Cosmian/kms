@@ -1,5 +1,5 @@
 # KMS for .mise/scripts/test/ui/test_ui_auth.sh (port 12027, replaced at runtime).
-# Paired Auth Verifier fixture: configs/auth_verifier/ui_auth.toml (port 12026).
+# Paired Auth Verifier fixture: test_configs/auth_verifier/ui_auth.toml (port 12026).
 # The harness provisions realm kms and its non-admin user kms-user before starting KMS.
 default_username = "kms-default-user"
 vendor_identification = "test_vendor"

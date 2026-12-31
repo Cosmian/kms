@@ -129,7 +129,7 @@ const CmsOperationForm: React.FC<{ operation: Operation }> = ({ operation }) => 
     );
 
     return (
-        <Form form={form} onFinish={onFinish} layout="vertical" className="space-y-6">
+        <Form form={form} onFinish={onFinish} layout="vertical" className="space-y-6" data-testid={`cms-${operation}-form`}>
             <p className="mb-4">{text("intro")}</p>
             <Card>
                 <Form.Item name="fileName" hidden>

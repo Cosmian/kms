@@ -527,23 +527,13 @@ main() {
   # The server expects `sqlite_path` to be a directory where it creates `kms.db`.
   SQLITE_PATH="$(mktemp -d -t kms-otel-XXXXXX)"
 
-  # Write a minimal server config so we can control HTTP bind + sqlite path.
+  # Complete fixture copied to a temp file; only the per-run values are substituted.
   KMS_CONF_PATH="$(mktemp -t kms-otel-conf-XXXXXX.toml)"
-  cat >"${KMS_CONF_PATH}" <<EOF
-[http]
-hostname = "${KMS_HTTP_HOST}"
-port = ${KMS_HTTP_PORT}
-
-[logging]
-enable_metering = true
-otlp = "${OTEL_EXPORT_OTLP_ENDPOINT}"
-otlp_allow_insecure = true
-
-[db]
-database_type = "sqlite"
-sqlite_path = "${SQLITE_PATH}"
-clear_database = true
-EOF
+  cp "${REPO_ROOT}/test_configs/server/test/otel.toml" "${KMS_CONF_PATH}"
+  set_toml_value "${KMS_CONF_PATH}" hostname "\"${KMS_HTTP_HOST}\""
+  set_toml_value "${KMS_CONF_PATH}" port "${KMS_HTTP_PORT}"
+  set_toml_value "${KMS_CONF_PATH}" otlp "\"${OTEL_EXPORT_OTLP_ENDPOINT}\""
+  set_toml_value "${KMS_CONF_PATH}" sqlite_path "\"${SQLITE_PATH}\""
 
   LOG_PATH="${LOG_PATH:-/tmp/kms-otel-export.log}"
   rm -f "${LOG_PATH}"

@@ -10,23 +10,16 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 import { ARCHIVE_ROUTES } from "./routes";
-import { UI_READY_TIMEOUT, extractUuid, gotoAndWait, submitAndWaitForResponse } from "./helpers";
+import { UI_READY_TIMEOUT, addTag, extractUuid, gotoAndWait, submitAndWaitForResponse } from "./helpers";
 
 const [ARCHIVE, RECOVER] = ARCHIVE_ROUTES.map((r) => r.path);
 // The Archived tag comes from the per-row GetAttributes enrichment, which lands after the row.
 const ENRICH_TIMEOUT = 30_000;
 
-async function typeTag(page: Page, tag: string): Promise<void> {
-    await page.locator("#tags").click();
-    await page.keyboard.type(tag);
-    await page.keyboard.press("Enter");
-    await expect(page.getByText(tag, { exact: true }).last()).toBeVisible({ timeout: UI_READY_TIMEOUT });
-}
-
 async function createTaggedSymKey(page: Page, tag: string): Promise<string> {
     await gotoAndWait(page, "/ui/sym/keys/create");
     await expect(page.locator(".ant-select-selection-item").first()).not.toHaveText("", { timeout: UI_READY_TIMEOUT });
-    await typeTag(page, tag);
+    await addTag(page, "#tags", tag);
     const text = await submitAndWaitForResponse(page);
     expect(text).toMatch(/has been created/i);
     const id = extractUuid(text);
@@ -43,7 +36,7 @@ async function runOn(page: Page, path: string, objectId: string): Promise<string
 /** Locate the key by its tag and return its table row once enrichment has filled the Type column. */
 async function locateRow(page: Page, tag: string, keyId: string) {
     await gotoAndWait(page, "/ui/locate");
-    await typeTag(page, tag);
+    await addTag(page, "#tags", tag);
     await submitAndWaitForResponse(page);
     const row = page.locator(".ant-table-tbody .ant-table-row", { hasText: keyId });
     await expect(row).toBeVisible({ timeout: UI_READY_TIMEOUT });
@@ -81,7 +74,7 @@ test.describe("Archive and Recover", () => {
         const keyId = await createTaggedSymKey(page, tag);
 
         await gotoAndWait(page, ARCHIVE);
-        await typeTag(page, tag);
+        await addTag(page, "#tags", tag);
         const text = await submitAndWaitForResponse(page);
         expect(text).toMatch(/has been archived/i);
         expect(text).toContain(keyId);
