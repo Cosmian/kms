@@ -6,6 +6,7 @@ import HashMapDisplay from "./HashMapDisplay";
 import { getNoTTLVRequest, sendKmipRequest } from "../../utils/utils";
 import { getTags } from "../../utils/azureByok";
 import { extractHsmLabel, withoutHsmLabel } from "../../utils/hsmLabel";
+import { locateHasMore, mapWithLocateConcurrency } from "../../utils/locateColumns";
 import * as wasm from "../../wasm/pkg";
 
 const formatUnixDate = (unixMs: number): string => {
@@ -83,29 +84,14 @@ interface LocateFormData {
 
 type AlgoOption = { value: string; label: string };
 
-// Avoid issuing one Get request per Locate result at once.
-const LOCATE_ENRICH_CONCURRENCY = 8;
 const LOCATE_ENRICH_DEFAULT_PAGE_SIZE = 50;
 const LOCATE_REQUEST_TIMEOUT_MS = 30_000;
 /** Identifiers asked per Locate request: the server returns at most 1000 per request. */
 const LOCATE_BATCH_SIZE = 1000;
 
-/** A full batch without a server total (`LocatedItems`) may be followed by more matches. */
-export const locateHasMore = (returned: number, requested: number, locatedItems: unknown): boolean =>
-    returned > 0 && returned >= requested && locatedItems == null;
-
 /** One Locate batch turned into table rows; `returned` counts the raw identifiers, the next offset step. */
 type LocateBatch = { rows: LocateObjectRow[]; returned: number; hasMore: boolean };
 type LocateBatchFetcher = (offset: number) => Promise<LocateBatch>;
-
-export const mapWithLocateConcurrency = async <Input, Output>(items: Input[], map: (item: Input) => Promise<Output>): Promise<Output[]> => {
-    const results: Output[] = [];
-    for (let index = 0; index < items.length; index += LOCATE_ENRICH_CONCURRENCY) {
-        const batch = await Promise.all(items.slice(index, index + LOCATE_ENRICH_CONCURRENCY).map(map));
-        results.push(...batch);
-    }
-    return results;
-};
 
 const LocateForm: React.FC = () => {
     const { t } = useTranslation(["locate", "common"]);

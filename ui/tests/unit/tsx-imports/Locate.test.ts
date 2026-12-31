@@ -2,7 +2,8 @@ import { screen } from "@testing-library/react";
 import React from "react";
 import { expect, test } from "vitest";
 
-import Locate, { locateHasMore, mapWithLocateConcurrency } from "../../../src/components/common/Locate";
+import Locate from "../../../src/components/common/Locate";
+import { locateHasMore, mapWithLocateConcurrency } from "../../../src/utils/locateColumns";
 import { smokeRender } from "../test-utils";
 
 test("renders Locate", () => {

@@ -230,19 +230,24 @@ export const loginAuthVerifier = async (
 
 interface KmipRequestOptions {
     timeoutMs?: number;
+    signal?: AbortSignal;
 }
 
 export const sendKmipRequest = async (request: object, serverUrl: string, options?: KmipRequestOptions) => {
     const kmsUrl = serverUrl + "/kmip/2_1";
     const timeoutMs = options?.timeoutMs;
-    const controller = timeoutMs === undefined ? undefined : new AbortController();
-    const timeoutHandle = timeoutMs === undefined ? undefined : setTimeout(() => controller?.abort(), timeoutMs);
+    const timeoutController = timeoutMs === undefined ? undefined : new AbortController();
+    const timeoutHandle = timeoutMs === undefined ? undefined : setTimeout(() => timeoutController?.abort(), timeoutMs);
+    const signal =
+        options?.signal && timeoutController
+            ? AbortSignal.any([options.signal, timeoutController.signal])
+            : (options?.signal ?? timeoutController?.signal);
 
     try {
         const response = await fetch(kmsUrl, {
             method: "POST",
             credentials: "include",
-            signal: controller?.signal,
+            signal,
             headers: {
                 "Content-Type": "application/json",
             },
