@@ -39,6 +39,19 @@ export const LocateLifecycleDialog: React.FC<LocateLifecycleDialogProps> = ({
     }
     const activeDialog = dialog ?? lastDialogRef.current;
 
+    const prevDialogRef = useRef<PendingLifecycleDialog | null>(null);
+    useEffect(() => {
+        const prev = prevDialogRef.current;
+        prevDialogRef.current = dialog;
+        if (!dialog && prev?.returnFocusEl) {
+            const target = prev.returnFocusEl;
+            const timer = setTimeout(() => {
+                if (target.isConnected) target.focus();
+            }, 50);
+            return () => clearTimeout(timer);
+        }
+    }, [dialog]);
+
     const revokeMode = activeDialog?.kind === "revoke" ? revokeModeForRow(activeDialog.row) : null;
     const defaultReason = revokeMode === "compromise-only" ? "key-compromise" : "unspecified";
 
@@ -54,7 +67,29 @@ export const LocateLifecycleDialog: React.FC<LocateLifecycleDialogProps> = ({
         setReasonMessage("");
         setSubmitting(false);
         setErrorText(null);
+        let tries = 0;
+        let raf = requestAnimationFrame(function focusCancel() {
+            cancelBtnRef.current?.focus();
+            if (document.activeElement !== cancelBtnRef.current && ++tries < 30) {
+                raf = requestAnimationFrame(focusCancel);
+            }
+        });
+        return () => cancelAnimationFrame(raf);
     }, [dialog]);
+
+    useEffect(() => {
+        if (!dialog) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === "Escape" && !e.defaultPrevented && !submitting) {
+                if (document.querySelector(".ant-select-dropdown:not(.ant-select-dropdown-hidden)")) return;
+                e.preventDefault();
+                e.stopPropagation();
+                onClose();
+            }
+        };
+        window.addEventListener("keydown", onKeyDown, true);
+        return () => window.removeEventListener("keydown", onKeyDown, true);
+    }, [dialog, onClose, submitting]);
 
     const reasonOptions = useMemo(() => {
         const compromiseOptions = [
@@ -132,6 +167,7 @@ export const LocateLifecycleDialog: React.FC<LocateLifecycleDialogProps> = ({
     return (
         <Modal
             open={dialog !== null}
+            focusTriggerAfterClose={false}
             title={<span className="font-semibold break-all">{title}</span>}
             onCancel={() => {
                 if (!submitting) onClose();
@@ -139,8 +175,13 @@ export const LocateLifecycleDialog: React.FC<LocateLifecycleDialogProps> = ({
             afterOpenChange={(open) => {
                 if (open) {
                     cancelBtnRef.current?.focus();
-                } else if (lastDialogRef.current?.returnFocusEl?.isConnected) {
-                    lastDialogRef.current.returnFocusEl.focus();
+                } else {
+                    const target = lastDialogRef.current?.returnFocusEl;
+                    if (target) {
+                        setTimeout(() => {
+                            if (target.isConnected) target.focus();
+                        }, 30);
+                    }
                 }
             }}
             footer={
