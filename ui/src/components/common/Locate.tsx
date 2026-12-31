@@ -200,12 +200,12 @@ const LocateForm: React.FC = () => {
     const [hasSearched, setHasSearched] = useState(() => Boolean(initialSession?.hasSearched));
     const [loadedBatches, setLoadedBatches] = useState(() => initialSession?.loadedBatches ?? 1);
     const [submittedValues, setSubmittedValues] = useState<LocateFormData>(() => initialSession?.submittedValues ?? {});
-    const [draftFormValues, setDraftFormValues] = useState<LocateFormData>(
-        () => initialSession?.draftFormValues ?? initialSession?.submittedValues ?? {},
-    );
+    const draftFormValuesRef = useRef<LocateFormData>(initialSession?.draftFormValues ?? initialSession?.submittedValues ?? {});
     const enrichAbortRef = useRef<AbortController | null>(null);
     const fullEnrichRunningRef = useRef(false);
     const didAutoRestoreRef = useRef(false);
+    const isRestoringRef = useRef(Boolean(initialSession?.hasSearched));
+    const pendingLoadMoreRef = useRef(false);
     const searchRunIdRef = useRef(0);
     const objectsRef = useRef<LocatedRow[] | undefined>(objects);
     objectsRef.current = objects;
@@ -242,7 +242,7 @@ const LocateForm: React.FC = () => {
             hasSearched,
             loadedBatches,
             submittedValues,
-            draftFormValues,
+            draftFormValues: draftFormValuesRef.current,
             objects,
             result,
             canLoadMore,
@@ -256,7 +256,6 @@ const LocateForm: React.FC = () => {
         activeTab,
         canLoadMore,
         currentPage,
-        draftFormValues,
         hasSearched,
         loadedBatches,
         objects,
@@ -586,11 +585,28 @@ const LocateForm: React.FC = () => {
                     : pageSlice;
             void enrichVisibleRows(toEnrich);
         }
+
+        // If the user clicked "Load more" while return-refresh was still in flight, execute it now (U2).
+        isRestoringRef.current = false;
+        if (pendingLoadMoreRef.current) {
+            pendingLoadMoreRef.current = false;
+            if (nextBatchRef.current) {
+                void loadMore();
+            } else {
+                setIsLoadingMore(false);
+            }
+        }
     };
 
     const loadMore = async () => {
         const next = nextBatchRef.current;
-        if (!next) return;
+        if (!next) {
+            if (isRestoringRef.current) {
+                pendingLoadMoreRef.current = true;
+                setIsLoadingMore(true);
+            }
+            return;
+        }
         const runIdAtStart = searchRunIdRef.current;
         setIsLoadingMore(true);
         try {
@@ -643,6 +659,9 @@ const LocateForm: React.FC = () => {
         setEnrichProgress(null);
         setHasSearched(true);
         if (!restore) {
+            isRestoringRef.current = false;
+            pendingLoadMoreRef.current = false;
+            setIsLoadingMore(false);
             pendingSearchScrollRef.current = true;
             setIsLoading(true);
             setResult(undefined);
@@ -986,15 +1005,31 @@ const LocateForm: React.FC = () => {
                 setResult({ kind: "error", text: t("errorLocatingObject", { error: String(e) }) });
             }
         } finally {
-            if (!restore && !isStaleSearch()) {
-                setIsLoading(false);
+            if (!isStaleSearch()) {
+                if (restore) {
+                    isRestoringRef.current = false;
+                    if (pendingLoadMoreRef.current) {
+                        pendingLoadMoreRef.current = false;
+                        setIsLoadingMore(false);
+                    }
+                } else {
+                    setIsLoading(false);
+                }
             }
         }
     };
 
+    const handleFormValuesChange = useCallback((_: unknown, allValues: LocateFormData) => {
+        draftFormValuesRef.current = allValues;
+        const cached = getLocateSessionCache<CachedLocateSession>();
+        if (cached) {
+            setLocateSessionCache<CachedLocateSession>({ ...cached, draftFormValues: allValues });
+        }
+    }, []);
+
     const onFinish = async (values: LocateFormData) => {
+        draftFormValuesRef.current = values;
         setSubmittedValues(values);
-        setDraftFormValues(values);
         await executeSearch(values);
     };
 
@@ -1247,6 +1282,7 @@ const LocateForm: React.FC = () => {
 
     const handleInspectUid = useCallback(
         (uid: string) => {
+            selectedUidRef.current = uid;
             setSelectedUid(uid);
             setActiveTab("attributes");
             if (!objects?.some((r) => r.object_id === uid)) {
@@ -1256,6 +1292,15 @@ const LocateForm: React.FC = () => {
         [handleRefreshRow, objects],
     );
 
+    const handleFeedback = useCallback((msg: string) => {
+        setResult({ kind: "error", text: msg });
+    }, []);
+
+    const handleCloseDetailPanel = useCallback(() => {
+        selectedUidRef.current = null;
+        setSelectedUid(null);
+    }, []);
+
     return (
         <div className="p-6">
             <h1 className="text-2xl font-bold mb-6">{t("title")}</h1>
@@ -1264,7 +1309,7 @@ const LocateForm: React.FC = () => {
                 <p>{t("intro")}</p>
             </div>
 
-            <Form form={form} onFinish={onFinish} onValuesChange={(_, allValues) => setDraftFormValues(allValues)} layout="vertical">
+            <Form form={form} onFinish={onFinish} onValuesChange={handleFormValuesChange} layout="vertical">
                 <Space direction="vertical" size="middle" style={{ display: "flex" }}>
                     <Card>
                         <h3 className="text-m font-bold mb-4">{t("basicSearchCriteria")}</h3>
@@ -1509,7 +1554,7 @@ const LocateForm: React.FC = () => {
                                                 onToggleLockColumn={handleToggleLockColumn}
                                                 onReorderColumn={handleReorderColumn}
                                                 lifecycle={lifecycleHandlers}
-                                                onFeedback={(msg) => setResult({ kind: "error", text: msg })}
+                                                onFeedback={handleFeedback}
                                             />
                                         </div>
                                     </Splitter.Panel>
@@ -1521,7 +1566,7 @@ const LocateForm: React.FC = () => {
                                                     row={selectedRow}
                                                     activeTab={activeTab}
                                                     onTabChange={setActiveTab}
-                                                    onClose={() => setSelectedUid(null)}
+                                                    onClose={handleCloseDetailPanel}
                                                     serverUrl={serverUrl}
                                                     isFips={isFips}
                                                     panelVerb={panelVerb}
@@ -1539,14 +1584,14 @@ const LocateForm: React.FC = () => {
                                 </Splitter>
 
                                 {!canFitSplit && (
-                                    <Drawer open={selectedRow !== null} onClose={() => setSelectedUid(null)} closable={false} width={490}>
+                                    <Drawer open={selectedRow !== null} onClose={handleCloseDetailPanel} closable={false} width={490}>
                                         {selectedRow && (
                                             <LocateDetailPanel
                                                 key={selectedRow.object_id}
                                                 row={selectedRow}
                                                 activeTab={activeTab}
                                                 onTabChange={setActiveTab}
-                                                onClose={() => setSelectedUid(null)}
+                                                onClose={handleCloseDetailPanel}
                                                 serverUrl={serverUrl}
                                                 isFips={isFips}
                                                 panelVerb={panelVerb}
