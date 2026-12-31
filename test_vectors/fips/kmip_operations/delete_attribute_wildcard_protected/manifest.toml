@@ -1,0 +1,63 @@
+name = "DeleteAttribute of every custom attribute with only protected ones left"
+description = """
+Non-regression for #1952: a DeleteAttribute with the attribute reference VendorExtension \
+(delete every custom attribute) succeeds when the only custom attributes left are protected \
+(here the user tags), and keeps them. It still fails with Attribute_Not_Found on an object \
+that carries no custom attribute, and removes client custom attributes.
+"""
+
+[[steps]]
+operation = "Create (user tag)"
+request = "step1_create_tagged.json"
+assert_success = true
+[steps.capture]
+tagged_key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "DeleteAttribute (VendorExtension, only user tags left)"
+request = "step2_delete_custom_tagged.json"
+assert_success = true
+
+[[steps]]
+operation = "DeleteAttribute (the user tag is still set)"
+request = "step3_delete_tag_kept.json"
+assert_success = true
+
+[[steps]]
+operation = "Create (no user tag)"
+request = "step4_create_plain.json"
+assert_success = true
+[steps.capture]
+plain_key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "DeleteAttribute (VendorExtension, no custom attribute)"
+request = "step5_delete_custom_plain.json"
+assert_success = false
+assert_error_reason = "Attribute_Not_Found"
+
+[[steps]]
+operation = "AddAttribute (client custom attribute)"
+request = "step6_add_client_attribute.json"
+assert_success = true
+
+[[steps]]
+operation = "DeleteAttribute (VendorExtension, client custom attribute)"
+request = "step7_delete_custom_client.json"
+assert_success = true
+
+[[steps]]
+operation = "DeleteAttribute (VendorExtension, client custom attribute removed)"
+request = "step8_delete_custom_again.json"
+assert_success = false
+assert_error_reason = "Attribute_Not_Found"
+
+[[steps]]
+operation = "Destroy (tagged key)"
+request = "step9_destroy_tagged.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy (plain key)"
+request = "step10_destroy_plain.json"
+assert_success = true

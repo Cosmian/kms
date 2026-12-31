@@ -183,6 +183,7 @@ pub(crate) async fn delete_attribute(
     let mut updated_db_tags: Option<HashSet<String>> = None;
     let mut removed_user_tags: HashSet<String> = HashSet::new();
     let mut tags_modified = false;
+    let mut deletes_every_custom_attribute = false;
     if let Some(to_remove) = current_tag_delete {
         let mut db_tags = kms.database.retrieve_tags(&id).await?;
         let has_any_user_tag = db_tags.iter().any(|t| !t.starts_with('_'));
@@ -327,6 +328,7 @@ pub(crate) async fn delete_attribute(
                                 attributes.name = None;
                             }
                             Tag::VendorExtension => {
+                                deletes_every_custom_attribute = true;
                                 // Server-owned custom attributes and KMS tags survive a wipe of the others
                                 if let Some(vendor_attributes) = attributes.vendor_attributes.as_mut() {
                                     vendor_attributes.retain(|va| {
@@ -398,6 +400,16 @@ pub(crate) async fn delete_attribute(
 
     // Deletions only remove fields, so an unchanged set means nothing was deleted at all.
     if !tags_modified && attributes == attributes_before {
+        // Deleting every custom attribute is satisfied when the only ones left are protected:
+        // nothing the client may delete remains, so the object is left as it is.
+        if deletes_every_custom_attribute
+            && keeps_protected_custom_attribute(kms, &id, &attributes).await?
+        {
+            return Ok(DeleteAttributeResponse {
+                unique_identifier: UniqueIdentifier::TextString(id),
+                echoed_attribute: None,
+            });
+        }
         return Err(KmsError::Kmip21Error(
             ErrorReason::Attribute_Not_Found,
             "DeleteAttribute: the attribute is not set on the object".to_owned(),
@@ -452,6 +464,36 @@ pub(crate) async fn delete_attribute(
         unique_identifier: UniqueIdentifier::TextString(id),
         echoed_attribute,
     })
+}
+
+/// Whether the object carries a protected custom attribute a client can see: a server-owned
+/// one, or the KMS `tag` attribute holding at least one user tag.
+///
+/// Called once a wildcard deletion of the custom attributes left `attributes` unchanged, so
+/// every custom attribute still in `attributes` is protected. The `_` system tags do not count:
+/// a client never sets them, and almost every object carries some. The tags are read from the
+/// tags table, which is authoritative, rather than from the copy kept in the attributes.
+async fn keeps_protected_custom_attribute(
+    kms: &KMS,
+    uid: &str,
+    attributes: &Attributes,
+) -> KResult<bool> {
+    let keeps_server_owned = attributes.vendor_attributes.iter().flatten().any(|va| {
+        !is_tag_vendor_attribute(
+            kms.vendor_id(),
+            &va.vendor_identification,
+            &va.attribute_name,
+        )
+    });
+    if keeps_server_owned {
+        return Ok(true);
+    }
+    Ok(kms
+        .database
+        .retrieve_tags(uid)
+        .await?
+        .iter()
+        .any(|tag| !tag.starts_with('_')))
 }
 
 /// Returns the attribute that `after` no longer carries but `before` did.
