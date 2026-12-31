@@ -58,7 +58,7 @@ use crate::{
                 validate_cse_privileged_token, validate_tokens,
             },
         },
-        utils::ensure_not_deactivated,
+        utils::ensure_active,
     },
 };
 
@@ -1105,7 +1105,7 @@ async fn migration_signing_key(kms: &KMS) -> KResult<GetResponse> {
             &UserId::from(kms.params.default_username.as_str()),
         )
         .await?;
-    ensure_not_deactivated(
+    ensure_active(
         kms,
         &response.unique_identifier.to_string(),
         &format!("{GOOGLE_CSE_ID}_rsa"),

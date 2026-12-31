@@ -91,6 +91,7 @@ class KmsClient:
         self,
         data: bytes,
         key_identifier: UidOrTags,
+        *,
         iv_counter_nonce: Optional[bytes] = None,
         authentication_data: Optional[bytes] = None,
     ) -> KmsEncryptResponse: ...
@@ -98,6 +99,7 @@ class KmsClient:
         self,
         encrypted_data: bytes,
         key_identifier: UidOrTags,
+        *,
         iv_counter_nonce: Optional[bytes] = None,
         authentication_encryption_tag: Optional[bytes] = None,
         authentication_data: Optional[bytes] = None,

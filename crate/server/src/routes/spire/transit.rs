@@ -281,13 +281,20 @@ async fn transit_key_type(
     attrs: &Attributes,
 ) -> SpireResult<(&'static str, String)> {
     let public_key = match attrs.get_link(LinkType::PublicKeyLink) {
-        Some(LinkedObjectIdentifier::TextString(pub_uid)) => kms
-            .database
-            .retrieve_object_arc(&pub_uid)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|owm| kmip_public_key_to_openssl(owm.object()).ok()),
+        // A missing linked key falls back to the attributes; a failed read or conversion does not.
+        Some(LinkedObjectIdentifier::TextString(pub_uid)) => {
+            match kms
+                .database
+                .retrieve_object_arc(&pub_uid)
+                .await
+                .map_err(KmsError::from)?
+            {
+                Some(owm) => {
+                    Some(kmip_public_key_to_openssl(owm.object()).map_err(KmsError::from)?)
+                }
+                None => None,
+            }
+        }
         _ => None,
     };
     let key_type = public_key

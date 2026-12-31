@@ -24,7 +24,7 @@ use cosmian_kmip::kmip_2_1::{
     extra::tagging::VENDOR_ATTR_TAG,
     kmip_attributes::Attributes,
     kmip_operations::{LOCATE_DATE_ATTRIBUTES, LocateDateRange},
-    kmip_types::{VendorAttribute, VendorAttributeValue},
+    kmip_types::{RotateNameType, VendorAttribute, VendorAttributeValue},
 };
 use serde_json::Value;
 use time::{Date, OffsetDateTime};
@@ -320,7 +320,6 @@ pub(crate) fn criteria(
 
     // A rotate name is persisted as a flat text; any other type is never stored.
     if let Some(rotate_name) = rotate_name {
-        use cosmian_kmip::kmip_2_1::kmip_types::RotateNameType;
         let pred = if rotate_name.rotate_name_type == RotateNameType::UninterpretedTextString {
             rotate_name.value().map_or(Predicate::Exists, |v| {
                 Predicate::Eq(cap(v.to_owned(), MAX_VALUE_LEN))

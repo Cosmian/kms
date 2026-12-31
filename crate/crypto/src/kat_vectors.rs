@@ -717,6 +717,9 @@ pub fn slh_dsa_verify_groups() -> CryptoResult<Vec<PqcVerifyGroup>> {
 }
 
 /// HSS/LMS verification vectors: NIST ACVP LMS (wrapped as HSS `L = 1`), RFC 8554 Appendix F.
+///
+/// # Errors
+/// The embedded vector file cannot be parsed.
 pub fn hss_lms_verify_groups() -> CryptoResult<Vec<HssLmsVerifyGroup>> {
     load("hss_lms_verify.json")
 }

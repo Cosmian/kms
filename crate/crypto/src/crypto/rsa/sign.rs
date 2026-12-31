@@ -149,15 +149,13 @@ pub fn sign_rsa_with_pkey(request: &Sign, private_key: &PKey<Private>) -> Crypto
             "RSA signing with SHA-1 is not supported in FIPS mode".to_owned(),
         ));
     }
-    // KMIP defaults the MGF1 hash to SHA-1, which the FIPS provider refuses: use the signature
-    // hash instead.
-    let pss = pss.map(|(mgf1_hash, salt_len)| {
-        if !sha1_signatures_allowed() && mgf1_hash == KmipHash::SHA1 {
-            (hash, salt_len)
-        } else {
-            (mgf1_hash, salt_len)
-        }
-    });
+    // The MGF1 hash defaults to the signature hash: SHA-1 here was requested explicitly, and the
+    // FIPS provider refuses it.
+    if !sha1_signatures_allowed() && pss.is_some_and(|(mgf1_hash, _)| mgf1_hash == KmipHash::SHA1) {
+        return Err(CryptoError::NotSupported(
+            "RSASSA-PSS with MGF1-SHA-1 is not supported in FIPS mode".to_owned(),
+        ));
+    }
     let digest = map_kmip_hash_to_openssl(hash)?;
 
     if let Some(digested_data) = &request.digested_data {
@@ -323,6 +321,24 @@ mod tests {
             cosmian_kmip::kmip_2_1::kmip_types::ValidityIndicator::Valid,
             "Signature must verify for prehashed PKCS#1 v1.5"
         );
+    }
+
+    #[test]
+    #[cfg(not(feature = "non-fips"))]
+    fn rsa_pss_explicit_mgf1_sha1_is_refused_in_fips() {
+        let pkey = PKey::from_rsa(Rsa::generate(2048).expect("rsa gen")).expect("pkey");
+        let req = Sign {
+            data: Some(b"pss mgf1 sha1".to_vec().into()),
+            cryptographic_parameters: Some(CryptographicParameters {
+                digital_signature_algorithm: Some(DigitalSignatureAlgorithm::RSASSAPSS),
+                hashing_algorithm: Some(KmipHash::SHA256),
+                mask_generator_hashing_algorithm: Some(KmipHash::SHA1),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let err = sign_rsa_with_pkey(&req, &pkey).expect_err("MGF1-SHA-1 must be refused");
+        assert!(matches!(err, CryptoError::NotSupported(_)), "{err}");
     }
 
     #[test]

@@ -80,6 +80,7 @@ jobs:
     needs: verify
     if: startsWith(github.ref, 'refs/tags/') || inputs.tag
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
     environment: crates-io
     permissions:
       contents: read

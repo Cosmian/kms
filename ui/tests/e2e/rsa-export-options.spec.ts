@@ -36,7 +36,7 @@ async function exportRsaKey(
         wrapKeyId?: string;
         wrappingAlgorithm?: string;
         unwrap?: boolean;
-        allowRevoked?: boolean;
+        allowDestroyed?: boolean;
     },
 ): Promise<{ text: string }> {
     await gotoAndWait(page, "/ui/rsa/keys/export");
@@ -54,8 +54,8 @@ async function exportRsaKey(
         }
     }
 
-    if (opts?.allowRevoked) {
-        await page.locator("text=Allow destroyed objects").click();
+    if (opts?.allowDestroyed) {
+        await page.getByTestId("export-allow-destroyed").click();
     }
 
     const { text } = await submitAndWaitForDownload(page);
@@ -243,7 +243,7 @@ test.describe("RSA export — option checkboxes", () => {
         expect(await submitAndWaitForResponse(page)).toMatch(/Object_Destroyed/);
 
         // With the box the UI sends a KMIP Export, which returns the object without key material.
-        await exportRsaKey(page, privKeyId, "JSON TTLV (default)", { allowRevoked: true });
+        await exportRsaKey(page, privKeyId, "JSON TTLV (default)", { allowDestroyed: true });
     });
 });
 

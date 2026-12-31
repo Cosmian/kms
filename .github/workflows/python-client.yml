@@ -32,10 +32,17 @@ jobs:
           - target: windows-x86_64
             runner: windows-2022
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: recursive
+
+      # Own key: the Linux prefixes are built inside the manylinux container (older glibc),
+      # so they must never be restored into the test jobs' caches, nor the reverse.
+      - uses: ./.github/actions/setup/cache-openssl-buildrs
+        with:
+          variant: python-wheel
 
       - uses: ./.github/actions/setup/install-rust
         if: runner.os != 'Linux'

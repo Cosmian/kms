@@ -80,18 +80,22 @@ database and is not part of this replication.
 **Existing deployments.** `repset_add_all_tables` ran when the replication was set up, so `object_attributes`, created by the first start of this release, is not replicated until you run, on every node:
 
 ```sql
-SELECT spock.repset_add_table('default', 'object_attributes');
+SELECT spock.repset_add_table('default', 'object_attributes', synchronize_data := true);
+SELECT spock.repset_add_table('default', 'derivation_reservations', synchronize_data := true);
 ```
+
+Run it before the upgraded regions serve traffic. Without `synchronize_data := true`, rows written before the table joins the replication set are never copied to the other regions: a derivation reserved in that window can be made again in another region, and an object indexed in that window is not found by its custom attributes in the other regions until it is next updated or every region restarts (the startup reconcile rebuilds the index rows).
 
 Until then `mr_guard_replication_set_complete` fails and a Locate on custom attributes does not see the objects created in the other regions. Replication is asynchronous: an object just created in another region may not be found by its custom attributes for the replication lag.
 
-**`objects.written_at` column.** This release adds the `written_at` column to `objects` at startup (see [Database tables](tables.md#objects)). Spock discards a replicated transaction whose `objects` row carries a column the receiving node does not have, so a region upgraded first would lose its writes in the regions not yet upgraded. Before starting this release in any region, run on every node:
+**`objects.written_at` and `objects.domain` columns.** This release adds the `written_at` and `domain` columns to `objects` at startup (see [Database tables](tables.md#objects)). Spock discards a replicated transaction whose `objects` row carries a column the receiving node does not have, so a region upgraded first would lose its writes in the regions not yet upgraded. Before starting this release in any region, run on every node:
 
 ```sql
 ALTER TABLE objects ADD COLUMN IF NOT EXISTS written_at TIMESTAMPTZ;
+ALTER TABLE objects ADD COLUMN IF NOT EXISTS domain VARCHAR(255) NOT NULL DEFAULT '';
 ```
 
-The previous release keeps working with the column. `mr_guard_state_event_triggers` fails on a node without it.
+The previous release keeps working with both columns. `mr_guard_state_event_triggers` fails on a node without either of them.
 
 `kms_migration_lock` and `kms_cron_locks` exist on MySQL only. The full list and the purpose of each table is in
 [Database tables](tables.md).
@@ -274,8 +278,8 @@ On an existing deployment upgraded to a release that adds the `ui_session_revoca
 revocation), `repset_add_all_tables` has already run: add the new table on every node with
 `SELECT spock.repset_add_table('default', 'ui_session_revocations');`, otherwise a logout in one region is not
 seen by the others. Likewise for the `derivation_reservations` table (HSM key derivation):
-`SELECT spock.repset_add_table('default', 'derivation_reservations');`, otherwise a derivation made in one region
-can be made again in another. Likewise for the key lifecycle event tables:
+`SELECT spock.repset_add_table('default', 'derivation_reservations', synchronize_data := true);`, before serving
+traffic, otherwise a derivation made in one region can be made again in another. Likewise for the key lifecycle event tables:
 `SELECT spock.repset_add_table('default', 'event_subscriptions');`,
 `SELECT spock.repset_add_table('default', 'event_dead_letters');` and
 `SELECT spock.repset_add_table('default', 'event_expiry_warnings');`, otherwise a subscription made in one region
@@ -306,7 +310,7 @@ runs the steps in order and stops at the first failure:
 ```bash
 .mise/scripts/ops/promote_region.sh \
   --region-id region-b --config /etc/cosmian/kms.toml \
-  --database-url postgresql://kms:***@region-b-db:5432/kms \
+  --database-url 'postgresql://kms:<PASSWORD>@region-b-db:5432/kms?sslmode=verify-full' \
   --old-leader-url https://kms.region-a.example.com \
   --claim-ttl-minutes 5 --restart-cmd 'systemctl restart cosmian_kms'
 ```

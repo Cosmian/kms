@@ -574,6 +574,10 @@ aws_xks_enable = false
 # provider) that post JSON to `/kmip` and cannot decode these names.
 # `/kmip/2_1` and binary TTLV responses are not affected.
 json_spec_names = true
+# UID of the CA certificate that signs a PKCS#10 request sent to Certify without issuer link.
+# The requester needs the `certify` right on it and on its private key. Unset (default):
+# such requests are refused.
+# certify_default_ca_uid = "default-ca"
 
 [kmip.allowlists]
 
@@ -699,7 +703,7 @@ crypto_officer_require_ceremony = false
 # Generate with: `openssl rand -hex 32`
 # ceremony_secret = ""
 
-# UID of a KMS symmetric key to use as the ceremony record sealing key (ADP-26).
+# UID of a KMS symmetric key to use as the ceremony record sealing key.
 #
 # When set, the key material is read once at startup from the KMS object store (a direct
 # database read that bypasses KMIP authorization) and used in place of `ceremony_secret`.
@@ -714,14 +718,14 @@ crypto_officer_require_ceremony = false
 # ```bash
 # # 1. Start server with require_ceremony = false
 # # 2. Create the sealing key:
-# ckms sym keys create --id ceremony-seal-2026 --number-of-bits 256
+# ckms sym keys create --number-of-bits 256 ceremony-seal-2026
 # # 3. Set ceremony_key_id = "ceremony-seal-2026" in kms.toml
 # # 4. Enable require_ceremony = true and restart
 # ```
 #
 # If both `ceremony_secret` and `ceremony_key_id` are set, `ceremony_key_id` takes precedence.
 #
-# **Status**: implemented. The key is loaded once at startup (the log line
+# The key is loaded once at startup (the log line
 # `ceremony sealing key loaded from object store` confirms it): restart the server after
 # changing the referenced key or the setting.
 # ceremony_key_id = ""
@@ -739,7 +743,7 @@ crypto_officer_require_ceremony = false
 #
 # Generate a suitable key before enabling ceremony mode:
 # ```bash
-# ckms sym keys create --id ceremony-wrap-2026 --number-of-bits 256
+# ckms sym keys create --number-of-bits 256 ceremony-wrap-2026
 # ```
 #
 # Rotate by creating a new key, updating this value, and re-running the ceremony
@@ -1027,7 +1031,9 @@ max_backlog = 0
 [audit.file]
 
 [opa]
-# OPA evaluation mode: `"disabled"` (default; OPA is not consulted), `"exclusive"` (OPA only) or `"enforcing"` (OPA is authoritative: an OPA allow is sufficient, with no ownership or DB grant check, and an OPA denial, error or timeout is final). In `"enforcing"` mode the KMS permission logic still applies to native Crypto Officers (and the candidates listed in `crypto_officer.users`) on non-HSM objects, who skip OPA, and to HSM-backed objects, which must also pass it after OPA allows. `"exclusive"` and `"enforcing"` require `--opa-url`
+# OPA sidecar base URL (`http://` or `https://`). Requires `--opa-mode exclusive` or `--opa-mode enforcing`: a URL combined with the default `disabled` mode is refused at startup. The KMS has no OPA-specific authentication (no bearer token, no client certificate) and trusts the answers it gets, so keep OPA on the loopback interface or a trusted private network, or reach it through a TLS-terminating proxy that authenticates callers. Example: `http://localhost:8181`
+# opa_url = "http://localhost:8181"
+# OPA evaluation mode: `"disabled"` (default; OPA is not consulted), `"exclusive"` (OPA only) or `"enforcing"` (OPA is authoritative: an OPA allow is sufficient, with no ownership or DB grant check, and an OPA denial, error or timeout is final). In `"enforcing"` mode the KMS permission logic still applies to native Crypto Officers (and the candidates listed in `[roles] crypto_officer_users`) on non-HSM objects, who skip OPA, and to HSM-backed objects, which must also pass it after OPA allows. `"exclusive"` and `"enforcing"` require `--opa-url`
 opa_mode = "disabled"
 
 [audit.postgres]

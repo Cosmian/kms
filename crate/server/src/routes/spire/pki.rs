@@ -48,6 +48,7 @@ use crate::{
         KMS, operations::certify::pki_mount::PkiMountPolicy,
         retrieve_object_utils::user_has_permission,
     },
+    error::KmsError,
     routes::spire::error::{SpireApiError, SpireResult},
 };
 
@@ -275,12 +276,15 @@ pub(crate) async fn sign_intermediate(
     mount
         .check_uri_sans(&body.uri_sans)
         .and_then(|()| mount.check_csr(&csr_der))
-        .map_err(|reason| {
+        .map_err(|e| {
             warn!(
-                "vault pki: mount `{}` refused a CSR from `{user}`: {reason}",
+                "vault pki: mount `{}` refused a CSR from `{user}`: {e}",
                 mount.name
             );
-            SpireApiError::BadRequest(reason)
+            match e {
+                KmsError::InvalidRequest(reason) => SpireApiError::BadRequest(reason),
+                other => SpireApiError::from(other),
+            }
         })?;
     let validity_days = mount
         .effective_ttl_days(

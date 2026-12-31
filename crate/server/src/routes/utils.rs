@@ -39,7 +39,7 @@ pub(crate) async fn get_rsa_key_metadata_from_public_key(
         })?;
 
     // MS DKE clients encrypt with the key published here.
-    ensure_not_deactivated(
+    ensure_active(
         kms,
         &public_key_response.unique_identifier.to_string(),
         &public_key_name,
@@ -60,19 +60,18 @@ pub(crate) async fn get_rsa_key_metadata_from_public_key(
     }
 }
 
-/// KMIP Get returns a Deactivated key (§6.1.19), but one SHALL NOT protect new data (§4.57): a
-/// route that applies protection (encrypting with it, signing with it) refuses it like Get used to.
-pub(crate) async fn ensure_not_deactivated(kms: &KMS, uid: &str, name: &str) -> KResult<()> {
-    if kms
-        .database
-        .retrieve_object(uid)
-        .await?
-        .is_some_and(|owm| owm.state() == State::Deactivated)
-    {
-        return Err(KmsError::Kmip21Error(
-            ErrorReason::Wrong_Key_Lifecycle_State,
-            format!("key {name} is Deactivated"),
-        ));
+/// KMIP Get returns a key that is not Active (Deactivated, Compromised, §6.1.19), but only an
+/// Active key may protect new data (§4.57): a route that applies protection (encrypting with
+/// it, signing with it) refuses any other state.
+pub(crate) async fn ensure_active(kms: &KMS, uid: &str, name: &str) -> KResult<()> {
+    if let Some(owm) = kms.database.retrieve_object(uid).await? {
+        let state = owm.effective_state();
+        if state != State::Active {
+            return Err(KmsError::Kmip21Error(
+                ErrorReason::Wrong_Key_Lifecycle_State,
+                format!("key {name} is {state:?}, not Active"),
+            ));
+        }
     }
     Ok(())
 }
@@ -131,6 +130,45 @@ mod tests {
             Err(KmsError::Kmip21Error(ErrorReason::Wrong_Key_Lifecycle_State, _)) => Ok(()),
             other => Err(KmsError::Default(format!(
                 "a Deactivated public key must not be published: {other:?}"
+            ))),
+        }
+    }
+
+    /// A Compromised public key is refused too: only an Active key may protect new data.
+    #[tokio::test]
+    async fn test_rsa_key_metadata_refuses_compromised_key() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("rsa_key_metadata_compromised");
+        let key_name = "rsa-key-metadata-compromised";
+        kms.create_key_pair(
+            create_rsa_key_pair_request(
+                VENDOR_ID_COSMIAN,
+                Some(UniqueIdentifier::TextString(key_name.to_owned())),
+                EMPTY_TAGS,
+                2048,
+                false,
+                None,
+            )?,
+            &owner,
+        )
+        .await?;
+        kms.revoke(
+            Revoke {
+                unique_identifier: Some(UniqueIdentifier::TextString(key_name.to_owned())),
+                revocation_reason: RevocationReason {
+                    revocation_reason_code: RevocationReasonCode::KeyCompromise,
+                    revocation_message: None,
+                },
+                compromise_occurrence_date: Some(time::OffsetDateTime::now_utc()),
+                cascade: true,
+            },
+            &owner,
+        )
+        .await?;
+        match get_rsa_key_metadata_from_public_key(&kms, key_name, &owner).await {
+            Err(KmsError::Kmip21Error(ErrorReason::Wrong_Key_Lifecycle_State, _)) => Ok(()),
+            other => Err(KmsError::Default(format!(
+                "a Compromised public key must not be published: {other:?}"
             ))),
         }
     }

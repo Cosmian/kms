@@ -12,10 +12,12 @@ use std::borrow::Cow;
 use time::OffsetDateTime;
 
 use super::{LOCATE_UNSUPPORTED_FILTER, TTLV, TTLValue, TtlvError, UNKNOWN_LOCATE_ATTRIBUTE};
-use crate::kmip_2_1::{kmip_attributes::Attributes, kmip_operations::LOCATE_DATE_ATTRIBUTES};
+use crate::kmip_2_1::{
+    kmip_attributes::Attributes, kmip_operations::LOCATE_DATE_ATTRIBUTES,
+    kmip_types::OperationEnumeration,
+};
 
 const RANGE_TAG: &str = "LocateDateRange";
-const LOCATE_OPERATION_CODE: u32 = 0x08;
 
 fn children(node: &TTLV) -> &[TTLV] {
     match &node.value {
@@ -31,7 +33,7 @@ pub(crate) fn is_locate_batch_item(node: &TTLV) -> bool {
 fn is_locate_operation(batch_item: &TTLV) -> bool {
     children(batch_item).iter().any(|c| {
         c.tag == "Operation"
-            && matches!(&c.value, TTLValue::Enumeration(e) if e.name == "Locate" || (e.name.is_empty() && e.value == LOCATE_OPERATION_CODE))
+            && matches!(&c.value, TTLValue::Enumeration(e) if e.name == "Locate" || (e.name.is_empty() && e.value == u32::from(OperationEnumeration::Locate)))
     })
 }
 
