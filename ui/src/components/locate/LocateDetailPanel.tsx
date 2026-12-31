@@ -609,7 +609,9 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                                     <div className="flex flex-wrap gap-2">
                                         <Popconfirm
                                             title={t("revokeConfirm")}
-                                            okButtonProps={{ "data-testid": "locate-confirm-revoke" } as Record<string, unknown>}
+                                            okButtonProps={
+                                                { "data-testid": "locate-confirm-revoke" } as React.ComponentProps<typeof Button>
+                                            }
                                             onConfirm={() => void runLifecycleAction("revoke", () => lifecycle.onRevoke(row.object_id))}
                                         >
                                             <Button size="small" loading={busyAction === "revoke"} data-testid="locate-action-revoke">
@@ -620,7 +622,10 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                                         <Popconfirm
                                             title={t("destroyConfirm")}
                                             okButtonProps={
-                                                { danger: true, "data-testid": "locate-confirm-destroy" } as Record<string, unknown>
+                                                {
+                                                    danger: true,
+                                                    "data-testid": "locate-confirm-destroy",
+                                                } as React.ComponentProps<typeof Button>
                                             }
                                             onConfirm={() => void runLifecycleAction("destroy", () => lifecycle.onDestroy(row.object_id))}
                                         >
