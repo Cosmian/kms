@@ -51,7 +51,7 @@
     "noAttributesFound": "No se encontraron atributos.",
     "objectsLocated_one": "{{count}} objeto localizado.",
     "objectsLocated_other": "{{count}} objetos localizados.",
-    "moreObjectsMayMatch_one": "Puede haber más objetos coincidentes además del {{count}} objeto cargado.",
+    "moreObjectsMayMatch_one": "Puede haber más coincidencias además del conjunto cargado ({{count}} objeto).",
     "moreObjectsMayMatch_other": "Puede haber más objetos coincidentes además de los {{count}} objetos cargados.",
     "loadMore": "Cargar más",
     "actionCompleted": "Acción completada.",
