@@ -66,3 +66,22 @@ body {
     flex-direction: column;
     min-height: 100vh;
 }
+
+/* Locate Master-Detail selected row highlight & shared context-menu anchor */
+.kms-locate-selected-row > td.ant-table-cell {
+    background-color: var(--cosmian-orange-light) !important;
+}
+
+html.dark .kms-locate-selected-row > td.ant-table-cell {
+    background-color: var(--cosmian-orange-mid) !important;
+}
+
+.kms-locate-context-anchor {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 1px;
+    height: 1px;
+    pointer-events: none;
+    z-index: 9999;
+}

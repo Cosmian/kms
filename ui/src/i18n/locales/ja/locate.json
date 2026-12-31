@@ -75,5 +75,74 @@
     },
     "storage": {
         "archived": "アーカイブ済み"
+    },
+    "workspace": {
+        "quickFilterPlaceholder": "読み込み済み結果を UID・タイプ・アルゴリズム・状態で絞り込み…",
+        "customizeColumns": "列設定",
+        "doneCustomizingColumns": "完了",
+        "resetColumns": "列をリセット",
+        "customizeHint": "未固定の列ヘッダーをドラッグして並べ替えます。鍵アイコンで左側に最大 {{max}} 列まで固定できます（UID は常に先頭）。",
+        "uidAlwaysLocked": "UID は常に先頭に固定されます",
+        "lockColumn": "列を左に固定",
+        "unlockColumn": "固定を解除",
+        "maxLockedReached": "左側に固定できる列は最大 {{max}} 列です。",
+        "clickRowHint": "行をクリックして詳細表示・操作を実行、右クリックでクイック操作を開きます。",
+        "copiedUid": "UID をコピーしました。",
+        "copyUid": "UID をコピー",
+        "tabs": {
+            "crypto": "暗号操作",
+            "attributes": "属性",
+            "rotation": "ローテーション",
+            "access": "アクセス権",
+            "lifecycle": "ライフサイクル"
+        },
+        "context": {
+            "useInCrypto": "暗号操作を実行",
+            "viewAttributes": "属性を表示",
+            "rotation": "ローテーションポリシー",
+            "access": "アクセス権",
+            "lifecycle": "ライフサイクル操作"
+        },
+        "attributesActions": {
+            "set": "属性を設定",
+            "modify": "属性を変更",
+            "reload": "再読み込み"
+        },
+        "rotation": {
+            "keysetName": "キーセット名",
+            "interval": "自動ローテーション間隔",
+            "offset": "有効化オフセット",
+            "generation": "世代",
+            "lastRotated": "最終ローテーション",
+            "notConfigured": "未設定",
+            "secondsValue": "{{sec}} 秒",
+            "policyTitle": "ローテーションポリシーを更新",
+            "enrollKeyset": "キーセットに登録（名前 = UID）",
+            "intervalInput": "間隔（秒、0 で無効化）",
+            "offsetInput": "有効化オフセット（秒）",
+            "savePolicy": "ポリシーを保存",
+            "policySaved": "ローテーションポリシーを更新しました。",
+            "unsupportedObject": "自動ローテーションは共通鍵および非対称秘密鍵に適用されます。"
+        },
+        "access": {
+            "user": "ユーザー",
+            "operations": "操作権限",
+            "empty": "このオブジェクトに委任されたアクセス権はありません。",
+            "manageGrants": "アクセス権を付与・失効"
+        },
+        "lifecycle": {
+            "activate": "有効化",
+            "disable": "鍵を無効化",
+            "enable": "鍵を再有効化",
+            "archive": "アーカイブ",
+            "recover": "アーカイブから復元",
+            "rekey": "鍵の再生成 (Re-key)",
+            "rekeyCreated": "新しい鍵 {{uid}} を作成しました",
+            "inspectNewKey": "新しい鍵を表示",
+            "export": "エクスポート",
+            "revoke": "失効",
+            "destroy": "破棄",
+            "dangerZone": "元に戻せない状態遷移"
+        }
     }
 }

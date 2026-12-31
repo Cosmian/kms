@@ -322,27 +322,30 @@ export const getTextRequest = async (path: string, serverUrl: string) => {
     return await response.text();
 };
 
-export const getNoTTLVRequest = async (path: string, serverUrl: string, timeoutMs = 30_000) => {
+export const getNoTTLVRequest = async (path: string, serverUrl: string, timeoutMs = 30_000, externalSignal?: AbortSignal) => {
     const kmsUrl = serverUrl + path;
 
     const controller = new AbortController();
     const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
+    const signal = externalSignal ? AbortSignal.any([externalSignal, controller.signal]) : controller.signal;
 
-    const response = await fetch(kmsUrl, {
-        method: "GET",
-        credentials: "include",
-        signal: controller.signal,
-        headers: {},
-    });
+    try {
+        const response = await fetch(kmsUrl, {
+            method: "GET",
+            credentials: "include",
+            signal,
+            headers: {},
+        });
 
-    clearTimeout(timeoutHandle);
+        if (!response.ok) {
+            const errorText = await response.text();
+            throw new Error(`${response.status}: ${stripHtml(errorText)}`);
+        }
 
-    if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`${response.status}: ${stripHtml(errorText)}`);
+        return await response.json();
+    } finally {
+        clearTimeout(timeoutHandle);
     }
-
-    return await response.json();
 };
 
 /** GET `path` and return the raw response bytes (binary downloads such as archives). */

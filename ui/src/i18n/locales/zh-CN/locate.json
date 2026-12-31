@@ -75,5 +75,74 @@
     },
     "storage": {
         "archived": "已归档"
+    },
+    "workspace": {
+        "quickFilterPlaceholder": "按 UID、类型、算法、状态筛选已加载结果…",
+        "customizeColumns": "列设置",
+        "doneCustomizingColumns": "完成",
+        "resetColumns": "重置列",
+        "customizeHint": "拖动未锁定的表头以调整顺序。点击锁图标可在左侧固定最多 {{max}} 列（UID 始终排第一）。",
+        "uidAlwaysLocked": "UID 始终固定在第一列",
+        "lockColumn": "固定到左侧",
+        "unlockColumn": "取消固定",
+        "maxLockedReached": "左侧最多只能固定 {{max}} 列。",
+        "clickRowHint": "点击行查看详情或执行操作；右键打开快捷菜单。",
+        "copiedUid": "已复制 UID。",
+        "copyUid": "复制 UID",
+        "tabs": {
+            "crypto": "加密操作",
+            "attributes": "属性",
+            "rotation": "轮换",
+            "access": "访问权限",
+            "lifecycle": "生命周期"
+        },
+        "context": {
+            "useInCrypto": "执行加密操作",
+            "viewAttributes": "查看属性",
+            "rotation": "轮换策略",
+            "access": "访问权限",
+            "lifecycle": "生命周期操作"
+        },
+        "attributesActions": {
+            "set": "设置属性",
+            "modify": "修改属性",
+            "reload": "刷新"
+        },
+        "rotation": {
+            "keysetName": "密钥集名称",
+            "interval": "自动轮换间隔",
+            "offset": "激活偏移",
+            "generation": "代数",
+            "lastRotated": "上次轮换",
+            "notConfigured": "未配置",
+            "secondsValue": "{{sec}} 秒",
+            "policyTitle": "更新轮换策略",
+            "enrollKeyset": "加入密钥集（名称 = UID）",
+            "intervalInput": "间隔（秒，0 表示停用）",
+            "offsetInput": "激活偏移（秒）",
+            "savePolicy": "保存轮换策略",
+            "policySaved": "轮换策略已更新。",
+            "unsupportedObject": "自动轮换适用于对称密钥与非对称私钥。"
+        },
+        "access": {
+            "user": "用户",
+            "operations": "操作权限",
+            "empty": "此对象暂无委派的访问权限。",
+            "manageGrants": "授予或撤销权限"
+        },
+        "lifecycle": {
+            "activate": "激活",
+            "disable": "停用密钥",
+            "enable": "启用密钥",
+            "archive": "归档",
+            "recover": "从归档恢复",
+            "rekey": "密钥重生成 (Re-key)",
+            "rekeyCreated": "已生成新密钥 {{uid}}",
+            "inspectNewKey": "查看新密钥",
+            "export": "导出",
+            "revoke": "撤销",
+            "destroy": "销毁",
+            "dangerZone": "不可逆状态变更"
+        }
     }
 }

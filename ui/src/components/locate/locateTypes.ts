@@ -1,0 +1,137 @@
+import { getKeyCapabilities, type KmsObjectSummary } from "../../utils/keyCapabilities";
+
+interface LocateObjectMeta {
+    object_type?: string;
+    state?: string;
+    tags?: string[];
+    user_tags?: string[];
+    cryptographic_algorithm?: string;
+    cryptographic_length?: number;
+    key_format_type?: string;
+    public_key_id?: string;
+    private_key_id?: string;
+    certificate_id?: string;
+    initial_date?: number;
+    activation_date?: number;
+    deactivation_date?: number;
+    archive_date?: number;
+    rotate_name?: string;
+    rotate_interval?: number;
+    rotate_offset?: number;
+    rotate_generation?: number;
+    rotate_date?: number;
+    hsm?: boolean;
+}
+
+export interface LocateObjectRow {
+    object_id: string;
+    state?: string;
+    attributes?: {
+        ObjectType?: string;
+        KeyFormatType?: string;
+    };
+    meta?: LocateObjectMeta & Record<string, unknown>;
+    enriched?: boolean;
+}
+
+export type LocatePanelTab = "crypto" | "attributes" | "rotation" | "access" | "lifecycle";
+
+export const formatLocateUnixDate = (unixMs: number): string => {
+    const d = new Date(unixMs);
+    return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+};
+
+export function rowToObjectSummary(row: LocateObjectRow): KmsObjectSummary {
+    return {
+        uid: row.object_id,
+        objectType: row.attributes?.ObjectType || row.meta?.object_type || "Unknown",
+        algorithm: (row.meta?.cryptographic_algorithm as string | undefined) ?? "",
+        length: row.meta?.cryptographic_length as number | undefined,
+        keyFormat: row.attributes?.KeyFormatType ?? (row.meta?.key_format_type as string | undefined),
+        state: row.state ?? "Unknown",
+        meta: (row.meta ?? {}) as Record<string, unknown>,
+    };
+}
+
+export function stateTagColor(state: string | undefined): string {
+    switch (state) {
+        case "Active":
+            return "green";
+        case "Pre-Active":
+            return "gold";
+        case "Deactivated":
+            return "orange";
+        case "Compromised":
+        case "Destroyed":
+        case "Destroyed Compromised":
+            return "red";
+        default:
+            return "default";
+    }
+}
+
+export type LocateStateI18nKey =
+    | "state.preActive"
+    | "state.active"
+    | "state.deactivated"
+    | "state.compromised"
+    | "state.destroyed"
+    | "state.destroyedCompromised"
+    | "state.unknown";
+
+export function stateI18nKey(state: string | undefined): LocateStateI18nKey {
+    switch (state) {
+        case "Pre-Active":
+            return "state.preActive";
+        case "Active":
+            return "state.active";
+        case "Deactivated":
+            return "state.deactivated";
+        case "Compromised":
+            return "state.compromised";
+        case "Destroyed":
+            return "state.destroyed";
+        case "Destroyed Compromised":
+            return "state.destroyedCompromised";
+        default:
+            return "state.unknown";
+    }
+}
+
+export function resolveExportPath(row: LocateObjectRow, isFips: boolean): string | null {
+    const summary = rowToObjectSummary(row);
+    const { family } = getKeyCapabilities(summary, isFips);
+    switch (family) {
+        case "sym":
+            return "/sym/keys/export";
+        case "rsa":
+            return "/rsa/keys/export";
+        case "ec":
+            return "/ec/keys/export";
+        case "pqc":
+            return "/pqc/keys/export";
+        case "pgp":
+            return "/pgp/keys/export";
+        case "fpe":
+            return "/fpe/keys/export";
+        case "certificates":
+            return "/certificates/certs/export";
+        default:
+            return null;
+    }
+}
+
+export function supportsDisableEnable(row: LocateObjectRow): boolean {
+    const ot = row.attributes?.ObjectType ?? row.meta?.object_type;
+    return (
+        (ot === "SymmetricKey" || ot === "PrivateKey" || ot === "PublicKey" || ot === "SplitKey") &&
+        (row.state === "Active" || row.state === "Deactivated")
+    );
+}
+
+export function supportsRotationOrRekey(row: LocateObjectRow, isFips: boolean): boolean {
+    const ot = row.attributes?.ObjectType ?? row.meta?.object_type;
+    if (ot !== "SymmetricKey" && ot !== "PrivateKey") return false;
+    const { family } = getKeyCapabilities(rowToObjectSummary(row), isFips);
+    return family === "sym" || family === "rsa" || family === "ec" || family === "pqc";
+}

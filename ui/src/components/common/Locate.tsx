@@ -1,18 +1,29 @@
-import { Button, Card, Col, Form, Input, Modal, Row, Select, Space, Table, TableColumnsType, Tag, Tooltip, Typography } from "antd";
-import React, { useEffect, useRef, useState } from "react";
+import { ReloadOutlined, SettingOutlined } from "@ant-design/icons";
+import { Alert, Button, Card, Col, Drawer, Form, Grid, Input, Row, Select, Space, Splitter, Typography, message } from "antd";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useOutletContext } from "react-router-dom";
+import type { LayoutOutletContext } from "../layout/NonFipsRoute";
 import { useAuth } from "../../contexts/useAuth";
-import HashMapDisplay from "./HashMapDisplay";
-import { getNoTTLVRequest, sendKmipRequest } from "../../utils/utils";
-import { getTags } from "../../utils/azureByok";
-import { extractHsmLabel, withoutHsmLabel } from "../../utils/hsmLabel";
-import { locateHasMore, mapWithLocateConcurrency } from "../../utils/locateColumns";
+import { type CryptoVerb, type StudioHandoff, findCounterpartKeyUid, getKeyCapabilities } from "../../utils/keyCapabilities";
+import {
+    type LocateColumnKey,
+    type LocateColumnPrefs,
+    MAX_LOCKED_COLUMNS,
+    isDefaultLocateColumnPrefs,
+    loadLocateColumnPrefs,
+    locateHasMore,
+    mapWithLocateConcurrency,
+    reorderUnlockedColumn,
+    resetLocateColumnPrefs,
+    saveLocateColumnPrefs,
+    toggleLockedColumn,
+} from "../../utils/locateColumns";
+import { getNoTTLVRequest, postNoTTLVRequest, sendKmipRequest } from "../../utils/utils";
 import * as wasm from "../../wasm/pkg";
-
-const formatUnixDate = (unixMs: number): string => {
-    const d = new Date(unixMs);
-    return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
-};
+import { LocateDetailPanel, type LocateLifecycleHandlers } from "../locate/LocateDetailPanel";
+import { LocateResultsTable } from "../locate/LocateResultsTable";
+import { type LocateObjectRow, type LocatePanelTab, rowToObjectSummary } from "../locate/locateTypes";
 
 /** Structured outcome of a Locate run — rendered through i18n (avoids string-splicing display text). */
 type LocateResult = { kind: "located"; count: number } | { kind: "message"; text: string } | { kind: "error"; text: string };
@@ -59,13 +70,6 @@ function getEnrichAttributeKeys(): string[] {
         }
     }
     return _enrichAttributeKeysCache && _enrichAttributeKeysCache.length > 0 ? _enrichAttributeKeysCache : ENRICH_ATTRIBUTE_KEYS_FALLBACK;
-}
-
-interface LocateObjectRow {
-    object_id: string;
-    state?: string;
-    attributes?: { ObjectType?: string };
-    meta?: { key_format_type?: string; [key: string]: unknown };
 }
 
 interface LocateFormData {
@@ -131,33 +135,51 @@ const LocateForm: React.FC = () => {
         // If s already a textual state (possibly with hyphen), return as-is
         return s;
     };
-    // Lifecycle state names are kept in English internally (they participate in
-    // filtering/sorting); only the rendered text is translated.
-    const STATE_DISPLAY_KEYS: Record<string, string> = {
-        "Pre-Active": "state.preActive",
-        Active: "state.active",
-        Deactivated: "state.deactivated",
-        Compromised: "state.compromised",
-        Destroyed: "state.destroyed",
-        "Destroyed Compromised": "state.destroyedCompromised",
-        Unknown: "state.unknown",
-    };
-    const stateDisplay = (state?: string): string => {
-        if (!state) return t("state.unknown");
-        const key = STATE_DISPLAY_KEYS[state];
-        return key ? t(key) : state;
-    };
     const { serverUrl } = useAuth();
+    const isFips = useOutletContext<LayoutOutletContext | undefined>()?.isFips ?? true;
+    const screens = Grid.useBreakpoint();
+    const isDesktop = Boolean(screens.lg);
     const responseRef = useRef<HTMLDivElement>(null);
-    const [detailsVisible, setDetailsVisible] = useState<boolean>(false);
-    const [detailsData, setDetailsData] = useState<Map<string, unknown> | undefined>(undefined);
-    const hsmLabel = detailsData ? extractHsmLabel(detailsData) : undefined;
-    const [detailsForId, setDetailsForId] = useState<string | undefined>(undefined);
-    const [actionLoadingId, setActionLoadingId] = useState<string | undefined>(undefined);
+
+    // Master-Detail workspace & column preferences state
+    const [columnPrefs, setColumnPrefs] = useState<LocateColumnPrefs>(() => loadLocateColumnPrefs());
+    const [customizingColumns, setCustomizingColumns] = useState(false);
+    const [quickFilter, setQuickFilter] = useState("");
+    const deferredQuickFilter = useDeferredValue(quickFilter);
+    const [currentPage, setCurrentPage] = useState(1);
+    const [pageSize, setPageSize] = useState(LOCATE_ENRICH_DEFAULT_PAGE_SIZE);
+    const [selectedUid, setSelectedUid] = useState<string | null>(null);
+    const [activeTab, setActiveTab] = useState<LocatePanelTab>("crypto");
+    const [panelVerb, setPanelVerb] = useState<CryptoVerb | undefined>(undefined);
+    const [panelHandoff, setPanelHandoff] = useState<StudioHandoff | null>(null);
+    const [refreshVersion, setRefreshVersion] = useState(0);
+    const enrichAbortRef = useRef<AbortController | null>(null);
+
     // How to fetch the next Locate batch of the current search, and from which offset.
     const nextBatchRef = useRef<{ fetchBatch: LocateBatchFetcher; offset: number } | undefined>(undefined);
     const [canLoadMore, setCanLoadMore] = useState(false);
     const [isLoadingMore, setIsLoadingMore] = useState(false);
+
+    useEffect(() => {
+        return () => {
+            enrichAbortRef.current?.abort();
+        };
+    }, []);
+
+    // Close detail panel on Escape when no AntD overlay (modal, popover, dropdown, select) is open.
+    useEffect(() => {
+        if (!selectedUid) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key !== "Escape") return;
+            const openOverlay = document.querySelector(
+                ".ant-modal-wrap:not([style*='display: none']), .ant-popover:not(.ant-popover-hidden), .ant-dropdown:not(.ant-dropdown-hidden), .ant-select-dropdown:not(.ant-select-dropdown-hidden)",
+            );
+            if (openOverlay) return;
+            setSelectedUid(null);
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [selectedUid]);
 
     useEffect(() => {
         if (result && responseRef.current) {
@@ -212,33 +234,48 @@ const LocateForm: React.FC = () => {
         return (parsed || {}) as Record<string, unknown>;
     };
 
-    const enrichVisibleRows = async (rows: LocatedRow[]): Promise<void> => {
-        const pending = rows.filter((row) => row.meta === undefined);
-        if (pending.length === 0) return;
+    const enrichVisibleRows = useCallback(
+        async (rows: LocatedRow[]): Promise<void> => {
+            const pending = rows.filter((row) => row.meta === undefined);
+            if (pending.length === 0) return;
 
-        const enriched = await mapWithLocateConcurrency(pending, async (row) => {
-            try {
-                const request = wasm.get_attributes_ttlv_request(row.object_id);
-                const response = await sendKmipRequest(request, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
-                if (response) {
-                    const meta = extractMeta(await wasm.parse_get_attributes_ttlv_response(response, getEnrichAttributeKeys()));
-                    return {
-                        ...row,
-                        attributes: { ObjectType: meta["object_type"] as string | undefined },
-                        state: stateEnumToName(meta["state"]) || row.state,
-                        meta,
-                    } as LocatedRow;
-                }
-            } catch (error) {
-                if (!(error instanceof DOMException && error.name === "AbortError")) {
-                    console.error(`Error fetching Get for ${row.object_id}:`, error);
-                }
-            }
-            return row;
-        });
-        const byId = new Map(enriched.map((row) => [row.object_id, row]));
-        setObjects((current) => current?.map((row) => byId.get(row.object_id) || row));
-    };
+            enrichAbortRef.current?.abort();
+            const controller = new AbortController();
+            enrichAbortRef.current = controller;
+
+            const enriched = await mapWithLocateConcurrency(
+                pending,
+                async (row) => {
+                    try {
+                        const request = wasm.get_attributes_ttlv_request(row.object_id);
+                        const response = await sendKmipRequest(request, serverUrl, {
+                            timeoutMs: LOCATE_REQUEST_TIMEOUT_MS,
+                            signal: controller.signal,
+                        });
+                        if (response && !controller.signal.aborted) {
+                            const meta = extractMeta(await wasm.parse_get_attributes_ttlv_response(response, getEnrichAttributeKeys()));
+                            return {
+                                ...row,
+                                attributes: { ObjectType: meta["object_type"] as string | undefined },
+                                state: stateEnumToName(meta["state"]) || row.state,
+                                meta,
+                            } as LocatedRow;
+                        }
+                    } catch (error) {
+                        if (!(error instanceof DOMException && error.name === "AbortError")) {
+                            console.error(`Error fetching Get for ${row.object_id}:`, error);
+                        }
+                    }
+                    return row;
+                },
+                controller.signal,
+            );
+            if (controller.signal.aborted || enriched.length === 0) return;
+            const byId = new Map(enriched.map((row) => [row.object_id, row]));
+            setObjects((current) => current?.map((row) => byId.get(row.object_id) || row));
+        },
+        [serverUrl],
+    );
 
     // Utility: build state lookup from /access/owned
     const getOwnedStateMap = async (serverUrl: string): Promise<Map<string, string>> => {
@@ -337,9 +374,12 @@ const LocateForm: React.FC = () => {
     };
 
     const onFinish = async (values: LocateFormData) => {
+        enrichAbortRef.current?.abort();
         setIsLoading(true);
         setResult(undefined);
         setObjects(undefined);
+        setSelectedUid(null);
+        setCurrentPage(1);
         nextBatchRef.current = undefined;
         setCanLoadMore(false);
         try {
@@ -536,6 +576,7 @@ const LocateForm: React.FC = () => {
                         const merged = await ownedFallbackNoCriteria(serverUrl);
                         setObjects(merged);
                         setResult({ kind: "located", count: merged.length });
+                        void enrichVisibleRows(merged.slice(0, pageSize));
                         return;
                     } catch {
                         /* owned fallback failed */
@@ -629,123 +670,222 @@ const LocateForm: React.FC = () => {
         }
     };
 
-    const handleShowDetails = async (uid: string) => {
-        setActionLoadingId(uid);
-        try {
-            const getReq = wasm.get_attributes_ttlv_request(uid);
-            const getRespStr = await sendKmipRequest(getReq, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
-            if (getRespStr) {
-                const parsed = await wasm.parse_get_attributes_ttlv_response(getRespStr, []);
-                const m: Map<string, unknown> =
-                    parsed instanceof Map
-                        ? parsed
-                        : parsed && typeof parsed === "object"
-                          ? new Map<string, unknown>(Object.entries(parsed as Record<string, unknown>))
-                          : new Map();
-                // GetAttributes without a reference omits the tags; an HSM key keeps them in its CKA_LABEL.
-                if (extractHsmLabel(m) !== undefined) {
-                    try {
-                        const tagsResp = await sendKmipRequest(wasm.get_attributes_ttlv_request_with_options(uid, true), serverUrl, {
-                            timeoutMs: LOCATE_REQUEST_TIMEOUT_MS,
-                        });
-                        if (tagsResp) {
-                            const tagAttrs = await wasm.parse_get_attributes_ttlv_response(tagsResp, ["vendor_attributes"]);
-                            const tags = getTags(tagAttrs);
-                            if (tags.length) m.set("Tag", tags);
+    const handleRefreshRow = useCallback(
+        async (uid: string) => {
+            try {
+                const getReq = wasm.get_attributes_ttlv_request(uid);
+                const getRespStr = await sendKmipRequest(getReq, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
+                if (getRespStr) {
+                    const parsed = await wasm.parse_get_attributes_ttlv_response(getRespStr, getEnrichAttributeKeys());
+                    const meta = extractMeta(parsed);
+                    setObjects((prev) => {
+                        if (!prev) return prev;
+                        const exists = prev.some((r) => r.object_id === uid);
+                        const updatedRow: LocatedRow = {
+                            object_id: uid,
+                            attributes: { ObjectType: meta["object_type"] as string | undefined },
+                            state: typeof meta["state"] === "string" ? (meta["state"] as string) : stateEnumToName(meta["state"]),
+                            meta,
+                        };
+                        if (!exists) {
+                            return [updatedRow, ...prev];
                         }
-                    } catch {
-                        /* the modal still opens with the attributes when the tags cannot be fetched */
+                        return prev.map((row) =>
+                            row.object_id === uid
+                                ? {
+                                      ...row,
+                                      attributes: {
+                                          ObjectType: (meta["object_type"] as string | undefined) || row.attributes?.ObjectType,
+                                      },
+                                      state: updatedRow.state || row.state,
+                                      meta,
+                                  }
+                                : row,
+                        );
+                    });
+                    setRefreshVersion((n) => n + 1);
+                }
+            } catch {
+                /* ignore best-effort row refresh */
+            }
+        },
+        [serverUrl],
+    );
+
+    const lifecycleHandlers: LocateLifecycleHandlers = useMemo(
+        () => ({
+            onActivate: async (uid: string) => {
+                await sendKmipRequest(wasm.activate_ttlv_request(uid), serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
+                await handleRefreshRow(uid);
+                setResult({ kind: "message", text: t("actionCompleted") });
+            },
+            onToggleDisable: async (row: LocateObjectRow) => {
+                const path = row.state === "Active" ? "/keys/disable" : "/keys/enable";
+                await postNoTTLVRequest(path, { unique_identifier: row.object_id }, serverUrl);
+                await handleRefreshRow(row.object_id);
+                setResult({ kind: "message", text: t("actionCompleted") });
+            },
+            onToggleArchive: async (row: LocateObjectRow) => {
+                const isArchived = row.meta?.archive_date != null;
+                const req = isArchived ? wasm.recover_ttlv_request(row.object_id) : wasm.archive_ttlv_request(row.object_id);
+                await sendKmipRequest(req, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
+                await handleRefreshRow(row.object_id);
+                setResult({ kind: "message", text: t("actionCompleted") });
+            },
+            onRekey: async (row: LocateObjectRow): Promise<string | null> => {
+                const isSym = (row.attributes?.ObjectType ?? row.meta?.object_type) === "SymmetricKey";
+                const req = isSym ? wasm.rekey_ttlv_request(row.object_id) : wasm.rekey_keypair_ttlv_request(row.object_id);
+                const respStr = await sendKmipRequest(req, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
+                let newUid: string | null = null;
+                if (respStr) {
+                    if (isSym) {
+                        const parsed = (await wasm.parse_rekey_ttlv_response(respStr)) as { UniqueIdentifier?: string };
+                        newUid = parsed?.UniqueIdentifier ?? null;
+                    } else {
+                        const parsed = (await wasm.parse_rekey_keypair_ttlv_response(respStr)) as {
+                            PrivateKeyUniqueIdentifier?: string;
+                        };
+                        newUid = parsed?.PrivateKeyUniqueIdentifier ?? null;
                     }
                 }
-                setDetailsData(m);
-                setDetailsForId(uid);
-                setDetailsVisible(true);
+                await handleRefreshRow(row.object_id);
+                if (newUid) {
+                    await handleRefreshRow(newUid);
+                }
+                setResult({ kind: "message", text: t("actionCompleted") });
+                return newUid;
+            },
+            onRevoke: async (uid: string) => {
+                const req = wasm.revoke_ttlv_request(uid, "User-initiated revoke", "unspecified");
+                await sendKmipRequest(req, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
+                await handleRefreshRow(uid);
+                setResult({ kind: "message", text: t("actionCompleted") });
+            },
+            onDestroy: async (uid: string) => {
+                await sendKmipRequest(wasm.destroy_ttlv_request(uid, true), serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
+                setObjects((prev) => (prev ? prev.filter((r) => r.object_id !== uid) : prev));
+                setSelectedUid((prev) => (prev === uid ? null : prev));
+                setResult({ kind: "message", text: t("objectDestroyed") });
+            },
+            onRefreshRow: handleRefreshRow,
+        }),
+        [handleRefreshRow, serverUrl, t],
+    );
+
+    const filteredRows = useMemo(() => {
+        const list = objects ?? [];
+        const q = deferredQuickFilter.trim().toLowerCase();
+        if (!q) return list;
+        return list.filter((row) => {
+            const haystack = [
+                row.object_id,
+                row.attributes?.ObjectType ?? (row.meta?.object_type as string | undefined),
+                row.meta?.cryptographic_algorithm as string | undefined,
+                row.meta?.cryptographic_length != null ? String(row.meta.cryptographic_length) : undefined,
+                row.attributes?.KeyFormatType ?? (row.meta?.key_format_type as string | undefined),
+                row.state,
+            ]
+                .filter(Boolean)
+                .join(" ")
+                .toLowerCase();
+            return haystack.includes(q);
+        });
+    }, [deferredQuickFilter, objects]);
+
+    const selectedRow = useMemo(
+        () => (selectedUid && objects ? (objects.find((r) => r.object_id === selectedUid) ?? null) : null),
+        [objects, selectedUid],
+    );
+
+    const handleSelectRow = useCallback(
+        (row: LocateObjectRow, requestedTab?: LocatePanelTab) => {
+            setSelectedUid(row.object_id);
+            setPanelHandoff(null);
+            if (row.meta === undefined) {
+                void handleRefreshRow(row.object_id);
             }
-        } catch {
-            /* ignore */
-        } finally {
-            setActionLoadingId(undefined);
-        }
-    };
-
-    const handleActivate = async (uid: string) => {
-        if (!uid) return;
-        setActionLoadingId(uid);
-        try {
-            const req = wasm.activate_ttlv_request(uid);
-            await sendKmipRequest(req, serverUrl);
-            await handleRefreshRow(uid);
-            setResult({ kind: "message", text: t("actionCompleted") });
-        } catch {
-            /* ignore */
-        } finally {
-            setActionLoadingId(undefined);
-        }
-    };
-
-    // Optional TTLV helpers for actions (best-effort; may depend on WASM exports)
-    const handleRevoke = async (uid: string) => {
-        if (!uid) return;
-        const ok = window.confirm(t("revokeConfirm"));
-        if (!ok) return;
-        setActionLoadingId(uid);
-        try {
-            const req = wasm.revoke_ttlv_request(uid, "User-initiated revoke", "unspecified");
-            await sendKmipRequest(req, serverUrl);
-            await handleRefreshRow(uid);
-            setResult({ kind: "message", text: t("actionCompleted") });
-        } catch {
-            /* ignore */
-        } finally {
-            setActionLoadingId(undefined);
-        }
-    };
-
-    const handleDestroy = async (uid: string) => {
-        if (!uid) return;
-        const ok = window.confirm(t("destroyConfirm"));
-        if (!ok) return;
-        setActionLoadingId(uid);
-        try {
-            const req = wasm.destroy_ttlv_request(uid, true);
-            await sendKmipRequest(req, serverUrl);
-            setObjects((prev) => (prev ? prev.filter((r) => r.object_id !== uid) : prev));
-            setResult({ kind: "message", text: t("objectDestroyed") });
-        } catch {
-            /* ignore */
-        } finally {
-            setActionLoadingId(undefined);
-        }
-    };
-
-    const handleRefreshRow = async (uid: string) => {
-        try {
-            const getReq = wasm.get_attributes_ttlv_request(uid);
-            const getRespStr = await sendKmipRequest(getReq, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
-            if (getRespStr) {
-                const parsed = await wasm.parse_get_attributes_ttlv_response(getRespStr, ["object_type", "state", "key_format_type"]);
-                const meta =
-                    parsed instanceof Map ? Object.fromEntries(parsed as Map<string, unknown>) : (parsed as Record<string, unknown>);
-                setObjects((prev) => {
-                    if (!prev) return prev;
-                    return prev.map((row) =>
-                        row.object_id === uid
-                            ? {
-                                  ...row,
-                                  attributes: { ObjectType: (meta["object_type"] as string | undefined) || row.attributes?.ObjectType },
-                                  state:
-                                      (typeof meta["state"] === "string" ? (meta["state"] as string) : stateEnumToName(meta["state"])) ||
-                                      row.state,
-                                  meta: { ...(row.meta || {}), key_format_type: meta["key_format_type"] as string | undefined },
-                              }
-                            : row,
-                    );
-                });
+            if (requestedTab) {
+                setActiveTab(requestedTab);
+                return;
             }
-        } catch {
-            /* ignore */
-        }
-    };
+            const caps = getKeyCapabilities(rowToObjectSummary(row), isFips);
+            if (caps.verbs.length > 0) {
+                setActiveTab("crypto");
+                setPanelVerb(caps.primaryVerb ?? caps.verbs[0]);
+            } else if (caps.family !== "other") {
+                setActiveTab("lifecycle");
+            } else {
+                setActiveTab("attributes");
+            }
+        },
+        [handleRefreshRow, isFips],
+    );
+
+    const handleRoundTrip = useCallback(
+        (nextVerb: CryptoVerb, handoff: Omit<StudioHandoff, "id">) => {
+            if (!selectedRow) return;
+            const summary = rowToObjectSummary(selectedRow);
+            const counterpartUid = findCounterpartKeyUid(summary, nextVerb);
+            if (counterpartUid && counterpartUid !== selectedRow.object_id) {
+                setSelectedUid(counterpartUid);
+                if (!objects?.some((r) => r.object_id === counterpartUid)) {
+                    void handleRefreshRow(counterpartUid);
+                }
+            }
+            setActiveTab("crypto");
+            setPanelVerb(nextVerb);
+            setPanelHandoff((prev) => ({ ...handoff, id: (prev?.id ?? 0) + 1 }));
+        },
+        [handleRefreshRow, objects, selectedRow],
+    );
+
+    const handlePageChange = useCallback(
+        (nextPage: number, nextPageSize: number) => {
+            setCurrentPage(nextPage);
+            setPageSize(nextPageSize);
+            const start = (nextPage - 1) * nextPageSize;
+            void enrichVisibleRows(filteredRows.slice(start, start + nextPageSize));
+        },
+        [enrichVisibleRows, filteredRows],
+    );
+
+    const handleToggleLockColumn = useCallback(
+        (key: LocateColumnKey) => {
+            setColumnPrefs((prev) => {
+                const { prefs, limitReached } = toggleLockedColumn(prev, key);
+                if (limitReached) {
+                    void message.warning(t("workspace.maxLockedReached", { max: MAX_LOCKED_COLUMNS }));
+                    return prev;
+                }
+                saveLocateColumnPrefs(prefs);
+                return prefs;
+            });
+        },
+        [t],
+    );
+
+    const handleReorderColumn = useCallback((sourceKey: LocateColumnKey | null, targetKey: LocateColumnKey) => {
+        setColumnPrefs((prev) => {
+            const next = reorderUnlockedColumn(prev, sourceKey, targetKey);
+            saveLocateColumnPrefs(next);
+            return next;
+        });
+    }, []);
+
+    const handleResetColumns = useCallback(() => {
+        setColumnPrefs(resetLocateColumnPrefs());
+    }, []);
+
+    const handleInspectUid = useCallback(
+        (uid: string) => {
+            setSelectedUid(uid);
+            setActiveTab("attributes");
+            if (!objects?.some((r) => r.object_id === uid)) {
+                void handleRefreshRow(uid);
+            }
+        },
+        [handleRefreshRow, objects],
+    );
 
     return (
         <div className="p-6">
@@ -852,10 +992,63 @@ const LocateForm: React.FC = () => {
             {result && (
                 <div ref={responseRef} data-testid="response-output">
                     <Card title={t("responseTitle")}>
-                        <Space direction="vertical" size="middle" style={{ display: "flex" }}>
-                            <div className="font-bold">
-                                {result.kind === "located" ? t("objectsLocated", { count: result.count }) : result.text}
+                        <div className="space-y-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="space-y-0.5">
+                                    <div className="font-bold">
+                                        {result.kind === "located" ? t("objectsLocated", { count: result.count }) : result.text}
+                                    </div>
+                                    {(objects?.length ?? 0) > 0 && (
+                                        <div className="text-xs text-gray-500 dark:text-gray-400">{t("workspace.clickRowHint")}</div>
+                                    )}
+                                </div>
+
+                                {(objects?.length ?? 0) > 0 && (
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <Input.Search
+                                            allowClear
+                                            size="small"
+                                            className="w-64 max-w-full"
+                                            value={quickFilter}
+                                            onChange={(e) => {
+                                                setQuickFilter(e.target.value);
+                                                setCurrentPage(1);
+                                            }}
+                                            placeholder={t("workspace.quickFilterPlaceholder")}
+                                            data-testid="locate-quick-filter"
+                                        />
+                                        <Button
+                                            size="small"
+                                            type={customizingColumns ? "primary" : "default"}
+                                            icon={<SettingOutlined />}
+                                            onClick={() => setCustomizingColumns((v) => !v)}
+                                            data-testid="locate-customize-columns-btn"
+                                        >
+                                            {customizingColumns ? t("workspace.doneCustomizingColumns") : t("workspace.customizeColumns")}
+                                        </Button>
+                                        {!isDefaultLocateColumnPrefs(columnPrefs) && (
+                                            <Button
+                                                size="small"
+                                                icon={<ReloadOutlined />}
+                                                onClick={handleResetColumns}
+                                                data-testid="locate-reset-columns-btn"
+                                            >
+                                                {t("workspace.resetColumns")}
+                                            </Button>
+                                        )}
+                                    </div>
+                                )}
                             </div>
+
+                            {customizingColumns && (
+                                <Alert
+                                    type="info"
+                                    showIcon
+                                    message={t("workspace.customizeHint", { max: MAX_LOCKED_COLUMNS })}
+                                    data-testid="locate-customize-hint"
+                                />
+                            )}
+
                             {canLoadMore && (
                                 <Space data-testid="locate-more-may-match">
                                     <Typography.Text type="warning">
@@ -867,221 +1060,93 @@ const LocateForm: React.FC = () => {
                                 </Space>
                             )}
 
-                            <Table<LocateObjectRow>
-                                dataSource={objects || []}
-                                rowKey="object_id"
-                                pagination={{
-                                    defaultPageSize: 50,
-                                    showSizeChanger: true,
-                                    pageSizeOptions: [50, 100, 500, 1000],
-                                }}
-                                onChange={(pagination) => {
-                                    const current = pagination.current || 1;
-                                    const pageSize = pagination.pageSize || LOCATE_ENRICH_DEFAULT_PAGE_SIZE;
-                                    const start = (current - 1) * pageSize;
-                                    void enrichVisibleRows((objects || []).slice(start, start + pageSize));
-                                }}
-                                scroll={{ x: "max-content" }}
-                                className="border rounded"
-                                columns={
-                                    [
-                                        {
-                                            title: "UID",
-                                            dataIndex: "object_id",
-                                            key: "object_id",
-                                            sorter: (a: LocateObjectRow, b: LocateObjectRow) => a.object_id.localeCompare(b.object_id),
-                                        },
-                                        {
-                                            title: t("colType"),
-                                            key: "attributes.ObjectType",
-                                            sorter: (a: LocateObjectRow, b: LocateObjectRow) =>
-                                                (a.attributes?.ObjectType ?? "").localeCompare(b.attributes?.ObjectType ?? ""),
-                                            filters: [
-                                                ...objectTypes.map((opt) => ({ text: opt.label, value: opt.value })),
-                                                { text: t("common:na"), value: "N/A" },
-                                            ],
-                                            // OpaqueObject among probably others are not keys and have no KeyFormatType so N/A is a catch-all handled separately
-                                            onFilter: (value: React.Key | boolean, record: LocateObjectRow) => {
-                                                return record.attributes?.ObjectType === value;
-                                            },
-                                            render: (record: LocateObjectRow) => record.attributes?.ObjectType || t("common:na"),
-                                        },
-                                        {
-                                            title: t("colAlgorithm"),
-                                            key: "cryptographic_algorithm",
-                                            sorter: (a: LocateObjectRow, b: LocateObjectRow) =>
-                                                ((a.meta?.cryptographic_algorithm as string | undefined) ?? "").localeCompare(
-                                                    (b.meta?.cryptographic_algorithm as string | undefined) ?? "",
-                                                ),
-                                            render: (record: LocateObjectRow) =>
-                                                (record.meta?.cryptographic_algorithm as string | undefined) || t("common:na"),
-                                        },
-                                        {
-                                            title: t("colLength"),
-                                            key: "cryptographic_length",
-                                            sorter: (a: LocateObjectRow, b: LocateObjectRow) =>
-                                                ((a.meta?.cryptographic_length as number | undefined) ?? 0) -
-                                                ((b.meta?.cryptographic_length as number | undefined) ?? 0),
-                                            render: (record: LocateObjectRow) => {
-                                                const len = record.meta?.cryptographic_length as number | undefined;
-                                                return len != null ? t("bits", { len }) : t("common:na");
-                                            },
-                                        },
-                                        {
-                                            title: t("colFormat"),
-                                            key: "key_format_type",
-                                            sorter: (a: LocateObjectRow, b: LocateObjectRow) =>
-                                                (a.meta?.key_format_type ?? "").localeCompare(b.meta?.key_format_type ?? ""),
-                                            filters: [
-                                                ...keyFormatTypes.map((opt) => ({ text: opt.label, value: opt.value })),
-                                                { text: t("common:na"), value: "N/A" },
-                                            ],
-                                            onFilter: (value: React.Key | boolean, record: LocateObjectRow) => {
-                                                const v = record.meta?.key_format_type as string | undefined;
-                                                if (value === "N/A") return !v;
-                                                return v ? normalizeKeyFormatType(v) === normalizeKeyFormatType(String(value)) : false;
-                                            },
-                                            render: (record: LocateObjectRow) => record.meta?.key_format_type || t("common:na"),
-                                        },
-                                        {
-                                            title: t("common:state"),
-                                            dataIndex: "state",
-                                            key: "state",
-                                            sorter: (a: LocateObjectRow, b: LocateObjectRow) =>
-                                                (a.state ?? "").localeCompare(b.state ?? ""),
-                                            filters: [
-                                                ...objectStates.map((opt) => ({ text: opt.label, value: opt.value })),
-                                                { text: t("state.unknown"), value: "Unknown" },
-                                            ],
-                                            onFilter: (value: React.Key | boolean, record: LocateObjectRow) => {
-                                                if (value === "Unknown") return !record.state;
-                                                return normalizeState(record.state) === normalizeState(String(value));
-                                            },
-                                            render: (state: string | undefined, row: LocateObjectRow) => (
-                                                <Space size={4}>
-                                                    <Tag color={state === "Active" ? "green" : "orange"}>{stateDisplay(state)}</Tag>
-                                                    {/* Archived is a storage status (Archive Date set), not a KMIP State. */}
-                                                    {row.meta?.archive_date != null && (
-                                                        <Tag data-testid="locate-archived-tag">{t("storage.archived")}</Tag>
-                                                    )}
-                                                </Space>
-                                            ),
-                                        },
-                                        {
-                                            title: t("colDate"),
-                                            key: "date",
-                                            sorter: (a: LocateObjectRow, b: LocateObjectRow) => {
-                                                const getDate = (row: LocateObjectRow) => {
-                                                    const rotateDate = row.meta?.["rotate_date"] as number | undefined;
-                                                    const initialDate = row.meta?.["initial_date"] as number | undefined;
-                                                    const activationDate = row.meta?.["activation_date"] as number | undefined;
-                                                    const originalCreationDate = row.meta?.["original_creation_date"] as number | undefined;
-                                                    return rotateDate ?? initialDate ?? activationDate ?? originalCreationDate;
-                                                };
-                                                const da = getDate(a) ?? 0;
-                                                const db = getDate(b) ?? 0;
-                                                return da - db;
-                                            },
-                                            render: (row: LocateObjectRow) => {
-                                                const rotateDate = row.meta?.["rotate_date"] as number | undefined;
-                                                const initialDate = row.meta?.["initial_date"] as number | undefined;
-                                                const activationDate = row.meta?.["activation_date"] as number | undefined;
-                                                const originalCreationDate = row.meta?.["original_creation_date"] as number | undefined;
-                                                const dateValue = rotateDate ?? initialDate ?? activationDate ?? originalCreationDate;
-                                                if (!dateValue) {
-                                                    if (/^hsm[0-9]*::/.test(row.object_id)) {
-                                                        return (
-                                                            <Tooltip title={t("hsmNoDate")}>
-                                                                <span style={{ color: "#bbb", fontSize: "12px" }}>HSM</span>
-                                                            </Tooltip>
-                                                        );
-                                                    }
-                                                    return <span style={{ color: "#bbb" }}>—</span>;
-                                                }
-                                                const label = rotateDate
-                                                    ? t("lastRotation")
-                                                    : initialDate
-                                                      ? t("created")
-                                                      : activationDate
-                                                        ? t("activated")
-                                                        : t("created");
-                                                return (
-                                                    <Tooltip title={`${label}: ${formatUnixDate(dateValue)}`}>
-                                                        <span style={{ fontSize: "12px", whiteSpace: "nowrap" }}>
-                                                            {rotateDate && <span style={{ color: "#1677ff" }}>↻ </span>}
-                                                            {formatUnixDate(dateValue)}
-                                                        </span>
-                                                    </Tooltip>
-                                                );
-                                            },
-                                        },
-                                        {
-                                            title: t("colActions"),
-                                            key: "actions",
-                                            render: (row: LocateObjectRow) => (
-                                                <Space size="small">
-                                                    {normalizeState(row.state) === "preactive" && (
-                                                        <Button
-                                                            size="small"
-                                                            type="primary"
-                                                            onClick={() => handleActivate(row.object_id)}
-                                                            loading={actionLoadingId === row.object_id}
-                                                        >
-                                                            {t("common:activate")}
-                                                        </Button>
-                                                    )}
-                                                    <Button
-                                                        size="small"
-                                                        onClick={() => handleRevoke(row.object_id)}
-                                                        loading={actionLoadingId === row.object_id}
-                                                    >
-                                                        {t("common:revoke")}
-                                                    </Button>
-                                                    <Button
-                                                        danger
-                                                        size="small"
-                                                        onClick={() => handleDestroy(row.object_id)}
-                                                        loading={actionLoadingId === row.object_id}
-                                                    >
-                                                        {t("common:destroy")}
-                                                    </Button>
-                                                    <Button
-                                                        size="small"
-                                                        onClick={() => handleShowDetails(row.object_id)}
-                                                        loading={actionLoadingId === row.object_id}
-                                                    >
-                                                        {t("details")}
-                                                    </Button>
-                                                </Space>
-                                            ),
-                                        },
-                                    ] as TableColumnsType<LocateObjectRow>
-                                }
-                            />
-                        </Space>
+                            {isDesktop && selectedRow ? (
+                                <Splitter data-testid="locate-splitter">
+                                    <Splitter.Panel min={360}>
+                                        <div className="pr-3">
+                                            <LocateResultsTable
+                                                rows={filteredRows}
+                                                selectedUid={selectedUid}
+                                                columnPrefs={columnPrefs}
+                                                customizingColumns={customizingColumns}
+                                                isFips={isFips}
+                                                currentPage={currentPage}
+                                                pageSize={pageSize}
+                                                onPageChange={handlePageChange}
+                                                onSelectRow={handleSelectRow}
+                                                onToggleLockColumn={handleToggleLockColumn}
+                                                onReorderColumn={handleReorderColumn}
+                                                lifecycle={lifecycleHandlers}
+                                                onFeedback={(msg) => setResult({ kind: "error", text: msg })}
+                                            />
+                                        </div>
+                                    </Splitter.Panel>
+                                    <Splitter.Panel defaultSize={490} min={250}>
+                                        <LocateDetailPanel
+                                            row={selectedRow}
+                                            activeTab={activeTab}
+                                            onTabChange={setActiveTab}
+                                            onClose={() => setSelectedUid(null)}
+                                            serverUrl={serverUrl}
+                                            isFips={isFips}
+                                            panelVerb={panelVerb}
+                                            onVerbChange={setPanelVerb}
+                                            panelHandoff={panelHandoff}
+                                            onRoundTrip={handleRoundTrip}
+                                            onInspectUid={handleInspectUid}
+                                            lifecycle={lifecycleHandlers}
+                                            refreshVersion={refreshVersion}
+                                        />
+                                    </Splitter.Panel>
+                                </Splitter>
+                            ) : (
+                                <>
+                                    <LocateResultsTable
+                                        rows={filteredRows}
+                                        selectedUid={selectedUid}
+                                        columnPrefs={columnPrefs}
+                                        customizingColumns={customizingColumns}
+                                        isFips={isFips}
+                                        currentPage={currentPage}
+                                        pageSize={pageSize}
+                                        onPageChange={handlePageChange}
+                                        onSelectRow={handleSelectRow}
+                                        onToggleLockColumn={handleToggleLockColumn}
+                                        onReorderColumn={handleReorderColumn}
+                                        lifecycle={lifecycleHandlers}
+                                        onFeedback={(msg) => setResult({ kind: "error", text: msg })}
+                                    />
+                                    <Drawer
+                                        open={!isDesktop && selectedRow !== null}
+                                        onClose={() => setSelectedUid(null)}
+                                        closable={false}
+                                        width={490}
+                                        destroyOnClose={false}
+                                    >
+                                        {selectedRow && (
+                                            <LocateDetailPanel
+                                                row={selectedRow}
+                                                activeTab={activeTab}
+                                                onTabChange={setActiveTab}
+                                                onClose={() => setSelectedUid(null)}
+                                                serverUrl={serverUrl}
+                                                isFips={isFips}
+                                                panelVerb={panelVerb}
+                                                onVerbChange={setPanelVerb}
+                                                panelHandoff={panelHandoff}
+                                                onRoundTrip={handleRoundTrip}
+                                                onInspectUid={handleInspectUid}
+                                                lifecycle={lifecycleHandlers}
+                                                refreshVersion={refreshVersion}
+                                            />
+                                        )}
+                                    </Drawer>
+                                </>
+                            )}
+                        </div>
                     </Card>
                 </div>
             )}
-            <Modal
-                title={detailsForId ? t("attributesFor", { id: detailsForId }) : t("attributes")}
-                open={detailsVisible}
-                onCancel={() => setDetailsVisible(false)}
-                footer={<Button onClick={() => setDetailsVisible(false)}>{t("close")}</Button>}
-            >
-                {hsmLabel !== undefined && (
-                    <p data-testid="locate-details-hsm-label">
-                        <strong>{t("hsmLabel")}</strong>:{" "}
-                        <Typography.Text code copyable>
-                            {hsmLabel}
-                        </Typography.Text>
-                    </p>
-                )}
-                {detailsData && detailsData.size ? (
-                    <HashMapDisplay data={hsmLabel === undefined ? detailsData : withoutHsmLabel(detailsData)} />
-                ) : (
-                    <div>{t("noAttributesFound")}</div>
-                )}
-            </Modal>
         </div>
     );
 };

@@ -75,5 +75,74 @@
     },
     "storage": {
         "archived": "Archived"
+    },
+    "workspace": {
+        "quickFilterPlaceholder": "Filter loaded results by UID, type, algorithm, state…",
+        "customizeColumns": "Columns",
+        "doneCustomizingColumns": "Done",
+        "resetColumns": "Reset columns",
+        "customizeHint": "Drag unlocked headers to reorder. Click the lock icon to pin up to {{max}} columns on the left (UID stays first).",
+        "uidAlwaysLocked": "UID is always pinned first",
+        "lockColumn": "Pin column to left",
+        "unlockColumn": "Unpin column",
+        "maxLockedReached": "At most {{max}} columns can be pinned on the left.",
+        "clickRowHint": "Click a row to inspect or run operations; right-click for quick actions.",
+        "copiedUid": "UID copied.",
+        "copyUid": "Copy UID",
+        "tabs": {
+            "crypto": "Crypto",
+            "attributes": "Attributes",
+            "rotation": "Rotation",
+            "access": "Access",
+            "lifecycle": "Lifecycle"
+        },
+        "context": {
+            "useInCrypto": "Run crypto operation",
+            "viewAttributes": "View attributes",
+            "rotation": "Rotation policy",
+            "access": "Access rights",
+            "lifecycle": "Lifecycle actions"
+        },
+        "attributesActions": {
+            "set": "Set attribute",
+            "modify": "Modify attribute",
+            "reload": "Reload"
+        },
+        "rotation": {
+            "keysetName": "Keyset name",
+            "interval": "Auto-rotate interval",
+            "offset": "Activation offset",
+            "generation": "Generation",
+            "lastRotated": "Last rotated",
+            "notConfigured": "Not configured",
+            "secondsValue": "{{sec}} s",
+            "policyTitle": "Update rotation policy",
+            "enrollKeyset": "Enroll in keyset (name = UID)",
+            "intervalInput": "Interval (seconds, 0 to disable)",
+            "offsetInput": "Activation offset (seconds)",
+            "savePolicy": "Save rotation policy",
+            "policySaved": "Rotation policy updated.",
+            "unsupportedObject": "Automatic rotation applies to symmetric and asymmetric private keys."
+        },
+        "access": {
+            "user": "User",
+            "operations": "Operations",
+            "empty": "No delegated access grants on this object.",
+            "manageGrants": "Grant or revoke access"
+        },
+        "lifecycle": {
+            "activate": "Activate",
+            "disable": "Disable key",
+            "enable": "Enable key",
+            "archive": "Archive",
+            "recover": "Recover from archive",
+            "rekey": "Re-key",
+            "rekeyCreated": "Created rotated key {{uid}}",
+            "inspectNewKey": "Inspect new key",
+            "export": "Export",
+            "revoke": "Revoke",
+            "destroy": "Destroy",
+            "dangerZone": "Irreversible state transitions"
+        }
     }
 }

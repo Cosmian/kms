@@ -75,5 +75,74 @@
     },
     "storage": {
         "archived": "Archivé"
+    },
+    "workspace": {
+        "quickFilterPlaceholder": "Filtrer les résultats chargés par UID, type, algorithme, état…",
+        "customizeColumns": "Colonnes",
+        "doneCustomizingColumns": "Terminer",
+        "resetColumns": "Réinitialiser les colonnes",
+        "customizeHint": "Glissez les en-têtes déverrouillés pour réordonner. Cliquez sur le cadenas pour épingler jusqu'à {{max}} colonnes à gauche (UID reste en premier).",
+        "uidAlwaysLocked": "UID reste toujours épinglé en premier",
+        "lockColumn": "Épingler la colonne à gauche",
+        "unlockColumn": "Désépingler la colonne",
+        "maxLockedReached": "Au maximum {{max}} colonnes peuvent être épinglées à gauche.",
+        "clickRowHint": "Cliquez sur une ligne pour l'inspecter ou agir ; clic droit pour les actions rapides.",
+        "copiedUid": "UID copié.",
+        "copyUid": "Copier l'UID",
+        "tabs": {
+            "crypto": "Crypto",
+            "attributes": "Attributs",
+            "rotation": "Rotation",
+            "access": "Accès",
+            "lifecycle": "Cycle de vie"
+        },
+        "context": {
+            "useInCrypto": "Exécuter une opération crypto",
+            "viewAttributes": "Voir les attributs",
+            "rotation": "Politique de rotation",
+            "access": "Droits d'accès",
+            "lifecycle": "Cycle de vie"
+        },
+        "attributesActions": {
+            "set": "Définir un attribut",
+            "modify": "Modifier un attribut",
+            "reload": "Actualiser"
+        },
+        "rotation": {
+            "keysetName": "Nom du jeu de clés",
+            "interval": "Intervalle de rotation auto",
+            "offset": "Décalage d'activation",
+            "generation": "Génération",
+            "lastRotated": "Dernière rotation",
+            "notConfigured": "Non configuré",
+            "secondsValue": "{{sec}} s",
+            "policyTitle": "Mettre à jour la politique de rotation",
+            "enrollKeyset": "Inscrire au jeu de clés (nom = UID)",
+            "intervalInput": "Intervalle (secondes, 0 pour désactiver)",
+            "offsetInput": "Décalage d'activation (secondes)",
+            "savePolicy": "Enregistrer la politique",
+            "policySaved": "Politique de rotation mise à jour.",
+            "unsupportedObject": "La rotation automatique s'applique aux clés symétriques et privées asymétriques."
+        },
+        "access": {
+            "user": "Utilisateur",
+            "operations": "Opérations",
+            "empty": "Aucun droit d'accès délégué sur cet objet.",
+            "manageGrants": "Accorder ou révoquer l'accès"
+        },
+        "lifecycle": {
+            "activate": "Activer",
+            "disable": "Désactiver la clé",
+            "enable": "Réactiver la clé",
+            "archive": "Archiver",
+            "recover": "Restaurer de l'archive",
+            "rekey": "Renouveler la clé (Re-key)",
+            "rekeyCreated": "Nouvelle clé créée : {{uid}}",
+            "inspectNewKey": "Inspecter la nouvelle clé",
+            "export": "Exporter",
+            "revoke": "Révoquer",
+            "destroy": "Détruire",
+            "dangerZone": "Transitions d'état irréversibles"
+        }
     }
 }

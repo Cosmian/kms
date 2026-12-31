@@ -206,7 +206,10 @@ test.describe("Symmetric key", () => {
         await submitAndWaitForResponse(page);
 
         const row = page.locator(".ant-table-tbody .ant-table-row", { hasText: keyId });
-        const activateBtn = row.getByRole("button", { name: "Activate", exact: true });
+        await expect(row).toBeVisible({ timeout: UI_READY_TIMEOUT });
+        await row.click();
+
+        const activateBtn = page.locator('[data-testid="locate-action-activate"]');
         await expect(activateBtn).toBeVisible({ timeout: UI_READY_TIMEOUT });
         await activateBtn.click();
 
