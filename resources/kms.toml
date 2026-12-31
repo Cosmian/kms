@@ -280,3 +280,10 @@ database_url = "redis://0.0.0.0:6379"
 # The requester needs the `certify` right on it and on its private key. Unset: such requests
 # are refused.
 ## certify_default_ca_uid = "default-ca"
+
+# ── Open Policy Agent ─────────────────────────────────────────────────────────
+# [opa]
+# OPA sidecar base URL; requires opa_mode = "exclusive" or "enforcing".
+## opa_url = "http://localhost:8181"
+# "disabled" (default), "exclusive" (OPA only) or "enforcing" (OPA authoritative).
+## opa_mode = "disabled"

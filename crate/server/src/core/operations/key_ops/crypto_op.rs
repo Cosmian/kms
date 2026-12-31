@@ -623,9 +623,13 @@ impl KMS {
             let object = Box::pin(self.get_unwrapped(owm.id(), owm.object(), user))
                 .await
                 .map_err(|e| match e {
-                    // A deliberate refusal (hsm-bound key, distribution KEK) keeps its KMIP
-                    // reason instead of becoming a generic server error.
-                    KmsError::NotSupported(_) => e,
+                    // A deliberate refusal (hsm-bound key, distribution KEK, permission, KMIP
+                    // reason) keeps its type instead of becoming a generic server error.
+                    KmsError::NotSupported(_)
+                    | KmsError::Unauthorized(_)
+                    | KmsError::Kmip21Error(..)
+                    | KmsError::InvalidRequest(_)
+                    | KmsError::ItemNotFound(_) => e,
                     e => KmsError::ServerError(format!(
                         "{}: the key: {}, cannot be unwrapped.: {e}",
                         Op::OP_NAME,

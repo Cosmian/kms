@@ -42,6 +42,7 @@
     "noFilter": "フィルターなし",
     "pleaseEnter": "{{value}} を入力してください",
     "pleaseSelect": "{{value}} を選択してください",
+    "invalidNumber": "有効な数値を入力してください",
     "hashMapDisplay": "HashMap 表示",
     "hashMapPreview": "HashMap プレビュー",
     "copyJson": "JSON をコピー",

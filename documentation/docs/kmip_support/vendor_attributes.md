@@ -36,8 +36,8 @@ Most attributes use the server's configured vendor identification: `cosmian` by 
 `vendor_identification` configuration field (see [Server CLI](../configuration/server_cli.md)).
 
 !!! note "Attributes with a fixed vendor identification"
-    `x-cosmian-crypto-officer-ceremony`, `x-cosmian-split-key-source`, `x-cosmian-share-wrapping-key`
-    and `x-cosmian-stored-uid` always use the vendor identification `cosmian`, whatever the
+    `x-cosmian-crypto-officer-ceremony`, `x-cosmian-split-key-source`, `x-cosmian-share-wrapping-key`,
+    `x-cosmian-stored-uid` and `x-cosmian-disabled` always use the vendor identification `cosmian`, whatever the
     configuration.
 
 KMIP 2.1 §4.60 reserves the vendor identifications `x` and `y` for KMIP 1.x custom attributes. The
@@ -110,7 +110,7 @@ identification `cosmian`.
 
 | Attribute name | Value | Set by | Stored on the object | Client may set | Build | Why a vendor attribute | Details |
 |---|---|---|---|---|---|---|---|
-| `x-cosmian-disabled` (vendor `cosmian`) | Boolean `true` | server only: `POST /keys/disable` (`ckms keys disable`) sets it, `POST /keys/enable` removes it | yes; the server also adds the `_disabled` system tag so Locate by tag finds disabled keys | no | all | The block must be reversible, and the KMIP 2.1 states it could reuse (Deactivated, Compromised) are not. | [Disabling a key](../configuration/authorization/key_disable.md) |
+| `x-cosmian-disabled` (vendor `cosmian`) | Boolean `true` | server only: `POST /keys/disable` (`ckms sym keys disable`, likewise under `rsa`, `ec`, `pqc` and `cc`) sets it, `POST /keys/enable` (`ckms sym keys enable`) removes it | yes; the server also adds the `_disabled` system tag so Locate by tag finds disabled keys | no | all | The block must be reversible, and the KMIP 2.1 states it could reuse (Deactivated, Compromised) are not. | [Disabling a key](../configuration/authorization/key_disable.md) |
 
 ### Covercrypt
 

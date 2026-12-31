@@ -26,8 +26,8 @@ pub enum PqcCommands {
     SignVerify(signature_verify::SignatureVerifyAction),
 }
 
-/// Refuse an output path that is the input file: the output is not written atomically, so a
-/// failed write would destroy the input.
+/// Refuse an output path that is the input file: a successful write would replace the input
+/// with its own ciphertext or plaintext.
 fn ensure_output_is_not_input(input: &Path, output: &Path) -> KmsCliResult<()> {
     if let (Ok(input), Ok(output)) = (input.canonicalize(), output.canonicalize())
         && input == output

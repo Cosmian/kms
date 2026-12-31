@@ -185,32 +185,7 @@ impl<'de> DeserializeSeed<'de> for TypedValue<'_> {
             }
             "BigInteger" => {
                 let hex = String::deserialize(deserializer)?;
-                if hex.get(0..2).ok_or_else(|| {
-                    de::Error::custom(format!(
-                        "visit_map: indexing slicing failed for BigInteger \
-                         0..2 ({} chars)",
-                        hex.len()
-                    ))
-                })? != "0x"
-                {
-                    return Err(de::Error::custom(format!(
-                        "Invalid value for Mask: missing 0x prefix ({} chars)",
-                        hex.len()
-                    )));
-                }
-                let bytes = hex::decode(hex.get(2..).ok_or_else(|| {
-                    de::Error::custom(format!(
-                        "visit_map: indexing slicing failed for BigInteger \
-                         2.. ({} chars)",
-                        hex.len()
-                    ))
-                })?)
-                .map_err(|_e| {
-                    de::Error::custom(format!(
-                        "Invalid value for Mask: not a hex string ({} chars)",
-                        hex.len()
-                    ))
-                })?;
+                let bytes = hex_0x::<D::Error>(&hex, "BigInteger")?;
                 // build the `KmipBigInt` using the bytes representation.
                 let v = KmipBigInt::from_signed_bytes_be(bytes.as_slice());
                 TTLValue::BigInteger(v)
@@ -243,27 +218,7 @@ impl<'de> DeserializeSeed<'de> for TypedValue<'_> {
             "Interval" => TTLValue::Interval(u32::deserialize(deserializer)?),
             "DateTimeExtended" => {
                 let hex = String::deserialize(deserializer)?;
-                if hex.get(0..2).ok_or_else(|| {
-                    de::Error::custom(format!(
-                        "visit_map: indexing slicing failed for \
-                         DateTimeExtended 0..2: {hex}"
-                    ))
-                })? != "0x"
-                {
-                    return Err(de::Error::custom(format!(
-                        "Invalid value for DateTimeExtended hex String: {hex} \
-                         (should start with 0x)"
-                    )));
-                }
-                let bytes = hex::decode(hex.get(2..).ok_or_else(|| {
-                    de::Error::custom(format!(
-                        "visit_map: indexing slicing failed for \
-                         DateTimeExtended 2..: {hex}"
-                    ))
-                })?)
-                .map_err(|_e| {
-                    de::Error::custom(format!("Invalid value for DateTimeExtended: {hex}"))
-                })?;
+                let bytes = hex_0x::<D::Error>(&hex, "DateTimeExtended")?;
                 let dte = i128::from(u64::from_be_bytes(bytes.as_slice().try_into().map_err(
                     |e| {
                         de::Error::custom(format!(
@@ -277,6 +232,23 @@ impl<'de> DeserializeSeed<'de> for TypedValue<'_> {
             t => return Err(de::Error::custom(format!("Unknown type: {t}"))),
         })
     }
+}
+
+/// The bytes of a `0x`-prefixed hex string, the JSON form of a `what` (Big Integer, Date Time
+/// Extended).
+fn hex_0x<E: de::Error>(s: &str, what: &str) -> Result<Vec<u8>, E> {
+    let digits = s.strip_prefix("0x").ok_or_else(|| {
+        de::Error::custom(format!(
+            "Invalid value for {what}: missing 0x prefix ({} chars)",
+            s.len()
+        ))
+    })?;
+    hex::decode(digits).map_err(|_e| {
+        de::Error::custom(format!(
+            "Invalid value for {what}: not a hex string ({} chars)",
+            s.len()
+        ))
+    })
 }
 
 /// A JSON `value`, read before or without `type` (KMIP Profiles 2.1 §5.5.1.6 does not order

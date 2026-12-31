@@ -1,0 +1,23 @@
+# Test KMS server for the OTLP monitoring test (`mise run test:obs`, test_monitoring.sh): SQLite
+# database and OTLP metrics export to the OpenTelemetry collector of the test compose stack over
+# plain gRPC.
+# Loaded through kms_config_from_fixture (.mise/lib/kms_server.sh) by
+# .mise/scripts/test/obs/test_monitoring.sh, which overrides the port, the SQLite directory and the
+# OTLP endpoint per run.
+
+default_username = "admin"
+
+[db]
+database_type = "sqlite"
+sqlite_path = "/tmp/kms_test_monitoring"
+clear_database = true
+
+[http]
+hostname = "127.0.0.1"
+port = 9998
+
+[logging]
+rust_log = "info,cosmian_kms=info"
+ansi_colors = false
+otlp = "http://127.0.0.1:4317"
+otlp_allow_insecure = true

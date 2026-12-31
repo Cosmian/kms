@@ -2,7 +2,7 @@
 # ============================================================================
 # test_ui_oidc.sh – TRUE end-to-end Playwright tests for the KMS Web UI OIDC
 # login flow against the real Auth0 IdP configured in
-# test_configs/server/test/auth_ui.toml (demo-kms.eu.auth0.com).
+# test_configs/server/test/ui_oidc.toml (demo-kms.eu.auth0.com).
 #
 # Requires (skips cleanly if unset):
 #   OIDC_CLIENT_SECRET   Auth0 application client secret (server-side).
@@ -107,39 +107,19 @@ trap cleanup EXIT INT TERM
 
 SESSION_SALT="$(openssl rand -hex 32)"
 
-cat >"${KMS_CONF_FILE}" <<EOF
-vendor_identification = "test_vendor"
-
-[http]
-port = ${KMS_PORT}
-hostname = "${KMS_HOST}"
-kms_public_url = "http://${KMS_HOST}:${KMS_PORT}"
-
-[db]
-database_type = "sqlite"
-sqlite_path = "${KMS_SQLITE_DIR}"
-clear_database = true
-
-[idp_auth]
-jwt_auth_provider = ["${OIDC_ISSUER_URL},${OIDC_ISSUER_URL}.well-known/jwks.json,"]
-
-[ui_config]
-ui_index_html_folder = "${UI_DIR}/dist"
-ui_session_salt = "${SESSION_SALT}"
-
-[ui_config.ui_oidc_auth]
-ui_oidc_client_id = "${OIDC_CLIENT_ID}"
-ui_oidc_client_secret = "${OIDC_CLIENT_SECRET}"
-ui_oidc_issuer_url = "${OIDC_ISSUER_URL}"
-ui_oidc_logout_url = "${OIDC_LOGOUT_URL}"
-
-[logging]
-rust_log = "info,cosmian_kms=debug"
-quiet = false
-log_to_syslog = false
-environment = "development"
-ansi_colors = true
-EOF
+# Complete fixture copied to the work dir; only the per-run values are substituted.
+cp "${REPO_ROOT}/test_configs/server/test/ui_oidc.toml" "${KMS_CONF_FILE}"
+set_toml_value "${KMS_CONF_FILE}" port "${KMS_PORT}"
+set_toml_value "${KMS_CONF_FILE}" hostname "\"${KMS_HOST}\""
+set_toml_value "${KMS_CONF_FILE}" kms_public_url "\"http://${KMS_HOST}:${KMS_PORT}\""
+set_toml_value "${KMS_CONF_FILE}" sqlite_path "\"${KMS_SQLITE_DIR}\""
+set_toml_value "${KMS_CONF_FILE}" jwt_auth_provider "[\"${OIDC_ISSUER_URL},${OIDC_ISSUER_URL}.well-known/jwks.json,\"]"
+set_toml_value "${KMS_CONF_FILE}" ui_index_html_folder "\"${UI_DIR}/dist\""
+set_toml_value "${KMS_CONF_FILE}" ui_session_salt "\"${SESSION_SALT}\""
+set_toml_value "${KMS_CONF_FILE}" ui_oidc_client_id "\"${OIDC_CLIENT_ID}\""
+set_toml_value "${KMS_CONF_FILE}" ui_oidc_client_secret "\"${OIDC_CLIENT_SECRET}\""
+set_toml_value "${KMS_CONF_FILE}" ui_oidc_issuer_url "\"${OIDC_ISSUER_URL}\""
+set_toml_value "${KMS_CONF_FILE}" ui_oidc_logout_url "\"${OIDC_LOGOUT_URL}\""
 
 echo "==> Starting KMS server (http://${KMS_HOST}:${KMS_PORT}) …"
 "${kms_bin}" --config "${KMS_CONF_FILE}" >"${KMS_LOG}" 2>&1 &

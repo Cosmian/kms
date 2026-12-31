@@ -22,7 +22,7 @@ use cosmian_kms_server_database::{
     reexport::{
         cosmian_kmip::kmip_2_1::kmip_objects::Object,
         cosmian_kms_crypto::crypto::KmsRng,
-        cosmian_kms_interfaces::{CryptoOracle, HSM, ObjectsStore},
+        cosmian_kms_interfaces::{CryptoOracle, HSM},
     },
 };
 use cosmian_logger::trace;
@@ -200,8 +200,8 @@ pub struct KMS {
     /// Server-wide key deriving internal, unguessable object UIDs; see [`KMS::internal_uid_key`].
     internal_uid_key: OnceCell<Zeroizing<Vec<u8>>>,
 
-    /// Optional OPA client for RBAC evaluation (Phases 7-8).
-    pub(crate) opa_client: Option<Arc<super::opa::OpaClient>>,
+    /// OPA client, set when an OPA URL is configured; `opa_mode` decides whether it is consulted.
+    pub(crate) opa_client: Option<super::opa::OpaClient>,
 }
 
 impl KMS {
@@ -283,22 +283,19 @@ impl KMS {
         let hsm_instances = Self::instantiate_hsms(&server_params)?;
 
         // Build object-store and crypto-oracle maps, one entry per HSM instance.
-        let mut object_stores: HashMap<String, Arc<dyn ObjectsStore + Sync + Send>> =
-            HashMap::new();
-        let mut crypto_oracles: HashMap<String, Box<dyn CryptoOracle + Sync + Send>> =
-            HashMap::new();
-        for (idx, hsm_arc) in hsm_instances.iter().enumerate() {
-            let inst = server_params.hsm_instances.get(idx).ok_or_else(|| {
-                KmsError::InvalidRequest(format!(
-                    "HSM instance index {idx} out of range (config has {} instances)",
-                    server_params.hsm_instances.len()
-                ))
-            })?;
-            let hsm_store =
-                hsm_reload::hsm_store(inst, hsm_arc.clone(), &server_params.vendor_identification);
-            object_stores.insert(inst.prefix.clone(), Arc::new(hsm_store.clone()));
-            crypto_oracles.insert(inst.prefix.clone(), Box::new(hsm_store));
+        // Fewer loaded than configured is allowed (paired in order); more cannot be mapped.
+        if hsm_instances.len() > server_params.hsm_instances.len() {
+            kms_bail!(KmsError::InvalidRequest(format!(
+                "{} HSM instances loaded, the configuration has {}",
+                hsm_instances.len(),
+                server_params.hsm_instances.len()
+            )));
         }
+        let (object_stores, crypto_oracles) = hsm_reload::hsm_stores_and_oracles(
+            &server_params.hsm_instances,
+            &hsm_instances,
+            &server_params.vendor_identification,
+        );
 
         // Instantiate the main database
         let main_db_params = server_params.main_db_params.as_ref().ok_or_else(|| {
@@ -445,8 +442,7 @@ impl KMS {
             .opa_params
             .as_ref()
             .map(|opa| super::opa::OpaClient::new(&opa.url))
-            .transpose()?
-            .map(Arc::new);
+            .transpose()?;
 
         // Instantiate the unified KMS RNG.
         let rng = Arc::new(KmsRng::new());

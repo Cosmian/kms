@@ -504,8 +504,8 @@ class TestScripts(unittest.TestCase):
     def test_kmipkit_gate_files_run_only_its_suite(self) -> None:
         for path in (
             '.mise/tasks/test/interop/kmipkit',
-            '.mise/scripts/test/kmipkit/compare.sh',
-            '.mise/scripts/test/kmipkit/expected.tsv',
+            '.mise/scripts/test/interop/kmipkit/compare.sh',
+            '.mise/scripts/test/interop/kmipkit/expected.tsv',
         ):
             with self.subTest(path=path):
                 self.assertEqual(run(path), {'interop:kmipkit'})

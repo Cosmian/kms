@@ -151,7 +151,7 @@ test.describe("Certificate certify – existing public key", () => {
         const { pubKeyId } = await createEcKeyPair(page);
 
         await gotoAndWait(page, "/ui/certificates/certs/certify");
-        await page.getByText("2. Public Key ID to Certify").click();
+        await page.getByTestId("certify-method-public-key").click();
         await page.fill('input[placeholder="Enter public key ID"]', pubKeyId);
         await page.fill('input[placeholder="CN=John Doe,OU=Org Unit,O=Org Name,L=City,ST=State,C=US"]', "CN=EC PubKey Test,O=Cosmian");
         const text = await submitAndWaitForResponse(page);
@@ -165,7 +165,7 @@ test.describe("Certificate certify – existing public key", () => {
         const { pubKeyId } = await createPqcKeyPair(page, "ML-DSA-44");
 
         await gotoAndWait(page, "/ui/certificates/certs/certify");
-        await page.getByText("2. Public Key ID to Certify").click();
+        await page.getByTestId("certify-method-public-key").click();
         await page.fill('input[placeholder="Enter public key ID"]', pubKeyId);
         await page.fill('input[placeholder="CN=John Doe,OU=Org Unit,O=Org Name,L=City,ST=State,C=US"]', "CN=ML-DSA PubKey Test,O=Cosmian");
         const text = await submitAndWaitForResponse(page);
@@ -217,7 +217,7 @@ test.describe("Certificate certify – CA-issued", () => {
 
         // Step 2: certify the public key (self-signed)
         await gotoAndWait(page, "/ui/certificates/certs/certify");
-        await page.getByText("2. Public Key ID to Certify").click();
+        await page.getByTestId("certify-method-public-key").click();
         await page.fill('input[placeholder="Enter public key ID"]', caPubKeyId);
         await page.fill('input[placeholder="CN=John Doe,OU=Org Unit,O=Org Name,L=City,ST=State,C=US"]', "CN=ML-DSA CA,O=Cosmian");
         const caText = await submitAndWaitForResponse(page);
@@ -237,7 +237,7 @@ test.describe("Certificate certify – CA-issued", () => {
 
         // Certify the leaf using the CA
         await gotoAndWait(page, "/ui/certificates/certs/certify");
-        await page.getByText("2. Public Key ID to Certify").click();
+        await page.getByTestId("certify-method-public-key").click();
         await page.fill('input[placeholder="Enter public key ID"]', pubKeyId);
         await page.fill('input[placeholder="CN=John Doe,OU=Org Unit,O=Org Name,L=City,ST=State,C=US"]', "CN=ML-KEM-512 Leaf,O=Cosmian");
         // Issuer information
@@ -257,7 +257,7 @@ test.describe("Certificate certify – CA-issued", () => {
         const { pubKeyId } = await createPqcKeyPair(page, "ML-KEM-768");
 
         await gotoAndWait(page, "/ui/certificates/certs/certify");
-        await page.getByText("2. Public Key ID to Certify").click();
+        await page.getByTestId("certify-method-public-key").click();
         await page.fill('input[placeholder="Enter public key ID"]', pubKeyId);
         await page.fill('input[placeholder="CN=John Doe,OU=Org Unit,O=Org Name,L=City,ST=State,C=US"]', "CN=ML-KEM-768 Leaf,O=Cosmian");
         await page.fill('input[placeholder="Enter issuer private key ID"]', caPrivKeyId);
@@ -276,7 +276,7 @@ test.describe("Certificate certify – CA-issued", () => {
         const { pubKeyId } = await createPqcKeyPair(page, "ML-KEM-1024");
 
         await gotoAndWait(page, "/ui/certificates/certs/certify");
-        await page.getByText("2. Public Key ID to Certify").click();
+        await page.getByTestId("certify-method-public-key").click();
         await page.fill('input[placeholder="Enter public key ID"]', pubKeyId);
         await page.fill('input[placeholder="CN=John Doe,OU=Org Unit,O=Org Name,L=City,ST=State,C=US"]', "CN=ML-KEM-1024 Leaf,O=Cosmian");
         await page.fill('input[placeholder="Enter issuer private key ID"]', caPrivKeyId);
@@ -372,7 +372,7 @@ test.describe("Certificate certify – issuer field clearing", () => {
         // Create a CA first (self-signed ML-DSA-44)
         const { privKeyId: caPrivKeyId, pubKeyId: caPubKeyId } = await createPqcKeyPair(page, "ML-DSA-44");
         await gotoAndWait(page, "/ui/certificates/certs/certify");
-        await page.getByText("2. Public Key ID to Certify").click();
+        await page.getByTestId("certify-method-public-key").click();
         await page.fill('input[placeholder="Enter public key ID"]', caPubKeyId);
         await page.fill(
             'input[placeholder="CN=John Doe,OU=Org Unit,O=Org Name,L=City,ST=State,C=US"]',

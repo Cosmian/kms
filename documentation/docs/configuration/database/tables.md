@@ -52,7 +52,9 @@ The central table. One row per KMIP object.
 | `version` | `BIGINT NOT NULL DEFAULT 0` (PG/MySQL) / `INTEGER NOT NULL DEFAULT 0` (SQLite) | Optimistic-lock counter, incremented on every write; key rotation commits only if the version it read is still current. |
 | `written_at` | `TIMESTAMPTZ` (PG only, nullable) | Time of the last local write of the row, set by the lifecycle derive trigger and replicated with the row. See **Replication (`written_at`)** below. |
 
-**Downgrade (OPA domain).** The additive column is ignored by older KMS versions and existing object data remains intact. However, older versions do not enforce OPA domain policies; disable OPA and verify that standard access rights provide the required authorization before downgrading.
+**Replication (OPA domain).** All backends. In a cluster the instances share the column. Under Spock the column replicates with the `objects` row (whole-row last-update-wins), so every node must have it before any region starts this release: run the pre-start `ALTER TABLE` of [Multi-region active-active deployment](./multi_region.md) on every node.
+
+**Downgrade (OPA domain).** DEGRADED. The additive column is ignored by older KMS versions, which do not enforce OPA domain policies; disable OPA and verify that standard access rights provide the required authorization before downgrading. On Redis-with-Findex, an older KMS that rewrites an object drops its domain. On every backend, objects created by an older KMS (before the upgrade, or by a node of a previous release in a rolling upgrade) have no domain and are reachable only by their owner and `SuperAdmin` under OPA. To give such an object a domain, re-create or re-import it as a user of that domain.
 
 The following secondary indexes are created on `objects`:
 
@@ -347,7 +349,7 @@ Applying a lifecycle event or a tombstone locally also advances `objects.version
 
 **Downgrade.** DEGRADED. Release 5.29.0 predates the migration runner's newer-version check: it starts on this database. A binary with that check refuses startup only when the recorded database version exceeds its own version.
 
-Releases 5.30.0 and 5.31.0 reinstall their own apply triggers at startup and leave the two `_rederive` triggers in place, which then only re-derive the state in replication apply sessions. A region running such a release can again keep two different objects created concurrently with the same UID in two regions: upgrade every region before relying on convergence.
+Releases 5.30.0 and 5.31.0 have the newer-writer check: they skip their schema setup on this database and leave this release's triggers and functions in place, so `objects.written_at` keeps being maintained. Their own apply triggers are reinstalled only by the deliberate-downgrade procedure, or by a binary without the check (5.29.0); the two `_rederive` triggers then stay in place and only re-derive the state in replication apply sessions, and a region running such a binary can again keep two different objects created concurrently with the same UID in two regions: upgrade every region before relying on convergence.
 
 With the lifecycle triggers installed, older nodes' direct state writes are replaced by the event-derived state. Activate, Revoke and Destroy therefore cannot change the state of objects with events. Destroy can still zeroize their payload.
 
@@ -612,7 +614,7 @@ the cluster. The rows are insert-only, keyed by the tuple:
 - PostgreSQL with Spock (multi-region): part of the replication set created by
   `spock.repset_add_all_tables('default', ARRAY['public'])`. On a deployment set up before this table
   existed, add it on every node after upgrading:
-  `SELECT spock.repset_add_table('default', 'derivation_reservations');`. Replication is asynchronous:
+  `SELECT spock.repset_add_table('default', 'derivation_reservations', synchronize_data := true);`, before serving traffic. Replication is asynchronous:
   during the replication lag two regions can both reserve the same tuple and derive the same key twice
   (a duplicate of the same key, never a disclosure); the two identical rows then converge.
 - Redis-with-Findex: not a multi-region backend; in a cluster the instances share the same Redis.

@@ -19,7 +19,7 @@ use cosmian_kms_crypto::{
     },
 };
 use cosmian_kms_interfaces::KeyInventoryBucket;
-use cosmian_logger::debug;
+use cosmian_logger::{debug, warn};
 use redis::{AsyncCommands, Script, aio::ConnectionManager, pipe};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -154,11 +154,18 @@ impl RedisDbObject {
     /// attributes, or from the key block's for a legacy record, with the object type of the
     /// record when the attributes omit it.
     pub(crate) fn index_entries(&self) -> DbResult<BTreeSet<IndexEntry>> {
-        let mut attributes = self.attributes.as_ref().map_or_else(
-            || self.object.attributes().cloned().unwrap_or_default(),
-            Clone::clone,
-        );
-        attributes.object_type.get_or_insert(self.object_type);
+        let stored = self
+            .attributes
+            .as_ref()
+            .or_else(|| self.object.attributes().ok());
+        if let Some(attributes) = stored
+            && attributes.object_type.is_some()
+        {
+            return index_entries(attributes);
+        }
+        // copy only to fill in the missing object type
+        let mut attributes = stored.cloned().unwrap_or_default();
+        attributes.object_type = Some(self.object_type);
         index_entries(&attributes)
     }
 
@@ -177,8 +184,11 @@ impl RedisDbObject {
             keywords.extend(keywords_from_attributes(attributes));
         }
         // index every attribute (Vendor Attributes included) as `attr::<name>\u{1f}<value>`
-        if let Ok(entries) = self.index_entries() {
-            keywords.extend(entries.iter().map(attribute_keyword));
+        match self.index_entries() {
+            Ok(entries) => keywords.extend(entries.iter().map(attribute_keyword)),
+            Err(e) => warn!(
+                "attribute keywords not indexed, Locate on its attributes misses the object: {e}"
+            ),
         }
         // also index the stored Attributes if present (may include ObjectGroup and others)
         if let Some(attributes) = &self.attributes {

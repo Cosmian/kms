@@ -237,7 +237,7 @@ pub fn set_key_pair_validity_dates(
 
 /// What a NIST SP 800-108 counter-mode derivation inside an HSM needs.
 pub struct Nist800108cDerivation<'a> {
-    /// The HSM master key (`hsm::<model>::<slot>::<id>`).
+    /// The HSM master key (`hsm::[<model>::]<slot>::<id>`).
     pub base_key_id: &'a str,
     /// The operator counter.
     pub counter: u32,
@@ -263,8 +263,7 @@ pub fn nist800_108c_derive_key_request(
     vendor_id: &str,
     derivation: &Nist800108cDerivation<'_>,
 ) -> Result<DeriveKey, UtilsError> {
-    let derivation_data = encode_derivation_data(derivation.label.as_bytes(), derivation.counter)
-        .map_err(|e| UtilsError::Default(e.to_string()))?;
+    let derivation_data = encode_derivation_data(derivation.label.as_bytes(), derivation.counter)?;
     let mut attributes = derived_key_attributes(
         derivation.length_in_bits,
         derivation.algorithm,

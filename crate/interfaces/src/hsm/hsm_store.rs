@@ -2332,16 +2332,20 @@ fn check_basic_compatibility(
 /// - the object of the private key
 /// - the attributes of the private key
 /// - the `HsmKeypairAlgorithm` to delegate key generation to (RSA or EC)
+///
+/// # Errors
+/// An HSS/LMS key pair: it is not available in FIPS mode.
 #[cfg(not(feature = "non-fips"))]
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "same signature as the non-fips twin, which refuses HSS/LMS without parameters"
-)]
-const fn hsm_keypair_algorithm(
+fn hsm_keypair_algorithm(
     attributes: &Attributes,
     _vendor_id: &str,
 ) -> InterfaceResult<Option<HsmKeypairAlgorithm>> {
     Ok(match attributes.cryptographic_algorithm {
+        Some(CryptographicAlgorithm::HSS_LMS) => {
+            return Err(InterfaceError::InvalidRequest(
+                "HSS/LMS key pairs are not available in FIPS mode".to_owned(),
+            ));
+        }
         Some(CryptographicAlgorithm::RSA) => Some(HsmKeypairAlgorithm::RSA),
         Some(CryptographicAlgorithm::EC | CryptographicAlgorithm::ECDSA) => {
             Some(HsmKeypairAlgorithm::EC)
@@ -2425,10 +2429,7 @@ fn hsm_keypair_algorithm(
     })
 }
 
-/// The private key creation of a key pair the HSM can generate, if `operations` hold one.
-///
-/// # Errors
-/// An HSS/LMS key pair without a valid `hss-parameters` vendor attribute.
+/// UID, object, attributes, tags and algorithm of a key pair creation.
 type KeypairCreation = (
     String,
     Object,
@@ -2437,6 +2438,10 @@ type KeypairCreation = (
     HsmKeypairAlgorithm,
 );
 
+/// The private key creation of a key pair the HSM can generate, if `operations` hold one.
+///
+/// # Errors
+/// An HSS/LMS key pair without a valid `hss-parameters` vendor attribute.
 fn is_asymmetric_keypair_creation(
     operations: &[AtomicOperation],
     vendor_id: &str,

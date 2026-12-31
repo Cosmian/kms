@@ -1,12 +1,13 @@
 use std::{
-    fs,
     io::Write as _,
     path::{Path, PathBuf},
 };
 
 use clap::Parser;
 use cosmian_config_utils::{ConfigUtils, location};
-use cosmian_kms_cli_actions::reexport::cosmian_kms_client::{KmsClientConfig, restrict_to_owner};
+use cosmian_kms_cli_actions::reexport::cosmian_kms_client::{
+    KmsClientConfig, write_private_bytes_to_file,
+};
 use cosmian_kms_secret_backends::{
     AwsSsmBackendConfig, AzureKvBackendConfig, CosmianKmsSecretConfig, SecretBackendConfig,
     SecretBackendKind, VaultBackendConfig, resolve_config,
@@ -78,52 +79,17 @@ impl ClientConfig {
 
     /// Write the configuration to `path`, readable by its owner only (0600 on Unix).
     ///
-    /// The TOML is written to an owner-only temporary file next to `path`, then renamed over it:
-    /// the file is never truncated, left empty or briefly readable by others, and the previous
+    /// The TOML is written atomically and owner-only (see `write_private_bytes_to_file`): the
+    /// file is never truncated, left empty or briefly readable by others, and the previous
     /// content survives any failure.
     ///
     /// # Errors
     /// Return an error if the configuration cannot be serialized or written.
     pub(crate) fn save_to(&self, path: &Path) -> Result<(), CosmianError> {
-        let mut tmp_name = path
-            .file_name()
-            .map(std::ffi::OsString::from)
-            .ok_or_else(|| {
-                CosmianError::Default(format!("Invalid configuration path: {}", path.display()))
-            })?;
-        tmp_name.push(format!(".{}.tmp", std::process::id()));
-        let tmp = path.with_file_name(tmp_name);
-        let tmp_str = tmp.to_str().ok_or_else(|| {
-            CosmianError::Default("Unable to convert the configuration path to a string".to_owned())
+        let content = toml::to_string_pretty(self).map_err(|e| {
+            CosmianError::Default(format!("Unable to serialize the configuration: {e}"))
         })?;
-        // `to_toml` truncates in place, so the temporary file keeps this owner-only mode;
-        // `create_new` refuses a file or symlink planted at the temporary path after the removal
-        // of a leftover of an interrupted save.
-        drop(fs::remove_file(&tmp));
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        restrict_to_owner(&mut options, true);
-        drop(options.open(&tmp).map_err(|e| {
-            CosmianError::Default(format!(
-                "Unable to create the temporary configuration file {}: {e}",
-                tmp.display()
-            ))
-        })?);
-        let written = self
-            .to_toml(tmp_str)
-            .map_err(CosmianError::from)
-            .and_then(|()| {
-                fs::rename(&tmp, path).map_err(|e| {
-                    CosmianError::Default(format!(
-                        "Unable to replace the configuration file {}: {e}",
-                        path.display()
-                    ))
-                })
-            });
-        if written.is_err() {
-            drop(fs::remove_file(&tmp));
-        }
-        written
+        Ok(write_private_bytes_to_file(content.as_bytes(), &path)?)
     }
 
     /// Return a copy of this configuration where every `secret://` string is replaced by the

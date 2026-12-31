@@ -23,7 +23,7 @@
 #   mr_self_test_config_guards             — prove the config-guard detectors fire correctly
 #   mr_guard_pg_container_ready            — wait until a pgEdge container accepts connections
 #   mr_guard_primary_keys                  — real PRIMARY KEYs / REPLICA IDENTITY on replicated tables
-#   mr_guard_state_event_triggers          — lifecycle event-log triggers installed ENABLE ALWAYS and replicated, objects.written_at and object_state_events.attributes present
+#   mr_guard_state_event_triggers          — lifecycle event-log triggers installed ENABLE ALWAYS and replicated, objects.written_at, objects.domain and object_state_events.attributes present
 #   mr_guard_cluster_tables                — cluster_nodes not replicated, gcm_invocations counter uses delta-apply
 #   mr_guard_replication_set_complete      — every public table except cluster_nodes is in a Spock replication set
 #   mr_guard_spock_wiring                  — Spock extension, node, and subscription present
@@ -599,15 +599,18 @@ mr_guard_state_event_triggers() {
     print_warning "state triggers: ${container} obsolete trg_objects_state_monotonic still installed"
     return 1
   fi
-  # Spock discards a replicated objects row carrying a column the node lacks (#1799).
-  if [ "$(_mr_psql "${container}" "SELECT count(*) FROM pg_attribute WHERE attrelid='objects'::regclass AND attname='written_at' AND NOT attisdropped;" | tr -d '[:space:]')" != "1" ]; then
-    print_warning "state triggers: ${container} objects.written_at missing — run ALTER TABLE objects ADD COLUMN IF NOT EXISTS written_at TIMESTAMPTZ"
-    return 1
-  fi
-  if [ "$(_mr_psql "${container}" "SELECT count(*) FROM pg_attribute WHERE attrelid='object_state_events'::regclass AND attname='attributes' AND NOT attisdropped;" | tr -d '[:space:]')" != "1" ]; then
-    print_warning "state triggers: ${container} object_state_events.attributes missing — run ALTER TABLE object_state_events ADD COLUMN IF NOT EXISTS attributes jsonb"
-    return 1
-  fi
+  # Spock discards a replicated row carrying a column the node lacks (#1799).
+  local spec tbl col ddl
+  for spec in "objects:written_at:TIMESTAMPTZ" "objects:domain:VARCHAR(255) NOT NULL DEFAULT ''" "object_state_events:attributes:jsonb"; do
+    tbl="${spec%%:*}"
+    spec="${spec#*:}"
+    col="${spec%%:*}"
+    ddl="${spec#*:}"
+    if [ "$(_mr_psql "${container}" "SELECT count(*) FROM pg_attribute WHERE attrelid='${tbl}'::regclass AND attname='${col}' AND NOT attisdropped;" | tr -d '[:space:]')" != "1" ]; then
+      print_warning "state triggers: ${container} ${tbl}.${col} missing — run ALTER TABLE ${tbl} ADD COLUMN IF NOT EXISTS ${col} ${ddl}"
+      return 1
+    fi
+  done
   repl="$(_mr_psql "${container}" "SELECT count(*) FROM spock.replication_set_table WHERE set_reloid::regclass::text IN ('object_state_events','object_state_event_tombstones');")"
   if [ "${repl//[^0-9]/}" != "2" ]; then
     print_warning "state triggers: ${container} has ${repl:-0}/2 lifecycle event tables in a Spock replication set"
