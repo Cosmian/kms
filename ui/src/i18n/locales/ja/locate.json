@@ -79,6 +79,9 @@
     },
     "workspace": {
         "quickFilterPlaceholder": "読み込み済み結果を UID・タイプ・アルゴリズム・状態で絞り込み…",
+        "filteredObjectsCount": "{{total}} 件中 {{shown}} 件",
+        "loadingDetailsProgress": "詳細を読み込み中: {{done}} / {{total}}",
+        "cancelLoadingDetails": "キャンセル",
         "customizeColumns": "列設定",
         "doneCustomizingColumns": "完了",
         "resetColumns": "列をリセット",

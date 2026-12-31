@@ -79,6 +79,9 @@
     },
     "workspace": {
         "quickFilterPlaceholder": "按 UID、类型、算法、状态筛选已加载结果…",
+        "filteredObjectsCount": "{{shown}} / {{total}} 个对象",
+        "loadingDetailsProgress": "正在加载详情：{{done}} / {{total}}",
+        "cancelLoadingDetails": "取消",
         "customizeColumns": "列设置",
         "doneCustomizingColumns": "完成",
         "resetColumns": "重置列",

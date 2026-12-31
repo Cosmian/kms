@@ -72,7 +72,7 @@ test.describe("Locate Master-Detail Workspace", () => {
         const pubRow = page.locator(".ant-table-tbody .ant-table-row", { hasText: pubKeyId });
         await expect(pubRow).toBeVisible({ timeout: UI_READY_TIMEOUT });
         // Wait for row enrichment so linked private_key_id metadata is populated before clicking.
-        await expect(pubRow.locator("td").nth(1)).not.toHaveText("N/A", { timeout: UI_READY_TIMEOUT });
+        await expect(pubRow.locator("td").nth(1)).not.toHaveText(/^(N\/A|…)$/, { timeout: UI_READY_TIMEOUT });
         await pubRow.click();
 
         await expect(page.locator('[data-testid="locate-panel-uid"]')).toHaveText(pubKeyId);
@@ -155,7 +155,9 @@ test.describe("Locate Master-Detail Workspace", () => {
         await expect(page.locator('[data-testid="locate-ctx-attributes"]')).toBeVisible();
         await page.locator('[data-testid="locate-ctx-attributes"]').click();
         await expect(page.locator('[data-testid="locate-detail-panel"]')).toBeVisible();
-        await expect(page.getByText('"SymmetricKey"')).toBeVisible({ timeout: UI_READY_TIMEOUT });
+        await expect(page.locator('[data-testid="locate-detail-panel"]').getByText("SymmetricKey").first()).toBeVisible({
+            timeout: UI_READY_TIMEOUT,
+        });
         await page.locator('[data-testid="locate-panel-close"]').click();
 
         // Customize columns: UID stays permanently locked first; pin State + Date (3 total), 4th is refused

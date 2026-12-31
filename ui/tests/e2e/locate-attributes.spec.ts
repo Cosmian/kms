@@ -36,8 +36,8 @@ const HSM_AVAILABLE = HSM_KEY_COUNT > 0;
 const ENRICH_TIMEOUT = 30_000;
 
 async function waitForEnrichedRow(cells: Locator): Promise<void> {
-    await expect(cells.nth(1)).not.toHaveText("N/A", { timeout: ENRICH_TIMEOUT });
-    await expect(cells.nth(4)).not.toHaveText("N/A", { timeout: ENRICH_TIMEOUT });
+    await expect(cells.nth(1)).not.toHaveText(/^(N\/A|…)$/, { timeout: ENRICH_TIMEOUT });
+    await expect(cells.nth(4)).not.toHaveText(/^(N\/A|…)$/, { timeout: ENRICH_TIMEOUT });
 }
 
 /**

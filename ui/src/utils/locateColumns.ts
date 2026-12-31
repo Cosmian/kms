@@ -163,3 +163,19 @@ export function reorderUnlockedColumn(
         order: nextOrder,
     };
 }
+
+// In-memory Locate session snapshot (kept strictly in JS heap — never persisted to localStorage)
+// so browser Back after Set/Modify Attribute, Access Grant, or Export restores the active search.
+let locateSessionMemoryCache: unknown = null;
+
+export function getLocateSessionCache<T>(): T | null {
+    return (locateSessionMemoryCache as T | null) ?? null;
+}
+
+export function setLocateSessionCache<T>(value: T | null): void {
+    locateSessionMemoryCache = value;
+}
+
+export function clearLocateSessionCache(): void {
+    locateSessionMemoryCache = null;
+}

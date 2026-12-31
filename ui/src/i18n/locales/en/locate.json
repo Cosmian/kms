@@ -79,6 +79,9 @@
     },
     "workspace": {
         "quickFilterPlaceholder": "Filter loaded results by UID, type, algorithm, state…",
+        "filteredObjectsCount": "{{shown}} of {{total}} objects",
+        "loadingDetailsProgress": "Loading details: {{done}} / {{total}}",
+        "cancelLoadingDetails": "Cancel",
         "customizeColumns": "Columns",
         "doneCustomizingColumns": "Done",
         "resetColumns": "Reset columns",

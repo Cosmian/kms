@@ -10,6 +10,7 @@ import {
     type LocateColumnKey,
     type LocateColumnPrefs,
     MAX_LOCKED_COLUMNS,
+    getLocateSessionCache,
     isDefaultLocateColumnPrefs,
     loadLocateColumnPrefs,
     locateHasMore,
@@ -17,13 +18,14 @@ import {
     reorderUnlockedColumn,
     resetLocateColumnPrefs,
     saveLocateColumnPrefs,
+    setLocateSessionCache,
     toggleLockedColumn,
 } from "../../utils/locateColumns";
 import { getNoTTLVRequest, postNoTTLVRequest, sendKmipRequest } from "../../utils/utils";
 import * as wasm from "../../wasm/pkg";
 import { LocateDetailPanel, type LocateLifecycleHandlers } from "../locate/LocateDetailPanel";
 import { LocateLifecycleDialog, type PendingLifecycleDialog } from "../locate/LocateLifecycleDialog";
-import { LocateResultsTable } from "../locate/LocateResultsTable";
+import { LocateResultsTable, type TableQueryChangePayload } from "../locate/LocateResultsTable";
 import {
     type LocateObjectRow,
     type LocatePanelTab,
@@ -105,6 +107,20 @@ const LOCATE_ENRICH_DEFAULT_PAGE_SIZE = 50;
 const LOCATE_REQUEST_TIMEOUT_MS = 30_000;
 /** Identifiers asked per Locate request: the server returns at most 1000 per request. */
 const LOCATE_BATCH_SIZE = 1000;
+/** Minimum results container width required for the side-by-side Splitter (360 table + 320 panel). */
+const MIN_SPLITTER_RESULTS_WIDTH = 680;
+
+interface CachedLocateSession {
+    formValues: LocateFormData;
+    objects?: LocateObjectRow[];
+    result?: LocateResult;
+    canLoadMore: boolean;
+    quickFilter: string;
+    selectedUid: string | null;
+    activeTab: LocatePanelTab;
+    currentPage: number;
+    pageSize: number;
+}
 
 /** One Locate batch turned into table rows; `returned` counts the raw identifiers, the next offset step. */
 type LocateBatch = { rows: LocateObjectRow[]; returned: number; hasMore: boolean };
@@ -113,15 +129,16 @@ type LocateBatchFetcher = (offset: number) => Promise<LocateBatch>;
 const LocateForm: React.FC = () => {
     const { t } = useTranslation(["locate", "common"]);
     const NO_FILTER: AlgoOption = { value: "", label: t("noFilter") };
+    const initialSession = useMemo(() => getLocateSessionCache<CachedLocateSession>(), []);
     const [form] = Form.useForm<LocateFormData>();
     const [isLoading, setIsLoading] = useState(false);
-    const [result, setResult] = useState<LocateResult | undefined>(undefined);
+    const [result, setResult] = useState<LocateResult | undefined>(() => initialSession?.result);
     const [cryptoAlgorithms, setCryptoAlgorithms] = useState<AlgoOption[]>([]);
     const [keyFormatTypes, setKeyFormatTypes] = useState<AlgoOption[]>([]);
     const [objectTypes, setObjectTypes] = useState<AlgoOption[]>([]);
     const [objectStates, setObjectStates] = useState<AlgoOption[]>([]);
     type LocatedRow = LocateObjectRow;
-    const [objects, setObjects] = useState<LocatedRow[] | undefined>(undefined);
+    const [objects, setObjects] = useState<LocatedRow[] | undefined>(() => initialSession?.objects);
     const normalizeState = (s?: string) => (s || "").toLowerCase().replace(/\s+/g, "").replace(/-/g, "");
     const stateEnumToName = (v: unknown): string | undefined => {
         if (v == null) return undefined;
@@ -151,29 +168,57 @@ const LocateForm: React.FC = () => {
     const { serverUrl } = useAuth();
     const isFips = useOutletContext<LayoutOutletContext | undefined>()?.isFips ?? true;
     const screens = Grid.useBreakpoint();
-    const isDesktop = Boolean(screens.lg);
     const responseRef = useRef<HTMLDivElement>(null);
+    const resultsAreaRef = useRef<HTMLDivElement>(null);
+    const pendingSearchScrollRef = useRef(false);
 
     // Master-Detail workspace & column preferences state
     const [columnPrefs, setColumnPrefs] = useState<LocateColumnPrefs>(() => loadLocateColumnPrefs());
     const [customizingColumns, setCustomizingColumns] = useState(false);
-    const [quickFilter, setQuickFilter] = useState("");
+    const [quickFilter, setQuickFilter] = useState(() => initialSession?.quickFilter ?? "");
     const deferredQuickFilter = useDeferredValue(quickFilter);
-    const [currentPage, setCurrentPage] = useState(1);
-    const [pageSize, setPageSize] = useState(LOCATE_ENRICH_DEFAULT_PAGE_SIZE);
-    const [selectedUid, setSelectedUid] = useState<string | null>(null);
-    const [activeTab, setActiveTab] = useState<LocatePanelTab>("crypto");
+    const [currentPage, setCurrentPage] = useState(() => initialSession?.currentPage ?? 1);
+    const [pageSize, setPageSize] = useState(() => initialSession?.pageSize ?? LOCATE_ENRICH_DEFAULT_PAGE_SIZE);
+    const [selectedUid, setSelectedUid] = useState<string | null>(() => initialSession?.selectedUid ?? null);
+    const [activeTab, setActiveTab] = useState<LocatePanelTab>(() => initialSession?.activeTab ?? "crypto");
     const [panelVerb, setPanelVerb] = useState<CryptoVerb | undefined>(undefined);
     const [panelHandoff, setPanelHandoff] = useState<StudioHandoff | null>(null);
     const [refreshVersion, setRefreshVersion] = useState(0);
     const [pendingDialog, setPendingDialog] = useState<PendingLifecycleDialog | null>(null);
     const [rekeyNewUidBySource, setRekeyNewUidBySource] = useState<Record<string, string>>({});
+    const [hasColumnFilters, setHasColumnFilters] = useState(false);
+    const [tableFilteredCount, setTableFilteredCount] = useState<number | null>(null);
+    const [enrichProgress, setEnrichProgress] = useState<{ done: number; total: number } | null>(null);
+    const [measuredResultsWidth, setMeasuredResultsWidth] = useState<number>(0);
     const enrichAbortRef = useRef<AbortController | null>(null);
+    const objectsRef = useRef<LocatedRow[] | undefined>(objects);
+    objectsRef.current = objects;
 
     // How to fetch the next Locate batch of the current search, and from which offset.
     const nextBatchRef = useRef<{ fetchBatch: LocateBatchFetcher; offset: number } | undefined>(undefined);
-    const [canLoadMore, setCanLoadMore] = useState(false);
+    const [canLoadMore, setCanLoadMore] = useState(() => initialSession?.canLoadMore ?? false);
     const [isLoadingMore, setIsLoadingMore] = useState(false);
+
+    useEffect(() => {
+        if (initialSession?.formValues) {
+            form.setFieldsValue(initialSession.formValues);
+        }
+    }, [form, initialSession]);
+
+    useEffect(() => {
+        if (!objects && !result) return;
+        setLocateSessionCache<CachedLocateSession>({
+            formValues: form.getFieldsValue(true),
+            objects,
+            result,
+            canLoadMore,
+            quickFilter,
+            selectedUid,
+            activeTab,
+            currentPage,
+            pageSize,
+        });
+    }, [activeTab, canLoadMore, currentPage, form, objects, pageSize, quickFilter, result, selectedUid]);
 
     useEffect(() => {
         return () => {
@@ -181,11 +226,36 @@ const LocateForm: React.FC = () => {
         };
     }, []);
 
-    // Close detail panel on Escape when no AntD overlay (modal, popover, dropdown, select) is open.
+    useEffect(() => {
+        const el = resultsAreaRef.current;
+        if (!el) return;
+        const updateWidth = () => {
+            const w = el.getBoundingClientRect().width;
+            if (w > 0) setMeasuredResultsWidth(w);
+        };
+        updateWidth();
+        const ro = new ResizeObserver(updateWidth);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, [result]);
+
+    const effectiveResultsWidth =
+        measuredResultsWidth > 0 ? measuredResultsWidth : Math.max(0, window.innerWidth - (screens.lg ? 280 : 48));
+    const canFitSplit = effectiveResultsWidth >= MIN_SPLITTER_RESULTS_WIDTH;
+
+    // Close detail panel on Escape when focus is NOT in an editable field and no AntD overlay is open.
     useEffect(() => {
         if (!selectedUid) return;
         const onKeyDown = (e: KeyboardEvent) => {
             if (e.key !== "Escape") return;
+            const active = (e.target as Element | null) ?? document.activeElement;
+            if (
+                active instanceof HTMLInputElement ||
+                active instanceof HTMLTextAreaElement ||
+                (active instanceof HTMLElement && active.isContentEditable)
+            ) {
+                return;
+            }
             const openOverlay = document.querySelector(
                 ".ant-modal-wrap:not([style*='display: none']), .ant-popover:not(.ant-popover-hidden), .ant-dropdown:not(.ant-dropdown-hidden), .ant-select-dropdown:not(.ant-select-dropdown-hidden)",
             );
@@ -196,8 +266,10 @@ const LocateForm: React.FC = () => {
         return () => window.removeEventListener("keydown", onKeyDown);
     }, [selectedUid]);
 
+    // Scroll to results ONLY after a search completes, never after row actions (Archive, Activate, Revoke, etc.).
     useEffect(() => {
-        if (result && responseRef.current) {
+        if (result && pendingSearchScrollRef.current && responseRef.current) {
+            pendingSearchScrollRef.current = false;
             responseRef.current.scrollIntoView({ behavior: "smooth" });
         }
     }, [result]);
@@ -249,48 +321,81 @@ const LocateForm: React.FC = () => {
         return (parsed || {}) as Record<string, unknown>;
     };
 
-    const enrichVisibleRows = useCallback(
-        async (rows: LocatedRow[]): Promise<void> => {
-            const pending = rows.filter((row) => row.meta === undefined);
+    const enrichRowsWithProgress = useCallback(
+        async (targetRows: LocatedRow[], trackProgress: boolean): Promise<void> => {
+            const pending = targetRows.filter((row) => row.meta === undefined);
             if (pending.length === 0) return;
 
             enrichAbortRef.current?.abort();
             const controller = new AbortController();
             enrichAbortRef.current = controller;
+            if (trackProgress) {
+                setEnrichProgress({ done: 0, total: pending.length });
+            }
 
-            const enriched = await mapWithLocateConcurrency(
-                pending,
-                async (row) => {
-                    try {
-                        const request = wasm.get_attributes_ttlv_request(row.object_id);
-                        const response = await sendKmipRequest(request, serverUrl, {
-                            timeoutMs: LOCATE_REQUEST_TIMEOUT_MS,
-                            signal: controller.signal,
-                        });
-                        if (response && !controller.signal.aborted) {
-                            const meta = extractMeta(await wasm.parse_get_attributes_ttlv_response(response, getEnrichAttributeKeys()));
-                            return {
-                                ...row,
-                                attributes: { ObjectType: meta["object_type"] as string | undefined },
-                                state: stateEnumToName(meta["state"]) || row.state,
-                                meta,
-                            } as LocatedRow;
-                        }
-                    } catch (error) {
-                        if (!(error instanceof DOMException && error.name === "AbortError")) {
-                            console.error(`Error fetching Get for ${row.object_id}:`, error);
-                        }
+            let completed = 0;
+            try {
+                for (let idx = 0; idx < pending.length; idx += 8) {
+                    if (controller.signal.aborted) break;
+                    const slice = pending.slice(idx, idx + 8);
+                    const batch = await mapWithLocateConcurrency(
+                        slice,
+                        async (row) => {
+                            try {
+                                const request = wasm.get_attributes_ttlv_request(row.object_id);
+                                const response = await sendKmipRequest(request, serverUrl, {
+                                    timeoutMs: LOCATE_REQUEST_TIMEOUT_MS,
+                                    signal: controller.signal,
+                                });
+                                if (response && !controller.signal.aborted) {
+                                    const meta = extractMeta(
+                                        await wasm.parse_get_attributes_ttlv_response(response, getEnrichAttributeKeys()),
+                                    );
+                                    return {
+                                        ...row,
+                                        attributes: { ObjectType: meta["object_type"] as string | undefined },
+                                        state: stateEnumToName(meta["state"]) || row.state,
+                                        meta,
+                                    } as LocatedRow;
+                                }
+                            } catch (error) {
+                                if (!(error instanceof DOMException && error.name === "AbortError")) {
+                                    console.error(`Error fetching Get for ${row.object_id}:`, error);
+                                }
+                            }
+                            return row;
+                        },
+                        controller.signal,
+                    );
+                    if (controller.signal.aborted || batch.length === 0) break;
+                    completed += batch.length;
+                    const byId = new Map(batch.map((row) => [row.object_id, row]));
+                    setObjects((current) => current?.map((row) => byId.get(row.object_id) || row));
+                    if (trackProgress) {
+                        setEnrichProgress({ done: completed, total: pending.length });
                     }
-                    return row;
-                },
-                controller.signal,
-            );
-            if (controller.signal.aborted || enriched.length === 0) return;
-            const byId = new Map(enriched.map((row) => [row.object_id, row]));
-            setObjects((current) => current?.map((row) => byId.get(row.object_id) || row));
+                }
+            } finally {
+                if (enrichAbortRef.current === controller) {
+                    setEnrichProgress(null);
+                }
+            }
         },
         [serverUrl],
     );
+
+    const enrichVisibleRows = useCallback(
+        async (rows: LocatedRow[]): Promise<void> => {
+            await enrichRowsWithProgress(rows, false);
+        },
+        [enrichRowsWithProgress],
+    );
+
+    const requestFullEnrichIfNeeded = useCallback(() => {
+        const list = objectsRef.current;
+        if (!list || !list.some((r) => r.meta === undefined)) return;
+        void enrichRowsWithProgress(list, true);
+    }, [enrichRowsWithProgress]);
 
     // Utility: build state lookup from /access/owned
     const getOwnedStateMap = async (serverUrl: string): Promise<Map<string, string>> => {
@@ -390,11 +495,15 @@ const LocateForm: React.FC = () => {
 
     const onFinish = async (values: LocateFormData) => {
         enrichAbortRef.current?.abort();
+        setEnrichProgress(null);
+        pendingSearchScrollRef.current = true;
         setIsLoading(true);
         setResult(undefined);
         setObjects(undefined);
         setSelectedUid(null);
         setCurrentPage(1);
+        setHasColumnFilters(false);
+        setTableFilteredCount(null);
         nextBatchRef.current = undefined;
         setCanLoadMore(false);
         try {
@@ -872,14 +981,22 @@ const LocateForm: React.FC = () => {
         [handleRefreshRow, objects, selectedRow],
     );
 
-    const handlePageChange = useCallback(
-        (nextPage: number, nextPageSize: number) => {
-            setCurrentPage(nextPage);
-            setPageSize(nextPageSize);
-            const start = (nextPage - 1) * nextPageSize;
-            void enrichVisibleRows(filteredRows.slice(start, start + nextPageSize));
+    const handleTableQueryChange = useCallback(
+        (payload: TableQueryChangePayload) => {
+            setCurrentPage(payload.page);
+            setPageSize(payload.pageSize);
+            setHasColumnFilters(payload.hasColumnFilters);
+            setTableFilteredCount(payload.hasColumnFilters ? payload.totalFiltered : null);
+            if (payload.hasColumnFilters || payload.hasAttributeSort) {
+                const list = objectsRef.current;
+                if (list && list.some((r) => r.meta === undefined)) {
+                    void enrichRowsWithProgress(list, true);
+                    return;
+                }
+            }
+            void enrichVisibleRows(payload.visibleRows);
         },
-        [enrichVisibleRows, filteredRows],
+        [enrichRowsWithProgress, enrichVisibleRows],
     );
 
     const handleToggleLockColumn = useCallback(
@@ -1019,11 +1136,18 @@ const LocateForm: React.FC = () => {
             {result && (
                 <div ref={responseRef} data-testid="response-output">
                     <Card title={t("responseTitle")}>
-                        <div className="space-y-4">
+                        <div ref={resultsAreaRef} className="space-y-4">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="space-y-0.5">
-                                    <div className="font-bold">
-                                        {result.kind === "located" ? t("objectsLocated", { count: result.count }) : result.text}
+                                    <div className="font-bold" role="status" data-testid="locate-count-summary">
+                                        {result.kind === "located"
+                                            ? quickFilter.trim() !== "" || hasColumnFilters
+                                                ? t("workspace.filteredObjectsCount", {
+                                                      shown: tableFilteredCount ?? filteredRows.length,
+                                                      total: objects?.length ?? result.count,
+                                                  })
+                                                : t("objectsLocated", { count: result.count })
+                                            : result.text}
                                     </div>
                                     {(objects?.length ?? 0) > 0 && (
                                         <div className="text-xs text-gray-500 dark:text-gray-400">{t("workspace.clickRowHint")}</div>
@@ -1032,14 +1156,38 @@ const LocateForm: React.FC = () => {
 
                                 {(objects?.length ?? 0) > 0 && (
                                     <div className="flex flex-wrap items-center gap-2">
+                                        {enrichProgress && (
+                                            <Space size={6} data-testid="locate-enrich-progress">
+                                                <span className="text-xs text-gray-500 dark:text-gray-400">
+                                                    {t("workspace.loadingDetailsProgress", enrichProgress)}
+                                                </span>
+                                                <Button
+                                                    size="small"
+                                                    type="link"
+                                                    className="p-0 h-auto"
+                                                    data-testid="locate-cancel-enrich-btn"
+                                                    onClick={() => {
+                                                        enrichAbortRef.current?.abort();
+                                                        setEnrichProgress(null);
+                                                    }}
+                                                >
+                                                    {t("workspace.cancelLoadingDetails")}
+                                                </Button>
+                                            </Space>
+                                        )}
                                         <Input.Search
                                             allowClear
                                             size="small"
                                             className="w-64 max-w-full"
+                                            aria-label={t("workspace.quickFilterPlaceholder")}
                                             value={quickFilter}
                                             onChange={(e) => {
-                                                setQuickFilter(e.target.value);
+                                                const val = e.target.value;
+                                                setQuickFilter(val);
                                                 setCurrentPage(1);
+                                                if (val.trim()) {
+                                                    requestFullEnrichIfNeeded();
+                                                }
                                             }}
                                             placeholder={t("workspace.quickFilterPlaceholder")}
                                             data-testid="locate-quick-filter"
@@ -1091,72 +1239,68 @@ const LocateForm: React.FC = () => {
                                 </Space>
                             )}
 
-                            {isDesktop && selectedRow ? (
-                                <div data-testid="locate-splitter">
-                                    <Splitter>
-                                        <Splitter.Panel min={360}>
-                                            <div className="pr-3">
-                                                <LocateResultsTable
-                                                    rows={filteredRows}
-                                                    selectedUid={selectedUid}
-                                                    columnPrefs={columnPrefs}
-                                                    customizingColumns={customizingColumns}
+                            <div data-testid={canFitSplit && selectedRow ? "locate-splitter" : undefined}>
+                                <Splitter>
+                                    <Splitter.Panel min={360}>
+                                        <div className={canFitSplit && selectedRow ? "pr-3" : ""}>
+                                            <LocateResultsTable
+                                                rows={filteredRows}
+                                                selectedUid={selectedUid}
+                                                columnPrefs={columnPrefs}
+                                                customizingColumns={customizingColumns}
+                                                isFips={isFips}
+                                                splitPanelOpen={Boolean(canFitSplit && selectedRow)}
+                                                availableTableWidth={
+                                                    canFitSplit && selectedRow
+                                                        ? Math.round(effectiveResultsWidth * 0.58)
+                                                        : Math.round(effectiveResultsWidth)
+                                                }
+                                                objectTypeOptions={objectTypes}
+                                                keyFormatOptions={keyFormatTypes}
+                                                currentPage={currentPage}
+                                                pageSize={pageSize}
+                                                onTableQueryChange={handleTableQueryChange}
+                                                onRequestFullEnrich={requestFullEnrichIfNeeded}
+                                                onSelectRow={handleSelectRow}
+                                                onToggleLockColumn={handleToggleLockColumn}
+                                                onReorderColumn={handleReorderColumn}
+                                                lifecycle={lifecycleHandlers}
+                                                onFeedback={(msg) => setResult({ kind: "error", text: msg })}
+                                            />
+                                        </div>
+                                    </Splitter.Panel>
+                                    {canFitSplit && selectedRow && (
+                                        <Splitter.Panel defaultSize="42%" min={320} max={520} className="kms-locate-detail-side">
+                                            <div className="kms-locate-detail-sticky">
+                                                <LocateDetailPanel
+                                                    key={selectedRow.object_id}
+                                                    row={selectedRow}
+                                                    activeTab={activeTab}
+                                                    onTabChange={setActiveTab}
+                                                    onClose={() => setSelectedUid(null)}
+                                                    serverUrl={serverUrl}
                                                     isFips={isFips}
-                                                    currentPage={currentPage}
-                                                    pageSize={pageSize}
-                                                    onPageChange={handlePageChange}
-                                                    onSelectRow={handleSelectRow}
-                                                    onToggleLockColumn={handleToggleLockColumn}
-                                                    onReorderColumn={handleReorderColumn}
+                                                    panelVerb={panelVerb}
+                                                    onVerbChange={setPanelVerb}
+                                                    panelHandoff={panelHandoff}
+                                                    onRoundTrip={handleRoundTrip}
+                                                    onInspectUid={handleInspectUid}
                                                     lifecycle={lifecycleHandlers}
-                                                    onFeedback={(msg) => setResult({ kind: "error", text: msg })}
+                                                    refreshVersion={refreshVersion}
+                                                    rekeyNewUid={rekeyNewUidBySource[selectedRow.object_id] ?? null}
                                                 />
                                             </div>
                                         </Splitter.Panel>
-                                        <Splitter.Panel defaultSize="42%" min={320} max={520}>
-                                            <LocateDetailPanel
-                                                key={selectedRow.object_id}
-                                                row={selectedRow}
-                                                activeTab={activeTab}
-                                                onTabChange={setActiveTab}
-                                                onClose={() => setSelectedUid(null)}
-                                                serverUrl={serverUrl}
-                                                isFips={isFips}
-                                                panelVerb={panelVerb}
-                                                onVerbChange={setPanelVerb}
-                                                panelHandoff={panelHandoff}
-                                                onRoundTrip={handleRoundTrip}
-                                                onInspectUid={handleInspectUid}
-                                                lifecycle={lifecycleHandlers}
-                                                refreshVersion={refreshVersion}
-                                                rekeyNewUid={rekeyNewUidBySource[selectedRow.object_id] ?? null}
-                                            />
-                                        </Splitter.Panel>
-                                    </Splitter>
-                                </div>
-                            ) : (
-                                <>
-                                    <LocateResultsTable
-                                        rows={filteredRows}
-                                        selectedUid={selectedUid}
-                                        columnPrefs={columnPrefs}
-                                        customizingColumns={customizingColumns}
-                                        isFips={isFips}
-                                        currentPage={currentPage}
-                                        pageSize={pageSize}
-                                        onPageChange={handlePageChange}
-                                        onSelectRow={handleSelectRow}
-                                        onToggleLockColumn={handleToggleLockColumn}
-                                        onReorderColumn={handleReorderColumn}
-                                        lifecycle={lifecycleHandlers}
-                                        onFeedback={(msg) => setResult({ kind: "error", text: msg })}
-                                    />
+                                    )}
+                                </Splitter>
+
+                                {!canFitSplit && (
                                     <Drawer
-                                        open={!isDesktop && selectedRow !== null}
+                                        open={selectedRow !== null}
                                         onClose={() => setSelectedUid(null)}
                                         closable={false}
                                         width={490}
-                                        destroyOnClose={false}
+                                        title={selectedRow?.object_id}
                                     >
                                         {selectedRow && (
                                             <LocateDetailPanel
@@ -1178,8 +1322,8 @@ const LocateForm: React.FC = () => {
                                             />
                                         )}
                                     </Drawer>
-                                </>
-                            )}
+                                )}
+                            </div>
                             <LocateLifecycleDialog
                                 dialog={pendingDialog}
                                 onClose={() => setPendingDialog(null)}

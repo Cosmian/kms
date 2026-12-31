@@ -54,7 +54,7 @@ const DraggableHeaderCell: React.FC<DraggableHeaderCellProps> = ({
                 onClick?.(e);
             }}
             onKeyDown={(e) => {
-                if (customizing && (e.key === "Enter" || e.key === " ")) {
+                if (customizing && !(e.target instanceof HTMLButtonElement) && (e.key === "Enter" || e.key === " ")) {
                     e.preventDefault();
                     e.stopPropagation();
                     return;
@@ -104,15 +104,31 @@ const COLUMN_WIDTHS: Record<LocateColumnKey, number> = {
     date: 185,
 };
 
+const COMPACT_UID_WIDTH = 145;
+
+export interface TableQueryChangePayload {
+    page: number;
+    pageSize: number;
+    hasColumnFilters: boolean;
+    hasAttributeSort: boolean;
+    visibleRows: LocateObjectRow[];
+    totalFiltered: number;
+}
+
 interface LocateResultsTableProps {
     rows: LocateObjectRow[];
     selectedUid: string | null;
     columnPrefs: LocateColumnPrefs;
     customizingColumns: boolean;
     isFips: boolean;
+    splitPanelOpen: boolean;
+    availableTableWidth: number;
+    objectTypeOptions: { value: string; label: string }[];
+    keyFormatOptions: { value: string; label: string }[];
     currentPage: number;
     pageSize: number;
-    onPageChange: (page: number, pageSize: number) => void;
+    onTableQueryChange: (payload: TableQueryChangePayload) => void;
+    onRequestFullEnrich: () => void;
     onSelectRow: (row: LocateObjectRow, tab?: LocatePanelTab) => void;
     onToggleLockColumn: (key: LocateColumnKey) => void;
     onReorderColumn: (sourceKey: LocateColumnKey | null, targetKey: LocateColumnKey) => void;
@@ -126,9 +142,14 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
     columnPrefs,
     customizingColumns,
     isFips,
+    splitPanelOpen,
+    availableTableWidth,
+    objectTypeOptions,
+    keyFormatOptions,
     currentPage,
     pageSize,
-    onPageChange,
+    onTableQueryChange,
+    onRequestFullEnrich,
     onSelectRow,
     onToggleLockColumn,
     onReorderColumn,
@@ -141,6 +162,23 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
     const contextAnchorRef = useRef<HTMLDivElement | null>(null);
     const [contextRow, setContextRow] = useState<LocateObjectRow | null>(null);
     const [contextOpen, setContextOpen] = useState(false);
+
+    const openContextMenuAt = useCallback((x: number, y: number, record: LocateObjectRow, focusFirstItem = false) => {
+        if (contextAnchorRef.current) {
+            contextAnchorRef.current.style.setProperty("left", `${x}px`);
+            contextAnchorRef.current.style.setProperty("top", `${y}px`);
+        }
+        setContextRow(record);
+        setContextOpen(true);
+        if (focusFirstItem) {
+            setTimeout(() => {
+                const first = document.querySelector<HTMLElement>(
+                    ".ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-item:not(.ant-dropdown-menu-item-disabled)",
+                );
+                first?.focus();
+            }, 0);
+        }
+    }, []);
 
     const pickBestDate = useCallback(
         (m?: Record<string, unknown>): { ts?: number; label?: string; rotated?: boolean } => {
@@ -203,14 +241,31 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
 
     const baseColumnDefs = useMemo((): Record<LocateColumnKey, TableColumnsType<LocateObjectRow>[number]> => {
         const naLabel = t("common:na");
-        const distinctTypes = Array.from(new Set(rows.map((o) => o.attributes?.ObjectType || naLabel)));
+        const loadingCell = (
+            <span className="text-gray-400" data-testid="locate-cell-loading">
+                …
+            </span>
+        );
+        const typeFilterItems =
+            objectTypeOptions.length > 0
+                ? [...objectTypeOptions.map((o) => ({ text: o.label, value: o.value })), { text: naLabel, value: naLabel }]
+                : Array.from(new Set(rows.map((o) => o.attributes?.ObjectType || naLabel))).map((v) => ({ text: v, value: v }));
         const distinctAlgos = Array.from(
             new Set(rows.map((o) => o.meta?.cryptographic_algorithm as string | undefined).filter((v): v is string => Boolean(v))),
         );
-        const distinctFormats = Array.from(
-            new Set(rows.map((o) => o.attributes?.KeyFormatType ?? (o.meta?.key_format_type as string | undefined) ?? naLabel)),
-        );
+        const formatFilterItems =
+            keyFormatOptions.length > 0
+                ? [...keyFormatOptions.map((o) => ({ text: o.label, value: o.value })), { text: naLabel, value: naLabel }]
+                : Array.from(
+                      new Set(rows.map((o) => o.attributes?.KeyFormatType ?? (o.meta?.key_format_type as string | undefined) ?? naLabel)),
+                  ).map((v) => ({ text: v, value: v }));
         const distinctStates = Array.from(new Set(rows.map((o) => o.state ?? "Unknown")));
+        const filterDropdownHandler = {
+            onOpenChange: (open: boolean) => {
+                if (open) onRequestFullEnrich();
+            },
+        };
+        const normalizeKft = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, "");
 
         return {
             object_id: {
@@ -218,26 +273,47 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                 dataIndex: "object_id",
                 key: "object_id",
                 sorter: customizingColumns ? false : (a, b) => a.object_id.localeCompare(b.object_id),
-                render: (v: string) => (
-                    <span className="font-mono text-xs break-all" title={v}>
+                render: (v: string, r) => (
+                    <button
+                        type="button"
+                        data-testid="locate-uid-btn"
+                        title={v}
+                        className={`font-mono text-xs text-left bg-transparent border-0 p-0 text-inherit hover:underline cursor-pointer ${
+                            r.object_id === selectedUid ? "font-semibold" : ""
+                        } ${splitPanelOpen ? "truncate max-w-[125px] inline-block align-bottom" : "break-all"}`.trim()}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectRow(r);
+                        }}
+                        onKeyDown={(e) => {
+                            if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                openContextMenuAt(rect.left + 12, rect.bottom + 4, r, true);
+                            }
+                        }}
+                    >
                         {v}
-                    </span>
+                    </button>
                 ),
             },
             object_type: {
                 title: renderHeaderTitle("object_type", t("colType")),
                 key: "object_type",
-                filters: customizingColumns ? undefined : distinctTypes.map((v) => ({ text: v, value: v })),
+                filters: customizingColumns ? undefined : typeFilterItems,
+                filterDropdownProps: filterDropdownHandler,
                 onFilter: (val, rec) => (rec.attributes?.ObjectType || naLabel) === val,
                 sorter: customizingColumns
                     ? false
                     : (a, b) => (a.attributes?.ObjectType ?? "").localeCompare(b.attributes?.ObjectType ?? ""),
-                render: (_, r) => r.attributes?.ObjectType || naLabel,
+                render: (_, r) => r.attributes?.ObjectType || (r.meta === undefined ? loadingCell : naLabel),
             },
             cryptographic_algorithm: {
                 title: renderHeaderTitle("cryptographic_algorithm", t("colAlgorithm")),
                 key: "cryptographic_algorithm",
                 filters: customizingColumns ? undefined : distinctAlgos.map((v) => ({ text: v, value: v })),
+                filterDropdownProps: filterDropdownHandler,
                 onFilter: (val, rec) => rec.meta?.cryptographic_algorithm === val,
                 sorter: customizingColumns
                     ? false
@@ -245,7 +321,7 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                           ((a.meta?.cryptographic_algorithm as string | undefined) ?? "").localeCompare(
                               (b.meta?.cryptographic_algorithm as string | undefined) ?? "",
                           ),
-                render: (_, r) => (r.meta?.cryptographic_algorithm as string | undefined) || naLabel,
+                render: (_, r) => (r.meta?.cryptographic_algorithm as string | undefined) || (r.meta === undefined ? loadingCell : naLabel),
             },
             cryptographic_length: {
                 title: renderHeaderTitle("cryptographic_length", t("colLength")),
@@ -257,21 +333,30 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                           ((b.meta?.cryptographic_length as number | undefined) ?? -1),
                 render: (_, r) => {
                     const len = r.meta?.cryptographic_length as number | undefined;
-                    return len != null ? t("bits", { len }) : naLabel;
+                    if (len != null) return t("bits", { len });
+                    return r.meta === undefined ? loadingCell : naLabel;
                 },
             },
             key_format_type: {
                 title: renderHeaderTitle("key_format_type", t("colFormat")),
                 key: "key_format_type",
-                filters: customizingColumns ? undefined : distinctFormats.map((v) => ({ text: v, value: v })),
-                onFilter: (val, rec) => (rec.attributes?.KeyFormatType ?? rec.meta?.key_format_type ?? naLabel) === val,
+                filters: customizingColumns ? undefined : formatFilterItems,
+                filterDropdownProps: filterDropdownHandler,
+                onFilter: (val, rec) => {
+                    const kft = rec.attributes?.KeyFormatType ?? (rec.meta?.key_format_type as string | undefined);
+                    if (val === naLabel) return !kft;
+                    return kft ? normalizeKft(kft) === normalizeKft(String(val)) : false;
+                },
                 sorter: customizingColumns
                     ? false
                     : (a, b) =>
                           (a.attributes?.KeyFormatType ?? (a.meta?.key_format_type as string | undefined) ?? "").localeCompare(
                               b.attributes?.KeyFormatType ?? (b.meta?.key_format_type as string | undefined) ?? "",
                           ),
-                render: (_, r) => r.attributes?.KeyFormatType ?? (r.meta?.key_format_type as string | undefined) ?? naLabel,
+                render: (_, r) =>
+                    r.attributes?.KeyFormatType ??
+                    (r.meta?.key_format_type as string | undefined) ??
+                    (r.meta === undefined ? loadingCell : naLabel),
             },
             state: {
                 title: renderHeaderTitle("state", t("common:state")),
@@ -322,17 +407,38 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                 },
             },
         };
-    }, [customizingColumns, pickBestDate, renderHeaderTitle, rows, t]);
+    }, [
+        customizingColumns,
+        keyFormatOptions,
+        objectTypeOptions,
+        onRequestFullEnrich,
+        openContextMenuAt,
+        onSelectRow,
+        pickBestDate,
+        renderHeaderTitle,
+        rows,
+        selectedUid,
+        splitPanelOpen,
+        t,
+    ]);
 
     const columns: TableColumnsType<LocateObjectRow> = useMemo(() => {
+        const displayOrder: LocateColumnKey[] = splitPanelOpen
+            ? ["object_id", "state", ...columnPrefs.order.filter((k) => k !== "object_id" && k !== "state")]
+            : columnPrefs.order;
+        const widthOf = (colKey: LocateColumnKey) => (colKey === "object_id" && splitPanelOpen ? COMPACT_UID_WIDTH : COLUMN_WIDTHS[colKey]);
         const hasExtraLocked = columnPrefs.locked.length > 1;
-        return columnPrefs.order.map((colKey) => {
+        const lockedWidthSum = columnPrefs.locked.reduce((acc, k) => acc + widthOf(k), 0);
+        const releaseExtraPins = availableTableWidth > 0 && lockedWidthSum > availableTableWidth * 0.5;
+
+        return displayOrder.map((colKey) => {
             const base = baseColumnDefs[colKey];
             const isLocked = columnPrefs.locked.includes(colKey);
+            const shouldPinLeft = hasExtraLocked && isLocked && (!releaseExtraPins || colKey === "object_id");
             return {
                 ...base,
-                width: COLUMN_WIDTHS[colKey],
-                fixed: hasExtraLocked && isLocked ? "left" : undefined,
+                width: widthOf(colKey),
+                fixed: shouldPinLeft ? "left" : undefined,
                 onHeaderCell: () =>
                     ({
                         columnKey: colKey,
@@ -348,7 +454,7 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                     }) as React.ThHTMLAttributes<HTMLTableCellElement>,
             };
         });
-    }, [baseColumnDefs, columnPrefs.locked, columnPrefs.order, customizingColumns, onReorderColumn]);
+    }, [availableTableWidth, baseColumnDefs, columnPrefs.locked, columnPrefs.order, customizingColumns, onReorderColumn, splitPanelOpen]);
 
     // Perf Guard #2: single page-level controlled Dropdown menu computed only for the right-clicked row.
     const contextMenuItems: MenuProps["items"] = useMemo(() => {
@@ -495,9 +601,8 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
             pageSize,
             showSizeChanger: true,
             pageSizeOptions: [50, 100, 500, 1000],
-            onChange: onPageChange,
         }),
-        [currentPage, onPageChange, pageSize],
+        [currentPage, pageSize],
     );
 
     return (
@@ -520,17 +625,29 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                 rowKey="object_id"
                 scroll={{ x: "max-content" }}
                 pagination={paginationConfig}
+                onChange={(pagination, filters, sorter, extra) => {
+                    const nextPage = pagination.current || 1;
+                    const nextSize = pagination.pageSize || pageSize;
+                    const hasColumnFilters = Object.values(filters).some((v) => Array.isArray(v) && v.length > 0);
+                    const sortArr = Array.isArray(sorter) ? sorter : [sorter];
+                    const hasAttributeSort = sortArr.some((s) => Boolean(s?.order && s?.columnKey && s.columnKey !== "object_id"));
+                    const start = (nextPage - 1) * nextSize;
+                    onTableQueryChange({
+                        page: nextPage,
+                        pageSize: nextSize,
+                        hasColumnFilters,
+                        hasAttributeSort,
+                        visibleRows: extra.currentDataSource.slice(start, start + nextSize),
+                        totalFiltered: extra.currentDataSource.length,
+                    });
+                }}
                 rowClassName={(record) => `cursor-pointer ${record.object_id === selectedUid ? "kms-locate-selected-row" : ""}`.trim()}
                 onRow={(record) => ({
+                    "aria-selected": record.object_id === selectedUid,
                     onClick: () => onSelectRow(record),
                     onContextMenu: (e) => {
                         e.preventDefault();
-                        if (contextAnchorRef.current) {
-                            contextAnchorRef.current.style.setProperty("left", `${e.clientX}px`);
-                            contextAnchorRef.current.style.setProperty("top", `${e.clientY}px`);
-                        }
-                        setContextRow(record);
-                        setContextOpen(true);
+                        openContextMenuAt(e.clientX, e.clientY, record, false);
                     },
                 })}
             />
