@@ -108,12 +108,15 @@ const COLUMN_WIDTHS: Record<LocateColumnKey, number> = {
 
 const COMPACT_UID_WIDTH = 145;
 
+export type UidSortOrder = "ascend" | "descend" | null;
+
 export interface TableQueryChangePayload {
     page: number;
     pageSize: number;
     hasColumnFilters: boolean;
     columnFilters: ActiveColumnFilters;
     hasAttributeSort: boolean;
+    uidSortOrder: UidSortOrder;
     visibleRows: LocateObjectRow[];
 }
 
@@ -652,6 +655,9 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                     const hasColumnFilters = Object.values(filters).some((v) => Array.isArray(v) && v.length > 0);
                     const sortArr = Array.isArray(sorter) ? sorter : [sorter];
                     const hasAttributeSort = sortArr.some((s) => Boolean(s?.order && s?.columnKey && s.columnKey !== "object_id"));
+                    const uidSorter = sortArr.find((s) => (s?.columnKey ?? s?.field) === "object_id");
+                    const uidSortOrder: UidSortOrder =
+                        uidSorter?.order === "ascend" || uidSorter?.order === "descend" ? uidSorter.order : null;
                     const start = (nextPage - 1) * nextSize;
                     onTableQueryChange({
                         page: nextPage,
@@ -659,6 +665,7 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                         hasColumnFilters,
                         columnFilters: filters as ActiveColumnFilters,
                         hasAttributeSort,
+                        uidSortOrder,
                         visibleRows: extra.currentDataSource.slice(start, start + nextSize),
                     });
                 }}

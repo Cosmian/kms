@@ -25,7 +25,7 @@ import { getNoTTLVRequest, postNoTTLVRequest, sendKmipRequest } from "../../util
 import * as wasm from "../../wasm/pkg";
 import { LocateDetailPanel, type LocateLifecycleHandlers } from "../locate/LocateDetailPanel";
 import { LocateLifecycleDialog, type PendingLifecycleDialog } from "../locate/LocateLifecycleDialog";
-import { LocateResultsTable, type TableQueryChangePayload } from "../locate/LocateResultsTable";
+import { LocateResultsTable, type TableQueryChangePayload, type UidSortOrder } from "../locate/LocateResultsTable";
 import {
     type ActiveColumnFilters,
     type LocateObjectRow,
@@ -115,7 +115,8 @@ const MIN_SPLITTER_RESULTS_WIDTH = 680;
 interface CachedLocateSession {
     hasSearched: boolean;
     loadedBatches: number;
-    formValues: LocateFormData;
+    submittedValues: LocateFormData;
+    draftFormValues: LocateFormData;
     objects?: LocateObjectRow[];
     result?: LocateResult;
     canLoadMore: boolean;
@@ -193,10 +194,15 @@ const LocateForm: React.FC = () => {
     const [hasColumnFilters, setHasColumnFilters] = useState(false);
     const [activeColumnFilters, setActiveColumnFilters] = useState<ActiveColumnFilters>({});
     const [hasAttributeSort, setHasAttributeSort] = useState(false);
+    const [uidSortOrder, setUidSortOrder] = useState<UidSortOrder>(null);
     const [enrichProgress, setEnrichProgress] = useState<{ done: number; total: number } | null>(null);
     const [measuredResultsWidth, setMeasuredResultsWidth] = useState<number>(0);
     const [hasSearched, setHasSearched] = useState(() => Boolean(initialSession?.hasSearched));
     const [loadedBatches, setLoadedBatches] = useState(() => initialSession?.loadedBatches ?? 1);
+    const [submittedValues, setSubmittedValues] = useState<LocateFormData>(() => initialSession?.submittedValues ?? {});
+    const [draftFormValues, setDraftFormValues] = useState<LocateFormData>(
+        () => initialSession?.draftFormValues ?? initialSession?.submittedValues ?? {},
+    );
     const enrichAbortRef = useRef<AbortController | null>(null);
     const fullEnrichRunningRef = useRef(false);
     const didAutoRestoreRef = useRef(false);
@@ -207,6 +213,16 @@ const LocateForm: React.FC = () => {
     currentPageRef.current = currentPage;
     const pageSizeRef = useRef(pageSize);
     pageSizeRef.current = pageSize;
+    const quickFilterRef = useRef(quickFilter);
+    quickFilterRef.current = quickFilter;
+    const hasColumnFiltersRef = useRef(hasColumnFilters);
+    hasColumnFiltersRef.current = hasColumnFilters;
+    const hasAttributeSortRef = useRef(hasAttributeSort);
+    hasAttributeSortRef.current = hasAttributeSort;
+    const uidSortOrderRef = useRef<UidSortOrder>(uidSortOrder);
+    uidSortOrderRef.current = uidSortOrder;
+    const selectedUidRef = useRef<string | null>(selectedUid);
+    selectedUidRef.current = selectedUid;
 
     // How to fetch the next Locate batch of the current search, and from which offset.
     const nextBatchRef = useRef<{ fetchBatch: LocateBatchFetcher; offset: number } | undefined>(undefined);
@@ -214,8 +230,9 @@ const LocateForm: React.FC = () => {
     const [isLoadingMore, setIsLoadingMore] = useState(false);
 
     useEffect(() => {
-        if (initialSession?.formValues) {
-            form.setFieldsValue(initialSession.formValues);
+        const toRestore = initialSession?.draftFormValues ?? initialSession?.submittedValues;
+        if (toRestore) {
+            form.setFieldsValue(toRestore);
         }
     }, [form, initialSession]);
 
@@ -224,7 +241,8 @@ const LocateForm: React.FC = () => {
         setLocateSessionCache<CachedLocateSession>({
             hasSearched,
             loadedBatches,
-            formValues: form.getFieldsValue(true),
+            submittedValues,
+            draftFormValues,
             objects,
             result,
             canLoadMore,
@@ -234,7 +252,20 @@ const LocateForm: React.FC = () => {
             currentPage,
             pageSize,
         });
-    }, [activeTab, canLoadMore, currentPage, form, hasSearched, loadedBatches, objects, pageSize, quickFilter, result, selectedUid]);
+    }, [
+        activeTab,
+        canLoadMore,
+        currentPage,
+        draftFormValues,
+        hasSearched,
+        loadedBatches,
+        objects,
+        pageSize,
+        quickFilter,
+        result,
+        selectedUid,
+        submittedValues,
+    ]);
 
     useEffect(() => {
         return () => {
@@ -498,6 +529,17 @@ const LocateForm: React.FC = () => {
         return { rows, nextOffset, hasMore, countBatches };
     };
 
+    const sliceVisiblePage = (rows: LocatedRow[], page: number, size: number, sortOrder: UidSortOrder): LocatedRow[] => {
+        const ordered =
+            sortOrder === "ascend"
+                ? [...rows].sort((a, b) => a.object_id.localeCompare(b.object_id))
+                : sortOrder === "descend"
+                  ? [...rows].sort((a, b) => b.object_id.localeCompare(a.object_id))
+                  : rows;
+        const start = (page - 1) * size;
+        return ordered.slice(start, start + size);
+    };
+
     const commitLocatedList = (
         rows: LocateObjectRow[],
         opts: {
@@ -517,26 +559,27 @@ const LocateForm: React.FC = () => {
         setObjects(rows);
         setResult({ kind: "located", count: rows.length });
 
-        const targetSize = opts.restore?.pageSize ?? pageSizeRef.current;
+        // Use current live page/filter/sort/selection so actions taken while return-refresh is in flight are preserved (T3).
+        const targetSize = pageSizeRef.current;
         const maxPage = Math.max(1, Math.ceil(rows.length / targetSize));
-        const desiredPage = opts.restore?.currentPage ?? 1;
+        const desiredPage = opts.restore ? currentPageRef.current : 1;
         const clampedPage = Math.min(desiredPage, maxPage);
         if (clampedPage !== currentPageRef.current) {
             currentPageRef.current = clampedPage;
             setCurrentPage(clampedPage);
         }
 
-        if (opts.restore?.selectedUid && !rows.some((r) => r.object_id === opts.restore?.selectedUid)) {
+        const liveSelectedUid = selectedUidRef.current;
+        if (opts.restore && liveSelectedUid && !rows.some((r) => r.object_id === liveSelectedUid)) {
+            selectedUidRef.current = null;
             setSelectedUid(null);
         }
 
-        const activeFilter = (opts.restore?.quickFilter ?? quickFilter).trim();
-        if (activeFilter !== "") {
+        if (quickFilterRef.current.trim() !== "" || hasColumnFiltersRef.current || hasAttributeSortRef.current) {
             void enrichRowsWithProgress(rows, true);
         } else {
-            const start = (clampedPage - 1) * targetSize;
-            const pageSlice = rows.slice(start, start + targetSize);
-            const selectedRowInList = opts.restore?.selectedUid ? rows.find((r) => r.object_id === opts.restore?.selectedUid) : undefined;
+            const pageSlice = sliceVisiblePage(rows, clampedPage, targetSize, uidSortOrderRef.current);
+            const selectedRowInList = liveSelectedUid ? rows.find((r) => r.object_id === liveSelectedUid) : undefined;
             const toEnrich =
                 selectedRowInList && !pageSlice.some((r) => r.object_id === selectedRowInList.object_id)
                     ? [selectedRowInList, ...pageSlice]
@@ -568,14 +611,11 @@ const LocateForm: React.FC = () => {
                 return [...base, ...batch.rows.filter((r) => !seen.has(r.object_id))];
             });
             setResult({ kind: "located", count: mergedNow.length });
-            // Enrich newly appended rows on active filter/sort (R5), or enrich the currently visible page slice (S3).
-            if (quickFilter.trim() !== "" || hasColumnFilters || hasAttributeSort) {
+            // Enrich newly appended rows on active filter/sort (R5), or enrich the currently visible sorted page slice (S3, T2).
+            if (quickFilterRef.current.trim() !== "" || hasColumnFiltersRef.current || hasAttributeSortRef.current) {
                 void enrichRowsWithProgress(mergedNow, true);
             } else {
-                const p = currentPageRef.current;
-                const s = pageSizeRef.current;
-                const start = (p - 1) * s;
-                void enrichVisibleRows(mergedNow.slice(start, start + s));
+                void enrichVisibleRows(sliceVisiblePage(mergedNow, currentPageRef.current, pageSizeRef.current, uidSortOrderRef.current));
             }
         } catch (e) {
             if (searchRunIdRef.current === runIdAtStart) {
@@ -607,12 +647,18 @@ const LocateForm: React.FC = () => {
             setIsLoading(true);
             setResult(undefined);
             setObjects(undefined);
+            objectsRef.current = undefined;
             setSelectedUid(null);
+            selectedUidRef.current = null;
             setCurrentPage(1);
             currentPageRef.current = 1;
             setHasColumnFilters(false);
+            hasColumnFiltersRef.current = false;
             setActiveColumnFilters({});
             setHasAttributeSort(false);
+            hasAttributeSortRef.current = false;
+            setUidSortOrder(null);
+            uidSortOrderRef.current = null;
             setLoadedBatches(1);
             nextBatchRef.current = undefined;
             setCanLoadMore(false);
@@ -922,8 +968,12 @@ const LocateForm: React.FC = () => {
                 }
                 if (isStaleSearch()) return;
                 // Still nothing: show explicit 0 objects
+                objectsRef.current = [];
                 setObjects([]);
-                if (restore?.selectedUid) setSelectedUid(null);
+                if (selectedUidRef.current) {
+                    selectedUidRef.current = null;
+                    setSelectedUid(null);
+                }
                 setResult({ kind: "located", count: 0 });
             }
             // set by post-filtering to reflect visible rows
@@ -943,14 +993,16 @@ const LocateForm: React.FC = () => {
     };
 
     const onFinish = async (values: LocateFormData) => {
+        setSubmittedValues(values);
+        setDraftFormValues(values);
         await executeSearch(values);
     };
 
-    // Re-read rows from the server when returning to Locate so external changes and Load more stay fresh (R2, R3).
+    // Re-read rows from the server when returning to Locate using the last submitted search criteria (R2, R3, T4).
     useEffect(() => {
         if (didAutoRestoreRef.current || !initialSession?.hasSearched) return;
         didAutoRestoreRef.current = true;
-        void executeSearch(initialSession.formValues, initialSession);
+        void executeSearch(initialSession.submittedValues, initialSession);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
@@ -1151,11 +1203,15 @@ const LocateForm: React.FC = () => {
         (payload: TableQueryChangePayload) => {
             currentPageRef.current = payload.page;
             pageSizeRef.current = payload.pageSize;
+            hasColumnFiltersRef.current = payload.hasColumnFilters;
+            hasAttributeSortRef.current = payload.hasAttributeSort;
+            uidSortOrderRef.current = payload.uidSortOrder;
             setCurrentPage(payload.page);
             setPageSize(payload.pageSize);
             setHasColumnFilters(payload.hasColumnFilters);
             setActiveColumnFilters(payload.columnFilters);
             setHasAttributeSort(payload.hasAttributeSort);
+            setUidSortOrder(payload.uidSortOrder);
             if (payload.hasColumnFilters || payload.hasAttributeSort) {
                 const list = objectsRef.current;
                 if (list && list.some((r) => r.meta === undefined)) {
@@ -1208,7 +1264,7 @@ const LocateForm: React.FC = () => {
                 <p>{t("intro")}</p>
             </div>
 
-            <Form form={form} onFinish={onFinish} layout="vertical">
+            <Form form={form} onFinish={onFinish} onValuesChange={(_, allValues) => setDraftFormValues(allValues)} layout="vertical">
                 <Space direction="vertical" size="middle" style={{ display: "flex" }}>
                     <Card>
                         <h3 className="text-m font-bold mb-4">{t("basicSearchCriteria")}</h3>

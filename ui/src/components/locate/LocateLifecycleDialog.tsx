@@ -167,7 +167,7 @@ export const LocateLifecycleDialog: React.FC<LocateLifecycleDialogProps> = ({
     return (
         <Modal
             open={dialog !== null}
-            focusTriggerAfterClose={false}
+            focusTriggerAfterClose={!activeDialog?.returnFocusEl}
             title={<span className="font-semibold break-all">{title}</span>}
             onCancel={() => {
                 if (!submitting) onClose();

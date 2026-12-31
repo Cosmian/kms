@@ -653,7 +653,7 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                                         <Button
                                             size="small"
                                             data-testid="locate-action-rekey"
-                                            onClick={() => lifecycle.onOpenDialog("rekey", row)}
+                                            onClick={(e) => lifecycle.onOpenDialog("rekey", row, e.currentTarget)}
                                         >
                                             {t("workspace.lifecycle.rekey")}
                                         </Button>
@@ -677,7 +677,7 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                                             <Button
                                                 size="small"
                                                 data-testid="locate-action-revoke"
-                                                onClick={() => lifecycle.onOpenDialog("revoke", row)}
+                                                onClick={(e) => lifecycle.onOpenDialog("revoke", row, e.currentTarget)}
                                             >
                                                 {t("workspace.lifecycle.revoke")}
                                             </Button>
@@ -689,7 +689,7 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                                             disabled={!destroyAllowed}
                                             title={!destroyAllowed ? t("workspace.lifecycle.revokeFirst") : undefined}
                                             data-testid="locate-action-destroy"
-                                            onClick={() => lifecycle.onOpenDialog("destroy", row)}
+                                            onClick={(e) => lifecycle.onOpenDialog("destroy", row, e.currentTarget)}
                                         >
                                             {t("workspace.lifecycle.destroy")}
                                         </Button>
