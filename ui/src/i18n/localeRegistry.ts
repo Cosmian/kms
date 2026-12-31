@@ -44,6 +44,12 @@ interface LazyLocaleDefinition extends BaseLocaleDefinition {
 
 type LocaleDefinition = EagerLocaleDefinition | LazyLocaleDefinition;
 
+/** Matches a BCP-47 / POSIX language tag by exact primary subtag (e.g. "de", "de-DE", "de_CH", not "del"). */
+const matchesPrimarySubtag = (lng: string, subtag: string): boolean => {
+    const lower = lng.toLowerCase();
+    return lower === subtag || lower.startsWith(`${subtag}-`) || lower.startsWith(`${subtag}_`);
+};
+
 /**
  * Single source of truth for every locale the UI ships.
  * English and French stay in the main bundle; every other locale is split into its own
@@ -53,7 +59,7 @@ export const LOCALE_REGISTRY = {
     en: {
         label: "🇺🇸 English",
         eager: true,
-        matches: (lng) => lng.toLowerCase().startsWith("en"),
+        matches: (lng) => matchesPrimarySubtag(lng, "en"),
         bundle: {
             antdLocale: enUS,
             dayjsLocale: "en",
@@ -69,7 +75,7 @@ export const LOCALE_REGISTRY = {
     fr: {
         label: "🇫🇷 Français",
         eager: true,
-        matches: (lng) => lng.toLowerCase().startsWith("fr"),
+        matches: (lng) => matchesPrimarySubtag(lng, "fr"),
         bundle: {
             antdLocale: frFR,
             dayjsLocale: "fr",
@@ -85,13 +91,13 @@ export const LOCALE_REGISTRY = {
     "zh-CN": {
         label: "🇨🇳 中文",
         eager: false,
-        matches: (lng) => lng.toLowerCase().startsWith("zh"),
+        matches: (lng) => matchesPrimarySubtag(lng, "zh"),
         load: () => import("./locales/zh-CN/bundle").then((m) => m.localeBundle),
     },
     ja: {
         label: "🇯🇵 日本語",
         eager: false,
-        matches: (lng) => lng.toLowerCase().startsWith("ja"),
+        matches: (lng) => matchesPrimarySubtag(lng, "ja"),
         load: () => import("./locales/ja/bundle").then((m) => m.localeBundle),
     },
 } as const satisfies Record<string, LocaleDefinition>;

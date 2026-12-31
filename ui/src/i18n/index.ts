@@ -76,12 +76,17 @@ export const ensureLocaleLoaded = (locale: SupportedLocale): Promise<LocaleBundl
 
 let latestSwitchRequest = 0;
 
+interface ChangeLocaleOptions {
+    /** Persist the selection to localStorage (true for user choices, false for automatic startup detection). */
+    persist?: boolean;
+}
+
 /**
  * Loads the target locale chunk (if needed) and switches the UI in place without reloading
  * the page. Out-of-order completions from earlier clicks are ignored, and failed chunk loads
  * leave the current language and stored preference untouched.
  */
-export async function changeAppLocale(locale: SupportedLocale): Promise<boolean> {
+export async function changeAppLocale(locale: SupportedLocale, options?: ChangeLocaleOptions): Promise<boolean> {
     const requestId = ++latestSwitchRequest;
     let bundle: LocaleBundle;
     try {
@@ -95,17 +100,19 @@ export async function changeAppLocale(locale: SupportedLocale): Promise<boolean>
     }
     await i18n.changeLanguage(locale);
     dayjs.locale(bundle.dayjsLocale);
-    persistLocalePreference(locale);
+    if (options?.persist ?? true) {
+        persistLocalePreference(locale);
+    }
     return true;
 }
 
 /**
  * Preloads the detected startup locale before React mounts so browsers configured for a
  * lazy-loaded language (e.g. "ja-JP") render localized strings and Ant Design labels on
- * the very first paint.
+ * the very first paint, without overwriting localStorage when falling back to English.
  */
 export async function initActiveLocale(): Promise<void> {
-    await changeAppLocale(initialDetectedLocale);
+    await changeAppLocale(initialDetectedLocale, { persist: false });
 }
 
 const initialResources = Object.fromEntries([...loadedBundles.entries()].map(([locale, bundle]) => [locale, bundle.resources]));
