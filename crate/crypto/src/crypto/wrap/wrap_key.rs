@@ -108,20 +108,15 @@ pub fn wrap_object_with_key(
         key_wrapping_specification,
     )?;
 
-    // wrap
-    let wrapped_key = wrap(
-        wrapping_key,
-        &key_wrapping_specification.get_key_wrapping_data(),
-        &data_to_wrap,
-        rng,
-    )?;
+    // wrap; AES-GCM stores its IV in the key wrapping data (KMIP 2.1 §3.3)
+    let mut kwd = key_wrapping_specification.get_key_wrapping_data();
+    let wrapped_key = wrap(wrapping_key, &mut kwd, &data_to_wrap, rng)?;
 
     // update the key block with the wrapped key
     let object_key_block = object.key_block_mut()?;
     object_key_block.key_value = Some(KeyValue::ByteString(cosmian_kmip::SensitiveBytes::from(
         wrapped_key,
     )));
-    let mut kwd = key_wrapping_specification.get_key_wrapping_data();
     // For symmetric wrapping keys, store the resolved block_cipher_mode in the
     // KeyWrappingData so the unwrap path knows which algorithm was actually used.
     //
@@ -264,10 +259,13 @@ pub(super) fn ensure_symmetric_kek_supported(key_block: &KeyBlock) -> Result<(),
     }
 }
 
-/// Encrypt bytes using the wrapping key
+/// Encrypt bytes using the wrapping key.
+///
+/// With AES-GCM, the generated IV is written to `key_wrapping_data.iv_counter_nonce`
+/// (KMIP 2.1 §3.3) and the returned bytes are `ciphertext ‖ tag`.
 pub(super) fn wrap(
     wrapping_key: &Object,
-    key_wrapping_data: &KeyWrappingData,
+    key_wrapping_data: &mut KeyWrappingData,
     key_to_wrap: &[u8],
     rng: &KmsRng,
 ) -> Result<Vec<u8>, CryptoError> {
@@ -283,7 +281,7 @@ pub(super) fn wrap(
                     "invalid certificate public key: error: {e:?}"
                 ))
             })?;
-            wrap_with_public_key(&public_key, key_wrapping_data, key_to_wrap, rng)
+            wrap_with_public_key(&public_key, &*key_wrapping_data, key_to_wrap, rng)
         }
         Object::PGPKey(PGPKey { key_block, .. })
         | Object::SecretData(SecretData { key_block, .. })
@@ -373,13 +371,8 @@ pub(super) fn wrap(
                         )?;
 
                         // the IV is drawn inside the OpenSSL provider (SP 800-38D §8.2.2)
-                        let (nonce, ct, authenticated_encryption_tag) =
+                        let (nonce, mut ciphertext, authenticated_encryption_tag) =
                             aes_gcm_encrypt_generated_iv(aead, &key_bytes, &[], key_to_wrap)?;
-                        let mut ciphertext = Vec::with_capacity(
-                            nonce.len() + ct.len() + authenticated_encryption_tag.len(),
-                        );
-                        ciphertext.extend_from_slice(&nonce);
-                        ciphertext.extend_from_slice(&ct);
                         ciphertext.extend_from_slice(&authenticated_encryption_tag);
 
                         trace!(
@@ -387,6 +380,7 @@ pub(super) fn wrap(
                             nonce.len(),
                             authenticated_encryption_tag.len(),
                         );
+                        key_wrapping_data.iv_counter_nonce = Some(nonce);
 
                         Ok(ciphertext)
                     } else if block_cipher_mode == BlockCipherMode::NISTKeyWrap {

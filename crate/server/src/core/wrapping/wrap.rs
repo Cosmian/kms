@@ -198,6 +198,7 @@ pub(crate) async fn wrap_and_cache(
         owner,
     ))
     .await?;
+    embed_gcm_iv_at_rest(object)?;
 
     // store the unwrapped object in the unwrapped cache
     kms.database
@@ -205,6 +206,26 @@ pub(crate) async fn wrap_and_cache(
         .insert(unique_identifier.to_string(), object, unwrapped_object)
         .await?;
 
+    Ok(())
+}
+
+/// Move an AES-GCM `IV/Counter/Nonce` back in front of the wrapped bytes of an object about
+/// to be stored: `IV ‖ ciphertext ‖ tag`, no IV in the Key Wrapping Data.
+///
+/// Get/Export return the KMIP 2.1 §3.3 layout (IV in the Key Wrapping Data), but releases up
+/// to 5.31 read stored rows as embedded IV, and the unwrap path still reads that layout.
+// shortcut: stored rows keep the embedded IV that releases up to 5.31 read; drop this fold
+// once N-1 reads IV/Counter/Nonce (5.33 or later)
+pub(crate) fn embed_gcm_iv_at_rest(object: &mut Object) -> Result<(), KmsError> {
+    let key_block = object.key_block_mut()?;
+    if let Some(KeyValue::ByteString(wrapped)) = &mut key_block.key_value
+        && let Some(iv) = key_block
+            .key_wrapping_data
+            .as_mut()
+            .and_then(|kwd| kwd.iv_counter_nonce.take())
+    {
+        wrapped.splice(0..0, iv);
+    }
     Ok(())
 }
 

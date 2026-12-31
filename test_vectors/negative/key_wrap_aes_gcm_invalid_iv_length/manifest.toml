@@ -1,0 +1,63 @@
+name = "Negative: AES-GCM wrapped key with an IV that is not 12 bytes"
+description = """
+KMIP 2.1 §3.3 (#1935): the IV/Counter/Nonce of an AES-GCM wrapped key must be 12 bytes. \
+Unwrapping a registered key with an 8-byte or an empty IV, or importing one with a 16-byte IV \
+and Key Wrap Type Not Wrapped, fails with Cryptographic_Failure. So does unwrapping a Key Value \
+shorter than the 16-byte tag (it used to return a server error).
+"""
+
+[[steps]]
+operation = "Register"
+request = "step1_register_kek.json"
+assert_success = true
+[steps.capture]
+kek_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Register"
+request = "step2_register_wrapped_iv8.json"
+assert_success = true
+[steps.capture]
+iv8_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Get"
+request = "step3_get_unwrapped_iv8.json"
+assert_success = false
+assert_error_reason = "Cryptographic_Failure"
+assert_error_contains = "must be 12 bytes, got 8"
+
+[[steps]]
+operation = "Register"
+request = "step4_register_wrapped_iv_empty.json"
+assert_success = true
+[steps.capture]
+iv_empty_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Get"
+request = "step5_get_unwrapped_iv_empty.json"
+assert_success = false
+assert_error_reason = "Cryptographic_Failure"
+assert_error_contains = "must be 12 bytes, got 0"
+
+[[steps]]
+operation = "Import"
+request = "step6_import_unwrap_iv16.json"
+assert_success = false
+assert_error_reason = "Cryptographic_Failure"
+assert_error_contains = "must be 12 bytes, got 16"
+
+[[steps]]
+operation = "Register"
+request = "step7_register_wrapped_short.json"
+assert_success = true
+[steps.capture]
+short_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Get"
+request = "step8_get_unwrapped_short.json"
+assert_success = false
+assert_error_reason = "Cryptographic_Failure"
+assert_error_contains = "insufficient length"

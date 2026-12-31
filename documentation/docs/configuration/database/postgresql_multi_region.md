@@ -56,6 +56,8 @@ $$\text{PreActive} < \text{Active} < \text{Deactivated} \;/\; \text{Compromised}
 
 `Compromised` joined with `Destroyed` yields `Destroyed_Compromised`. The zeroized payload written by Destroy is snapshotted in the destroyed event, so a concurrent payload write in another region cannot restore key material on a destroyed object.
 
+End-of-life events also snapshot the stored attributes. When the regions converge on a row whose attributes belong to the state that lost, the triggers rebuild them from the snapshots so that they describe the merged state (see [The event log](./multi_region.md#the-event-log)).
+
 A legitimate backward transition (KMIP batch UNDO, import-replace) removes only the events its region has observed (rows in `object_state_event_tombstones`) and appends a new event. A higher transition made concurrently in another region and not yet received still wins. Events are never compacted, and the validated topology is two nodes.
 
 ## Permissions and access control (LWW)

@@ -4,6 +4,7 @@ import React, { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FormUpload } from "../../components/common/FormUpload";
 import { useAuth } from "../../contexts/useAuth";
+import { parseJsonResponse, stripHtml } from "../../utils/utils";
 
 /** Default KV mount of the server (`kv_mount`), like `ckms kv --mount`. */
 const DEFAULT_KV_MOUNT = "kv";
@@ -59,9 +60,9 @@ const kvRequest = async (serverUrl: string, method: string, path: string, body?:
     });
     if (!response.ok) {
         const text = await response.text();
-        throw new KvHttpError(response.status, `${response.status}: ${text.replace(/<[^>]*>/g, "").trim()}`);
+        throw new KvHttpError(response.status, `${response.status}: ${stripHtml(text)}`);
     }
-    return response.status === 204 ? undefined : await response.json();
+    return response.status === 204 ? undefined : await parseJsonResponse(response);
 };
 
 const isJsonObject = (value: unknown): value is Record<string, unknown> =>

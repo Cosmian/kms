@@ -429,6 +429,68 @@ fn test_parse_export_base64_preserves_case() {
     assert_eq!(r.as_string().as_deref(), Some(B64));
 }
 
+/// A base64 export cannot carry Key Wrapping Data: an AES-GCM IV/Counter/Nonce goes in front
+/// of the wrapped bytes (KMIP 2.1 §3.3 keeps it in the Key Wrapping Data).
+#[wasm_bindgen_test]
+fn test_parse_export_base64_prepends_gcm_iv() {
+    use cosmian_kms_client_utils::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::BlockCipherMode,
+        kmip_2_1::{
+            kmip_attributes::Attributes,
+            kmip_data_structures::{KeyValue, KeyWrappingData},
+            kmip_objects::ObjectType,
+            kmip_operations::ExportResponse,
+            kmip_types::{
+                CryptographicAlgorithm, CryptographicParameters, EncryptionKeyInformation,
+                UniqueIdentifier,
+            },
+            requests::create_symmetric_key_kmip_object,
+        },
+        ttlv::to_ttlv,
+    };
+    let export = |iv: Option<Vec<u8>>| {
+        let mut object = create_symmetric_key_kmip_object(
+            "cosmian",
+            &[0_u8; 32],
+            &Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let key_block = object.key_block_mut().unwrap();
+        key_block.key_value = Some(KeyValue::ByteString(vec![0xA1, 0xA2, 0xA3].into()));
+        key_block.key_wrapping_data = Some(KeyWrappingData {
+            encryption_key_information: Some(EncryptionKeyInformation {
+                unique_identifier: UniqueIdentifier::TextString("kek".to_owned()),
+                cryptographic_parameters: Some(CryptographicParameters {
+                    block_cipher_mode: Some(BlockCipherMode::GCM),
+                    ..Default::default()
+                }),
+            }),
+            iv_counter_nonce: iv,
+            ..Default::default()
+        });
+        let response = ExportResponse {
+            object_type: ObjectType::SymmetricKey,
+            unique_identifier: UniqueIdentifier::TextString("kid".to_owned()),
+            attributes: Attributes::default(),
+            object,
+        };
+        let json = serde_json::to_string(&to_ttlv(&response).unwrap()).unwrap();
+        w::parse_export_ttlv_response(&json, "base64")
+            .unwrap()
+            .as_string()
+    };
+    // CAFEBABEFACEDBADDECAF888 ‖ A1A2A3
+    let iv = vec![
+        0xCA, 0xFE, 0xBA, 0xBE, 0xFA, 0xCE, 0xDB, 0xAD, 0xDE, 0xCA, 0xF8, 0x88,
+    ];
+    assert_eq!(export(Some(iv)).as_deref(), Some("yv66vvrO263eyviIoaKj"));
+    // no IV (AES key wrap): the wrapped bytes alone
+    assert_eq!(export(None).as_deref(), Some("oaKj"));
+}
+
 #[wasm_bindgen_test]
 fn test_get_key_requests() {
     assert!(
@@ -1026,6 +1088,8 @@ fn test_fpe_requests() {
         false,
         JsValue::UNDEFINED,
     ));
+    let [none_req, blank_req, named_req] =
+        [none_req, blank_req, named_req].map(without_activation_date);
     assert_eq!(blank_req, none_req);
     assert_ne!(named_req, none_req);
     let r = w::encrypt_fpe_ttlv_request("kid", vec![1, 2, 3], None, None);
@@ -1081,6 +1145,22 @@ fn test_hash_requests() {
 
 fn to_json(value: Result<JsValue, JsValue>) -> serde_json::Value {
     serde_wasm_bindgen::from_value(value.unwrap()).unwrap()
+}
+
+/// Drops the `ActivationDate` (set to "now") so requests built across a second boundary compare equal.
+fn without_activation_date(mut value: serde_json::Value) -> serde_json::Value {
+    fn strip(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Array(items) => {
+                items.retain(|item| item["tag"] != "ActivationDate");
+                items.iter_mut().for_each(strip);
+            }
+            serde_json::Value::Object(map) => map.values_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    strip(&mut value);
+    value
 }
 
 fn options(value: Result<JsValue, JsValue>) -> Vec<(String, String)> {

@@ -14,7 +14,7 @@ use cosmian_kms_server_database::reexport::{
                 SYSTEM_TAG_SYMMETRIC_KEY, is_recomputed_system_tag, set_certificate_serial_tag,
             },
             kmip_attributes::Attributes,
-            kmip_data_structures::KeyValue,
+            kmip_data_structures::{KeyBlock, KeyValue},
             kmip_objects::{Certificate, Object, ObjectType, PrivateKey},
             kmip_operations::{Import, ImportResponse},
             kmip_types::{
@@ -32,7 +32,7 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kms_interfaces::AtomicOperation,
 };
 use cosmian_logger::{debug, trace, warn};
-use openssl::x509::X509;
+use openssl::{pkey::Id, x509::X509};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -64,6 +64,31 @@ use crate::{
 
 /// Maximum number of linked certificates followed when collecting the issuer chain.
 const MAX_ISSUER_CHAIN_DEPTH: usize = 8;
+
+/// KMIP 2.1 §4.13: the Cryptographic Algorithm of an EC key is the one given when it was
+/// created or registered (EC, ECDSA or ECDH); the OpenSSL conversion can only say ECDH.
+/// X25519/X448 (ECDH), Ed25519/Ed448 and non-EC supplied values keep the converted value.
+pub(super) fn keep_supplied_ec_algorithm(
+    key_id: Id,
+    supplied: Option<CryptographicAlgorithm>,
+    key_block: &mut KeyBlock,
+    attributes: &mut Attributes,
+) {
+    let Some(algorithm @ (CryptographicAlgorithm::EC | CryptographicAlgorithm::ECDSA)) = supplied
+    else {
+        return;
+    };
+    if key_id != Id::EC {
+        return;
+    }
+    attributes.cryptographic_algorithm = Some(algorithm);
+    if let Some(parameters) = attributes.cryptographic_parameters.as_mut()
+        && parameters.cryptographic_algorithm == Some(CryptographicAlgorithm::ECDH)
+    {
+        parameters.cryptographic_algorithm = Some(algorithm);
+    }
+    key_block.cryptographic_algorithm = Some(algorithm);
+}
 
 /// In non-FIPS mode a missing `CryptographicUsageMask` defaults to `Unrestricted`.
 #[cfg(feature = "non-fips")]
@@ -603,6 +628,9 @@ pub(super) async fn process_public_key(
     if let Ok(object_attributes) = object.attributes() {
         attributes.merge(object_attributes, false);
     }
+    let supplied_algorithm = attributes
+        .cryptographic_algorithm
+        .or(object.key_block()?.cryptographic_algorithm);
     // If AlwaysSensitive not explicitly set, the server SHALL create it from the
     // Sensitive value at registration time (KMIP 2.1 §4.3).
     if attributes.always_sensitive.is_none() {
@@ -641,8 +669,9 @@ pub(super) async fn process_public_key(
                 )
             )
         {
+            let openssl_key = kmip_public_key_to_openssl(&object)?;
             object = openssl_public_key_to_kmip(
-                &kmip_public_key_to_openssl(&object)?,
+                &openssl_key,
                 KeyFormatType::PKCS8,
                 attributes.cryptographic_usage_mask,
             )?;
@@ -650,6 +679,12 @@ pub(super) async fn process_public_key(
             if let Ok(obj_attrs) = object.attributes() {
                 attributes.merge(obj_attrs, true);
             }
+            keep_supplied_ec_algorithm(
+                openssl_key.id(),
+                supplied_algorithm,
+                object.key_block_mut()?,
+                &mut attributes,
+            );
             // If the client supplied richer cryptographic parameters (e.g., PSS/hash),
             // overlay them so they are preserved for future verify operations when request CP is omitted.
             if let Some(orig) = original_cp {
@@ -764,6 +799,9 @@ pub(super) async fn process_private_key(
     if let Ok(object_attributes) = object.key_block()?.attributes() {
         attributes.merge(object_attributes, false);
     }
+    let supplied_algorithm = attributes
+        .cryptographic_algorithm
+        .or(object.key_block()?.cryptographic_algorithm);
 
     // If the key is not wrapped and has no generic OpenSSL/PKCS8 representation (CoverCrypt,
     // ConfigurableKEM, or a native hybrid KEM group), skip OpenSSL normalization and store it in
@@ -785,8 +823,9 @@ pub(super) async fn process_private_key(
         {
             // Skip OpenSSL re-encoding for Transparent DSA private keys; retain original structure.
             if object_key_block.key_format_type != KeyFormatType::TransparentDSAPrivateKey {
+                let openssl_key = kmip_private_key_to_openssl(&object)?;
                 object = openssl_private_key_to_kmip(
-                    &kmip_private_key_to_openssl(&object)?,
+                    &openssl_key,
                     KeyFormatType::PKCS8,
                     attributes.cryptographic_usage_mask,
                 )?;
@@ -794,6 +833,12 @@ pub(super) async fn process_private_key(
                 if let Ok(obj_attrs) = object.attributes() {
                     attributes.merge(obj_attrs, true);
                 }
+                keep_supplied_ec_algorithm(
+                    openssl_key.id(),
+                    supplied_algorithm,
+                    object.key_block_mut()?,
+                    &mut attributes,
+                );
             }
             // If the client supplied richer cryptographic parameters (e.g., OAEP padding/hash/mgf1/label),
             // overlay them so they are preserved for future decrypt operations when request CP is omitted.
@@ -955,6 +1000,12 @@ async fn process_pkcs12(
         if let Ok(object_attributes) = private_key.key_block()?.attributes() {
             attributes.merge(object_attributes, true);
         }
+        keep_supplied_ec_algorithm(
+            openssl_sk.id(),
+            request_attributes.cryptographic_algorithm,
+            private_key.key_block_mut()?,
+            &mut attributes,
+        );
         // create the private key tags
         let mut private_key_tags = user_tags.clone();
         private_key_tags.insert(SYSTEM_TAG_PRIVATE_KEY.to_owned());
@@ -1012,6 +1063,12 @@ async fn process_pkcs12(
         if let Ok(object_attributes) = public_key.key_block()?.attributes() {
             attributes.merge(object_attributes, true);
         }
+        keep_supplied_ec_algorithm(
+            openssl_public_key.id(),
+            request_attributes.cryptographic_algorithm,
+            public_key.key_block_mut()?,
+            &mut attributes,
+        );
         attributes.set_link(
             LinkType::PrivateKeyLink,
             LinkedObjectIdentifier::TextString(private_key_id.clone()),
@@ -1493,6 +1550,108 @@ mod recover_tags_tests {
     }
 }
 
+/// KMIP 2.1 §4.13: Import keeps the Cryptographic Algorithm supplied for an EC key (#1934).
+#[cfg(test)]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "tests: a panic is the failure signal"
+)]
+mod ec_algorithm_tests {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_operations::GetAttributes;
+    use openssl::pkey::PKey;
+
+    use super::*;
+    use crate::tests::{test_utils::test_kms, x509_fixtures::p256_key};
+
+    /// `key` as a PKCS#8 private key or an SPKI public key, with `algorithm` in its Key Block
+    /// and no embedded attributes.
+    fn ec_key_object(
+        key: &PKey<openssl::pkey::Private>,
+        private: bool,
+        algorithm: Option<CryptographicAlgorithm>,
+    ) -> KResult<Object> {
+        let mut object = if private {
+            openssl_private_key_to_kmip(key, KeyFormatType::PKCS8, None)?
+        } else {
+            openssl_public_key_to_kmip(
+                &PKey::public_key_from_der(&key.public_key_to_der()?)?,
+                KeyFormatType::PKCS8,
+                None,
+            )?
+        };
+        let key_block = object.key_block_mut()?;
+        key_block.cryptographic_algorithm = algorithm;
+        if let Some(KeyValue::Structure { attributes, .. }) = key_block.key_value.as_mut() {
+            *attributes = None;
+        }
+        Ok(object)
+    }
+
+    /// Imports `object` under `uid` (replacing it) with `algorithm` in the Attributes and
+    /// returns the stored Cryptographic Algorithm.
+    async fn import_and_read(
+        kms: &KMS,
+        uid: &str,
+        object: Object,
+        algorithm: Option<CryptographicAlgorithm>,
+    ) -> KResult<Option<CryptographicAlgorithm>> {
+        let user = UserId::from("ec-import@example.com");
+        let object_type = object.object_type();
+        kms.import(
+            Import {
+                unique_identifier: UniqueIdentifier::TextString(uid.to_owned()),
+                object_type,
+                replace_existing: Some(true),
+                key_wrap_type: None,
+                attributes: Attributes {
+                    cryptographic_algorithm: algorithm,
+                    cryptographic_usage_mask: Some(CryptographicUsageMask::Sign),
+                    ..Attributes::default()
+                },
+                object,
+            },
+            &user,
+        )
+        .await?;
+        Ok(kms
+            .get_attributes(GetAttributes::from(uid.to_owned()), &user)
+            .await?
+            .attributes
+            .cryptographic_algorithm)
+    }
+
+    /// Separate Imports of a P-256 private key and its public key keep EC or ECDSA, also when
+    /// an Import replaces the key with another value.
+    #[tokio::test]
+    async fn import_ec_pair_keeps_the_supplied_algorithm() -> KResult<()> {
+        let kms = test_kms().await?;
+        let key = p256_key();
+        for private in [true, false] {
+            let uid = format!("ec-import-{private}");
+            for algorithm in [
+                CryptographicAlgorithm::EC,
+                CryptographicAlgorithm::ECDSA,
+                CryptographicAlgorithm::EC,
+            ] {
+                let object = ec_key_object(&key, private, None)?;
+                assert_eq!(
+                    import_and_read(&kms, &uid, object, Some(algorithm)).await?,
+                    Some(algorithm),
+                    "private: {private}"
+                );
+            }
+        }
+        // No Attributes algorithm: the Key Block one is kept.
+        let ecdsa = Some(CryptographicAlgorithm::ECDSA);
+        let object = ec_key_object(&key, false, ecdsa)?;
+        assert_eq!(
+            import_and_read(&kms, "ec-import-kb", object, None).await?,
+            ecdsa
+        );
+        Ok(())
+    }
+}
+
 #[cfg(all(test, feature = "non-fips"))]
 #[expect(
     clippy::panic_in_result_fn,
@@ -1512,7 +1671,17 @@ mod tests {
     /// Import a self-signed RSA certificate and its key as a PKCS#12 with the given user tags;
     /// returns the UID of the private key.
     async fn import_test_pkcs12(kms: &KMS, tags: &[&str]) -> KResult<String> {
-        let key = PKey::from_rsa(Rsa::generate(2048)?)?;
+        import_pkcs12(kms, &PKey::from_rsa(Rsa::generate(2048)?)?, tags, None).await
+    }
+
+    /// Import a self-signed certificate of `key` and `key` as a PKCS#12 with the given user tags
+    /// and Cryptographic Algorithm; returns the UID of the private key.
+    async fn import_pkcs12(
+        kms: &KMS,
+        key: &PKey<openssl::pkey::Private>,
+        tags: &[&str],
+        algorithm: Option<CryptographicAlgorithm>,
+    ) -> KResult<String> {
         let mut name = X509NameBuilder::new()?;
         name.append_entry_by_text("CN", "p12")?;
         let name = name.build();
@@ -1520,18 +1689,21 @@ mod tests {
         cert.set_version(2)?;
         cert.set_subject_name(&name)?;
         cert.set_issuer_name(&name)?;
-        cert.set_pubkey(&key)?;
+        cert.set_pubkey(key)?;
         let (not_before, not_after) = (Asn1Time::days_from_now(0)?, Asn1Time::days_from_now(1)?);
         cert.set_not_before(&not_before)?;
         cert.set_not_after(&not_after)?;
-        cert.sign(&key, MessageDigest::sha256())?;
+        cert.sign(key, MessageDigest::sha256())?;
         let p12 = Pkcs12::builder()
             .name("p12")
-            .pkey(&key)
+            .pkey(key)
             .cert(&cert.build())
             .build2("secret")?;
 
-        let mut attributes = Attributes::default();
+        let mut attributes = Attributes {
+            cryptographic_algorithm: algorithm,
+            ..Attributes::default()
+        };
         attributes.set_link(
             LinkType::PKCS12PasswordLink,
             LinkedObjectIdentifier::TextString("secret".to_owned()),
@@ -1600,6 +1772,47 @@ mod tests {
                 .map(|l| l.to_string()),
             Some(format!("{leaf_uid}{SYSTEM_TAG_PUBLIC_KEY}"))
         );
+        Ok(())
+    }
+
+    /// A PKCS#12 EC import stores the supplied EC or ECDSA for its private and public keys, and
+    /// ECDH when no algorithm or a non-EC one is supplied.
+    #[tokio::test]
+    async fn pkcs12_ec_import_keeps_the_supplied_algorithm() -> KResult<()> {
+        let kms = test_kms().await?;
+        let key = crate::tests::x509_fixtures::p256_key();
+        for (supplied, expected) in [
+            (
+                Some(CryptographicAlgorithm::ECDSA),
+                CryptographicAlgorithm::ECDSA,
+            ),
+            (Some(CryptographicAlgorithm::EC), CryptographicAlgorithm::EC),
+            (None, CryptographicAlgorithm::ECDH),
+            (
+                Some(CryptographicAlgorithm::RSA),
+                CryptographicAlgorithm::ECDH,
+            ),
+        ] {
+            let sk_uid = import_pkcs12(&kms, &key, &[], supplied).await?;
+            let leaf_uid = sk_uid.strip_suffix(SYSTEM_TAG_PRIVATE_KEY).unwrap();
+            for uid in [sk_uid.clone(), format!("{leaf_uid}{SYSTEM_TAG_PUBLIC_KEY}")] {
+                let stored = kms
+                    .database
+                    .retrieve_object_arc(&uid)
+                    .await?
+                    .expect("imported key");
+                assert_eq!(
+                    stored.attributes().cryptographic_algorithm,
+                    Some(expected),
+                    "{uid} {supplied:?}"
+                );
+                assert_eq!(
+                    stored.object().key_block()?.cryptographic_algorithm,
+                    Some(expected),
+                    "{uid} {supplied:?}"
+                );
+            }
+        }
         Ok(())
     }
 

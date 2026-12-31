@@ -89,6 +89,7 @@ replays the steps sequentially.
 | **Asymmetric** | | | |
 | Asymmetric | `ec_k256_sign_verify` | Creates a secp256k1 ECDSA key pair (non-FIPS), signs data with SHA-256, verifies the signature | 3 |
 | Asymmetric | `ec_p256_ecies_encrypt_decrypt` | Creates an ECDH P-256 key pair (non-FIPS), encrypts with ECIES using the public key, decrypts with the private key | 3 |
+| Asymmetric | `ec_p256_register_import_keeps_algorithm` | KMIP 2.1 §4.13 (#1934, KMIPKit D34): Get returns the ECDSA algorithm a P-256 key pair was created with (not ECDH). The PKCS#8 private key registered with EC in its Key Block is stored as EC; the SPKI public key imported with ECDSA in its Attributes is stored as ECDSA; the registered and imported keys sign and verify. The private key registered with no algorithm keeps the ECDH default. | 11 |
 | Asymmetric | `ec_p256_sign_verify` | Creates a NIST P-256 key pair, signs data, verifies the signature | 3 |
 | Asymmetric | `ec_p384_hashing_algorithm_only_sign` | Creates a NIST P-384 key pair, signs with only HashingAlgorithm SHA-384 (KMIP 2.1 §4.16), and verifies the signature as ECDSAWithSHA384 | 3 |
 | Asymmetric | `ec_p384_sign_verify` | Creates a NIST P-384 key pair, signs data, verifies the signature | 3 |
@@ -184,6 +185,7 @@ replays the steps sequentially.
 | KMIP Operations | `interval_wire_types` | Protection Period, Rotate Interval and Rotate Offset are KMIP Intervals (KMIP 2.1 §4.43, | 6 |
 | KMIP Operations | `join_split_key_ceremony_uid_taken` | Regression for issue #1785. A Crypto Officer stamps a key with the ceremony attribute and | 16 |
 | KMIP Operations | `key_disable_enable` | Creates an AES-256 key, disables it with POST /keys/disable (every crypto operation is then refused with Wrong_Key_Lifecycle_State), enables it again with POST /keys/enable and encrypts with it. | 8 |
+| KMIP Operations | `key_wrap_aes_gcm_iv_in_key_wrapping_data` | KMIP 2.1 §3.3 (#1935, KMIPKit D36): Get with an AES-GCM Key Wrapping Specification returns the 12-byte IV in IV/Counter/Nonce and ciphertext ‖ tag in the Key Value; a key wrapped that way round-trips through Register. A known-answer key wrapped by another implementation (Python cryptography AESGCM, IV in Key Wrapping Data) unwraps on Get and on Import with Key Wrap Type Not Wrapped, and Get As Registered returns its IV. The embedded layout of releases up to 5.31 (IV ‖ ciphertext ‖ tag, no IV/Counter/Nonce) still unwraps. | 12 |
 | KMIP Operations | `locate` | Creates two AES keys with distinct names, then locates them by ObjectType and Name | 3 |
 | KMIP Operations | `locate_by_deactivation_date` | Regression for #1680: Locate by a Deactivation Date (equality, then a two-instance range) returns the matching key only. | 6 |
 | KMIP Operations | `locate_by_sensitive` | Regression for #1680: Locate by Sensitive = true returns the sensitive key only. | 5 |
@@ -389,6 +391,7 @@ replays the steps sequentially.
 | Integrations | `fips/integrations/kmip_3_0_mac` | Creates HMAC-SHA256 key, computes MAC, and verifies it using KMIP 3.0 binary wire format | 6 |
 | Integrations | `fips/integrations/kmip_3_0_query` | Queries server operations and objects using KMIP 3.0 JSON wire format | 1 |
 | Integrations | `fips/integrations/kmip_3_0_symmetric` | Creates AES-256 key, encrypts, decrypts, and destroys using KMIP 3.0 binary wire format | 6 |
+| Integrations | `fips/integrations/kmipkit_register_ec_keeps_algorithm` | Replays the KMIPKit report D34 (#1934, KMIP 2.1 §4.13), seen over KMIP 2.1 binary TTLV: Register a P-256 private key in PKCS#8 with Cryptographic Algorithm EC in its Key Block and Usage Mask Sign, then Get Attributes (Cryptographic Algorithm) returns EC, not ECDH. The matching SPKI public key registered with ECDSA in its Key Block reads back as ECDSA, and Get of the private key (the "transfer" read-back) returns EC. Both Pre-Active keys are then destroyed. The key material is a fixed test-only P-256 key. | 7 |
 | Integrations | `fips/integrations/mysql` | Simulates MySQL Enterprise Transparent Data Encryption (TDE) KMIP 1.1 protocol: Create AES-256 key → Activate → Get → Revoke → Destroy. | 5 |
 | Integrations | `fips/integrations/percona` | Simulates the Percona PostgreSQL TDE KMIP 1.4 protocol: Register (AES-128 symmetric key) → Locate (by ObjectType + Name) → Get. Mirrors crate/server/src/tests/ttlv_tests/integrations/postgres.rs exactly. | 5 |
 | Integrations | `fips/integrations/sybase_ase` | Simulates SAP Sybase ASE 16.x Transparent Data Encryption (TDE) KMIP 1.1 protocol: Create named AES-256 master key → Activate → Get → Revoke → Destroy. | 5 |
@@ -529,6 +532,7 @@ replays the steps sequentially.
 | Negative / Protocol | `negative/invalid_iv_length` | Tests that AES-CBC encryption fails when an IV with incorrect length (8 bytes instead of 16) is provided | 2 |
 | Negative / Protocol | `negative/join_split_key_not_a_split_key` | A JoinSplitKey request referencing an object that is not a Split Key fails with Invalid_Object_Type (KMIP 2.1 Table 246) | 2 |
 | Negative / Protocol | `negative/join_split_key_too_few_shares` | A JoinSplitKey request with fewer shares than the Split Key Parts of an XOR (n-of-n) split is rejected with Invalid_Field | 3 |
+| Negative / Protocol | `negative/key_wrap_aes_gcm_invalid_iv_length` | KMIP 2.1 §3.3 (#1935): the IV/Counter/Nonce of an AES-GCM wrapped key must be 12 bytes. Unwrapping a registered key with an 8-byte or an empty IV, or importing one with a 16-byte IV and Key Wrap Type Not Wrapped, fails with Cryptographic_Failure. So does unwrapping a Key Value shorter than the 16-byte tag (it used to return a server error). | 8 |
 | Negative / Lifecycle | `negative/lifecycle/create_hsm_key_without_hsm` | Attempts to create an AES-256 key with an HSM-prefixed UID (hsm::0::no_hsm_key) | 1 |
 | Negative / Lifecycle | `negative/lifecycle/create_invalid_algorithm` | Tests that key creation fails when specifying an unsupported cryptographic algorithm | 1 |
 | Negative / Lifecycle | `negative/lifecycle/create_zero_length_key` | Tests that key creation fails when CryptographicLength is set to zero | 1 |

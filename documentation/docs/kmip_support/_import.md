@@ -23,6 +23,12 @@ For the list of supported key formats, please check the [formats page](./formats
 
 A State supplied by the client is kept. Otherwise the object is `Active` if its Activation Date has passed, and
 `Pre-Active` if not.
+Import and Register keep the Cryptographic Algorithm supplied for a NIST, SECG or Brainpool EC key (`EC`, `ECDSA` or
+`ECDH`), taken from the request Attributes, else from the attributes in the Key Value, else from the Key Block; for
+a PKCS#12 container, from the Attributes. With no value, or a value other than `EC`, `ECDSA` or `ECDH` (for example
+`RSA` or `ECMQV`), the key is stored as `ECDH`. X25519 and X448 keys are always `ECDH`; Ed25519 and Ed448 keys keep
+their own algorithm. In a FIPS build, Re-Key Key Pair applies the Create Key Pair usage mask rules to the stored
+value: it refuses a key stored as `ECDSA` whose mask includes Key Agreement or Derive Key.
 A Unique Identifier starting with `[`, or an Object Type that does not match the object, returns `Invalid_Field`.
 A request that breaches the server constraints returns `Constraint_Violation`.
 

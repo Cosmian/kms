@@ -7,6 +7,9 @@ export type Branding = {
     faviconUrl?: string;
 
     logoAlt: string;
+    /** Compact header label shown below 1920 px. When omitted or empty, defaults to "KMS" for the
+     *  default branding or falls back to `logoAlt` for custom white-label deployments. */
+    shortTitle?: string;
     logoLightUrl: string;
     logoDarkUrl: string;
 
@@ -37,11 +40,13 @@ export type Branding = {
     };
 };
 
+export const DEFAULT_LOGO_ALT = "Key Management System";
+
 const DEFAULT_BRANDING: Branding = {
     title: "KMS",
     faviconUrl: "/ui/themes/example/favicon-32x32.png",
 
-    logoAlt: "Key Management System",
+    logoAlt: DEFAULT_LOGO_ALT,
     logoLightUrl: "/ui/themes/example/logo-light.svg",
     logoDarkUrl: "/ui/themes/example/logo-dark.svg",
 

@@ -40,7 +40,7 @@ use openssl::{
 };
 use zeroize::Zeroizing;
 
-use super::{attributes::collect_attributes, pgp_ops};
+use super::{attributes::collect_attributes, import::keep_supplied_ec_algorithm, pgp_ops};
 use crate::{
     core::{
         KMS,
@@ -780,6 +780,10 @@ async fn post_process_active_private_key(
             owm_attributes
         }
     };
+    // The OpenSSL conversion below labels every EC key ECDH: keep the stored algorithm.
+    let stored_algorithm = attributes
+        .cryptographic_algorithm
+        .or(key_block.cryptographic_algorithm);
     // Strip WrappingKeyLink: it belongs to the server-side metadata (tracking the stored
     // wrapping relationship), not to the exported key material. Without this, a key that
     // was imported-as-wrapped and later exported-with-unwrap would carry a stale
@@ -877,6 +881,12 @@ async fn post_process_active_private_key(
 
         // Get the key block
         let key_block = object.key_block_mut()?;
+        keep_supplied_ec_algorithm(
+            openssl_key.id(),
+            stored_algorithm,
+            key_block,
+            &mut attributes,
+        );
         // add the attributes back; handle missing attribute container gracefully
         match key_block.key_value.as_mut() {
             Some(KeyValue::Structure {
@@ -928,6 +938,12 @@ async fn post_process_active_private_key(
     if let Ok(key_block_attributes) = key_block.attributes() {
         attributes.merge(key_block_attributes, true);
     }
+    keep_supplied_ec_algorithm(
+        openssl_key.id(),
+        stored_algorithm,
+        key_block,
+        &mut attributes,
+    );
 
     // add the attributes back; handle missing attribute container gracefully
     match key_block.key_value.as_mut() {
@@ -1064,6 +1080,11 @@ async fn process_public_key(
     // Strip WrappingKeyLink from the exported public key attributes (same rationale as
     // post_process_active_private_key: server-side metadata, not part of exported material).
     attributes.remove_link(LinkType::WrappingKeyLink);
+    // The OpenSSL conversion below labels every EC key ECDH: keep the stored algorithm.
+    let stored_algorithm = attributes.cryptographic_algorithm.or(object_with_metadata
+        .object()
+        .key_block()?
+        .cryptographic_algorithm);
 
     // parse the key to an openssl object
     let openssl_key = kmip_public_key_to_openssl(object_with_metadata.object())
@@ -1095,6 +1116,12 @@ async fn process_public_key(
         // add the attributes back, keeping the converted format on embedded attributes
         let mut new_attributes = attributes;
         let key_block = object.key_block_mut()?;
+        keep_supplied_ec_algorithm(
+            openssl_key.id(),
+            stored_algorithm,
+            key_block,
+            &mut new_attributes,
+        );
         new_attributes.key_format_type = Some(key_block.key_format_type);
         if let Some(&mut KeyValue::Structure {
             ref mut attributes, ..
@@ -1128,6 +1155,12 @@ async fn process_public_key(
     if let Ok(key_block_attributes) = object_with_metadata.object().attributes() {
         attributes.merge(key_block_attributes, true);
     }
+    keep_supplied_ec_algorithm(
+        openssl_key.id(),
+        stored_algorithm,
+        object_with_metadata.object_mut().key_block_mut()?,
+        &mut attributes,
+    );
 
     // set the attributes back
     if let Ok(attrs) = object_with_metadata
@@ -2362,6 +2395,202 @@ mod tests {
             return Err(KmsError::Default(
                 "sensitive + extractable key was exported unwrapped".to_owned(),
             ));
+        }
+        Ok(())
+    }
+
+    /// A P-256 key pair created for `usage`: (private key, public key).
+    async fn create_p256_pair(
+        kms: &crate::core::KMS,
+        user: &UserId,
+        usage: cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::requests::EcKeyUsage,
+    ) -> KResult<(UniqueIdentifier, UniqueIdentifier)> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+            extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+            kmip_types::RecommendedCurve,
+            requests::create_ec_key_pair_request,
+        };
+        let pair = kms
+            .create_key_pair(
+                create_ec_key_pair_request(
+                    VENDOR_ID_COSMIAN,
+                    None,
+                    EMPTY_TAGS,
+                    RecommendedCurve::P256,
+                    usage,
+                    false,
+                    None,
+                )?,
+                user,
+            )
+            .await?;
+        Ok((
+            pair.private_key_unique_identifier,
+            pair.public_key_unique_identifier,
+        ))
+    }
+
+    /// KMIP 2.1 §4.13: Get and Export return the stored Cryptographic Algorithm of an EC key
+    /// (here ECDSA or EC, from Create Key Pair) in the Key Block and in its embedded attributes,
+    /// in every Key Format Type (#1934).
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Result-returning test asserts with assert!/assert_eq!"
+    )]
+    async fn get_and_export_return_the_stored_ec_algorithm() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+            kmip_operations::Export,
+            kmip_types::{CryptographicAlgorithm, KeyFormatType},
+            requests::EcKeyUsage,
+        };
+        let kms = test_kms().await?;
+        let user = UserId::from("ec-get-algorithm@example.com");
+        for (usage, algorithm) in [
+            (EcKeyUsage::Sign, CryptographicAlgorithm::ECDSA),
+            (EcKeyUsage::SignAndKeyAgreement, CryptographicAlgorithm::EC),
+        ] {
+            let (private, public) = create_p256_pair(&kms, &user, usage).await?;
+            for (uid, formats) in [
+                (
+                    &private,
+                    [
+                        None,
+                        Some(KeyFormatType::PKCS8),
+                        Some(KeyFormatType::TransparentECPrivateKey),
+                        Some(KeyFormatType::ECPrivateKey),
+                    ],
+                ),
+                (
+                    &public,
+                    [
+                        None,
+                        Some(KeyFormatType::PKCS8),
+                        Some(KeyFormatType::TransparentECPublicKey),
+                        Some(KeyFormatType::X509),
+                    ],
+                ),
+            ] {
+                for format in formats {
+                    let got = kms
+                        .get(Get::new(uid.clone(), false, None, format), &user)
+                        .await?
+                        .object;
+                    let exported = kms
+                        .export(Export::new(uid.clone(), false, None, format), &user)
+                        .await?
+                        .object;
+                    for object in [got, exported] {
+                        let key_block = object.key_block()?;
+                        assert_eq!(
+                            key_block.cryptographic_algorithm,
+                            Some(algorithm),
+                            "{uid} {format:?}"
+                        );
+                        assert_eq!(
+                            key_block.attributes()?.cryptographic_algorithm,
+                            Some(algorithm),
+                            "{uid} {format:?}"
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// An EC key wrapped on export carries its stored algorithm, and keeps it once unwrapped
+    /// by an Import.
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Result-returning test asserts with assert!/assert_eq!"
+    )]
+    async fn export_wrapped_ec_key_keeps_the_stored_algorithm() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::{
+            kmip_0::kmip_types::KeyWrapType,
+            kmip_2_1::{
+                extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+                kmip_attributes::Attributes,
+                kmip_data_structures::KeyWrappingSpecification,
+                kmip_objects::ObjectType,
+                kmip_operations::{Export, GetAttributes, Import},
+                kmip_types::{
+                    CryptographicAlgorithm, EncodingOption, EncryptionKeyInformation,
+                    WrappingMethod,
+                },
+                requests::{EcKeyUsage, symmetric_key_create_request},
+            },
+        };
+        let kms = test_kms().await?;
+        let user = UserId::from("ec-wrap-algorithm@example.com");
+        let wrapping_key = kms
+            .create(
+                symmetric_key_create_request(
+                    VENDOR_ID_COSMIAN,
+                    None,
+                    256,
+                    CryptographicAlgorithm::AES,
+                    EMPTY_TAGS,
+                    false,
+                    None,
+                )?,
+                &user,
+            )
+            .await?
+            .unique_identifier;
+        let (private, public) = create_p256_pair(&kms, &user, EcKeyUsage::Sign).await?;
+        for (uid, object_type) in [
+            (private, ObjectType::PrivateKey),
+            (public, ObjectType::PublicKey),
+        ] {
+            let exported = kms
+                .export(
+                    Export::new(
+                        uid,
+                        false,
+                        Some(KeyWrappingSpecification {
+                            wrapping_method: WrappingMethod::Encrypt,
+                            encryption_key_information: Some(EncryptionKeyInformation {
+                                unique_identifier: wrapping_key.clone(),
+                                cryptographic_parameters: None,
+                            }),
+                            encoding_option: Some(EncodingOption::TTLVEncoding),
+                            ..KeyWrappingSpecification::default()
+                        }),
+                        None,
+                    ),
+                    &user,
+                )
+                .await?
+                .object;
+            assert!(exported.is_wrapped());
+            assert_eq!(
+                exported.key_block()?.cryptographic_algorithm,
+                Some(CryptographicAlgorithm::ECDSA)
+            );
+            let imported = kms
+                .import(
+                    Import {
+                        unique_identifier: UniqueIdentifier::TextString(String::new()),
+                        object_type,
+                        replace_existing: None,
+                        key_wrap_type: Some(KeyWrapType::NotWrapped),
+                        attributes: Attributes::default(),
+                        object: exported,
+                    },
+                    &user,
+                )
+                .await?
+                .unique_identifier;
+            let stored = kms
+                .get_attributes(GetAttributes::from(imported.to_string()), &user)
+                .await?
+                .attributes;
+            assert_eq!(
+                stored.cryptographic_algorithm,
+                Some(CryptographicAlgorithm::ECDSA)
+            );
         }
         Ok(())
     }

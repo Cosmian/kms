@@ -2066,7 +2066,11 @@ fn get_object_bytes(object: &Object) -> Result<Vec<u8>, JsValue> {
         .as_ref()
         .ok_or_else(|| JsValue::from_str("Key value is missing"))?
     {
-        KeyValue::ByteString(v) => Ok(v.to_vec()),
+        // a byte-only export cannot carry Key Wrapping Data: keep an AES-GCM IV in front
+        KeyValue::ByteString(_) => key_block
+            .wrapped_key_bytes_with_iv()
+            .map(|v| v.to_vec())
+            .map_err(|e| JsValue::from_str(&e.to_string())),
         KeyValue::Structure { key_material, .. } => match key_material {
             KeyMaterial::ByteString(v) => Ok(v.to_vec()),
             KeyMaterial::TransparentSymmetricKey { key } => Ok(key.to_vec()),

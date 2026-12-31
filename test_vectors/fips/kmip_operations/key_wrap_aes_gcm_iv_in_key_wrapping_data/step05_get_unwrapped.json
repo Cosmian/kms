@@ -1,0 +1,15 @@
+{
+  "tag": "Get",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{rewrapped_id}}"
+    },
+    {
+      "tag": "KeyWrapType",
+      "type": "Enumeration",
+      "value": "NotWrapped"
+    }
+  ]
+}

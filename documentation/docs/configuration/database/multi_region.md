@@ -88,14 +88,15 @@ Run it before the upgraded regions serve traffic. Without `synchronize_data := t
 
 Until then `mr_guard_replication_set_complete` fails and a Locate on custom attributes does not see the objects created in the other regions. Replication is asynchronous: an object just created in another region may not be found by its custom attributes for the replication lag.
 
-**`objects.written_at` and `objects.domain` columns.** This release adds the `written_at` and `domain` columns to `objects` at startup (see [Database tables](tables.md#objects)). Spock discards a replicated transaction whose `objects` row carries a column the receiving node does not have, so a region upgraded first would lose its writes in the regions not yet upgraded. Before starting this release in any region, run on every node:
+**`objects.written_at`, `objects.domain` and `object_state_events.attributes` columns.** This release adds the `written_at` and `domain` columns to `objects` and the `attributes` column to `object_state_events` at startup (see [Database tables](tables.md#objects)). Spock discards a replicated transaction whose row carries a column the receiving node does not have, so a region upgraded first would lose its writes in the regions not yet upgraded. Before starting this release in any region, run on every node:
 
 ```sql
 ALTER TABLE objects ADD COLUMN IF NOT EXISTS written_at TIMESTAMPTZ;
 ALTER TABLE objects ADD COLUMN IF NOT EXISTS domain VARCHAR(255) NOT NULL DEFAULT '';
+ALTER TABLE object_state_events ADD COLUMN IF NOT EXISTS attributes jsonb;
 ```
 
-The previous release keeps working with both columns. `mr_guard_state_event_triggers` fails on a node without either of them.
+The previous release keeps working with these columns. `mr_guard_state_event_triggers` fails on a node without any of them.
 
 `kms_migration_lock` and `kms_cron_locks` exist on MySQL only. The full list and the purpose of each table is in
 [Database tables](tables.md).
@@ -213,6 +214,32 @@ with a sticky *compromised* flag, so `Compromised` joined with `Destroyed` yield
 The `Destroyed` event also carries the zeroized object written by the Destroy operation, in the same
 transaction. A concurrent payload write from another region therefore cannot bring key material back
 on a destroyed object.
+
+The end-of-life events (`Deactivated`, `Compromised`, `Destroyed`, `Destroyed_Compromised`) also carry
+the stored attributes written in the same transaction. Last-update-wins keeps the `attributes` of one
+region's row, which can be those of the state that lost; when replication brings the conflicting events
+together, the trigger rebuilds `attributes` from these snapshots so that they describe the merged state:
+the snapshots fill what the kept row lacks, the event that gives the state adds its own date (and, for a
+revocation, its reason), the compromise reason and dates of a compromised state come last, and `State` is
+the merged state. The other region's later edits (name, links, custom attributes) are kept. A merged
+`Destroyed_Compromised` thus keeps both the destroy date and the compromise. A later write of the object by
+the region whose state lost is merged the same way when it replicates.
+
+Limits:
+
+- The rebuild runs only for a real conflict: the row's `State` attribute contradicts the merged state and
+  another end-of-life write did not know the deciding one (its state date is missing from the deciding
+  snapshot). A state-only change (expiry, destroy after use) keeps its stored attributes, as before.
+- When the row kept by last-update-wins already carries the merged state, it is kept as is, and the other
+  region's dates and revocation reason are not added.
+- The rebuild never removes attributes: one deleted between two lifecycle events can come back.
+- Concurrency is detected from the state dates, which have a one-second resolution: two end-of-life writes
+  made in the same second in different regions are taken as sequential, and the attributes are not rebuilt.
+- The Locate index of a rebuilt object (`object_attributes`) is rebuilt at the next start of a KMS node or at
+  the next write of the object; until then a Locate on its dates can still see the attributes of the region
+  whose row last-update-wins kept.
+- A region still running an earlier release never rebuilds the attributes. Upgrade every region before
+  relying on attribute convergence after a conflict.
 
 ### Backward transitions
 

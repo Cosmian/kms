@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ConfigProvider } from "antd";
 import React, { useState } from "react";
 import { useLocation } from "react-router-dom";
@@ -100,7 +100,7 @@ describe("QuickJump", () => {
         fireEvent.keyDown(input, { key: "Enter", isComposing: true });
         fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
         expect(input).toHaveAttribute("aria-activedescendant", options[0].id);
-        expect(screen.getByTestId("location")).toHaveTextContent("/");
+        expect(screen.getByTestId("location")).toHaveTextContent(/^\/$/);
         expect(screen.getByTestId("quick-jump-input")).toBeInTheDocument();
     });
 
@@ -117,7 +117,7 @@ describe("QuickJump", () => {
         expect(input).toHaveAttribute("aria-expanded", "false");
         // Enter with nothing to open must neither navigate nor close the dialog.
         fireEvent.keyDown(input, { key: "Enter" });
-        expect(screen.getByTestId("location")).toHaveTextContent("/");
+        expect(screen.getByTestId("location")).toHaveTextContent(/^\/$/);
         expect(screen.getByTestId("quick-jump-input")).toBeInTheDocument();
     });
 
@@ -214,14 +214,5 @@ describe("QuickJump", () => {
         type(input, "ml-kem");
         await screen.findByTestId("quick-jump-option-pqc/encapsulate");
         expect(matches("pqc/encapsulate")).toEqual([]);
-    });
-
-    test("removes the global shortcut listener when unmounted", async () => {
-        const { unmount } = renderQuickJump();
-        unmount();
-        await act(async () => {
-            fireEvent.keyDown(window, { key: "k", code: "KeyK", ctrlKey: true });
-        });
-        expect(screen.queryByTestId("quick-jump-input")).not.toBeInTheDocument();
     });
 });

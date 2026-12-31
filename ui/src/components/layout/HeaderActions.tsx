@@ -1,13 +1,16 @@
 import {
     ApiOutlined,
     BookOutlined,
+    CheckCircleOutlined,
+    ClockCircleOutlined,
+    CompassOutlined,
     DownloadOutlined,
     DownOutlined,
     LogoutOutlined,
+    MinusCircleOutlined,
     MoonOutlined,
     MoreOutlined,
     QuestionCircleOutlined,
-    SearchOutlined,
     SettingOutlined,
     SunOutlined,
     UserOutlined,
@@ -17,8 +20,16 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SUPPORTED_LOCALES, type SupportedLocale } from "../../i18n";
 import { LOCALE_REGISTRY } from "../../i18n/localeRegistry";
-import { isApplePlatform } from "../../utils/quickJump";
-import { AuthMethod, DOCS_BASE_URL } from "../../utils/utils";
+import {
+    isCryptoOfficerStatus,
+    isPrivilegedUser,
+    resolveCoRoleState,
+    SESSION_AUTH_METHODS,
+    userButtonLabel,
+    userInitials,
+    type CryptoOfficerStatus,
+} from "../../utils/userMenu";
+import { AuthMethod, DOCS_BASE_URL, getNoTTLVRequest } from "../../utils/utils";
 import LanguageSwitcher from "../common/LanguageSwitcher";
 
 export interface HeaderActionsProps {
@@ -28,12 +39,13 @@ export interface HeaderActionsProps {
     authMethod: AuthMethod;
     userId: string | null;
     currentUser: string | null;
+    serverUrl?: string;
+    hasCreateAccess?: boolean;
     onLogout: () => Promise<void> | void;
     onCertLogout?: () => void;
-    onOpenQuickJump: () => void;
+    onStartTour: () => void;
+    onRefreshAccess?: () => void;
 }
-
-const SESSION_AUTH_METHODS: ReadonlySet<AuthMethod> = new Set(["JWT", "AUTH_VERIFIER", "AUTH_VERIFIER_SAML", "SPIFFE"]);
 
 const ICON_BTN_CLASS = "flex! h-9! w-9! items-center! justify-center! text-base! text-inherit!";
 
@@ -44,17 +56,20 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
     authMethod,
     userId,
     currentUser,
+    serverUrl,
+    hasCreateAccess = true,
     onLogout,
     onCertLogout,
-    onOpenQuickJump,
+    onStartTour,
+    onRefreshAccess,
 }) => {
     const { t, i18n } = useTranslation("layout");
     const [prefsOpen, setPrefsOpen] = useState(false);
     const [helpOpen, setHelpOpen] = useState(false);
+    const [userMenuOpen, setUserMenuOpen] = useState(false);
+    const [coState, setCoState] = useState<{ key: string; status: CryptoOfficerStatus | null } | null>(null);
     const prefsTriggerRef = useRef<HTMLButtonElement>(null);
     const prefsContentRef = useRef<HTMLDivElement>(null);
-    const apple = useMemo(isApplePlatform, []);
-    const shortcutHint = apple ? "⌘K" : "Ctrl+K";
 
     useEffect(() => {
         if (!prefsOpen) return;
@@ -86,6 +101,31 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
     const displayUser = isSessionAuth ? userId : currentUser;
     const canLogout = isSessionAuth || Boolean(onCertLogout);
     const handleLogout = isSessionAuth ? onLogout : onCertLogout;
+    const initials = useMemo(() => userInitials(displayUser), [displayUser]);
+
+    const coKey = `${serverUrl ?? ""}\0${displayUser ?? ""}`;
+    const coStatus = coState && coState.key === coKey ? coState.status : undefined;
+
+    // Fetch Crypto Officer status lazily when the user opens the menu so initial page load
+    // makes no extra request and reopening reflects recent ceremony activations/revocations.
+    useEffect(() => {
+        if (!userMenuOpen || !serverUrl) return;
+        let cancelled = false;
+        void getNoTTLVRequest("/access/crypto_officer/status", serverUrl)
+            .then((response) => {
+                if (cancelled) return;
+                setCoState({ key: coKey, status: isCryptoOfficerStatus(response) ? response : null });
+            })
+            .catch(() => {
+                if (!cancelled) setCoState({ key: coKey, status: null });
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [userMenuOpen, serverUrl, coKey]);
+
+    const coRoleState = resolveCoRoleState(coStatus);
+    const privileged = isPrivilegedUser(coStatus);
 
     const authMethodLabel = useMemo(() => {
         switch (authMethod) {
@@ -158,22 +198,46 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
         },
         { type: "divider" },
         {
-            key: "quick-jump",
-            icon: <SearchOutlined />,
-            label: (
-                <span className="flex items-center justify-between gap-4" data-testid="help-quick-jump">
-                    <span>{t("quickJump.dialogTitle")}</span>
-                    <kbd className="rounded border border-slate-300 px-1.5 py-0.5 font-mono text-[11px] text-slate-600 dark:border-slate-600 dark:text-slate-300">
-                        {shortcutHint}
-                    </kbd>
-                </span>
-            ),
+            key: "guided-tour",
+            icon: <CompassOutlined />,
+            label: <span data-testid="help-guided-tour">{t("header.guidedTour")}</span>,
             onClick: () => {
                 setHelpOpen(false);
-                onOpenQuickJump();
+                onStartTour();
             },
         },
     ];
+
+    const coStatusRow = useMemo(() => {
+        switch (coRoleState) {
+            case "active":
+                return {
+                    icon: <CheckCircleOutlined className="shrink-0 text-emerald-600! dark:text-emerald-400!" aria-hidden="true" />,
+                    text: t("header.coActive"),
+                    muted: false,
+                };
+            case "active-ceremony":
+                return {
+                    icon: <CheckCircleOutlined className="shrink-0 text-emerald-600! dark:text-emerald-400!" aria-hidden="true" />,
+                    text: t("header.coCeremonyActive"),
+                    muted: false,
+                };
+            case "ceremony-inactive":
+                return {
+                    icon: <ClockCircleOutlined className="shrink-0 text-amber-600! dark:text-amber-400!" aria-hidden="true" />,
+                    text: t("header.coCeremonyInactive"),
+                    muted: false,
+                };
+            case "not-assigned":
+                return {
+                    icon: <MinusCircleOutlined className="shrink-0 text-slate-400! dark:text-slate-500!" aria-hidden="true" />,
+                    text: t("header.coNotAssigned"),
+                    muted: true,
+                };
+            default:
+                return null;
+        }
+    }, [coRoleState, t]);
 
     const userMenuItems: NonNullable<MenuProps["items"]> = [
         {
@@ -181,10 +245,42 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
             type: "group",
             label: (
                 <div className="max-w-[260px] py-0.5" data-testid="user-menu-identity">
-                    {displayUser && <div className="break-all text-sm font-medium text-slate-900 dark:text-slate-100">{displayUser}</div>}
+                    {displayUser && <div className="break-all text-sm font-medium text-slate-900! dark:text-slate-100!">{displayUser}</div>}
                     <Tag className="mt-1.5! mr-0!" data-testid="user-menu-auth-tag">
                         {authMethodLabel}
                     </Tag>
+                    {/* Plain divs: a list is not an allowed child of the menu role. */}
+                    <div
+                        className="mt-2.5! space-y-1 border-t border-slate-200 pt-2! text-xs text-slate-700! dark:border-slate-700 dark:text-slate-200!"
+                        data-testid="user-menu-attributes"
+                    >
+                        <div
+                            className={`flex items-center gap-1.5 ${hasCreateAccess ? "" : "text-slate-500! dark:text-slate-400!"}`}
+                            data-testid="user-menu-create-perm"
+                        >
+                            {hasCreateAccess ? (
+                                <CheckCircleOutlined className="shrink-0 text-emerald-600! dark:text-emerald-400!" aria-hidden="true" />
+                            ) : (
+                                <MinusCircleOutlined className="shrink-0 text-slate-400! dark:text-slate-500!" aria-hidden="true" />
+                            )}
+                            <span>{hasCreateAccess ? t("header.permCreateAllowed") : t("header.permCreateDenied")}</span>
+                        </div>
+                        {coStatusRow && (
+                            <div
+                                className={`flex items-center gap-1.5 ${coStatusRow.muted ? "text-slate-500! dark:text-slate-400!" : ""}`}
+                                data-testid="user-menu-co-status"
+                            >
+                                {coStatusRow.icon}
+                                <span>{coStatusRow.text}</span>
+                            </div>
+                        )}
+                        {privileged && (
+                            <div className="flex items-center gap-1.5" data-testid="user-menu-privileged-perm">
+                                <CheckCircleOutlined className="shrink-0 text-emerald-600! dark:text-emerald-400!" aria-hidden="true" />
+                                <span>{t("header.permPrivileged")}</span>
+                            </div>
+                        )}
+                    </div>
                 </div>
             ),
             children: [],
@@ -248,7 +344,7 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
     return (
         <div className="flex items-center gap-1" data-testid="header-actions">
             {/* Desktop utilities (PatternFly Zone 3): Download CLI -> Settings -> Help */}
-            <div className="hidden items-center gap-1 md:flex">
+            <div className="hidden items-center gap-1 md:flex" data-testid="header-utilities">
                 {downloadTarget && (
                     <Tooltip title={t("main.downloadCli")}>
                         <Button
@@ -326,24 +422,37 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
 
             {/* PatternFly Zone 4: User menu, always right-most */}
             {(displayUser || canLogout) && (
-                <Dropdown menu={{ items: userMenuItems }} trigger={["click"]} placement="bottomRight">
+                <Dropdown
+                    menu={{ items: userMenuItems }}
+                    trigger={["click"]}
+                    placement="bottomRight"
+                    open={userMenuOpen}
+                    onOpenChange={(nextOpen) => {
+                        setUserMenuOpen(nextOpen);
+                        // Each open refetches; the last answer stays on screen meanwhile so Logout does not jump.
+                        if (nextOpen) onRefreshAccess?.();
+                    }}
+                >
                     <Button
                         type="text"
                         aria-label={displayUser ? t("header.userMenuFor", { user: displayUser }) : t("header.userMenu")}
+                        aria-expanded={userMenuOpen}
                         data-testid="user-menu-trigger"
                         className="flex! h-9! items-center! gap-2! px-2! text-inherit!"
                     >
                         <Avatar
                             size="small"
-                            icon={<UserOutlined />}
-                            className="shrink-0! bg-slate-200! text-slate-700! dark:bg-slate-700! dark:text-slate-100!"
-                        />
+                            icon={initials ? undefined : <UserOutlined />}
+                            className="shrink-0! bg-slate-200! text-xs! font-semibold! text-slate-700! dark:bg-slate-700! dark:text-slate-100!"
+                        >
+                            {initials}
+                        </Avatar>
                         {displayUser && (
                             <span
                                 className="hidden max-w-[150px] truncate text-sm font-medium sm:inline"
                                 data-testid={isSessionAuth ? "session-user-tag" : "current-user-tag"}
                             >
-                                {displayUser}
+                                {userButtonLabel(displayUser)}
                             </span>
                         )}
                         <DownOutlined className="shrink-0 text-[10px] opacity-65" aria-hidden="true" />

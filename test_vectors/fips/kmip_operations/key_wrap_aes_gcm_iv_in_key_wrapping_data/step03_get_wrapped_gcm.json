@@ -1,0 +1,45 @@
+{
+  "tag": "Get",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{key_id}}"
+    },
+    {
+      "tag": "KeyWrappingSpecification",
+      "value": [
+        {
+          "tag": "WrappingMethod",
+          "type": "Enumeration",
+          "value": "Encrypt"
+        },
+        {
+          "tag": "EncryptionKeyInformation",
+          "value": [
+            {
+              "tag": "UniqueIdentifier",
+              "type": "TextString",
+              "value": "{{kek_id}}"
+            },
+            {
+              "tag": "CryptographicParameters",
+              "value": [
+                {
+                  "tag": "BlockCipherMode",
+                  "type": "Enumeration",
+                  "value": "GCM"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "tag": "EncodingOption",
+          "type": "Enumeration",
+          "value": "NoEncoding"
+        }
+      ]
+    }
+  ]
+}

@@ -305,7 +305,8 @@ impl CreateKeyPairsAction {
 
         let wrapped_key_bytes = wrapped_private_key
             .key_block()?
-            .wrapped_key_bytes()?
+            // Google CSE reads the IV in front of ciphertext ‖ tag
+            .wrapped_key_bytes_with_iv()?
             .to_vec();
         Ok((private_key_id, public_key_id, wrapped_key_bytes))
     }
