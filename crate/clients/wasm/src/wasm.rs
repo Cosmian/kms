@@ -1178,7 +1178,7 @@ const NON_FIPS_PQC_HSS: &[(&str, &str)] = &[("hss-lms", "HSS/LMS (HSM only)")];
 const NON_FIPS_PQC_HSS: &[(&str, &str)] = &[];
 
 /// Build a `CreateKeyPair` request for an HSS/LMS key pair generated on an HSM.
-/// `private_key_id` is the HSM id `hsm::<slot>::<key id>`; `hss_parameters` lists the
+/// `private_key_id` is the HSM id `hsm::[<model>::]<slot>::<key id>`; `hss_parameters` lists the
 /// levels, e.g. `LMS_SHA256_M32_H10/LMOTS_SHA256_N32_W4,LMS_SHA256_M32_H5/LMOTS_SHA256_N32_W8`.
 /// Exported by every build so the UI type-checks; FIPS servers refuse `HSS_LMS`.
 #[wasm_bindgen]

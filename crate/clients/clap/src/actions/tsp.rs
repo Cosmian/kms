@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
-use cosmian_kms_client::{KmsClient, write_bytes_to_file};
+use cosmian_kms_client::{KmsClient, read_bytes_from_file, write_bytes_to_file};
 use cosmian_kms_crypto::{crypto::KmsRng, openssl::tsa};
 use openssl::x509::X509;
 
@@ -100,11 +100,7 @@ pub struct VerifyTimestampAction {
 
 impl VerifyTimestampAction {
     fn run(&self) -> KmsCliResult<()> {
-        let read = |path: &Path| {
-            std::fs::read(path)
-                .map_err(|e| KmsCliError::Default(format!("{}: {e}", path.display())))
-        };
-        let cas = X509::stack_from_pem(&read(&self.ca_cert)?).map_err(|e| {
+        let cas = X509::stack_from_pem(&read_bytes_from_file(&self.ca_cert)?).map_err(|e| {
             KmsCliError::InvalidRequest(format!(
                 "--ca-cert {}: not PEM certificates: {e}",
                 self.ca_cert.display()
@@ -116,8 +112,11 @@ impl VerifyTimestampAction {
                 self.ca_cert.display()
             )));
         }
-        let gen_time =
-            tsa::verify_response(&read(&self.tsr)?, &file_imprint(&self.data_file)?, &cas)?;
+        let gen_time = tsa::verify_response(
+            &read_bytes_from_file(&self.tsr)?,
+            &file_imprint(&self.data_file)?,
+            &cas,
+        )?;
         console::Stdout::new(&format!("Time-stamp verified: genTime {gen_time}")).write()
     }
 }

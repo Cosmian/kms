@@ -1,0 +1,9 @@
+{
+  "path": "/keys/disable",
+  "content_type": "application/json",
+  "body": [
+    {
+      "text": "{\"unique_identifier\":\"{{key_id}}\"}"
+    }
+  ]
+}

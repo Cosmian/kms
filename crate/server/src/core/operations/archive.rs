@@ -257,7 +257,13 @@ mod tests {
 
         let unknown = UniqueIdentifier::TextString("no-such-object".to_owned());
         let result = archive(&kms, archive_req(&unknown), &owner).await;
-        assert!(result.is_err(), "{result:?}");
+        assert!(
+            matches!(
+                result,
+                Err(KmsError::Kmip21Error(ErrorReason::Object_Not_Found, _))
+            ),
+            "{result:?}"
+        );
         let result = archive(
             &kms,
             Archive {

@@ -115,8 +115,12 @@ impl CovercryptDecryption {
     /// payload, as produced by a bulk encryption (the same EH prefixes every item).
     ///
     /// An item starting with the same EH as the previous one reuses its already opened key:
-    /// the encapsulation is opened once per distinct EH instead of once per item.
+    /// the encapsulation is opened once per run of consecutive items sharing an EH (once in total
+    /// for a bulk encryption, whose items all share one EH).
     /// Each item stays decryptable on its own.
+    ///
+    /// # Errors
+    /// The user key is unusable, or an item cannot be decapsulated or decrypted.
     pub fn decrypt_bulk(
         &self,
         ciphertexts: &[Zeroizing<Vec<u8>>],

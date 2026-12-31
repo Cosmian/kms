@@ -332,7 +332,12 @@ impl From<InterfaceError> for DbError {
             InterfaceError::InvalidRequest(s) => Self::InvalidRequest(s),
             InterfaceError::Conflict(s) => Self::Conflict(s),
             InterfaceError::Transient(s) => Self::Transient(s),
-            x => Self::Store(x.to_string()),
+            InterfaceError::NotSupported(s) => Self::NotSupported(s),
+            InterfaceError::Sensitive(s) => Self::Kmip21Error(ErrorReason::Sensitive, s),
+            InterfaceError::KeyExhausted(s) => Self::Kmip21Error(ErrorReason::Permission_Denied, s),
+            x @ (InterfaceError::Default(_)
+            | InterfaceError::Hsm(_)
+            | InterfaceError::Io { .. }) => Self::Store(x.to_string()),
         }
     }
 }

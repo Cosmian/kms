@@ -636,12 +636,12 @@ impl RedisWithFindex {
                 .findex
                 .search(&Keyword::from(user.as_bytes()))
                 .await
-                .map_err(|e| db_error!(format!("Error while searching for owner: {e:?}")))?;
+                .map_err(|e| db_error!("Error while searching for owner: {e}"))?;
             let mut uids = owned
                 .iter()
                 .map(|uid| {
                     String::from_utf8(uid.to_vec())
-                        .map_err(|e| db_error!(format!("Invalid uid. Error: {e:?}")))
+                        .map_err(|e| db_error!("Invalid uid. Error: {e}"))
                 })
                 .collect::<DbResult<HashSet<String>>>()?;
             uids.extend(permissions.keys().cloned());
@@ -654,7 +654,7 @@ impl RedisWithFindex {
                     .findex
                     .search(keyword)
                     .await
-                    .map_err(|e| db_error!(format!("Error while searching for tags: {e:?}")))?;
+                    .map_err(|e| db_error!("Error while searching for tags: {e}"))?;
                 uids_per_keyword.insert(keyword, search_result);
             }
             let indexed_values_set: Vec<HashSet<&IndexedValue>> = uids_per_keyword
@@ -668,7 +668,7 @@ impl RedisWithFindex {
                 .into_iter()
                 .map(|uid| {
                     String::from_utf8(uid.to_vec())
-                        .map_err(|e| db_error!(format!("Invalid uid. Error: {e:?}")))
+                        .map_err(|e| db_error!("Invalid uid. Error: {e}"))
                 })
                 .collect::<DbResult<HashSet<String>>>()?
         };

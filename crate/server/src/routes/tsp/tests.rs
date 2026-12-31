@@ -22,7 +22,9 @@ use actix_web::{
 use cosmian_kms_access::access::Access;
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
-        kmip_0::kmip_types::{CryptographicUsageMask, RevocationReason, RevocationReasonCode},
+        kmip_0::kmip_types::{
+            CryptographicUsageMask, ErrorReason, RevocationReason, RevocationReasonCode,
+        },
         kmip_2_1::{
             KmipOperation,
             extra::{VENDOR_ATTR_X509_EXTENSION, tagging::VENDOR_ID_COSMIAN},
@@ -48,9 +50,13 @@ use crate::{
     core::{
         KMS,
         certificate::{linked_id_str, retrieve_issuer_private_key_and_certificate},
-        operations::generate_csr::generate_csr,
+        operations::{
+            disable_key::{KeyDisableRequest, set_keys_disabled},
+            generate_csr::generate_csr,
+        },
         wrapping::authorize_unwrap_with,
     },
+    error::KmsError,
     middlewares::UserId,
     result::KResult,
     routes::{enrollment::load_ca_chain, jose::sign_handler},
@@ -358,7 +364,11 @@ async fn signing_needs_the_sign_right_on_the_tsa_key() -> KResult<()> {
     let owner = UserId::from(kms.params.default_username.as_str());
     let mallory = UserId::from("mallory@example.com");
     load_tsa_signer(&kms, TSA_UID, &owner).await?;
-    assert!(load_tsa_signer(&kms, TSA_UID, &mallory).await.is_err());
+    let refused = load_tsa_signer(&kms, TSA_UID, &mallory).await.err();
+    assert!(
+        matches!(refused, Some(KmsError::ItemNotFound(_))),
+        "a caller without Sign on the TSA key must be refused: {refused:?}"
+    );
 
     let (key, _) = Box::pin(retrieve_issuer_private_key_and_certificate(
         None,
@@ -560,7 +570,36 @@ async fn a_revoked_tsa_certificate_stops_issuing_tokens() -> KResult<()> {
     )
     .await?;
     let err = load_tsa_signer(&kms, TSA_UID, &owner).await.err();
-    assert!(err.is_some(), "a revoked TSA certificate must not sign");
+    assert!(
+        matches!(&err, Some(KmsError::InvalidRequest(m)) if m == "the TSA certificate is not Active"),
+        "a revoked TSA certificate must not sign: {err:?}"
+    );
+    Ok(())
+}
+
+/// Kill-switch: a disabled TSA certificate stops the TSA until it is enabled again.
+#[tokio::test]
+async fn a_disabled_tsa_certificate_stops_issuing_tokens() -> KResult<()> {
+    let kms = make_kms(true, TSA_EXT).await?;
+    let owner = UserId::from(kms.params.default_username.as_str());
+    let request = || KeyDisableRequest {
+        unique_identifier: Some(TSA_UID.to_owned()),
+        tags: None,
+    };
+    set_keys_disabled(&kms, request(), true, &owner).await?;
+    let err = load_tsa_signer(&kms, TSA_UID, &owner).await.err();
+    assert!(
+        matches!(
+            err,
+            Some(KmsError::Kmip21Error(
+                ErrorReason::Wrong_Key_Lifecycle_State,
+                _
+            ))
+        ),
+        "a disabled TSA certificate must not sign: {err:?}"
+    );
+    set_keys_disabled(&kms, request(), false, &owner).await?;
+    load_tsa_signer(&kms, TSA_UID, &owner).await?;
     Ok(())
 }
 

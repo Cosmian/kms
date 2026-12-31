@@ -318,18 +318,26 @@ pub(crate) async fn migrate_aws_xks_key_access(kms_server: &Arc<KMS>) -> KResult
     let legacy_uids = kms_server.database.list_uids_for_tags(&legacy_tags).await?;
     let mut unconfirmed_uids = Vec::new();
     for uid in legacy_uids {
-        let Ok(tags) = kms_server.database.retrieve_tags(&uid).await else {
-            continue;
+        let tags = match kms_server.database.retrieve_tags(&uid).await {
+            Ok(tags) => tags,
+            Err(error) => {
+                warn!("AWS XKS: cannot read the tags of legacy-tagged key `{uid}`: {error}");
+                continue;
+            }
         };
         if tags.contains(AWS_XKS_SYSTEM_TAG) {
             continue;
         }
-        let Ok(direct_ops) = kms_server
+        let direct_ops = match kms_server
             .database
             .list_user_operations_on_object(&uid, &xks_service_user, true)
             .await
-        else {
-            continue;
+        {
+            Ok(ops) => ops,
+            Err(error) => {
+                warn!("AWS XKS: cannot read the grants of legacy-tagged key `{uid}`: {error}");
+                continue;
+            }
         };
         if direct_ops.is_empty() {
             unconfirmed_uids.push(uid);
@@ -3333,7 +3341,18 @@ mod tests {
             status(client.get(format!("{base}/me")).send().await),
             StatusCode::UNAUTHORIZED
         );
-        let posts = ["/kmip/2_1", "/v1/crypto/keys", "/v1/secrets/password"];
+        assert_eq!(
+            status(client.get(format!("{base}/v1/inventory/cbom")).send().await),
+            StatusCode::UNAUTHORIZED
+        );
+        let posts = [
+            "/kmip/2_1",
+            "/v1/crypto/keys",
+            "/v1/secrets/password",
+            "/v1/cms/sign",
+            "/keys/disable",
+            "/hsm/reload",
+        ];
         for path in posts.iter().chain(TOKENIZE) {
             let response = client
                 .post(format!("{base}{path}"))

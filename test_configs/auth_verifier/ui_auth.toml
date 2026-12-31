@@ -1,5 +1,5 @@
 # Auth Verifier for .mise/scripts/test/ui/test_ui_auth.sh (port 12026, replaced at runtime).
-# Paired KMS fixture: configs/server/auth/ui_auth.toml (port 12027).
+# Paired KMS fixture: test_configs/server/auth/ui_auth.toml (port 12027).
 # Run from the authentication submodule; paths reference its bundled test certificates.
 # The harness uses the bootstrap admin only to create realm kms and user kms-user.
 host_name = "127.0.0.1"

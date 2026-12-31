@@ -250,7 +250,7 @@ We take the security of Cosmian KMS seriously. If you discover a security vulner
 | Severity   | Low |
 | Published  | Pending |
 | Affected   | 5.28.0, 5.29.0, 5.30.0, 5.31.0 |
-| Fixed in   | Unreleased ([PR #1596](https://github.com/Cosmian/kms/pull/1596)) |
+| Fixed in   | 5.32.0 ([PR #1596](https://github.com/Cosmian/kms/pull/1596)) |
 | Found by   | Self-review of PR #1596, December 2026 |
 | References | [#1364](https://github.com/Cosmian/kms/issues/1364), [Branch changelog](CHANGELOG/feat_multiple-intermediate-cas-per-kms-1364.md) |
 
@@ -2188,7 +2188,7 @@ This is a separate code path from COSMIAN-2026-009 (Google CSE `original_kacls_u
 | COSMIAN-2026-092    | Low | before 5.32.0 | 5.32.0 | `ckms` wrote outputs in place: symbolic links followed, partial plaintext left by a failed decryption |
 | COSMIAN-2026-090    | Moderate | from 5.30.0 before 5.32.0 | 5.32.0 | Same UID created concurrently in two PostgreSQL multi-region regions kept different key material |
 | COSMIAN-2026-089    | Moderate | from 5.27.0 before 5.32.0 | 5.32.0 | CRL Number could decrease when several nodes or regions generated CRLs |
-| COSMIAN-2026-088    | Low | 5.28.0, 5.29.0, 5.30.0, 5.31.0 | Unreleased (PR #1596) | Vault PKI `sign-intermediate` checked a different PEM block than the CSR it signed |
+| COSMIAN-2026-088    | Low | 5.28.0, 5.29.0, 5.30.0, 5.31.0 | 5.32.0 | Vault PKI `sign-intermediate` checked a different PEM block than the CSR it signed |
 | COSMIAN-2026-087    | Moderate | from 5.30.0 before 5.31.0 | 5.31.0 | Windows installer upgrade backup of the configuration and data was readable by local users |
 | COSMIAN-2026-086    | Moderate | before 5.31.0 | 5.31.0 | Object tags could be edited by users holding only a Get grant, and reserved system tags set through several operations |
 | COSMIAN-2026-085    | High | from 5.0.0 before 5.30.0 | 5.30.0 | Windows server installer ran a LocalSystem service from a user-writable directory |

@@ -389,8 +389,9 @@ jobs:
     permissions:
       contents: read
     concurrency:
-      group: benchmark-ab-${{ github.ref_name }}
-      cancel-in-progress: true
+      # Per base and variant; a re-dispatch queues instead of discarding a multi-hour run.
+      group: benchmark-ab-${{ github.ref_name }}-${{ inputs.ab_base }}-${{ inputs.variant || 'non-fips' }}
+      cancel-in-progress: false
     env:
       AB_BASE: ${{ inputs.ab_base }}
       WF_VARIANT: ${{ inputs.variant || 'non-fips' }}
@@ -421,10 +422,9 @@ jobs:
       - uses: ./.github/actions/setup/setup-nix
         if: steps.nix.outputs.present != 'true'
 
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq \
-            jq bc curl pkg-config libssl-dev python3 python3-matplotlib gnuplot
+      - uses: ./.github/actions/setup/apt-install
+        with:
+          packages: jq bc curl pkg-config libssl-dev python3 python3-matplotlib gnuplot
 
       - name: Run A/B benchmark (bench:ab)
         run: |

@@ -20,8 +20,9 @@ use actix_web::{
     HttpRequest, post,
     web::{Data, Json, JsonConfig},
 };
-use cosmian_logger::trace;
-use openssl::{hash::MessageDigest, symm::Cipher, x509::X509Ref};
+use cosmian_kms_server_database::reexport::cosmian_kms_crypto::openssl::oid::nid_of;
+use cosmian_logger::{trace, warn};
+use openssl::{hash::MessageDigest, nid::Nid, symm::Cipher, x509::X509Ref};
 use x509_parser::{
     asn1_rs::ToDer,
     prelude::{FromDer, X509Certificate},
@@ -116,30 +117,32 @@ fn escape_rdn_value(value: &str) -> String {
 /// The subject of `certificate` as an RFC 4514 string: RDNs in reverse order, `+` between the
 /// attributes of a multi-valued RDN. Attribute types without a short name of RFC 4514 §3 are
 /// written as their dotted OID with the `#` hex of the BER encoding of the value.
-fn subject(certificate: &X509Ref) -> String {
-    let Some(der) = certificate.to_der().ok() else {
-        return String::new();
-    };
-    let Ok((_, parsed)) = X509Certificate::from_der(&der) else {
-        return String::new();
-    };
+/// `None` when the certificate cannot be re-encoded or parsed.
+fn subject(certificate: &X509Ref) -> Option<String> {
+    let der = certificate
+        .to_der()
+        .inspect_err(|e| warn!("CMS verify: cannot encode the signer certificate: {e}"))
+        .ok()?;
+    let (_, parsed) = X509Certificate::from_der(&der)
+        .inspect_err(|e| warn!("CMS verify: cannot parse the signer certificate: {e}"))
+        .ok()?;
     let mut rdns = Vec::new();
     for rdn in parsed.subject().iter_rdn() {
         let attributes: Vec<String> = rdn
             .iter()
             .map(|attribute| {
                 let oid = attribute.attr_type().to_id_string();
-                let name = match oid.as_str() {
-                    "2.5.4.3" => "CN",
-                    "2.5.4.6" => "C",
-                    "2.5.4.7" => "L",
-                    "2.5.4.8" => "ST",
-                    "2.5.4.9" => "STREET",
-                    "2.5.4.10" => "O",
-                    "2.5.4.11" => "OU",
-                    "0.9.2342.19200300.100.1.1" => "UID",
-                    "0.9.2342.19200300.100.1.25" => "DC",
-                    other => other,
+                let name = match nid_of(&oid) {
+                    Nid::COMMONNAME => "CN",
+                    Nid::COUNTRYNAME => "C",
+                    Nid::LOCALITYNAME => "L",
+                    Nid::STATEORPROVINCENAME => "ST",
+                    Nid::STREETADDRESS => "STREET",
+                    Nid::ORGANIZATIONNAME => "O",
+                    Nid::ORGANIZATIONALUNITNAME => "OU",
+                    Nid::USERID => "UID",
+                    Nid::DOMAINCOMPONENT => "DC",
+                    _ => oid.as_str(),
                 };
                 // RFC 4514 §2.4: a dotted-decimal type, or a value that is not a string, is
                 // written as `#` and the hex of the BER encoding of the value
@@ -156,7 +159,7 @@ fn subject(certificate: &X509Ref) -> String {
         rdns.push(attributes.join("+"));
     }
     rdns.reverse();
-    rdns.join(",")
+    Some(rdns.join(","))
 }
 
 /// `POST /v1/cms/sign` — RFC 5652 §5 `SignedData`, signed by a KMS private key.
@@ -208,7 +211,7 @@ pub(crate) async fn verify(
     Ok(Json(match outcome {
         Ok(verified) => VerifyResponse {
             valid: true,
-            signer_subject: Some(subject(&verified.signer)),
+            signer_subject: subject(&verified.signer),
             signing_time: verified.signing_time,
         },
         Err(reason) => {

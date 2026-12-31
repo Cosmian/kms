@@ -124,7 +124,10 @@ mod tests {
 
     use super::api_token_middleware;
     use crate::{
-        core::KMS,
+        core::{
+            KMS,
+            operations::disable_key::{KeyDisableRequest, set_keys_disabled},
+        },
         error::KmsError,
         middlewares::{AuthMethod, AuthenticatedUser, UserId, ensure_auth_middleware},
         result::KResult,
@@ -377,6 +380,30 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{body}");
         let (status, body) = call(&kms, Some("Bearer wrong"), false).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+        Ok(())
+    }
+
+    /// Kill-switch: a disabled API token key stops authenticating (401); re-enabling restores it.
+    #[actix_web::test]
+    async fn disabled_token_key_answers_401() -> KResult<()> {
+        let (kms, bearer) = healthy_kms().await?;
+        let owner = UserId::from(kms.params.default_username.as_str());
+        let Some(api_token_id) = kms.params.api_token_id.clone() else {
+            return Err(KmsError::Default("API token id not configured".to_owned()));
+        };
+        let request = || KeyDisableRequest {
+            unique_identifier: Some(api_token_id.clone()),
+            tags: None,
+        };
+        let authorization = format!("Bearer {bearer}");
+
+        set_keys_disabled(&kms, request(), true, &owner).await?;
+        let (status, body) = call(&kms, Some(&authorization), false).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+
+        set_keys_disabled(&kms, request(), false, &owner).await?;
+        let (status, body) = call(&kms, Some(&authorization), false).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
         Ok(())
     }
 

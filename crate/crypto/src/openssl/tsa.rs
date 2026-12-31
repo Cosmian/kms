@@ -88,7 +88,7 @@ fn build_request(imprint: &[u8; 32], nonce: Option<&[u8; 8]>) -> CryptoResult<Ow
     // the guard.
     let req = Owned::new(unsafe { TS_REQ_new() }, TS_REQ_free)?;
     // SAFETY: `req` is live.
-    check(unsafe { TS_REQ_set_version(req.ptr, 1) })?;
+    check(unsafe { TS_REQ_set_version(req.as_ptr(), 1) })?;
 
     // SAFETY: no preconditions; null-checked and owned by the guard.
     let msg_imprint: Owned<TS_MSG_IMPRINT> =
@@ -96,23 +96,23 @@ fn build_request(imprint: &[u8; 32], nonce: Option<&[u8; 8]>) -> CryptoResult<Ow
     // SAFETY: no preconditions; null-checked and owned by the guard.
     let alg = Owned::new(unsafe { X509_ALGOR_new() }, X509_ALGOR_free)?;
     // SAFETY: `alg` is live and `sha256()` is a static `EVP_MD`.
-    unsafe { X509_ALGOR_set_md(alg.ptr, MessageDigest::sha256().as_ptr()) };
+    unsafe { X509_ALGOR_set_md(alg.as_ptr(), MessageDigest::sha256().as_ptr()) };
     // SAFETY: both pointers are live; the algorithm is copied.
-    check(unsafe { TS_MSG_IMPRINT_set_algo(msg_imprint.ptr, alg.ptr) })?;
+    check(unsafe { TS_MSG_IMPRINT_set_algo(msg_imprint.as_ptr(), alg.as_ptr()) })?;
     let mut data = *imprint;
     // SAFETY: `data` holds 32 readable bytes, which are copied.
-    check(unsafe { TS_MSG_IMPRINT_set_msg(msg_imprint.ptr, data.as_mut_ptr(), 32) })?;
+    check(unsafe { TS_MSG_IMPRINT_set_msg(msg_imprint.as_ptr(), data.as_mut_ptr(), 32) })?;
     // SAFETY: both pointers are live; the imprint is copied.
-    check(unsafe { TS_REQ_set_msg_imprint(req.ptr, msg_imprint.ptr) })?;
+    check(unsafe { TS_REQ_set_msg_imprint(req.as_ptr(), msg_imprint.as_ptr()) })?;
 
     if let Some(nonce) = nonce {
         let bn = BigNum::from_slice(nonce)?;
         let nonce = Asn1Integer::from_bn(&bn)?;
         // SAFETY: both pointers are live; the nonce is copied.
-        check(unsafe { TS_REQ_set_nonce(req.ptr, nonce.as_ptr()) })?;
+        check(unsafe { TS_REQ_set_nonce(req.as_ptr(), nonce.as_ptr()) })?;
     }
     // SAFETY: `req` is live.
-    check(unsafe { TS_REQ_set_cert_req(req.ptr, 1) })?;
+    check(unsafe { TS_REQ_set_cert_req(req.as_ptr(), 1) })?;
     Ok(req)
 }
 
@@ -120,12 +120,12 @@ fn build_request(imprint: &[u8; 32], nonce: Option<&[u8; 8]>) -> CryptoResult<Ow
 fn verify_ctx(req: &Owned<TS_REQ>, flags: u32) -> CryptoResult<Owned<TS_VERIFY_CTX>> {
     // SAFETY: `req` is live; a null context makes OpenSSL allocate one.
     let ctx = Owned::new(
-        unsafe { TS_REQ_to_TS_VERIFY_CTX(req.ptr, ptr::null_mut()) },
+        unsafe { TS_REQ_to_TS_VERIFY_CTX(req.as_ptr(), ptr::null_mut()) },
         TS_VERIFY_CTX_free,
     )?;
     let flags = c_int::try_from(flags).map_err(|e| crate::crypto_error!("invalid flags: {e}"))?;
     // SAFETY: `ctx` is live.
-    check(unsafe { TS_VERIFY_CTX_set_flags(ctx.ptr, flags) })?;
+    check(unsafe { TS_VERIFY_CTX_set_flags(ctx.as_ptr(), flags) })?;
     Ok(ctx)
 }
 
@@ -135,7 +135,7 @@ fn verify_ctx(req: &Owned<TS_REQ>, flags: u32) -> CryptoResult<Owned<TS_VERIFY_C
 /// Returns an error if OpenSSL cannot build or encode the request.
 pub fn request_der(imprint: &[u8; 32], nonce: &[u8; 8]) -> CryptoResult<Vec<u8>> {
     let req = build_request(imprint, Some(nonce))?;
-    der_of(req.ptr, i2d_TS_REQ)
+    der_of(req.as_ptr(), i2d_TS_REQ)
 }
 
 /// Checks a `TimeStampResp` against the `TimeStampReq` it answers (status, version,
@@ -156,9 +156,9 @@ pub fn token_from_response(response_der: &[u8], request_der: &[u8]) -> CryptoRes
 fn checked_token(resp: &Owned<TS_RESP>, req: &Owned<TS_REQ>, flags: u32) -> CryptoResult<Vec<u8>> {
     let ctx = verify_ctx(req, flags)?;
     // SAFETY: `ctx` and `resp` are live.
-    check(unsafe { TS_RESP_verify_response(ctx.ptr, resp.ptr) })?;
+    check(unsafe { TS_RESP_verify_response(ctx.as_ptr(), resp.as_ptr()) })?;
     // SAFETY: the token is owned by `resp`, which is still live while it is encoded.
-    let token = unsafe { TS_RESP_get_token(resp.ptr) };
+    let token = unsafe { TS_RESP_get_token(resp.as_ptr()) };
     if token.is_null() {
         return Err(ErrorStack::get().into());
     }
@@ -225,20 +225,22 @@ pub fn verify_token(
         // `TS_VERIFY_CTX_set0_store` is OpenSSL 3.4+: the dynamic builds run against the
         // system libcrypto (3.0 on Ubuntu 24.04), so use the older equivalent, deprecated in 3.4.
         // SAFETY: `ctx` is live and now owns `store_ptr`.
-        check(unsafe { !TS_VERIFY_CTX_set_store(ctx.ptr, store_ptr).is_null() }.into())?;
+        check(unsafe { !TS_VERIFY_CTX_set_store(ctx.as_ptr(), store_ptr).is_null() }.into())?;
     }
     // SAFETY: `ctx` and `token` are live.
-    check(unsafe { TS_RESP_verify_token(ctx.ptr, token.ptr) })?;
+    check(unsafe { TS_RESP_verify_token(ctx.as_ptr(), token.as_ptr()) })?;
     Ok(gen_time)
 }
 
 /// The `genTime` of a time-stamp token (`YYYYMMDDHHMMSS[.fff]Z`).
 fn gen_time(token: &Owned<openssl_sys::PKCS7>) -> CryptoResult<String> {
     // SAFETY: `token` is live.
-    let tst: Owned<TS_TST_INFO> =
-        Owned::new(unsafe { PKCS7_to_TS_TST_INFO(token.ptr) }, TS_TST_INFO_free)?;
+    let tst: Owned<TS_TST_INFO> = Owned::new(
+        unsafe { PKCS7_to_TS_TST_INFO(token.as_ptr()) },
+        TS_TST_INFO_free,
+    )?;
     // SAFETY: `tst` is live; the returned time is owned by it.
-    let time = unsafe { TS_TST_INFO_get_time(tst.ptr) };
+    let time = unsafe { TS_TST_INFO_get_time(tst.as_ptr()) };
     if time.is_null() {
         return Err(ErrorStack::get().into());
     }
@@ -379,41 +381,41 @@ fn respond_at(
     // by the guard.
     let ctx: Owned<TS_RESP_CTX> = Owned::new(unsafe { TS_RESP_CTX_new() }, TS_RESP_CTX_free)?;
     // SAFETY: `ctx` and `tsa_cert` are live; the context takes its own reference.
-    check(unsafe { TS_RESP_CTX_set_signer_cert(ctx.ptr, tsa_cert.as_ptr()) })?;
+    check(unsafe { TS_RESP_CTX_set_signer_cert(ctx.as_ptr(), tsa_cert.as_ptr()) })?;
     // SAFETY: `ctx` and `tsa_key` are live; the context takes its own reference.
-    check(unsafe { TS_RESP_CTX_set_signer_key(ctx.ptr, tsa_key.as_ptr()) })?;
+    check(unsafe { TS_RESP_CTX_set_signer_key(ctx.as_ptr(), tsa_key.as_ptr()) })?;
     // SAFETY: `ctx` is live; `sha256` is a static `EVP_MD`.
-    check(unsafe { TS_RESP_CTX_set_signer_digest(ctx.ptr, sha256.as_ptr()) })?;
+    check(unsafe { TS_RESP_CTX_set_signer_digest(ctx.as_ptr(), sha256.as_ptr()) })?;
     // SAFETY: as above.
-    check(unsafe { TS_RESP_CTX_set_ess_cert_id_digest(ctx.ptr, sha256.as_ptr()) })?;
+    check(unsafe { TS_RESP_CTX_set_ess_cert_id_digest(ctx.as_ptr(), sha256.as_ptr()) })?;
     // SAFETY: `ctx` and `policy` are live; the context duplicates the policy OID.
-    check(unsafe { TS_RESP_CTX_set_def_policy(ctx.ptr, policy.as_ptr()) })?;
+    check(unsafe { TS_RESP_CTX_set_def_policy(ctx.as_ptr(), policy.as_ptr()) })?;
     // SAFETY: as above; without it a request that names the policy is refused.
-    check(unsafe { TS_RESP_CTX_add_policy(ctx.ptr, policy.as_ptr()) })?;
+    check(unsafe { TS_RESP_CTX_add_policy(ctx.as_ptr(), policy.as_ptr()) })?;
     for md in [
         MessageDigest::sha256(),
         MessageDigest::sha384(),
         MessageDigest::sha512(),
     ] {
         // SAFETY: `ctx` is live; `md` is a static `EVP_MD`.
-        check(unsafe { TS_RESP_CTX_add_md(ctx.ptr, md.as_ptr()) })?;
+        check(unsafe { TS_RESP_CTX_add_md(ctx.as_ptr(), md.as_ptr()) })?;
     }
     if settings.accuracy_seconds > 0 {
         // SAFETY: `ctx` is live.
         check(unsafe {
-            TS_RESP_CTX_set_accuracy(ctx.ptr, c_int::from(settings.accuracy_seconds), 0, 0)
+            TS_RESP_CTX_set_accuracy(ctx.as_ptr(), c_int::from(settings.accuracy_seconds), 0, 0)
         })?;
     }
     if settings.include_tsa_name {
         // SAFETY: `ctx` is live.
-        unsafe { TS_RESP_CTX_add_flags(ctx.ptr, TS_TSA_NAME) };
+        unsafe { TS_RESP_CTX_add_flags(ctx.as_ptr(), TS_TSA_NAME) };
     }
     if let Some(time) = gen_time.as_ref() {
         // SAFETY: `ctx` is live; `time` outlives the `TS_RESP_create_response` call below,
         // the only user of the callback.
         unsafe {
             super::tsa_ffi::TS_RESP_CTX_set_time_cb(
-                ctx.ptr,
+                ctx.as_ptr(),
                 Some(fixed_time_cb),
                 std::ptr::from_ref(time).cast_mut().cast(),
             );
@@ -424,7 +426,7 @@ fn respond_at(
         // the only user of the callback, which only reads it.
         unsafe {
             TS_RESP_CTX_set_serial_cb(
-                ctx.ptr,
+                ctx.as_ptr(),
                 Some(serial_cb),
                 std::ptr::from_ref(serial).cast_mut().cast(),
             );
@@ -434,10 +436,10 @@ fn respond_at(
     let bio = MemBio::over(request_der)?;
     // SAFETY: `ctx` and `bio` are live; `bio` reads `request_der`, which outlives the call.
     let resp: Owned<TS_RESP> = Owned::new(
-        unsafe { TS_RESP_create_response(ctx.ptr, bio.0) },
+        unsafe { TS_RESP_create_response(ctx.as_ptr(), bio.as_ptr()) },
         TS_RESP_free,
     )?;
-    der_of(resp.ptr, i2d_TS_RESP)
+    der_of(resp.as_ptr(), i2d_TS_RESP)
 }
 
 #[cfg(test)]
@@ -726,13 +728,13 @@ mod tests {
         let resp = respond_with(&own, &pki.tsa, &pki.tsa_key, &settings(&[1])).unwrap();
         let granted = from_der(&resp, d2i_TS_RESP, TS_RESP_free).unwrap();
         // SAFETY: `granted` is a live `TS_RESP`; the token is owned by it.
-        assert!(!unsafe { TS_RESP_get_token(granted.ptr) }.is_null());
+        assert!(!unsafe { TS_RESP_get_token(granted.as_ptr()) }.is_null());
 
         let other = raw_request(&SHA384_OID, &[0x11; 48], Some(&OTHER_POLICY_DER), None);
         let resp = respond_with(&other, &pki.tsa, &pki.tsa_key, &settings(&[1])).unwrap();
         let refused = from_der(&resp, d2i_TS_RESP, TS_RESP_free).unwrap();
         // SAFETY: as above.
-        assert!(unsafe { TS_RESP_get_token(refused.ptr) }.is_null());
+        assert!(unsafe { TS_RESP_get_token(refused.as_ptr()) }.is_null());
     }
 
     #[test]
@@ -747,6 +749,6 @@ mod tests {
         .unwrap();
         let refused = from_der(&resp, d2i_TS_RESP, TS_RESP_free).unwrap();
         // SAFETY: `refused` is a live `TS_RESP`.
-        assert!(unsafe { TS_RESP_get_token(refused.ptr) }.is_null());
+        assert!(unsafe { TS_RESP_get_token(refused.as_ptr()) }.is_null());
     }
 }

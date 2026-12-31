@@ -660,8 +660,9 @@ async fn startup_reconcile_backfills_system_tag_without_auto_granting_mutable_ta
     )
     .await;
     assert!(
-        dec_denied.is_err(),
-        "revoked Decrypt must remain denied after reconcile"
+        matches!(dec_denied.as_ref().err(), Some(KmsError::Unauthorized(_))),
+        "revoked Decrypt must remain denied after reconcile: {:?}",
+        dec_denied.err()
     );
 
     // Once the operator grants Decrypt back, the pre-reconcile ciphertext decrypts cleanly.

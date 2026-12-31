@@ -93,7 +93,7 @@ async function gotoLogin(page: import("@playwright/test").Page) {
 //
 // The tests are skipped by default (not enabled via PLAYWRIGHT_AUTH_MATRIX_TESTS).
 // To run them locally:
-//   CI=true pnpm run test:e2e --grep "Login page auth-method matrix"
+//   PLAYWRIGHT_AUTH_MATRIX_TESTS=true CI=true pnpm run test:e2e --grep "Login page auth-method matrix"
 // against a Vite preview built WITHOUT VITE_DEV_MODE=true.
 
 const authMatrixEnabled = typeof process !== "undefined" && process.env?.PLAYWRIGHT_AUTH_MATRIX_TESTS === "true";

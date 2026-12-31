@@ -72,7 +72,7 @@ else
 fi
 # No submodules: building and running bench:load needs none, and old pins can be unfetchable.
 mise trust --quiet "${WT}/mise.toml"
-rm -rf "${AB}/www" "${AB}/chunks" "${OUT}"
+rm -rf -- "${AB:?}/www" "${AB:?}/chunks" "${OUT:?}"
 mkdir -p "${WWW}" "${OUT}"
 
 # label|tree|kind: the base and the checkout built from source. The package runs from the base tree
@@ -105,7 +105,7 @@ run_arm() {
   local docs="${tree}/documentation/docs/benchmarks/ckms_bench"
   print_header "Round ${round}: ${label} (mode ${mode}, protocol ${proto})"
   # bench:load replaces this folder on success: never let a stale copy pass for this run.
-  rm -rf "${docs}"
+  rm -rf -- "${docs:?}"
   local args=("${LOAD_ARGS[@]}" --mode "${mode}" --protocol "${proto}")
   [ "${kind}" = "src" ] || args+=(--server-version "${DEB}")
   if [ "${kind}" = "deb" ]; then

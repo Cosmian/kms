@@ -28,7 +28,7 @@ pub(crate) fn ffi_error(context: impl Display) -> CryptoError {
 
 /// An OpenSSL object freed on drop.
 pub(crate) struct Owned<T> {
-    pub(crate) ptr: *mut T,
+    ptr: *mut T,
     free: unsafe extern "C" fn(*mut T),
 }
 
@@ -39,6 +39,11 @@ impl<T> Owned<T> {
             return Err(ErrorStack::get().into());
         }
         Ok(Self { ptr, free })
+    }
+
+    /// The owned pointer, valid while `self` lives.
+    pub(crate) const fn as_ptr(&self) -> *mut T {
+        self.ptr
     }
 }
 
@@ -60,7 +65,7 @@ pub(crate) fn check(ret: c_int) -> CryptoResult<()> {
 }
 
 /// Owned memory `BIO`; `'a` is the lifetime of the buffer a read-only BIO reads from.
-pub(crate) struct MemBio<'a>(pub(crate) *mut openssl_sys::BIO, PhantomData<&'a [u8]>);
+pub(crate) struct MemBio<'a>(*mut openssl_sys::BIO, PhantomData<&'a [u8]>);
 
 impl MemBio<'static> {
     /// An empty, writable memory BIO.
@@ -75,6 +80,11 @@ impl MemBio<'static> {
 }
 
 impl<'a> MemBio<'a> {
+    /// The owned BIO pointer, valid while `self` lives.
+    pub(crate) const fn as_ptr(&self) -> *mut openssl_sys::BIO {
+        self.0
+    }
+
     /// A read-only BIO over `data`.
     pub(crate) fn over(data: &'a [u8]) -> CryptoResult<Self> {
         let len = c_int::try_from(data.len())
@@ -91,10 +101,11 @@ impl<'a> MemBio<'a> {
     pub(crate) fn read_all(&self) -> Vec<u8> {
         let mut out = Vec::new();
         let mut buf = [0_u8; 4096];
+        let chunk = c_int::try_from(buf.len()).unwrap_or(0);
         loop {
             // SAFETY: `self.0` is a valid BIO and `buf` is writable for `buf.len()` bytes.
             let n =
-                unsafe { openssl_sys::BIO_read(self.0, buf.as_mut_ptr().cast::<c_void>(), 4096) };
+                unsafe { openssl_sys::BIO_read(self.0, buf.as_mut_ptr().cast::<c_void>(), chunk) };
             let Ok(n) = usize::try_from(n) else { break };
             if n == 0 {
                 break;

@@ -47,8 +47,8 @@ def test_chacha20_round_trip(client, tag, fips):
             await client.decrypt(
                 encrypted.data(),
                 key,
-                encrypted.iv_counter_nonce(),
-                encrypted.authenticated_encryption_tag(),
+                iv_counter_nonce=encrypted.iv_counter_nonce(),
+                authentication_encryption_tag=encrypted.authenticated_encryption_tag(),
             )
             == b'chacha message'
         )
@@ -74,9 +74,22 @@ def test_explicit_nonce_is_used(client, tag, fips):
             encrypted.authenticated_encryption_tag()
         )
         tag_ = encrypted.authenticated_encryption_tag()
-        assert await client.decrypt(encrypted.data(), key, nonce, tag_) == b'data'
+        assert (
+            await client.decrypt(
+                encrypted.data(),
+                key,
+                iv_counter_nonce=nonce,
+                authentication_encryption_tag=tag_,
+            )
+            == b'data'
+        )
         with pytest.raises(Exception):
-            await client.decrypt(encrypted.data(), key, os.urandom(12), tag_)
+            await client.decrypt(
+                encrypted.data(),
+                key,
+                iv_counter_nonce=os.urandom(12),
+                authentication_encryption_tag=tag_,
+            )
 
     run(scenario())
 
@@ -91,12 +104,15 @@ def test_tampered_ciphertext_or_tag_is_rejected(client, tag):
             await client.decrypt(
                 bytes(data),
                 key,
-                encrypted.iv_counter_nonce(),
-                encrypted.authenticated_encryption_tag(),
+                iv_counter_nonce=encrypted.iv_counter_nonce(),
+                authentication_encryption_tag=encrypted.authenticated_encryption_tag(),
             )
         with pytest.raises(Exception):
             await client.decrypt(
-                encrypted.data(), key, encrypted.iv_counter_nonce(), b'\x00' * 16
+                encrypted.data(),
+                key,
+                iv_counter_nonce=encrypted.iv_counter_nonce(),
+                authentication_encryption_tag=b'\x00' * 16,
             )
 
     run(scenario())
@@ -135,8 +151,8 @@ def test_sensitive_key_cannot_be_exported_but_still_encrypts(client, tag):
             await client.decrypt(
                 encrypted.data(),
                 key,
-                encrypted.iv_counter_nonce(),
-                encrypted.authenticated_encryption_tag(),
+                iv_counter_nonce=encrypted.iv_counter_nonce(),
+                authentication_encryption_tag=encrypted.authenticated_encryption_tag(),
             )
             == b'in the vault'
         )
@@ -156,8 +172,8 @@ def test_key_wrapped_at_rest_still_works(client, tag):
             await client.decrypt(
                 encrypted.data(),
                 key,
-                encrypted.iv_counter_nonce(),
-                encrypted.authenticated_encryption_tag(),
+                iv_counter_nonce=encrypted.iv_counter_nonce(),
+                authentication_encryption_tag=encrypted.authenticated_encryption_tag(),
             )
             == b'wrapped'
         )
