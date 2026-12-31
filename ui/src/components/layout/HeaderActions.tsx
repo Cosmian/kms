@@ -309,7 +309,7 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                       key: "download-cli",
                       icon: <DownloadOutlined />,
                       label: (
-                          <a href={downloadTarget} target="_blank" rel="noopener noreferrer">
+                          <a href={downloadTarget} target="_blank" rel="noopener noreferrer" data-testid="overflow-download-cli">
                               {t("main.downloadCli")}
                           </a>
                       ),
@@ -435,7 +435,7 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                 >
                     <Button
                         type="text"
-                        aria-label={displayUser ? `${t("header.userMenu")}: ${displayUser}` : t("header.userMenu")}
+                        aria-label={displayUser ? t("header.userMenuFor", { user: displayUser }) : t("header.userMenu")}
                         aria-expanded={userMenuOpen}
                         data-testid="user-menu-trigger"
                         className="flex! h-9! items-center! gap-2! px-2! text-inherit!"

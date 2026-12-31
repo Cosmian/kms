@@ -1,0 +1,203 @@
+#!/usr/bin/env bash
+#MISE description="Same-machine A/B of bench:load: a base ref and the current checkout built from source (and optionally a published package), measured back to back"
+#USAGE arg "<base_ref>" help="Git ref of the baseline, built from source in a worktree (e.g. 5.31.0)"
+#USAGE flag "--deb <version>" env="BENCH_AB_DEB" default="" help="Also benchmark this published version with the base ref's bench:load --server-version, as the release baseline is measured (empty = skip)"
+#USAGE flag "-n --rounds <n>" env="BENCH_AB_ROUNDS" default="2" help="Rounds; the arm order reverses every round"
+#USAGE flag "-v --variant <v>" env="BENCH_VARIANT" default="non-fips" help="FIPS variant" { choices "fips" "non-fips" }
+#USAGE flag "-m --mode <m>" env="BENCH_MODE" default="encrypt" help="bench:load mode" { choices "all" "encrypt" "key-creation" "sign-verify" "batch" }
+#USAGE flag "--criterion" env="BENCH_CRITERION" help="Also run the Criterion micro-benchmarks in every arm"
+#USAGE flag "-d --dir <d>" env="BENCH_AB_DIR" default="" help="Work directory outside the repository, kept between runs to reuse the base build (default: ~/.cache/kms-bench-ab)"
+#USAGE flag "--arms <list>" env="BENCH_AB_ARMS" default="" help="Comma-separated subset of deb,debnix,base,head (default: all of them with --deb, else base,head)"
+#USAGE flag "--reverse" env="BENCH_AB_REVERSE" help="Reverse the arm order in round 1 (and every odd round)"
+#USAGE flag "--interleave" env="BENCH_AB_INTERLEAVE" help="Run each round as one bench:load per (mode, protocol) chunk, alternating the arm order every chunk, then merge each arm's chunks into one report"
+set -euo pipefail
+source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
+
+ROOT="${MISE_CONFIG_ROOT}"
+BASE="${usage_base_ref:?base_ref required}"
+DEB="${usage_deb:-}"
+ROUNDS="${usage_rounds:-2}"
+VARIANT="${usage_variant:-non-fips}"
+AB="${usage_dir:-${HOME}/.cache/kms-bench-ab}"
+WT="${AB}/src-base"
+WWW="${AB}/www/kms"
+OUT="${AB}/report"
+MODE="${usage_mode:-encrypt}"
+INTERLEAVE="${usage_interleave:-}"
+LOAD_ARGS=(--variant "${VARIANT}")
+[ "${usage_criterion:-}" = "true" ] && LOAD_ARGS+=(--criterion)
+
+[[ "${ROUNDS}" =~ ^[1-9][0-9]*$ ]] || print_error "--rounds must be a positive integer, got '${ROUNDS}'"
+
+# ── Arm selection (validated before any build) ───────────────────────────────
+ARM_LIST="${usage_arms:-}"
+if [ -z "${ARM_LIST}" ]; then
+  if [ -n "${DEB}" ]; then ARM_LIST="deb,debnix,base,head"; else ARM_LIST="base,head"; fi
+fi
+SELECTED=""
+has() { [[ " ${SELECTED} " == *" $1 "* ]]; }
+IFS=',' read -ra ARM_NAMES <<<"${ARM_LIST}"
+for a in "${ARM_NAMES[@]}"; do
+  case "${a}" in
+    deb | debnix) [ -n "${DEB}" ] || print_error "--arms ${a} needs --deb <version>" ;;
+    base | head) ;;
+    *) print_error "--arms: unknown arm '${a}' (expected deb, debnix, base or head)" ;;
+  esac
+  has "${a}" || SELECTED+=" ${a}"
+done
+read -ra SELECTED_ARMS <<<"${SELECTED}"
+((${#SELECTED_ARMS[@]} >= 2)) || print_error "--arms needs at least two distinct arms, got '${ARM_LIST}'"
+# Round 1 runs the arms in ARMS order (deb, debnix, base, head), every even round reversed; --reverse swaps the two.
+FLIP=0
+[ "${usage_reverse:-}" = "true" ] && FLIP=1
+
+require_cmd git
+require_cmd nix-shell "bench:load builds from source inside nix-shell (see perf-benchmark.yml)."
+require_cmd python3
+case "${AB}/" in "${ROOT}/"*) print_error "--dir must be outside the repository: nested mise configs would mix the two trees." ;; esac
+
+print_header "A/B benchmark: ${BASE} vs $(git -C "${ROOT}" rev-parse --short HEAD)"
+df -h "${HOME}" | tail -1
+
+# ── Base worktree (kept between runs so its target/ stays warm) ──────────────
+git -C "${ROOT}" fetch --quiet --tags origin
+SHA="$(git -C "${ROOT}" rev-parse --verify --quiet "${BASE}^{commit}" ||
+  git -C "${ROOT}" rev-parse --verify "origin/${BASE}^{commit}")"
+git -C "${ROOT}" worktree prune
+if [ -d "${WT}/.git" ] || [ -f "${WT}/.git" ]; then
+  git -C "${WT}" checkout --quiet --force --detach "${SHA}"
+else
+  mkdir -p "${AB}"
+  git -C "${ROOT}" worktree add --force --detach "${WT}" "${SHA}"
+fi
+# No submodules: building and running bench:load needs none, and old pins can be unfetchable.
+mise trust --quiet "${WT}/mise.toml"
+rm -rf -- "${AB:?}/www" "${AB:?}/chunks" "${OUT:?}"
+mkdir -p "${WWW}" "${OUT}"
+
+# label|tree|kind: the base and the checkout built from source. The package runs from the base tree
+# twice: outside nix-shell, exactly as perf-benchmark.yml measures a released version (its ckms then
+# links the system OpenSSL), and inside nix-shell, so its ckms is built like the source arms' ckms.
+B="src-${BASE//\//_}"
+N="src-HEAD"
+D="deb-${DEB}"
+DN="deb-${DEB}-nixclient"
+ARMS=()
+if has deb; then ARMS+=("${D}|${WT}|deb"); fi
+if has debnix; then ARMS+=("${DN}|${WT}|debnix"); fi
+if has base; then ARMS+=("${B}|${WT}|src"); fi
+if has head; then ARMS+=("${N}|${ROOT}|src"); fi
+
+# Chunks of one round: (mode, protocol) pairs, which together run the same groups as --mode <MODE> --protocol all.
+CHUNKS=("${MODE}|all")
+if [ "${INTERLEAVE}" = "true" ]; then
+  modes=("${MODE}")
+  [ "${MODE}" = "all" ] && modes=(encrypt key-creation sign-verify batch)
+  CHUNKS=()
+  for m in "${modes[@]}"; do
+    for p in ttlv-json ttlv-bytes jose; do CHUNKS+=("${m}|${p}"); done
+  done
+fi
+
+# Runs one bench:load chunk of one arm and copies its report folder to <dest>.
+run_arm() {
+  local round="$1" label="$2" tree="$3" kind="$4" mode="$5" proto="$6" dest="$7"
+  local docs="${tree}/documentation/docs/benchmarks/ckms_bench"
+  print_header "Round ${round}: ${label} (mode ${mode}, protocol ${proto})"
+  # bench:load replaces this folder on success: never let a stale copy pass for this run.
+  rm -rf -- "${docs:?}"
+  local args=("${LOAD_ARGS[@]}" --mode "${mode}" --protocol "${proto}")
+  [ "${kind}" = "src" ] || args+=(--server-version "${DEB}")
+  if [ "${kind}" = "deb" ]; then
+    (cd "${tree}" && env -u MISE_CONFIG_ROOT -u MISE_PROJECT_ROOT mise run bench:load "${args[@]}")
+  else
+    (cd "${tree}" && env -u MISE_CONFIG_ROOT -u MISE_PROJECT_ROOT \
+      nix-shell shell.nix --argstr variant "${VARIANT}" --run "mise run bench:load ${args[*]@Q}")
+  fi
+  [ -d "${docs}" ] || print_error "${label}: bench:load wrote no report"
+  mkdir -p "${dest}"
+  cp -r "${docs}/." "${dest}/"
+}
+
+# Concatenates the raw data of one arm's chunks into <dest> and regenerates its report there and in the
+# arm's docs folder (the CI collects the checkout's folder). env.json comes from the first chunk.
+merge_chunks() {
+  local src="$1" tree="$2" kind="$3" dest="$4"
+  local version tmp f envs
+  if [ "${kind}" = "src" ]; then
+    version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' "${tree}/Cargo.toml")"
+  else
+    version="${DEB}" # the label ckms --version-label put in the Criterion ids, stripped by the report
+  fi
+  [ -n "${version}" ] || print_error "no workspace version in ${tree}/Cargo.toml"
+  tmp="$(mktemp -d)"
+  mkdir -p "${tmp}/${version}"
+  for f in "${src}"/*/criterion.json "${src}"/*/load_*.json; do
+    if [ -f "${f}" ]; then cat "${f}" >>"${tmp}/${version}/$(basename "${f}")"; fi
+  done
+  envs=("${src}"/*/env.json)
+  cp "${envs[0]}" "${tmp}/${version}/env.json"
+  python3 "${ROOT}/.mise/scripts/bench/plot_version_compare.py" "${tmp}" "${version}"
+  rm -rf "${dest}" "${tree}/documentation/docs/benchmarks/ckms_bench"
+  mkdir -p "${dest}" "${tree}/documentation/docs/benchmarks/ckms_bench"
+  cp -r "${tmp}/${version}/." "${dest}/"
+  cp -r "${tmp}/${version}/." "${tree}/documentation/docs/benchmarks/ckms_bench/"
+  rm -rf "${tmp}"
+}
+
+for ((r = 1; r <= ROUNDS; r++)); do
+  for ((k = 0; k < ${#CHUNKS[@]}; k++)); do
+    IFS='|' read -r mode proto <<<"${CHUNKS[k]}"
+    order=("${ARMS[@]}")
+    if (((r + k) % 2 == FLIP)); then
+      order=()
+      for ((i = ${#ARMS[@]} - 1; i >= 0; i--)); do order+=("${ARMS[i]}"); done
+    fi
+    for arm in "${order[@]}"; do
+      IFS='|' read -r label tree kind <<<"${arm}"
+      dest="${WWW}/${label}-r${r}/benchmarks/ckms_bench"
+      [ "${INTERLEAVE}" = "true" ] && dest="${AB}/chunks/${label}-r${r}/${mode}_${proto}"
+      run_arm "${r}" "${label}" "${tree}" "${kind}" "${mode}" "${proto}" "${dest}"
+    done
+  done
+  if [ "${INTERLEAVE}" = "true" ]; then
+    for arm in "${ARMS[@]}"; do
+      IFS='|' read -r label tree kind <<<"${arm}"
+      merge_chunks "${AB}/chunks/${label}-r${r}" "${tree}" "${kind}" "${WWW}/${label}-r${r}/benchmarks/ckms_bench"
+    done
+  fi
+done
+
+# ── Pairwise reports, read from ${AB}/www by bench:compare --root ──
+compare() {
+  local f="${OUT}/${1}_vs_${2}.md"
+  mise run bench:compare "$1" "$2" 5 --root "${AB}/www" --all --output "${f}" >/dev/null
+  {
+    echo "### ${1} -> ${2}"
+    grep -E 'compared 1 to 1' "${f}"
+    echo
+  } >>"${OUT}/summary.md"
+}
+
+{
+  echo "# A/B benchmark: ${BASE} vs $(git -C "${ROOT}" rev-parse --short HEAD) (${ROUNDS} rounds)"
+  echo
+  echo "Per-pair counts at 5 %; full tables in the \`*_vs_*.md\` files next to this one."
+  echo
+} >"${OUT}/summary.md"
+for ((r = 1; r <= ROUNDS; r++)); do
+  if has base && has head; then compare "${B}-r${r}" "${N}-r${r}"; fi    # code
+  if has deb && has debnix; then compare "${D}-r${r}" "${DN}-r${r}"; fi  # ckms build only (system OpenSSL -> nix-shell)
+  if has debnix && has base; then compare "${DN}-r${r}" "${B}-r${r}"; fi # server packaging only (published package -> cargo build)
+  if has deb && has base; then compare "${D}-r${r}" "${B}-r${r}"; fi     # whole build pipeline
+  if has deb && has head; then compare "${D}-r${r}" "${N}-r${r}"; fi     # what the CI compare job measures
+done
+if ((ROUNDS > 1)); then
+  for arm in "${ARMS[@]}"; do
+    label="${arm%%|*}"
+    compare "${label}-r1" "${label}-r${ROUNDS}" # run-to-run noise of one arm
+  done
+fi
+
+cat "${OUT}/summary.md"
+print_success "A/B reports in ${OUT}"

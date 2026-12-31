@@ -23,7 +23,7 @@
 #   mr_self_test_config_guards             — prove the config-guard detectors fire correctly
 #   mr_guard_pg_container_ready            — wait until a pgEdge container accepts connections
 #   mr_guard_primary_keys                  — real PRIMARY KEYs / REPLICA IDENTITY on replicated tables
-#   mr_guard_state_event_triggers          — lifecycle event-log triggers installed ENABLE ALWAYS and replicated, objects.written_at present
+#   mr_guard_state_event_triggers          — lifecycle event-log triggers installed ENABLE ALWAYS and replicated, objects.written_at and objects.domain present
 #   mr_guard_cluster_tables                — cluster_nodes not replicated, gcm_invocations counter uses delta-apply
 #   mr_guard_replication_set_complete      — every public table except cluster_nodes is in a Spock replication set
 #   mr_guard_spock_wiring                  — Spock extension, node, and subscription present
@@ -558,14 +558,14 @@ mr_guard_pg_container_ready() {
 # Usage: mr_guard_primary_keys <container>
 mr_guard_primary_keys() {
   local container="$1" pks ident
-  pks="$(_mr_psql "${container}" "SELECT count(*) FROM pg_constraint WHERE contype='p' AND conname IN ('tags_pkey','read_access_pkey','crypto_officer_activations_pkey','object_state_events_pkey','object_state_event_tombstones_pkey','ui_session_revocations_pkey','derivation_reservations_pkey','object_attributes_pkey');")"
-  if [ "${pks//[^0-9]/}" != "8" ]; then
-    print_warning "primary keys: ${container} has ${pks:-0}/8 expected PRIMARY KEYs (tags_pkey, read_access_pkey, crypto_officer_activations_pkey, object_state_events_pkey, object_state_event_tombstones_pkey, ui_session_revocations_pkey, derivation_reservations_pkey, object_attributes_pkey)"
+  pks="$(_mr_psql "${container}" "SELECT count(*) FROM pg_constraint WHERE contype='p' AND conname IN ('tags_pkey','read_access_pkey','crypto_officer_activations_pkey','object_state_events_pkey','object_state_event_tombstones_pkey','ui_session_revocations_pkey','derivation_reservations_pkey','object_attributes_pkey','event_subscriptions_pkey','event_dead_letters_pkey','event_expiry_warnings_pkey');")"
+  if [ "${pks//[^0-9]/}" != "11" ]; then
+    print_warning "primary keys: ${container} has ${pks:-0}/11 expected PRIMARY KEYs (tags_pkey, read_access_pkey, crypto_officer_activations_pkey, object_state_events_pkey, object_state_event_tombstones_pkey, ui_session_revocations_pkey, derivation_reservations_pkey, object_attributes_pkey, event_subscriptions_pkey, event_dead_letters_pkey, event_expiry_warnings_pkey)"
     return 1
   fi
 
-  ident="$(_mr_psql "${container}" "SELECT string_agg(relname || '=' || relreplident::text, ',' ORDER BY relname) FROM pg_class WHERE relname IN ('tags','read_access','crypto_officer_activations','object_state_events','object_state_event_tombstones','ui_session_revocations','derivation_reservations','object_attributes');")"
-  if [ "$ident" != "crypto_officer_activations=d,derivation_reservations=d,object_attributes=d,object_state_event_tombstones=d,object_state_events=d,read_access=d,tags=d,ui_session_revocations=d" ]; then
+  ident="$(_mr_psql "${container}" "SELECT string_agg(relname || '=' || relreplident::text, ',' ORDER BY relname) FROM pg_class WHERE relname IN ('tags','read_access','crypto_officer_activations','object_state_events','object_state_event_tombstones','ui_session_revocations','derivation_reservations','object_attributes','event_subscriptions','event_dead_letters','event_expiry_warnings');")"
+  if [ "$ident" != "crypto_officer_activations=d,derivation_reservations=d,event_dead_letters=d,event_expiry_warnings=d,event_subscriptions=d,object_attributes=d,object_state_event_tombstones=d,object_state_events=d,read_access=d,tags=d,ui_session_revocations=d" ]; then
     print_warning "primary keys: ${container} REPLICA IDENTITY not default for all replicated tables: ${ident:-<none>}"
     return 1
   fi
@@ -600,10 +600,15 @@ mr_guard_state_event_triggers() {
     return 1
   fi
   # Spock discards a replicated objects row carrying a column the node lacks (#1799).
-  if [ "$(_mr_psql "${container}" "SELECT count(*) FROM pg_attribute WHERE attrelid='objects'::regclass AND attname='written_at' AND NOT attisdropped;" | tr -d '[:space:]')" != "1" ]; then
-    print_warning "state triggers: ${container} objects.written_at missing — run ALTER TABLE objects ADD COLUMN IF NOT EXISTS written_at TIMESTAMPTZ"
-    return 1
-  fi
+  local col ddl
+  for col in "written_at:TIMESTAMPTZ" "domain:VARCHAR(255) NOT NULL DEFAULT ''"; do
+    ddl="${col#*:}"
+    col="${col%%:*}"
+    if [ "$(_mr_psql "${container}" "SELECT count(*) FROM pg_attribute WHERE attrelid='objects'::regclass AND attname='${col}' AND NOT attisdropped;" | tr -d '[:space:]')" != "1" ]; then
+      print_warning "state triggers: ${container} objects.${col} missing — run ALTER TABLE objects ADD COLUMN IF NOT EXISTS ${col} ${ddl}"
+      return 1
+    fi
+  done
   repl="$(_mr_psql "${container}" "SELECT count(*) FROM spock.replication_set_table WHERE set_reloid::regclass::text IN ('object_state_events','object_state_event_tombstones');")"
   if [ "${repl//[^0-9]/}" != "2" ]; then
     print_warning "state triggers: ${container} has ${repl:-0}/2 lifecycle event tables in a Spock replication set"

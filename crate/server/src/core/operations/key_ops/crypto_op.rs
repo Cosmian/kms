@@ -623,9 +623,13 @@ impl KMS {
             let object = Box::pin(self.get_unwrapped(owm.id(), owm.object(), user))
                 .await
                 .map_err(|e| match e {
-                    // A deliberate refusal (hsm-bound key, distribution KEK) keeps its KMIP
-                    // reason instead of becoming a generic server error.
-                    KmsError::NotSupported(_) => e,
+                    // A deliberate refusal (hsm-bound key, distribution KEK, permission, KMIP
+                    // reason) keeps its type instead of becoming a generic server error.
+                    KmsError::NotSupported(_)
+                    | KmsError::Unauthorized(_)
+                    | KmsError::Kmip21Error(..)
+                    | KmsError::InvalidRequest(_)
+                    | KmsError::ItemNotFound(_) => e,
                     e => KmsError::ServerError(format!(
                         "{}: the key: {}, cannot be unwrapped.: {e}",
                         Op::OP_NAME,
@@ -691,8 +695,8 @@ impl KMS {
             Op::execute_oracle_with_object(self, request, owm, prefix).await
         };
         if let Some(metrics) = &self.metrics {
-            let model =
-                crate::core::uid_utils::hsm_model_from_prefix(&self.params.hsm_instances, prefix);
+            let runtime = self.hsm_runtime();
+            let model = crate::core::uid_utils::hsm_model_from_prefix(&runtime.instances, prefix);
             metrics.record_hsm_operation(Op::OP_NAME, model, outcome_label(&result));
         }
         result

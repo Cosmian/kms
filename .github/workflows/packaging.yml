@@ -359,7 +359,8 @@ jobs:
             ./nix/signing-keys/cosmian-kms-public.asc
 
   # Release baseline: benchmark the just-published server .deb and publish its report under
-  # kms/<tag>/benchmarks/ckms_bench/, which the nightly develop benchmark then compares against.
+  # kms/<tag>/benchmarks/ckms_bench/. The nightly picks the last release that has this report and
+  # measures its package again in its own session to compare develop against it.
   benchmark:
     permissions:
       contents: read

@@ -42,6 +42,42 @@ fn property<'a>(component: &'a serde_json::Value, name: &str) -> Option<&'a str>
 }
 
 #[tokio::test]
+async fn test_inventory_cbom_refuses_comma_in_tag() -> CosmianResult<()> {
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+    let err = run_ckms_expect_error(&conf, &["inventory", "cbom", "--tag", "a,b"])?;
+    assert!(err.contains("cannot contain a comma"), "{err}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_inventory_cbom_follows_pages() -> CosmianResult<()> {
+    use cosmian_kms_cli_actions::reexport::cosmian_kms_client::CbomRequest;
+
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+    let tag = unique_tag("cbom-pages");
+    for _ in 0..3 {
+        create_symmetric_key(&conf, &["--tag", &tag])?;
+    }
+    let cbom = ctx
+        .get_owner_client()
+        .cbom(&CbomRequest {
+            tags: Some(tag),
+            limit: Some(1),
+            ..CbomRequest::default()
+        })
+        .await?;
+    assert_eq!(assets(&cbom).len(), 3, "{cbom}");
+    let properties = cbom["metadata"]["properties"].to_string();
+    assert!(
+        !properties.contains("cosmian:cbom-next-offset"),
+        "{properties}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_inventory_cbom_flags_and_filters() -> CosmianResult<()> {
     let ctx = start_default_test_kms_server().await;
     let conf = owner_config(ctx);

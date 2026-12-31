@@ -1,0 +1,13 @@
+{
+  "_comment": "Verify a protected header with the legacy name 'MLDSA44' (emitted by KMS <= 5.31) — still accepted as an alias of ML-DSA-44, so a nonexistent kid yields 404",
+  "_detail": "base64url of {\"alg\":\"MLDSA44\",\"kid\":\"00000000-0000-0000-0000-000000000000\"}",
+  "type": "expect_error",
+  "endpoint": "/v1/crypto/verify",
+  "body": {
+    "protected": "eyJhbGciOiJNTERTQTQ0Iiwia2lkIjoiMDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAwIn0",
+    "data": "dGVzdA",
+    "signature": "dGVzdA"
+  },
+  "expected_status": 404,
+  "expected_error": "not_found"
+}

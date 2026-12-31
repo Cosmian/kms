@@ -56,9 +56,9 @@ pub(super) async fn test_hsm_keyset_rotation() -> KResult<()> {
 
     let mut created = Vec::new();
     info!("HSM keyset rotation: AES keyset");
-    aes_keyset(&kms, slot, &mut created).await?;
+    Box::pin(aes_keyset(&kms, slot, &mut created)).await?;
     info!("HSM keyset rotation: RSA key pair keyset");
-    key_pair_keyset(&kms, slot, &mut created).await?;
+    Box::pin(key_pair_keyset(&kms, slot, &mut created)).await?;
     info!("HSM keyset rotation: rotation schedule");
     schedule(&kms, slot, &mut created).await?;
 
@@ -496,8 +496,10 @@ async fn schedule(kms: &Arc<KMS>, slot: usize, created: &mut Vec<String>) -> KRe
     // The interval elapses: the scheduler rotates the keyset head once and re-arms it.
     let today = OffsetDateTime::now_utc().date();
     let hsm = kms
-        .hsm
-        .as_ref()
+        .hsm_runtime()
+        .hsms
+        .first()
+        .cloned()
         .ok_or_else(|| KmsError::Default("no HSM configured".to_owned()))?;
     let key_id = key.rsplit("::").next().unwrap_or_default();
     hsm.set_key_rotation_schedule(

@@ -64,7 +64,7 @@ jobs:
     permissions:
       contents: read
     # Cosmian/reusable_workflows#65
-    uses: Cosmian/reusable_workflows/.github/workflows/release-prepare.yml@2b366440fdc7363575b958ad9367763787926a17 # develop
+    uses: Cosmian/reusable_workflows/.github/workflows/release-prepare.yml@7db1a8715403fc9266aaafae7557c5efecbe4a9c # develop
     with:
       old-version: ${{ inputs.old_version }}
       version: ${{ inputs.new_version }}
@@ -212,7 +212,7 @@ jobs:
     permissions:
       contents: read
     # Cosmian/reusable_workflows#65
-    uses: Cosmian/reusable_workflows/.github/workflows/release-finish.yml@2b366440fdc7363575b958ad9367763787926a17 # develop
+    uses: Cosmian/reusable_workflows/.github/workflows/release-finish.yml@7db1a8715403fc9266aaafae7557c5efecbe4a9c # develop
     with:
       version: ${{ inputs.new_version }}
       source-branch: develop

@@ -34,6 +34,7 @@ use cosmian_kms_client::{
 };
 use cosmian_kms_server::{
     config::{ClapConfig, ServerParams},
+    error::KmsError,
     start_kms_server::start_kms_server,
 };
 use cosmian_logger::{error, info, trace, warn};
@@ -65,6 +66,8 @@ pub(crate) static ONCE_SERVER_WITH_CRYPTO_OFFICER_USERS: OnceCell<TestsContext> 
 /// `ONCE_SERVER_WITH_CRYPTO_OFFICER_USERS` but only register the owner.
 pub(crate) static ONCE_SERVER_WITH_MULTI_CRYPTO_OFFICER_USERS: OnceCell<TestsContext> =
     OnceCell::const_new();
+/// Dedicated cell for the key lifecycle event notification tests.
+pub(crate) static ONCE_SERVER_WITH_EVENTS: OnceCell<TestsContext> = OnceCell::const_new();
 /// Dedicated cell for ceremony-mode tests (`require_ceremony = true`).
 /// Loaded from `test_configs/server/rbac/crypto_officers.toml`.
 pub(crate) static ONCE_SERVER_CEREMONY: OnceCell<TestsContext> = OnceCell::const_new();
@@ -1111,6 +1114,22 @@ pub async fn start_default_test_kms_server_with_crypto_officer_users(
     .await
 }
 
+/// Test server with the event notifications enabled (`owner.client@acme.com` is the only
+/// Crypto Officer). Webhooks must be HTTPS and public: nothing is ever delivered to them in
+/// the CLI tests, which only manage the subscriptions.
+///
+/// Configuration: `test_configs/server/rbac/events.toml`.
+pub async fn start_default_test_kms_server_with_events() -> &'static TestsContext {
+    trace!("Starting test server with event notifications");
+    start_singleton_from_toml(
+        &ONCE_SERVER_WITH_EVENTS,
+        test_config_path("rbac/events.toml"),
+        |_| {},
+        "events",
+    )
+    .await
+}
+
 /// Ceremony-mode test server.
 ///
 /// Loads configuration from `test_configs/server/rbac/crypto_officers.toml`
@@ -1506,12 +1525,19 @@ fn start_server_from_config(
         // instantiation attempt is done.
         let _db_clear_lock = acquire_shared_test_db_clear_lock(&mut config);
 
-        let server_params = ServerParams::try_from(config).map_err(|e| {
+        let mut server_params = ServerParams::try_from(config).map_err(|e| {
             KmsClientError::UnexpectedError(format!(
                 "Failed to create ServerParams from TOML config {}: {e}",
                 config_path.display()
             ))
         })?;
+        // `POST /hsm/reload` reads the fixture again (only its HSM part is applied)
+        let fixture = config_path.to_path_buf();
+        server_params.config_loader = Some(Arc::new(move || {
+            load_test_config_from_toml(&fixture)
+                .map(|(config, _listeners)| config)
+                .map_err(|e| KmsError::ServerError(e.to_string()))
+        }));
 
         start_from_server_params(server_params, listeners).await
     })

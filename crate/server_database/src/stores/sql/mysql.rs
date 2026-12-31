@@ -11,8 +11,9 @@ use cosmian_kmip::{
     kmip_2_1::{KmipOperation, kmip_attributes::Attributes, kmip_objects::Object},
 };
 use cosmian_kms_interfaces::{
-    AtomicOperation, FindOptions, GCM_MAX_INVOCATIONS, InterfaceError, InterfaceResult,
-    KeyInventoryBucket, ObjectWithMetadata, ObjectsStore, PermissionsStore, UserId,
+    AtomicOperation, EventDeadLetterRow, EventSubscriptionRow, FindOptions, GCM_MAX_INVOCATIONS,
+    InterfaceError, InterfaceResult, KeyInventoryBucket, ObjectWithMetadata, ObjectsStore,
+    PermissionsStore, UserId,
 };
 use cosmian_logger::{debug, info, trace, warn};
 #[cfg(feature = "non-fips")]
@@ -139,7 +140,7 @@ fn my_sql_row_to_owm(row: &mysql_async::Row) -> Result<ObjectWithMetadata, DbErr
     let attrs_json: Value = row.get(2).context("missing attributes")?;
     let owner: String = row.get(3).context("missing owner")?;
     let state_str: String = row.get(4).context("missing state")?;
-    let domain: String = row.get(5).unwrap_or_default();
+    let domain: String = row.get(5).context("missing domain")?;
     let version: u64 = row.get(6).context("missing version")?;
     let object: Object =
         serde_json::from_str(&object_json).context("failed deserializing the object")?;
@@ -343,8 +344,13 @@ impl MySqlPool {
         conn.query_drop(mysql_query("purge-orphan-object-attributes")?)
             .await
             .map_err(DbError::from)?;
+        info!(
+            "attribute index: orphan rows purged in {:?}",
+            started.elapsed()
+        );
         let mut last = String::new();
         let mut total = 0_usize;
+        let mut failed = 0_usize;
         loop {
             let rows: Vec<mysql_async::Row> = conn
                 .exec(
@@ -372,20 +378,29 @@ impl MySqlPool {
                     Ok(entries) => entries,
                     Err(e) => {
                         warn!("attribute index: skipping object '{uid}': {e}");
+                        failed += 1;
                         continue;
                     }
                 };
                 if let Err(e) = reindex_object(&mut conn, &uid, version, &entries).await {
                     warn!("attribute index: object '{uid}' not indexed: {e}");
+                    failed += 1;
                 }
             }
             total += count;
-            info!("attribute index: {count} objects reindexed ({total} so far)");
+            info!("attribute index: {count} objects checked ({total} so far)");
         }
-        info!(
-            "attribute index: reconciled {total} objects in {:?}",
-            started.elapsed()
-        );
+        if failed > 0 {
+            warn!(
+                "attribute index: reconciled {total} objects in {:?}, {failed} not indexed (Locate misses them until the next start)",
+                started.elapsed()
+            );
+        } else {
+            info!(
+                "attribute index: reconciled {total} objects in {:?}",
+                started.elapsed()
+            );
+        }
         Ok(())
     }
 
@@ -1475,17 +1490,13 @@ impl Migrate for MySqlPool {
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
         // object_attributes is derived from objects: a table of a development build without `seq`
         // is dropped here, recreated below and rebuilt by reconcile_attribute_index.
-        let layout_sql = queries.get("object-attributes-layout").ok_or_else(|| {
-            DbError::DatabaseError("Missing SQL query: object-attributes-layout".to_owned())
-        })?;
+        let layout_sql = mysql_query("object-attributes-layout")?;
         let layout: Option<(i64, i64)> =
             conn.query_first(layout_sql).await.map_err(DbError::from)?;
         if let Some((total, 0)) = layout
             && total > 0
         {
-            let drop_sql = queries.get("drop-table-object_attributes").ok_or_else(|| {
-                DbError::DatabaseError("Missing SQL query: drop-table-object_attributes".to_owned())
-            })?;
+            let drop_sql = mysql_query("drop-table-object_attributes")?;
             conn.query_drop(drop_sql).await.map_err(DbError::from)?;
         }
         for name in [
@@ -1500,27 +1511,20 @@ impl Migrate for MySqlPool {
             "create-table-gcm_invocations",
             "create-table-derivation_reservations",
             "create-table-cluster-nodes",
+            "create-table-event_subscriptions",
+            "create-table-event_dead_letters",
+            "create-table-event_expiry_warnings",
             "create-table-cron-locks",
             "create-table-cron-leases",
         ] {
-            let sql = queries
-                .get(name)
-                .ok_or_else(|| DbError::DatabaseError(format!("Missing SQL query: {name}")))?;
+            let sql = mysql_query(name)?;
             conn.query_drop(sql).await.map_err(DbError::from)?;
         }
         // Drop counters orphaned by an older KMS (downgrade then upgrade).
-        let purge_sql = queries.get("purge-orphan-gcm-invocations").ok_or_else(|| {
-            DbError::DatabaseError("Missing SQL query: purge-orphan-gcm-invocations".to_owned())
-        })?;
+        let purge_sql = mysql_query("purge-orphan-gcm-invocations")?;
         conn.query_drop(purge_sql).await.map_err(DbError::from)?;
         // Erase the sealed record of ceremony activations revoked by an older KMS.
-        let tombstone_sql = queries
-            .get("tombstone-revoked-crypto-officer-activations")
-            .ok_or_else(|| {
-                DbError::DatabaseError(
-                    "Missing SQL query: tombstone-revoked-crypto-officer-activations".to_owned(),
-                )
-            })?;
+        let tombstone_sql = mysql_query("tombstone-revoked-crypto-officer-activations")?;
         conn.query_drop(tombstone_sql)
             .await
             .map_err(DbError::from)?;
@@ -1528,54 +1532,38 @@ impl Migrate for MySqlPool {
         // Add wrapping_key_id column if not present.
         // MySQL 8.0 does not support `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`,
         // so we check with SHOW COLUMNS first.
-        let has_col_sql = queries.get("has-column-wrapping-key-id").ok_or_else(|| {
-            DbError::DatabaseError("Missing SQL query: has-column-wrapping-key-id".to_owned())
-        })?;
+        let has_col_sql = mysql_query("has-column-wrapping-key-id")?;
         let rows: Vec<mysql_async::Row> = conn.query(has_col_sql).await.map_err(DbError::from)?;
         if rows.is_empty() {
-            let add_col = queries.get("add-column-wrapping-key-id").ok_or_else(|| {
-                DbError::DatabaseError("Missing SQL query: add-column-wrapping-key-id".to_owned())
-            })?;
+            let add_col = mysql_query("add-column-wrapping-key-id")?;
             ddl_if_missing(&mut conn, add_col).await?;
         }
 
         // Add the optimistic-locking `version` column if not present (same reason as above).
-        let has_version_sql = queries.get("has-column-version").ok_or_else(|| {
-            DbError::DatabaseError("Missing SQL query: has-column-version".to_owned())
-        })?;
+        let has_version_sql = mysql_query("has-column-version")?;
         let rows: Vec<mysql_async::Row> =
             conn.query(has_version_sql).await.map_err(DbError::from)?;
         if rows.is_empty() {
-            let add_col = queries.get("add-column-version").ok_or_else(|| {
-                DbError::DatabaseError("Missing SQL query: add-column-version".to_owned())
-            })?;
+            let add_col = mysql_query("add-column-version")?;
             ddl_if_missing(&mut conn, add_col).await?;
         }
 
         // Add the authorization domain to legacy object tables.
-        let has_domain_sql = queries.get("has-column-domain").ok_or_else(|| {
-            DbError::DatabaseError("Missing SQL query: has-column-domain".to_owned())
-        })?;
+        let has_domain_sql = mysql_query("has-column-domain")?;
         let rows: Vec<mysql_async::Row> =
             conn.query(has_domain_sql).await.map_err(DbError::from)?;
         if rows.is_empty() {
-            let add_col = queries.get("add-column-domain").ok_or_else(|| {
-                DbError::DatabaseError("Missing SQL query: add-column-domain".to_owned())
-            })?;
+            let add_col = mysql_query("add-column-domain")?;
             ddl_if_missing(&mut conn, add_col).await?;
         }
 
         // Add activated_by column to crypto_officer_activations if not present.
         // MySQL 8.0 does not support ADD COLUMN IF NOT EXISTS.
-        let has_co_col_sql = queries.get("has-column-co-activated-by").ok_or_else(|| {
-            DbError::DatabaseError("Missing SQL query: has-column-co-activated-by".to_owned())
-        })?;
+        let has_co_col_sql = mysql_query("has-column-co-activated-by")?;
         let co_col_rows: Vec<mysql_async::Row> =
             conn.query(has_co_col_sql).await.map_err(DbError::from)?;
         if co_col_rows.is_empty() {
-            let add_co_col = queries.get("add-column-co-activated-by").ok_or_else(|| {
-                DbError::DatabaseError("Missing SQL query: add-column-co-activated-by".to_owned())
-            })?;
+            let add_co_col = mysql_query("add-column-co-activated-by")?;
             ddl_if_missing(&mut conn, add_co_col).await?;
         }
         // Note: MySQL does not support partial (filtered) unique indexes.
@@ -1585,9 +1573,7 @@ impl Migrate for MySqlPool {
 
         // Ensure the read-path indexes exist. MySQL 8.0 has no
         // `CREATE INDEX IF NOT EXISTS`, so check information_schema first.
-        let has_index_sql = queries
-            .get("has-index")
-            .ok_or_else(|| DbError::DatabaseError("Missing SQL query: has-index".to_owned()))?;
+        let has_index_sql = mysql_query("has-index")?;
         for (table, index_name, create_name) in [
             ("objects", "idx_objects_owner", "create-index-objects-owner"),
             ("objects", "idx_objects_state", "create-index-objects-state"),
@@ -1618,9 +1604,7 @@ impl Migrate for MySqlPool {
                 .await
                 .map_err(DbError::from)?;
             if existing.is_empty() {
-                let create_sql = queries.get(create_name).ok_or_else(|| {
-                    DbError::DatabaseError(format!("Missing SQL query: {create_name}"))
-                })?;
+                let create_sql = mysql_query(create_name)?;
                 ddl_if_missing(&mut conn, create_sql).await?;
             }
         }
@@ -1636,6 +1620,9 @@ impl Migrate for MySqlPool {
                 "clean-table-ui_session_revocations",
                 "clean-table-gcm_invocations",
                 "clean-table-derivation_reservations",
+                "clean-table-event_subscriptions",
+                "clean-table-event_dead_letters",
+                "clean-table-event_expiry_warnings",
             ] {
                 if let Some(sql) = queries.get(name) {
                     conn.query_drop(sql).await.map_err(DbError::from)?;
@@ -1911,6 +1898,188 @@ impl PermissionsStore for MySqlPool {
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
         Ok(row_opt.is_some())
+    }
+
+    async fn insert_event_subscription(&self, row: &EventSubscriptionRow) -> InterfaceResult<()> {
+        let mut conn = self
+            .pool
+            .get_conn()
+            .await
+            .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+        conn.exec_drop(
+            mysql_query("insert-event-subscription")?,
+            (&row.id, &row.owner, &row.definition, row.created_at),
+        )
+        .await
+        .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+        Ok(())
+    }
+
+    async fn list_event_subscriptions(&self) -> InterfaceResult<Vec<EventSubscriptionRow>> {
+        let mut conn = self
+            .pool
+            .get_conn()
+            .await
+            .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+        let rows: Vec<(String, String, String, i64)> = conn
+            .exec(mysql_query("list-event-subscriptions")?, ())
+            .await
+            .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, owner, definition, created_at)| EventSubscriptionRow {
+                id,
+                owner,
+                definition,
+                created_at,
+            })
+            .collect())
+    }
+
+    async fn delete_event_subscription(&self, id: &str) -> InterfaceResult<bool> {
+        let mut conn = self
+            .pool
+            .get_conn()
+            .await
+            .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+        let mut tx = conn
+            .start_transaction(mysql_async::TxOpts::default())
+            .await
+            .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+        tx.exec_drop(
+            mysql_query("delete-event-dead-letters-of-subscription")?,
+            (id,),
+        )
+        .await
+        .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+        tx.exec_drop(mysql_query("delete-event-subscription")?, (id,))
+            .await
+            .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+        let deleted = tx.affected_rows() > 0;
+        tx.commit()
+            .await
+            .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+        Ok(deleted)
+    }
+
+    async fn insert_event_dead_letter(
+        &self,
+        row: &EventDeadLetterRow,
+        purge_before: i64,
+    ) -> InterfaceResult<()> {
+        let mut conn = self
+            .pool
+            .get_conn()
+            .await
+            .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+        conn.exec_drop(
+            mysql_query("insert-event-dead-letter")?,
+            (
+                &row.id,
+                &row.subscription_id,
+                &row.event,
+                row.attempts,
+                &row.last_error,
+                row.failed_at,
+            ),
+        )
+        .await
+        .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+        // Housekeeping only: a failed purge must not lose the dead letter just written.
+        if let Err(e) = conn
+            .exec_drop(mysql_query("purge-event-dead-letters")?, (purge_before,))
+            .await
+        {
+            warn!("Failed to purge old event dead letters: {e}");
+        }
+        Ok(())
+    }
+
+    async fn list_event_dead_letters(
+        &self,
+        limit: i64,
+    ) -> InterfaceResult<Vec<EventDeadLetterRow>> {
+        let mut conn = self
+            .pool
+            .get_conn()
+            .await
+            .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+        let rows: Vec<(String, String, String, i64, String, i64)> = conn
+            .exec(mysql_query("list-event-dead-letters")?, (limit,))
+            .await
+            .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(id, subscription_id, event, attempts, last_error, failed_at)| {
+                    EventDeadLetterRow {
+                        id,
+                        subscription_id,
+                        event,
+                        attempts,
+                        last_error,
+                        failed_at,
+                    }
+                },
+            )
+            .collect())
+    }
+
+    async fn delete_event_dead_letter(&self, id: &str) -> InterfaceResult<bool> {
+        let mut conn = self
+            .pool
+            .get_conn()
+            .await
+            .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+        conn.exec_drop(mysql_query("delete-event-dead-letter")?, (id,))
+            .await
+            .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+        Ok(conn.affected_rows() > 0)
+    }
+
+    async fn claim_expiry_warning(
+        &self,
+        uid: &str,
+        threshold_days: i64,
+        now: i64,
+        purge_before: i64,
+    ) -> InterfaceResult<bool> {
+        let insert_sql = mysql_query("insert-event-expiry-warning")?;
+        let update_sql = mysql_query("update-event-expiry-warning")?;
+        let mut conn = self.get_configured_conn().await?;
+        // Housekeeping only: a failed purge must not prevent the claim.
+        if let Err(e) = conn
+            .exec_drop(mysql_query("purge-event-expiry-warnings")?, (purge_before,))
+            .await
+        {
+            warn!("Failed to purge old expiry warnings: {e}");
+        }
+        for attempt in 0..MYSQL_DEADLOCK_MAX_RETRIES {
+            // `ON DUPLICATE KEY UPDATE` cannot tell "unchanged" from "inserted" when the URL sets
+            // `client_found_rows`; the UPDATE's WHERE makes matched rows equal changed rows.
+            let claimed = match conn.exec_drop(insert_sql, (uid, threshold_days, now)).await {
+                Ok(()) if conn.affected_rows() == 1 => Ok(true),
+                Ok(()) => conn
+                    .exec_drop(update_sql, (threshold_days, now, uid, threshold_days))
+                    .await
+                    .map(|()| conn.affected_rows() == 1),
+                Err(e) => Err(e),
+            };
+            match claimed {
+                Ok(claimed) => return Ok(claimed),
+                // Galera: the other node certified the same row first; the retry sees it.
+                Err(mysql_async::Error::Server(e))
+                    if e.code == 1213 && attempt + 1 < MYSQL_DEADLOCK_MAX_RETRIES =>
+                {
+                    tokio::time::sleep(Duration::from_millis(mysql_deadlock_backoff_ms(attempt)))
+                        .await;
+                }
+                Err(e) => return Err(InterfaceError::from(DbError::from(e))),
+            }
+        }
+        Err(InterfaceError::from(DbError::DatabaseError(
+            "too much contention: too many attempts".to_owned(),
+        )))
     }
 }
 

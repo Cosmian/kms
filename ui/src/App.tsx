@@ -7,6 +7,7 @@ import AccessListForm from "./actions/Access/AccessList";
 import AccessObtainedList from "./actions/Access/AccessObtained";
 import AccessRevokeForm from "./actions/Access/AccessRevoke";
 import CryptoOfficerRole from "./actions/Access/CryptoOfficerRole";
+import EventSubscriptions from "./actions/Events/EventSubscriptions";
 import AttributeDeleteForm from "./actions/Attributes/AttributeDelete";
 import AttributeGetForm from "./actions/Attributes/AttributeGet";
 import AttributeModifyForm from "./actions/Attributes/AttributeModify";
@@ -22,6 +23,7 @@ import CertificateGenerateCsrForm from "./actions/Certificates/CertificateGenera
 import CertificateImportForm from "./actions/Certificates/CertificateImport";
 import CertificateReCertifyForm from "./actions/Certificates/CertificateReCertify";
 import CertificateValidateForm from "./actions/Certificates/CertificateValidate";
+import CertificateExpiryForm from "./actions/Certificates/CertificateExpiry";
 import AwsExportKeyMaterialForm from "./actions/CloudProviders/AwsExportKeyMaterial";
 import ImportAwsKekForm from "./actions/CloudProviders/AwsImportKek";
 import ExportAzureBYOKForm from "./actions/CloudProviders/AzureExportByok";
@@ -350,8 +352,8 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                             <Route path="keys/import" element={<KeyImportForm key_type="symmetric" />} />
                             <Route path="keys/rekey" element={<ObjectsReKeyForm keyType="symmetric" />} />
                             <Route path="keys/activate" element={<ActivateForm objectType="symmetric" />} />
-                            <Route path="keys/disable" element={<DisableForm action="disable" />} />
-                            <Route path="keys/enable" element={<DisableForm action="enable" />} />
+                            <Route path="keys/disable" element={<DisableForm key="disable" action="disable" />} />
+                            <Route path="keys/enable" element={<DisableForm key="enable" action="enable" />} />
                             <Route path="keys/revoke" element={<RevokeForm objectType="symmetric" />} />
                             <Route path="keys/destroy" element={<DestroyForm objectType="symmetric" />} />
                             <Route path="encrypt" element={<SymmetricEncryptForm />} />
@@ -364,8 +366,8 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                             <Route path="keys/import" element={<KeyImportForm key_type="rsa" />} />
                             <Route path="keys/rekey" element={<ObjectsReKeyForm keyType="rsa" />} />
                             <Route path="keys/activate" element={<ActivateForm objectType="rsa" />} />
-                            <Route path="keys/disable" element={<DisableForm action="disable" />} />
-                            <Route path="keys/enable" element={<DisableForm action="enable" />} />
+                            <Route path="keys/disable" element={<DisableForm key="disable" action="disable" />} />
+                            <Route path="keys/enable" element={<DisableForm key="enable" action="enable" />} />
                             <Route path="keys/revoke" element={<RevokeForm objectType="rsa" />} />
                             <Route path="keys/destroy" element={<DestroyForm objectType="rsa" />} />
                             <Route path="encrypt" element={<RsaEncryptForm />} />
@@ -379,8 +381,8 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                             <Route path="keys/import" element={<KeyImportForm key_type="ec" />} />
                             <Route path="keys/rekey" element={<ObjectsReKeyForm keyType="ec" />} />
                             <Route path="keys/activate" element={<ActivateForm objectType="ec" />} />
-                            <Route path="keys/disable" element={<DisableForm action="disable" />} />
-                            <Route path="keys/enable" element={<DisableForm action="enable" />} />
+                            <Route path="keys/disable" element={<DisableForm key="disable" action="disable" />} />
+                            <Route path="keys/enable" element={<DisableForm key="enable" action="enable" />} />
                             <Route path="keys/revoke" element={<RevokeForm objectType="ec" />} />
                             <Route path="keys/destroy" element={<DestroyForm objectType="ec" />} />
                             <Route path="encrypt" element={<ECEncryptForm />} />
@@ -394,8 +396,8 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                             <Route path="keys/import" element={<KeyImportForm key_type="pqc" />} />
                             <Route path="keys/rekey" element={<ObjectsReKeyForm keyType="pqc" />} />
                             <Route path="keys/activate" element={<ActivateForm objectType="pqc" />} />
-                            <Route path="keys/disable" element={<DisableForm action="disable" />} />
-                            <Route path="keys/enable" element={<DisableForm action="enable" />} />
+                            <Route path="keys/disable" element={<DisableForm key="disable" action="disable" />} />
+                            <Route path="keys/enable" element={<DisableForm key="enable" action="enable" />} />
                             <Route path="keys/revoke" element={<RevokeForm objectType="pqc" />} />
                             <Route path="keys/destroy" element={<DestroyForm objectType="pqc" />} />
                             <Route path="encrypt" element={<PqcEncryptForm />} />
@@ -455,8 +457,8 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                                 <Route path="keys/export" element={<KeyExportForm key_type={"covercrypt"} />} />
                                 <Route path="keys/import" element={<KeyImportForm key_type={"covercrypt"} />} />
                                 <Route path="keys/activate" element={<ActivateForm objectType="covercrypt" />} />
-                                <Route path="keys/disable" element={<DisableForm action="disable" />} />
-                                <Route path="keys/enable" element={<DisableForm action="enable" />} />
+                                <Route path="keys/disable" element={<DisableForm key="disable" action="disable" />} />
+                                <Route path="keys/enable" element={<DisableForm key="enable" action="enable" />} />
                                 <Route path="keys/revoke" element={<RevokeForm objectType="covercrypt" />} />
                                 <Route path="keys/destroy" element={<DestroyForm objectType="covercrypt" />} />
                                 <Route path="encrypt" element={<CCEncryptForm />} />
@@ -490,6 +492,7 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                                 <Route path="crypto-officer" element={<CryptoOfficerRole />} />
                             </Route>
                         </Route>
+                        <Route path="events" element={<EventSubscriptions />} />
                         <Route element={<FeatureRoute feature="hsm" />}>
                             <Route path="hsm-status" element={<HsmStatus />} />
                         </Route>
@@ -511,6 +514,7 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                             <Route path="certs/revoke" element={<RevokeForm objectType="certificate" />} />
                             <Route path="certs/destroy" element={<DestroyForm objectType="certificate" />} />
                             <Route path="certs/validate" element={<CertificateValidateForm />} />
+                            <Route path="certs/expiry" element={<CertificateExpiryForm />} />
                             <Route path="certs/generate-crl" element={<CertificateGenerateCrlForm />} />
                             <Route path="certs/generate-csr" element={<CertificateGenerateCsrForm />} />
                             <Route path="certs/timestamp" element={<CertificateTimestampForm />} />

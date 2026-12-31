@@ -4,7 +4,7 @@ import React from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 
-interface HsmSlotStatus {
+export interface HsmSlotStatus {
     slot_id: number;
     accessible: boolean;
 }
@@ -39,7 +39,7 @@ const Footer: React.FC<FooterProps> = ({ version, health, hsmInstances, showTour
                     return (
                         <div key={inst.prefix}>
                             {inst.prefix}: {inst.model}
-                            {slotIds ? ` (${t("header.hsmSlot")} ${slotIds})` : ""}
+                            {slotIds ? ` (${t("footer.hsmSlots", { slots: slotIds })})` : ""}
                         </div>
                     );
                 })}

@@ -30,6 +30,10 @@ Encryption is supported for symmetric keys, public keys, certificates, and OpenP
 
 3DES encryption is refused (NIST SP 800-131A): an Encrypt with a 3DES key returns `Unsupported_Cryptographic_Parameters`.
 
+A symmetric key is bound to its Cryptographic Algorithm: an Encrypt or Decrypt whose request `Cryptographic Algorithm`
+differs from the key's returns `Bad_Cryptographic_Parameters` (for example AES under an HMAC key, or ChaCha20-Poly1305
+under an AES key). A `ChaCha20` key also serves ChaCha20-Poly1305. A key with no recorded algorithm is not bound.
+
 Non-FIPS builds also encrypt with Camellia, ARIA and SM4 keys (see [Create](./_create.md)), single-part only:
 
 | Key      | Block Cipher Mode            | IV/Counter/Nonce | Tag      |

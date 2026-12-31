@@ -461,7 +461,15 @@ HSS/LMS ([RFC 8554](https://www.rfc-editor.org/rfc/rfc8554), approved by
 [NIST SP 800-208](https://csrc.nist.gov/pubs/sp/800/208/final)) signs with one-time keys whose
 counter must never be reused. The KMS **verifies only**: it stores HSS/LMS public keys and answers
 `SignatureVerify`, but refuses HSS/LMS private keys (`Feature_Not_Supported`), key generation and
-`Sign`. A replicated KMS cannot guarantee that a one-time key is used once.
+`Sign` in software. A replicated KMS cannot guarantee that a one-time key is used once.
+
+Keys generated and kept in an HSM are the exception (non-FIPS builds): `CreateKeyPair` with an
+`hsm::<slot>::<id>` private key id and the `hss-parameters` vendor attribute generates the key pair
+with PKCS#11 3.1 `CKM_HSS_KEY_PAIR_GEN` (sensitive, non-extractable, non-copyable), and `Sign` runs
+in the HSM with `CKM_HSS`. The HSM keeps the one-time-key counter, reported as KMIP `Usage Limits`;
+an exhausted key is refused with `Permission_Denied`. `Sign` is refused with an HSS key whose
+`CKA_EXTRACTABLE` or `CKA_COPYABLE` is not false. The HSM key must not be cloned or restored on
+another HSM.
 
 ![HSS/LMS SignatureVerify: one OpenSSL LMS verification per HSS level](diagrams/algorithms_hss-lms-verify.svg)
 
@@ -524,6 +532,8 @@ The three software NIST SP 800-108r1 modes use a 32-bit big-endian counter `[i]_
 Counter and feedback modes run in the OpenSSL provider's `KBKDF` (the FIPS provider in a FIPS build, which also needs a base key of at least 112 bits); OpenSSL has no double-pipeline mode, so `NIST800-108-DPI` is computed over the provider PRFs and is offered in non-FIPS builds only. Salt and Iteration Count are refused with these methods.
 
 `NIST800-108-C` with an HSM master key as base runs the counter-mode KDF of NIST SP 800-108r1 inside the HSM, with the PKCS#11 v3.0 mechanism `CKM_SP800_108_COUNTER_KDF` and AES-CMAC (NIST SP 800-38B) as the pseudorandom function. With the HSM-format Derivation Data `Label || 0x00 || [counter]_32`, a database AES key derives in software the same bytes the HSM derives. For an HSM base key the server never holds the derived key: it stores and exports the wrapped blob. The models that offer it, and what each one stores or enforces, are listed in [Algorithms supported by each HSM model](../../hsm_support/algorithm_support.md#key-derivation-and-distribution); the workflow is in [Deriving and distributing keys between HSMs](../../hsm_support/hsm_key_derivation_distribution.md).
+
+The webhook signing keys of [event notifications](../../configuration/event-notifications.md) are derived in software from the events signing secret with the NIST SP 800-108r1 KDF in counter mode, PRF HMAC-SHA256 (FIPS 198-1) through OpenSSL, one 256-bit key per webhook. This is internal to the server and is not a KMIP derivation method.
 
 ## Password-based key derivation
 
@@ -613,6 +623,7 @@ NIST Special Publications:
     - Description of high-entropy data derivation into secure master key.
 - NIST.SP.800-108r1-upd1, Key Derivation Using Pseudorandom Functions, *August 2022*
     - Counter, feedback and double-pipeline modes with an AES-CMAC or HMAC pseudorandom function: the `NIST800-108-C`, `NIST800-108-F` and `NIST800-108-DPI` derivation methods.
+    - Counter-mode KDF with an HMAC-SHA256 pseudorandom function: the webhook signing keys of event notifications.
 - NIST.SP.800-131Ar2, Transitioning the Use of Cryptographic Algorithms and Key Lengths, *March 2019*
     - Key length specification for different domain parameters, algorithms and cryptographic schemes.
 - NIST.SP.800-132, Recommendation for Password-Based Key Derivation, *December 2010*

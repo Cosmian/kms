@@ -20,7 +20,7 @@ use cosmian_kms_server_database::reexport::{
     },
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
-use cosmian_logger::{debug, trace};
+use cosmian_logger::{debug, trace, warn};
 use openssl::{nid::Nid, sha, x509::X509};
 use strum::IntoEnumIterator;
 use x509_cert::{
@@ -122,7 +122,8 @@ pub(crate) fn set_certificate_metadata(attributes: &mut Attributes, x509: &X509)
         .flat_map(|name| CERTIFICATE_NAME_ITEMS.map(|nid| name.entries_by_nid(nid).next()));
     for ((_, value), entry) in attributes.certificate_names_mut().into_iter().zip(entries) {
         // shortcut: the items are multi-instance (§4.6 Table 40); only the first entry of each is
-        // reported, as the attribute fields are single-valued.
+        // reported, as the attribute fields are single-valued; make the fields Vec when a caller
+        // needs Locate on a second OU/DC/... value.
         if value.is_none()
             && let Some(Ok(text)) = entry.map(|e| e.data().to_string())
         {
@@ -310,7 +311,7 @@ pub(crate) async fn collect_attributes(
         // A stored certificate OpenSSL no longer parses keeps its stored attributes, as before
         // this metadata was derived, rather than failing Get Attributes and Export.
         if let Err(e) = fill_certificate_metadata(&mut attributes, certificate_value) {
-            debug!("certificate metadata of {} not derived: {e}", owm.id());
+            warn!("certificate metadata of {} not derived: {e}", owm.id());
         }
     }
     if let Some(kek) = &kms.params.key_wrapping_key

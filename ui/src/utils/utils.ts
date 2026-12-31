@@ -37,6 +37,33 @@ export const formatFileSize = (bytes: number): string => {
 /** Even-length hex string (as enforced by the form rules) to bytes. */
 export const hexToBytes = (hex: string): Uint8Array => Uint8Array.from(hex.match(/../g) ?? [], (pair) => parseInt(pair, 16));
 
+/** Strictly parse an integer or finite float string; returns `null` on empty, trailing junk, or out-of-range input. */
+export const parseNumericInput = (raw: string, dataType: string): number | null => {
+    const s = raw.trim();
+    if (!s) return null;
+    if (dataType === "integer") {
+        if (!/^[+-]?\d+$/.test(s)) return null;
+        const n = Number(s);
+        return Number.isSafeInteger(n) ? n : null;
+    }
+    if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(s)) return null;
+    const n = Number(s);
+    return Number.isFinite(n) ? n : null;
+};
+
+/** Ant Design Form rule rejecting non-numeric strings when `data_type` is `"integer"` or `"float"`. */
+export const numericFieldRule =
+    (message: string) =>
+    ({ getFieldValue }: { getFieldValue: (name: string) => unknown }) => ({
+        validator: (_: unknown, v: unknown) =>
+            typeof v !== "string" ||
+            !v.trim() ||
+            getFieldValue("data_type") === "date" ||
+            parseNumericInput(v, String(getFieldValue("data_type"))) !== null
+                ? Promise.resolve()
+                : Promise.reject(new Error(message)),
+    });
+
 /** Extract raw signature bytes from a parsed KMIP SignResponse across wasm casing/encodings. */
 export const extractSignatureBytes = (response: unknown): Uint8Array => {
     if (typeof response !== "object" || response === null) return new Uint8Array();
@@ -105,6 +132,13 @@ type AuthConfig = {
 };
 
 /**
+ * True only when CERT is the sole configured method, so auto-login via the
+ * ambient client certificate does not preempt the user's method choice when
+ * multiple methods are configured.
+ */
+export const shouldAutoLoginWithCert = (methods: AuthMethod[]): boolean => methods.length === 1 && methods[0] === "CERT";
+
+/**
  * Fetch the ordered list of configured UI login methods (primary first) together
  * with any configured Auth Verifier realms.
  *
@@ -114,13 +148,6 @@ type AuthConfig = {
  * `undefined` on network/parse failure (so callers can distinguish "no methods"
  * from "server unreachable").
  */
-/**
- * True only when CERT is the sole configured method, so auto-login via the
- * ambient client certificate does not preempt the user's method choice when
- * multiple methods are configured.
- */
-export const shouldAutoLoginWithCert = (methods: AuthMethod[]): boolean => methods.length === 1 && methods[0] === "CERT";
-
 export const fetchAuthMethods = async (serverUrl: string): Promise<AuthConfig | undefined> => {
     // Skip the fetch in dev mode to avoid unnecessary friction (no auth enforced).
     if (import.meta.env.VITE_DEV_MODE === "true") {
@@ -243,6 +270,17 @@ export const postNoTTLVRequest = async (path: string, request: object, serverUrl
         },
         body: JSON.stringify(request),
     });
+
+    if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`${response.status}: ${stripHtml(errorText)}`);
+    }
+
+    return await response.json();
+};
+
+export const deleteNoTTLVRequest = async (path: string, serverUrl: string) => {
+    const response = await fetch(serverUrl + path, { method: "DELETE", credentials: "include" });
 
     if (!response.ok) {
         const errorText = await response.text();

@@ -54,6 +54,8 @@ and `test_vectors/non-fips/`).
 | 40 | `archive_recover` | Gen | 4 | — | — | — | — | ✓ | — | — |
 | 41 | `get_usage_allocation` | Gen | 4 | — | — | — | — | ✓ | — | — |
 | 42 | `adjust_attribute` | Gen | 4 | — | — | — | — | — | ✓ | — |
+| 43 | `data_reference_enum_integer` (1.4: `data_reference_rejected`) | Hash | 1–3 | — | — | — | — | ✓ | ✓ | ✓ |
+| 44 | `json_data_reference_enum` | JSON | 1 | — | — | — | — | — | — | ✓ |
 
 > **Categories:** Gen = Generic lifecycle | Sym = Symmetric encrypt/decrypt | AsymS = Asymmetric sign/verify | AsymE = Asymmetric encrypt/decrypt | MAC | Hash | Derive
 > **St** = step count per vector (JSON request files)
@@ -66,9 +68,9 @@ and `test_vectors/non-fips/`).
 | 1.1 | 6 | + DiscoverVersions |
 | 1.2 | 25 | + AES-128/192/256 (GCM/CBC/ECB), EC-P256/P384 sign, RSA-2048 OAEP/PSS/PKCS1.5 sign, RSA-4096 OAEP, HMAC-SHA256/384/512, RNGRetrieve, Query Profiles (no Profile Information before 1.3) |
 | 1.3 | 32 | + Hash SHA256/384/512, SHA3-256/512 |
-| 1.4 | 34 | (same matrix as 1.3 — wire format unchanged) + Archive/Recover, Get Usage Allocation |
-| 2.0 | 35 | + HKDF derivation, Adjust Attribute |
-| 2.1 | 39 | + JSON wire-format vectors |
+| 1.4 | 35 | (same matrix as 1.3 — wire format unchanged) + Archive/Recover, Get Usage Allocation, Data reference rejected |
+| 2.0 | 36 | + HKDF derivation, Adjust Attribute, Data references |
+| 2.1 | 41 | + JSON wire-format vectors, Data references |
 
 ---
 
@@ -95,6 +97,7 @@ and `test_vectors/non-fips/`).
 | Archive / Recover (1.4) | 1.4 payloads (optional Unique Identifier) convert to 2.1 and back; full lifecycle in `kmip_operations/archive_recover` |
 | Get Usage Allocation (1.4) | 1.4 §4.18 payload (Unique Identifier, Usage Limits Count) and the 1.4 Usage Limits attribute |
 | Adjust Attribute (2.0) | Oldest version defining Adjust Attribute (absent from 1.x); `Interval` Adjustment Value and `AdjustmentType` enum |
+| Batch Data references (Hash) | `Data` as Data Enumeration or Integer designates an earlier output (2.0 §7.5, 2.1 §7.9); 1.4 has none and refuses it with `Invalid_Message` (#1852) |
 
 ## Operations tested implicitly
 

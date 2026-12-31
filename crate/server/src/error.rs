@@ -282,6 +282,9 @@ impl From<InterfaceError> for KmsError {
             InterfaceError::InvalidRequest(msg) => Self::InvalidRequest(msg),
             InterfaceError::Conflict(msg) => Self::Conflict(msg),
             InterfaceError::Sensitive(msg) => Self::Kmip21Error(ErrorReason::Sensitive, msg),
+            InterfaceError::KeyExhausted(msg) => {
+                Self::Kmip21Error(ErrorReason::Permission_Denied, msg)
+            }
             other => Self::Default(other.to_string()),
         }
     }
@@ -298,6 +301,7 @@ impl From<DbError> for KmsError {
             // Preserve client-input errors (e.g. unsupported HSM key types)
             DbError::InvalidRequest(s) => Self::InvalidRequest(s),
             DbError::Conflict(s) => Self::Conflict(s),
+            DbError::NotSupported(s) => Self::NotSupported(s),
             // Wrap all other database errors
             other => Self::Database(other),
         }
@@ -398,8 +402,23 @@ macro_rules! kms_bail {
 
 #[cfg(test)]
 mod tests {
-    use super::KmsError;
-    // (No additional imports required for placeholder tests)
+    use super::{DbError, ErrorReason, InterfaceError, KmsError};
+
+    /// An HSM store refusal crosses the database layer with its KMIP reason intact.
+    #[test]
+    fn interface_errors_keep_their_reason_through_the_database_layer() {
+        let through_db = |e: InterfaceError| KmsError::from(DbError::from(e));
+        let e = through_db(InterfaceError::NotSupported("x".to_owned()));
+        assert!(matches!(e, KmsError::NotSupported(_)), "{e:?}");
+        assert!(matches!(
+            through_db(InterfaceError::Sensitive("x".to_owned())),
+            KmsError::Kmip21Error(ErrorReason::Sensitive, _)
+        ));
+        assert!(matches!(
+            through_db(InterfaceError::KeyExhausted("x".to_owned())),
+            KmsError::Kmip21Error(ErrorReason::Permission_Denied, _)
+        ));
+    }
 
     #[test]
     fn test_kms_error_interpolation() {

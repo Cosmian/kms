@@ -1,6 +1,6 @@
 ---
 name: kms-pr-description
-description: 'Write or update the description (body) of a GitHub PR so it summarizes the real branch changes: What / How / Why, tests actually run, docs touched. Use when asked to summarize PR changes in the PR description, or after pushing a branch that already has a PR.'
+description: 'Write or update the title and description (body) of a GitHub PR so they summarize the real branch changes: a Conventional Commits title, What / How / Why, tests actually run, docs touched. Use when asked to summarize PR changes in the PR description or title, or after pushing a branch that already has a PR.'
 ---
 
 # KMS PR Description
@@ -102,7 +102,10 @@ GH_PAGER=cat gh pr view <N> --repo Cosmian/kms --json body,baseRefName,closingIs
 - `closingIssuesReferences` must list every `Fixes`/`Closes` issue (it can take a few seconds to update). GitHub ignores closing keywords while the base is not `develop`: for a stacked PR this list stays empty until it is retargeted; say so in the report.
 
 - Rewriting an existing non-empty body: show the user the previous body in the report (it is not recoverable from `gh pr edit`).
-- Do not change the title unless asked; if it is not a Conventional Commit subject, say so.
+- Title: rewrite it with `gh pr edit <N> --repo Cosmian/kms --title '<title>'` unless it already meets both rules:
+  - **Form** enforced by the `conventional-pre-commit` hook: `<type>[(<scope>)][!]: <description>`, type one of build, chore, ci, docs, feat, fix, perf, refactor, revert, style, test (lowercase). Type from the diff (feat: new behaviour, fix: bug fix); scope only when the diff stays in one area (`ui`, `server`, `cli`…).
+  - **Description** summarizes what the PR changes, in the imperative, at most ~72 characters for the whole title: name the main user-visible changes (`feat(ui): add user menu permission checklist and guided tour`), never a vague label (`UI updates v2`, `misc fixes`, a branch name, an issue number).
+  Report the previous title.
 - Never commit the body file. Never push, merge or force-push.
 
 ## Report

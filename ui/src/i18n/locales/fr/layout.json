@@ -4,10 +4,10 @@
         "apiDocumentation": "Documentation de l'API",
         "hsmSummary_one": "HSM : {{instances}} ({{count}} slot)",
         "hsmSummary_other": "HSM : {{instances}} ({{count}} slots)",
-        "hsmPreview": "HSM : 1 (2 slots) — exemple"
+        "hsmPreview": "HSM : 1 (2 slots) — exemple",
+        "hsmSlots": "slot {{slots}}"
     },
     "header": {
-        "hsmSlot": "slot",
         "shortTitle": "KMS",
         "homeLink": "{{name}} — aller à Localiser",
         "preferences": "Préférences",
@@ -19,6 +19,7 @@
         "documentation": "Documentation",
         "guidedTour": "Nouveautés",
         "userMenu": "Menu utilisateur",
+        "userMenuFor": "Menu utilisateur : {{user}}",
         "authNone": "Sans authentification",
         "moreActions": "Plus d'actions",
         "switchToLight": "Passer en mode clair",

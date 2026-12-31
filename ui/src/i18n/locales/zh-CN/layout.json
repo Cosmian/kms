@@ -4,10 +4,10 @@
         "apiDocumentation": "API 文档",
         "hsmSummary_one": "HSM：{{instances}}（{{count}} 个插槽）",
         "hsmSummary_other": "HSM：{{instances}}（{{count}} 个插槽）",
-        "hsmPreview": "HSM：1（2 个插槽）— 示例"
+        "hsmPreview": "HSM：1（2 个插槽）— 示例",
+        "hsmSlots": "插槽 {{slots}}"
     },
     "header": {
-        "hsmSlot": "插槽",
         "shortTitle": "KMS",
         "homeLink": "{{name}} — 前往查找对象",
         "preferences": "偏好设置",
@@ -19,6 +19,7 @@
         "documentation": "文档",
         "guidedTour": "新功能",
         "userMenu": "用户菜单",
+        "userMenuFor": "用户菜单：{{user}}",
         "authNone": "未启用身份认证",
         "moreActions": "更多操作",
         "switchToLight": "切换到浅色模式",

@@ -877,6 +877,14 @@ async fn malformed_requests_are_rejected() -> KResult<()> {
             "{uri} {body} gave {status} {answer}"
         );
         assert!(answer["error"].is_string(), "{uri} {body}: {answer}");
+        if body.to_string().contains(r#"[\"tag\"]"#) {
+            assert!(
+                answer["description"]
+                    .as_str()
+                    .is_some_and(|e| e.contains("tags are not accepted")),
+                "{uri} {body}: {answer}"
+            );
+        }
     }
     // unsupported algorithms
     for (uri, body) in [

@@ -428,6 +428,8 @@ mod aes_key_wrap;
 pub(crate) mod ec;
 mod ecdh_rewrap;
 mod eddsa;
+#[cfg(feature = "non-fips")]
+mod hss;
 pub(crate) mod key_wrap;
 mod message_aead;
 pub(crate) mod message_context;

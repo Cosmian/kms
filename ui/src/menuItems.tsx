@@ -2,6 +2,7 @@ import {
     AmazonOutlined,
     ApartmentOutlined,
     AuditOutlined,
+    BellOutlined,
     CloudOutlined,
     ContainerOutlined,
     CustomerServiceOutlined,
@@ -323,6 +324,7 @@ const baseMenu: MenuItem[] = [
                     { key: "certificates/certs/revoke", label: "Revoke" },
                     { key: "certificates/certs/destroy", label: "Destroy" },
                     { key: "certificates/certs/validate", label: "Validate" },
+                    { key: "certificates/certs/expiry", label: "Expiry" },
                     { key: "certificates/certs/generate-crl", label: "Download CRL" },
                     { key: "certificates/certs/generate-csr", label: "Generate CSR" },
                     { key: "certificates/certs/timestamp", label: "Timestamp" },
@@ -356,6 +358,11 @@ const baseMenu: MenuItem[] = [
             { key: "access-rights/obtained", label: "Obtained" },
             { key: "access-rights/crypto-officer", label: "Crypto Officer", feature: "crypto_officer" },
         ],
+    },
+    {
+        key: "events",
+        label: "Events",
+        icon: <BellOutlined />,
     },
     {
         key: "inventory",

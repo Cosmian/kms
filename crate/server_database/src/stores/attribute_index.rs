@@ -24,7 +24,7 @@ use cosmian_kmip::kmip_2_1::{
     extra::tagging::VENDOR_ATTR_TAG,
     kmip_attributes::Attributes,
     kmip_operations::{LOCATE_DATE_ATTRIBUTES, LocateDateRange},
-    kmip_types::{VendorAttribute, VendorAttributeValue},
+    kmip_types::{RotateNameType, VendorAttribute, VendorAttributeValue},
 };
 use serde_json::Value;
 use time::{Date, OffsetDateTime};
@@ -320,7 +320,6 @@ pub(crate) fn criteria(
 
     // A rotate name is persisted as a flat text; any other type is never stored.
     if let Some(rotate_name) = rotate_name {
-        use cosmian_kmip::kmip_2_1::kmip_types::RotateNameType;
         let pred = if rotate_name.rotate_name_type == RotateNameType::UninterpretedTextString {
             rotate_name.value().map_or(Predicate::Exists, |v| {
                 Predicate::Eq(cap(v.to_owned(), MAX_VALUE_LEN))
@@ -541,6 +540,42 @@ mod tests {
         assert!(matches(&stored, &criteria(&f, "cosmian", &[]).unwrap()));
         let f = wanted(NameType::UninterpretedTextString, "n2");
         assert!(matches(&stored, &criteria(&f, "cosmian", &[]).unwrap()));
+    }
+
+    /// Application Specific Information is multi-instance (KMIP 2.1 §4.4): one instance keeps
+    /// the `inst` 0 rows of the single object earlier releases stored, and each requested
+    /// instance must match one stored instance with all its leaves.
+    #[test]
+    fn application_specific_information_instances() {
+        use cosmian_kmip::kmip_0::kmip_types::ApplicationSpecificInformation;
+        let asi = |namespace: &str, data: &str| ApplicationSpecificInformation {
+            application_namespace: namespace.to_owned(),
+            application_data: Some(data.to_owned()),
+        };
+        let with = |instances: Vec<ApplicationSpecificInformation>| Attributes {
+            application_specific_information: Some(instances),
+            ..Attributes::default()
+        };
+        let one = index_entries(&with(vec![asi("ns-a", "a")])).unwrap();
+        assert_eq!(
+            row(&one, "ApplicationSpecificInformation.ApplicationNamespace"),
+            vec![(0, "ns-a".to_owned(), None)]
+        );
+        let stored = index_entries(&with(vec![asi("ns-a", "a"), asi("ns-b", "b")])).unwrap();
+        assert_eq!(
+            row(
+                &stored,
+                "ApplicationSpecificInformation.ApplicationNamespace"
+            ),
+            vec![(0, "ns-a".to_owned(), None), (1, "ns-b".to_owned(), None)]
+        );
+        let found = |f: Vec<ApplicationSpecificInformation>| {
+            matches(&stored, &criteria(&with(f), "cosmian", &[]).unwrap())
+        };
+        assert!(found(vec![asi("ns-b", "b")]));
+        assert!(found(vec![asi("ns-b", "b"), asi("ns-a", "a")]));
+        assert!(!found(vec![asi("ns-a", "b")]));
+        assert!(!found(vec![asi("ns-a", "a"), asi("ns-c", "c")]));
     }
 
     #[test]
@@ -767,10 +802,10 @@ mod tests {
                 alternative_name_value: "urn:x".to_owned(),
             }),
             always_sensitive: Some(true),
-            application_specific_information: Some(ApplicationSpecificInformation {
+            application_specific_information: Some(vec![ApplicationSpecificInformation {
                 application_namespace: "ns".to_owned(),
                 application_data: Some("data".to_owned()),
-            }),
+            }]),
             archive_date: Some(ts(2)),
             attribute_index: Some(1),
             certificate_attributes: Some(Box::new(

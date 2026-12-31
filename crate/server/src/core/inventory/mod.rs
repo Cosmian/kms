@@ -24,6 +24,7 @@ use cosmian_kms_server_database::reexport::{
     },
     cosmian_kms_interfaces::{DestroyedFilter, FindOptions},
 };
+use futures::{StreamExt, TryStreamExt, stream};
 use openssl::{
     asn1::{Asn1Time, Asn1TimeRef},
     nid::Nid,
@@ -102,37 +103,43 @@ async fn readable_grants(kms: &KMS, user: &UserId) -> KResult<BTreeSet<String>> 
 ///
 /// shortcut: one lookup per readable grant, since the stores cannot restrict a search to a list
 /// of uids (the grant list itself is already loaded whole); upgrade with such a store query.
+/// Per-row database reads a CBOM page runs concurrently (bounded below the DB pool size).
+const CBOM_READ_CONCURRENCY: usize = 8;
+
 async fn readable_granted_rows(
     kms: &KMS,
     query: &CbomQuery,
     readable: &BTreeSet<String>,
 ) -> KResult<Vec<(String, State, Attributes)>> {
     let wanted_tags: HashSet<String> = query.tags.iter().cloned().collect();
-    let mut rows = Vec::new();
+    let wanted_tags = &wanted_tags;
     // HSM keys come from the HSM stores (see `hsm_granted_uids`).
-    for uid in readable
-        .iter()
-        .filter(|uid| !ObjectHandle::from(uid.as_str()).is_hsm())
-    {
+    let rows = stream::iter(
+        readable
+            .iter()
+            .filter(|uid| !ObjectHandle::from(uid.as_str()).is_hsm()),
+    )
+    .map(|uid| async move {
         let Some((state, attributes)) = kms.database.retrieve_state(uid).await? else {
-            continue;
+            return KResult::Ok(None);
         };
         let state_matches = query.state.map_or(
             !matches!(state, State::Destroyed | State::Destroyed_Compromised),
             |wanted| state == wanted,
         );
-        if state_matches
+        let kept = state_matches
             && (wanted_tags.is_empty()
                 || kms
                     .database
                     .retrieve_tags(uid)
                     .await?
-                    .is_superset(&wanted_tags))
-        {
-            rows.push((uid.clone(), state, attributes));
-        }
-    }
-    Ok(rows)
+                    .is_superset(wanted_tags));
+        Ok(kept.then(|| (uid.clone(), state, attributes)))
+    })
+    .buffered(CBOM_READ_CONCURRENCY)
+    .try_collect::<Vec<_>>()
+    .await?;
+    Ok(rows.into_iter().flatten().collect())
 }
 
 /// Build one page of the CBOM of the objects `user` may see.
@@ -187,9 +194,11 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
         Some(readable_grants(kms, user).await?)
     };
     let (hsm_admin_prefixes, hsm_granted_uids) = if let Some(readable) = &readable {
-        let prefixes = hsm_admin_prefixes(kms, user);
+        // one snapshot: a reload in between must not make a partial admin look like a full one
+        let instances = &kms.hsm_runtime().instances;
+        let prefixes = hsm_admin_prefixes(instances, user);
         // Every instance administered (vacuously so without HSM): no restriction.
-        let granted = (prefixes.len() != kms.params.hsm_instances.len()).then(|| {
+        let granted = (prefixes.len() != instances.len()).then(|| {
             Arc::new(
                 readable
                     .iter()
@@ -226,38 +235,50 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
             .find_all_with_options(Some(&search), query.state, kms.vendor_id(), &options)
             .await?
     } else {
-        // owned database objects, the visible HSM keys, then the readable grants
-        let mut rows = kms
-            .database
-            .find_with_options(
-                Some(&search),
-                query.state,
-                user,
-                true,
-                kms.vendor_id(),
-                &options,
-            )
-            .await?;
-        // the HSM keys of the instances `user` administers come from the HSM query below
-        rows.retain(|(uid, _, _)| !ObjectHandle::from(uid.as_str()).is_hsm());
-        // An HSM store answers an ownership query from a non-admin with nothing: ask without
-        // ownership, `hsm_granted_uids` and `hsm_admin_prefixes` restrict its keys.
-        if !kms.params.hsm_instances.is_empty() {
-            rows.extend(
+        // owned database objects, the visible HSM keys, then the readable grants: independent
+        // queries, run concurrently
+        let owned = async {
+            KResult::Ok(
                 kms.database
-                    .find_in_hsm_stores_with_options(
+                    .find_with_options(
                         Some(&search),
                         query.state,
                         user,
+                        true,
                         kms.vendor_id(),
                         &options,
                     )
                     .await?,
-            );
-        }
-        if let Some(readable) = &readable {
-            rows.extend(readable_granted_rows(kms, query, readable).await?);
-        }
+            )
+        };
+        // An HSM store answers an ownership query from a non-admin with nothing: ask without
+        // ownership, `hsm_granted_uids` and `hsm_admin_prefixes` restrict its keys.
+        let hsm = async {
+            if kms.hsm_runtime().instances.is_empty() {
+                return KResult::Ok(Vec::new());
+            }
+            Ok(kms
+                .database
+                .find_in_hsm_stores_with_options(
+                    Some(&search),
+                    query.state,
+                    user,
+                    kms.vendor_id(),
+                    &options,
+                )
+                .await?)
+        };
+        let granted = async {
+            match &readable {
+                Some(readable) => readable_granted_rows(kms, query, readable).await,
+                None => Ok(Vec::new()),
+            }
+        };
+        let (mut rows, hsm_rows, granted_rows) = tokio::try_join!(owned, hsm, granted)?;
+        // the HSM keys of the instances `user` administers come from the HSM query
+        rows.retain(|(uid, _, _)| !ObjectHandle::from(uid.as_str()).is_hsm());
+        rows.extend(hsm_rows);
+        rows.extend(granted_rows);
         rows
     };
     rows.retain(|(uid, state, _)| {
@@ -276,14 +297,27 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
 
     let mut algorithms: BTreeMap<String, AlgorithmClass> = BTreeMap::new();
     let mut assets = Vec::new();
-    let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
-    for (uid, state, mut attributes) in rows.into_iter().skip(query.offset).take(query.limit) {
-        let is_hsm = ObjectHandle::from(uid.as_str()).is_hsm();
-        // The DB tag index is authoritative: the tag copy in the stored attributes can be stale.
-        // HSM keys build their attributes, tags included, from the HSM on every read.
-        if !is_hsm {
-            attributes.set_tags(kms.vendor_id(), kms.database.retrieve_tags(&uid).await?)?;
-        }
+    let mut counts: BTreeMap<QuantumSafety, usize> = BTreeMap::new();
+    // Per-row reads run concurrently, in page order.
+    let page = stream::iter(rows.into_iter().skip(query.offset).take(query.limit))
+        .map(|(uid, state, mut attributes)| async move {
+            let is_hsm = ObjectHandle::from(uid.as_str()).is_hsm();
+            // The DB tag index is authoritative: the tag copy in the stored attributes can be
+            // stale. HSM keys build their attributes, tags included, from the HSM on every read.
+            if !is_hsm {
+                attributes.set_tags(kms.vendor_id(), kms.database.retrieve_tags(&uid).await?)?;
+            }
+            let owm = if attributes.object_type == Some(ObjectType::Certificate) {
+                kms.database.retrieve_object(&uid).await?
+            } else {
+                None
+            };
+            KResult::Ok((uid, state, attributes, is_hsm, owm))
+        })
+        .buffered(CBOM_READ_CONCURRENCY)
+        .try_collect::<Vec<_>>()
+        .await?;
+    for (uid, state, attributes, is_hsm, owm) in page {
         // Report the effective state: KMIP 2.1 §4.57 time-based transitions are applied lazily,
         // so the stored state can lag (the `state` filter stays on the stored one). HSM keys
         // derive their state from their dates on every read.
@@ -298,8 +332,7 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
             .unwrap_or(state)
         };
         let mut asset = Asset::new(&uid, state, &attributes);
-        if attributes.object_type == Some(ObjectType::Certificate)
-            && let Some(owm) = kms.database.retrieve_object(&uid).await?
+        if let Some(owm) = &owm
             && let Object::Certificate(certificate) = owm.object()
         {
             asset.certificate = match X509::from_der(&certificate.certificate_value) {
@@ -313,7 +346,7 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
             };
         }
         let component = asset.component(kms.vendor_id(), query.owner.as_deref(), &mut algorithms);
-        *counts.entry(asset.safety().as_str()).or_default() += 1;
+        *counts.entry(asset.safety()).or_default() += 1;
         assets.push(component);
     }
 
@@ -328,10 +361,10 @@ pub(crate) async fn cbom(kms: &KMS, user: &UserId, query: &CbomQuery) -> KResult
     if more {
         properties.push(prop("cosmian:cbom-next-offset", &page_end));
     }
-    for safety in ["vulnerable", "at-risk", "safe", "unknown"] {
+    for safety in QuantumSafety::ALL {
         properties.push(prop(
-            &format!("cosmian:cbom-{safety}"),
-            &counts.get(safety).copied().unwrap_or_default(),
+            &format!("cosmian:cbom-{}", safety.as_str()),
+            &counts.get(&safety).copied().unwrap_or_default(),
         ));
     }
     Ok(json!({
@@ -389,7 +422,14 @@ impl CertificateInfo {
             not_after: asn1_time(x509.not_after()),
             signature: classify_signature_algorithm(signature_algorithm),
             key: x509.public_key().map_or_else(
-                |_| classify_key(None, None, None),
+                |e| {
+                    warn!(
+                        "CBOM: the public key of certificate {} cannot be read, classified \
+                         unknown: {e}",
+                        distinguished_name(x509.subject_name())
+                    );
+                    classify_key(None, None, None)
+                },
                 |k| classify_public_key(&k),
             ),
         }

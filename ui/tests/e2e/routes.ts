@@ -128,6 +128,7 @@ export const CERT_ROUTES: Route[] = [
     { name: "timestamp", path: "/ui/certificates/certs/timestamp" },
     { name: "cms", path: "/ui/certificates/certs/cms" },
     { name: "validate", path: "/ui/certificates/certs/validate" },
+    { name: "expiry", path: "/ui/certificates/certs/expiry" },
     { name: "encrypt", path: "/ui/certificates/encrypt" },
     { name: "decrypt", path: "/ui/certificates/decrypt" },
 ];

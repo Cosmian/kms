@@ -1,7 +1,7 @@
 ---
 name: 'Algorithm documentation'
 description: 'Keep the HSM algorithm support matrix and the cryptographic algorithms page in step with the code, and name the governing standard for every algorithm or mechanism'
-applyTo: 'documentation/docs/hsm_support/algorithm_support.md, documentation/docs/certifications_and_compliance/cryptographic_algorithms/algorithms.md, crate/hsm/**/*.rs, crate/crypto/src/**/*.rs'
+applyTo: 'documentation/docs/hsm_support/algorithm_support.md, documentation/docs/certifications_and_compliance/cryptographic_algorithms/algorithms.md, crate/hsm/**/*.rs, crate/crypto/src/**/*.rs, crate/server/src/core/operations/**/*.rs, crate/kmip/src/kmip_2_1/kmip_types.rs'
 ---
 
 # Algorithm documentation (`algorithm_support.md` and `algorithms.md`)

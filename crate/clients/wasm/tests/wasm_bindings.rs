@@ -183,10 +183,48 @@ fn test_locate_ttlv_request() {
             certificate_id: None,
             vendor_attributes: vec!["acme:env=text:prod".to_owned()],
             date_ranges: Vec::new(),
+            maximum_items: None,
+            offset_items: None,
         })
         .unwrap(),
     );
     assert!(r.is_ok(), "{:?}", r.err());
+}
+
+/// Paging options accept numbers and numeric strings, and reach the TTLV request.
+#[wasm_bindgen_test]
+fn test_locate_ttlv_request_paging() {
+    let locate = |maximum_items: JsValue, offset_items: JsValue| {
+        let options = js_sys::Object::new();
+        js_sys::Reflect::set(&options, &"maximum_items".into(), &maximum_items).unwrap();
+        js_sys::Reflect::set(&options, &"offset_items".into(), &offset_items).unwrap();
+        w::locate_ttlv_request(options.into())
+            .map(|ttlv| js_sys::JSON::stringify(&ttlv).unwrap().as_string().unwrap())
+    };
+    let paged = locate("2".into(), 4.into()).unwrap();
+    assert!(
+        paged.contains("\"MaximumItems\",\"type\":\"Integer\",\"value\":2")
+            && paged.contains("\"OffsetItems\",\"type\":\"Integer\",\"value\":4"),
+        "{paged}"
+    );
+    for (maximum_items, offset_items) in [
+        (JsValue::UNDEFINED, JsValue::UNDEFINED),
+        (JsValue::from(""), JsValue::from(" ")),
+    ] {
+        let unpaged = locate(maximum_items, offset_items).unwrap();
+        assert!(
+            !unpaged.contains("MaximumItems") && !unpaged.contains("OffsetItems"),
+            "{unpaged}"
+        );
+    }
+    for bad in [JsValue::from("abc"), JsValue::from(3_000_000_000_f64)] {
+        let err = locate(bad, JsValue::UNDEFINED).unwrap_err();
+        assert!(
+            err.as_string()
+                .is_some_and(|m| m.starts_with("Invalid options:")),
+            "{err:?}"
+        );
+    }
 }
 
 #[wasm_bindgen_test]
@@ -970,8 +1008,26 @@ fn test_parse_create_split_key_and_join_split_key_ttlv_response() {
 
 #[wasm_bindgen_test]
 fn test_fpe_requests() {
-    let r = w::create_fpe_key_ttlv_request(None, vec![], false, JsValue::UNDEFINED);
-    assert!(r.is_ok() || r.is_err());
+    let none_req = to_json(w::create_fpe_key_ttlv_request(
+        None,
+        vec![],
+        false,
+        JsValue::UNDEFINED,
+    ));
+    let blank_req = to_json(w::create_fpe_key_ttlv_request(
+        Some("   ".to_owned()),
+        vec![],
+        false,
+        JsValue::UNDEFINED,
+    ));
+    let named_req = to_json(w::create_fpe_key_ttlv_request(
+        Some("fpe-1".to_owned()),
+        vec![],
+        false,
+        JsValue::UNDEFINED,
+    ));
+    assert_eq!(blank_req, none_req);
+    assert_ne!(named_req, none_req);
     let r = w::encrypt_fpe_ttlv_request("kid", vec![1, 2, 3], None, None);
     assert!(r.is_ok() || r.is_err());
     let r = w::decrypt_fpe_ttlv_request("kid", vec![1, 2, 3], None, None);

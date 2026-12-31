@@ -32,10 +32,13 @@
 _MISE_KRYOPTIC_SH_LOADED=1
 
 # ── Require common.sh ─────────────────────────────────────────────────────────
+_KRYOPTIC_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ -z "${_MISE_COMMON_SH_LOADED:-}" ]; then
-  source "${MISE_CONFIG_ROOT:-.}/.mise/lib/common.sh"
+  # shellcheck source=.mise/lib/common.sh
+  source "${_KRYOPTIC_LIB_DIR}/common.sh"
 fi
-source "${MISE_CONFIG_ROOT:-.}/.mise/lib/openssl.sh"
+# shellcheck source=.mise/lib/openssl.sh
+source "${_KRYOPTIC_LIB_DIR}/openssl.sh"
 
 # Pinned version of the published `kryoptic` crate (crates.io) used as the
 # v3.0 conformance oracle. Bump deliberately, alongside re-verifying the

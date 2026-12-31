@@ -53,6 +53,12 @@ pub enum InterfaceError {
     /// server reports it as a KMIP `Sensitive` error.
     #[error("Sensitive: {0}")]
     Sensitive(String),
+
+    /// A stateful hash-based signing key (HSS/LMS) has no one-time key left
+    /// (`CKA_HSS_KEYS_REMAINING = 0` or `CKR_KEY_EXHAUSTED`): the server reports it as a KMIP
+    /// `Permission_Denied` error, as for exhausted Usage Limits.
+    #[error("Key exhausted: {0}")]
+    KeyExhausted(String),
 }
 
 impl InterfaceError {

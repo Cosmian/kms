@@ -1,4 +1,6 @@
 #[cfg(feature = "non-fips")]
+use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CryptographicAlgorithm;
+#[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::ffc::dsa_verify;
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
@@ -25,7 +27,12 @@ use openssl::{
     x509::X509,
 };
 
-use super::{pgp_ops, sign::reject_contradictory_oracle_scheme};
+use super::{
+    pgp_ops,
+    sign::{
+        SigningKeyKind, reject_contradictory_oracle_scheme, reject_parameters_contradicting_key,
+    },
+};
 use crate::{
     core::{
         KMS,
@@ -118,6 +125,10 @@ impl CryptoOpSpec for SignatureVerifyOp {
             return pgp_ops::pgp_signature_verify(owm, request);
         }
         let verification_key = extract_verification_key(owm.object())?;
+        reject_parameters_contradicting_key(
+            verification_key.signing_key_kind(owm),
+            request.cryptographic_parameters.as_ref(),
+        )?;
 
         // Resolve cryptographic parameters: prefer request values, but fall back to
         // the stored key Attributes when the request omits them.
@@ -235,6 +246,10 @@ impl CryptoOpSpec for SignatureVerifyOp {
         owm: &ObjectWithMetadata,
         prefix: &str,
     ) -> KResult<Self::Response> {
+        reject_parameters_contradicting_key(
+            SigningKeyKind::of_metadata(owm),
+            request.cryptographic_parameters.as_ref(),
+        )?;
         let params = CryptographicParameters::merged_with_object(
             request.cryptographic_parameters.clone(),
             owm.object(),
@@ -277,11 +292,7 @@ async fn verify_with_oracle(
         .await?;
     Ok(SignatureVerifyResponse {
         unique_identifier: UniqueIdentifier::TextString(uid.to_owned()),
-        validity_indicator: Some(if valid {
-            ValidityIndicator::Valid
-        } else {
-            ValidityIndicator::Invalid
-        }),
+        validity_indicator: Some(ValidityIndicator::from_bool(valid)),
         data: None,
         correlation_value: None,
     })
@@ -339,10 +350,20 @@ enum VerificationKey {
     HssLms(Vec<u8>),
 }
 
+impl VerificationKey {
+    /// The signing scheme family of the key, for the request-parameter consistency check.
+    fn signing_key_kind(&self, owm: &ObjectWithMetadata) -> Option<SigningKeyKind> {
+        match self {
+            Self::OpenSsl(key) => SigningKeyKind::of_key(owm, key.id()),
+            #[cfg(feature = "non-fips")]
+            Self::HssLms(_) => Some(SigningKeyKind::Pqc(CryptographicAlgorithm::HSS_LMS)),
+        }
+    }
+}
+
 /// The HSS/LMS public key bytes of `object`, if it is an HSS/LMS public key.
 #[cfg(feature = "non-fips")]
 fn hss_lms_verification_key(object: &Object) -> Option<KResult<VerificationKey>> {
-    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CryptographicAlgorithm;
     let key_block = object.key_block().ok().filter(|kb| {
         object.object_type() == ObjectType::PublicKey
             && kb.cryptographic_algorithm == Some(CryptographicAlgorithm::HSS_LMS)
@@ -502,13 +523,9 @@ fn verify_hss_lms_message(
                 .to_owned(),
         ));
     }
-    Ok(
-        if HssLmsPublicKey::parse(public_key)?.verify(data, signature)? {
-            ValidityIndicator::Valid
-        } else {
-            ValidityIndicator::Invalid
-        },
-    )
+    Ok(ValidityIndicator::from_bool(
+        HssLmsPublicKey::parse(public_key)?.verify(data, signature)?,
+    ))
 }
 
 /// Verify with an OpenSSL key: ML-DSA/SLH-DSA, RSA, ECDSA or `EdDSA`.
@@ -536,11 +553,11 @@ fn verify_openssl_message(
             .is_some_and(|a| a.is_pqc_signature())
         {
             use cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::pqc::ml_dsa::ml_dsa_verify;
-            return Ok(if ml_dsa_verify(verification_key, data, signature)? {
-                ValidityIndicator::Valid
-            } else {
-                ValidityIndicator::Invalid
-            });
+            return Ok(ValidityIndicator::from_bool(ml_dsa_verify(
+                verification_key,
+                data,
+                signature,
+            )?));
         }
     }
 

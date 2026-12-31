@@ -1,0 +1,60 @@
+name = "Negative: Sign Parameters Contradicting The Key"
+description = "Sign and SignatureVerify refuse with Bad_Cryptographic_Parameters a request Cryptographic Algorithm of another family than the key (RSA on an EC P-256 key, MLDSA_87 on an ML-DSA-44 key) and any Digital Signature Algorithm on an Ed25519 key, instead of ignoring them; Ed25519 on the Ed25519 key still signs (#1887)"
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_ec_keypair.json"
+assert_success = true
+
+[steps.capture]
+ec_private_key_id = "PrivateKeyUniqueIdentifier"
+ec_public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Sign"
+request = "step2_sign_rsa_algorithm.json"
+assert_success = false
+assert_error_reason = "Bad_Cryptographic_Parameters"
+assert_error_contains = "a EC key cannot be used with the RSA algorithm"
+
+[[steps]]
+operation = "SignatureVerify"
+request = "step3_verify_rsa_algorithm.json"
+assert_success = false
+assert_error_reason = "Bad_Cryptographic_Parameters"
+assert_error_contains = "a EC key cannot be used with the RSA algorithm"
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step4_create_ml_dsa_44_keypair.json"
+assert_success = true
+
+[steps.capture]
+ml_dsa_private_key_id = "PrivateKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Sign"
+request = "step5_sign_ml_dsa_87.json"
+assert_success = false
+assert_error_reason = "Bad_Cryptographic_Parameters"
+assert_error_contains = "cannot be used with the MLDSA_87 algorithm"
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step6_create_ed25519_keypair.json"
+assert_success = true
+
+[steps.capture]
+ed_private_key_id = "PrivateKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Sign"
+request = "step7_sign_ecdsa_digital_signature_algorithm.json"
+assert_success = false
+assert_error_reason = "Bad_Cryptographic_Parameters"
+assert_error_contains = "a Ed25519 key cannot be used with the"
+
+[[steps]]
+operation = "Sign"
+request = "step8_sign_ed25519.json"
+assert_success = true

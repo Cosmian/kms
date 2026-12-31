@@ -38,7 +38,7 @@ Every runnable test task is a **leaf script** under `.mise/tasks/test/<group>/<n
 
 A leaf that cannot run here (unsupported `--variant`, missing tool, Docker, cluster, credentials or submodule) is skipped with its reason instead of failing. In CI (`CI=true`) the local probes (`nix`, `docker`, `cmd`, `file`, Kubernetes) are not evaluated, so the leaf runs and fails on its own, and a missing secret of an upstream leaf calls `print_error` before the skip, so a green upstream leg proves its leaves ran. The summary lists the `[PASS]`, `[SKIP]` and `[FAIL]` leaves; `run_test_leaves` returns 1 if any leaf failed, and a failing leaf never stops the others.
 
-Tasks that no group `_default` lists are not part of `test`: manual or hardware-bound runs (`hsm:luna`, `hsm:matrix`, `k8s:hsm`, `pki:scep-apple`, `db:upgrade`), helpers called by leaves (`obs:audit-fixture`, `hsm:jose`, the `spire:*` sub-tasks) and image builders (`k8s:*-image`, `pkg:musl-*`). Run them by name.
+Tasks that no group `_default` lists are not part of `test`: manual or hardware-bound runs (`hsm:luna`, `hsm:matrix`, `k8s:hsm`, `pki:scep-apple`, `db:upgrade`), the `db` leaves CI runs as their own `.github/ci-paths.toml` units (`db:pgedge`, `db:galera`, `db:multi-region-guards`, `db:backup-restore`), helpers called by leaves (`obs:audit-fixture`, `hsm:jose`, the `spire:*` sub-tasks) and image builders (`k8s:*-image`, `pkg:musl-*`). Run them by name.
 
 ### Leaf prologue
 
@@ -291,7 +291,7 @@ sequenceDiagram
 
 | Task | HSM Model | Platform | DB param |
 |------|-----------|----------|----------|
-| `softhsm2` | SoftHSM2 (software); the server `test_hsm_all` includes keyset rotation (re-key, retirement, all-generation processing; SoftHSM2 stores no key dates, so scheduling is asserted refused), the `rsa-aes-key-wrap` KEK test, which skips itself on SoftHSM2 (no RSA-OAEP `C_Encrypt`/`C_Decrypt`), and the `ecdh-aes-key-wrap` KEK test, which skips itself too (`C_DeriveKey` fails with `CKR_MECHANISM_PARAM_INVALID`); the RSA certificate transport key test is not run: SoftHSM2 has no RSA-OAEP `C_WrapKey` | All | configurable |
+| `softhsm2` | SoftHSM2 (software); the server `test_hsm_all` includes keyset rotation (re-key, retirement, all-generation processing; SoftHSM2 stores no key dates, so scheduling is asserted refused), the `rsa-aes-key-wrap` KEK test, which skips itself on SoftHSM2 (no RSA-OAEP `C_Encrypt`/`C_Decrypt`), and the `ecdh-aes-key-wrap` KEK test, which skips itself too (`C_DeriveKey` fails with `CKR_MECHANISM_PARAM_INVALID`); the RSA certificate transport key test is not run: SoftHSM2 has no RSA-OAEP `C_WrapKey`; then, in its own process, `test_hsm_reload` (HSM configuration reload on the three standard tokens: PIN change, slot added and removed, admins changed, instance added, removed and added back, invalid configurations refused, requests in flight, KEK checks, one audit event per attempt) | All | configurable |
 | `kryoptic` | Kryoptic 1.5.2 (PKCS#11 v3.0 software token built out of tree): loader tests, the server `test_hsm_all` (which includes the `rsa-aes-key-wrap` KEK test: migration from `rsa-oaep`, and the `ecdh-aes-key-wrap` HSM EC KEK test) and the `test_kms_server` HSM vector tests, the two-slot `hsm-bound` key distribution test (`test_hsm_key_distribution`: master key, in-HSM SP 800-108 derivation, wrapped import on a second slot, renewal; the task initialises the tokens of slots 1 and 2 and exports `HSM_SLOT_ID_2`), the same flow driven through the `ckms` binary (`tests::hsm::key_distribution`, after `kryoptic_provision_distribution_keks` provisions the distribution KEK on both slots in its own process), and (non-FIPS) the two-process RSA certificate transport key test (`provision`, server `test_hsm_transport_key_certificate`, `destroy`) | All | configurable |
 | `utimaco` | Utimaco simulator: loader tests, KMS startup with an HSM KEK and the server keyset rotation test, whose scheduler pass relies on the simulator storing `CKA_START_DATE` / `CKA_END_DATE`, then `test_hsm_rsa_aes_key_wrap_kek` (migration from `rsa-oaep` to `rsa-aes-key-wrap`, AES key creation, ReKey) and `test_hsm_ecdh_kek` (the `ecdh-aes-key-wrap` HSM EC KEK) | Linux only | passthrough |
 | `proteccio` | Proteccio | Linux only | passthrough |
@@ -346,6 +346,9 @@ sequenceDiagram
     HSM-->>Cargo: key handle
     Cargo->>HSM: PKCS#11 sign / encrypt
     HSM-->>Cargo: raw signature / ciphertext
+    Script->>Cargo: test_hsm_reload (HSM_SLOT_ID_2, HSM_SLOT_ID_3)
+    Cargo->>HSM: reconfigure slots, C_Login with the new PIN
+    HSM-->>Cargo: login result
     Cargo-->>Script: pass / fail
 ```
 
@@ -1788,8 +1791,10 @@ sequenceDiagram
     participant Test as otel test script
     participant KMS as KMS cargo run
     participant Collector as OTel Collector
+    participant Jaeger as Jaeger
 
-    Test->>Collector: docker run collector
+    Test->>Collector: docker compose up -d otel-collector jaeger
+    Collector->>Jaeger: traces
     Test->>KMS: write config with otlp endpoint
     Test->>KMS: cargo run KMS
     KMS->>Collector: OTLP metrics export
@@ -2329,7 +2334,7 @@ sequenceDiagram
 
 Non-FIPS only; needs `git`, `cargo`, `openssl` and `python3`. Fetches the pinned `garaguv/KMIPKit` commit `960bb2e5` (`main`, the ref the KMIPKit author names for conformance runs in #1674) (skips with exit 77 when the ref cannot be fetched), generates the mTLS PKI with KMIPKit's `verifications/cosmian/certs.sh`, builds and starts the KMS from the fixture [`test_configs/server/test/kmipkit.toml`](../../../test_configs/server/test/kmipkit.toml) (binary KMIP socket and HTTPS on free ports, KMIPKit's PKI, `[kmip] json_spec_names = true` so `/kmip` JSON responses use the KMIP Profiles names, `[kmip] certify_default_ca_uid = "kmipkit-default-ca"` so a PKCS#10 request certified without issuer is signed by that CA). Once the KMS is up, `ckms` (client fixture [`test_configs/client/kmipkit.toml`](../../../test_configs/client/kmipkit.toml), KMIPKit's client certificate, so the CA is owned by the KMIPKit identity `kmipkit`) creates an RSA-2048 key pair and self-signs the CA certificate `kmipkit-default-ca`. The task then runs the verification battery `kmipkit-verify` over TTLV/TLS, TTLV/HTTPS and JSON/HTTPS for KMIP 2.0 and 2.1, with the 5.30.0 claims as comparison column. `kmipkit-verify` is linked against this workspace's static non-FIPS OpenSSL (`openssl_non_fips_prefix` in `.mise/lib/openssl.sh`), not the system one: KMIPKit skips the TLS rows its OpenSSL lacks (X25519MLKEM768 needs 3.5), so the result would otherwise differ between hosts. The report is written to `target/kmipkit-report/`.
 
-The battery exits 0 whatever the server supports, so the task is a regression gate: [`compare.sh`](../../scripts/test/kmipkit/compare.sh) reads the "Measured" mark of every row for each of the six configurations (KMIP 2.0 / 2.1 × TTLV/TLS, TTLV/HTTPS, JSON/HTTPS; the report folds the transports of a version into one cell and lists them only when they differ) and compares it with [`expected.tsv`](../../scripts/test/kmipkit/expected.tsv) (`configuration`, `table`, `row`, `expected` ∈ `OK` ✅, `FLEX` 🔧, `N/A`, `FAIL` for ❌ ⚠️ ·). The task fails when an `OK` row is no longer ✅, a `FLEX` row is neither ✅ nor 🔧, or an expected row is missing; a row that got better is printed as `IMPROVED:` and the PR that fixed it flips it in `expected.tsv`. A row that stays `FAIL` because of a documented deviation carries a `# deviation:` comment line above it. `compare.sh --write <report.md>` prints a full `expected.tsv` from a report (baseline refresh after a KMIPKit bump).
+The battery exits 0 whatever the server supports, so the task is a regression gate: [`compare.sh`](../../scripts/test/interop/kmipkit/compare.sh) reads the "Measured" mark of every row for each of the six configurations (KMIP 2.0 / 2.1 × TTLV/TLS, TTLV/HTTPS, JSON/HTTPS; the report folds the transports of a version into one cell and lists them only when they differ) and compares it with [`expected.tsv`](../../scripts/test/interop/kmipkit/expected.tsv) (`configuration`, `table`, `row`, `expected` ∈ `OK` ✅, `FLEX` 🔧, `N/A`, `FAIL` for ❌ ⚠️ ·). The task fails when an `OK` row is no longer ✅, a `FLEX` row is neither ✅ nor 🔧, or an expected row is missing; a row that got better is printed as `IMPROVED:` and the PR that fixed it flips it in `expected.tsv`. A row that stays `FAIL` because of a documented deviation carries a `# deviation:` comment line above it. `compare.sh --write <report.md>` prints a full `expected.tsv` from a report (baseline refresh after a KMIPKit bump).
 
 ```mermaid
 sequenceDiagram
@@ -3031,7 +3036,7 @@ sequenceDiagram
 
 ### `dev:vectors-rekey`
 
-**Description:** Generate ReKey and ReKeyKeyPair test vectors into `test_data/`.
+**Description:** Generate ReKey and ReKeyKeyPair test vectors into `test_vectors/`.
 
 #### Architecture Overview
 
@@ -3069,6 +3074,27 @@ sequenceDiagram
 ### `test:authz:opa-rbac`
 
 **Description:** OPA RBAC end-to-end tests (non-FIPS only; skipped without Docker; listed in `test:authz`). The task first builds `auth_verifier` from the `authentication` submodule with the host toolchain, before entering the nix shell, whose rustc is older than the one the submodule needs. `.mise/scripts/test/authz/test_opa_rbac.sh` starts an OPA container loading `test_configs/opa/kms.rego` and runs the policy checks that pin its rules (Phase 1), starts a KMS from the fixture `test_configs/server/rbac/opa_rbac_integration.toml` and checks KMIP requests against OPA (Phase 2), then starts the Authentication Verifier from the fixture `test_configs/auth_verifier/opa_rbac_integration.toml`, provisions its users and realms with `test_configs/auth_verifier/provision_opa_users.sh` and runs the `test_vectors/opa/*` vectors (hand-written tests in `crate/test_kms_server/src/vector_runner.rs`, `custom_test = true`) (Phase 3). Phase 3 is skipped with a warning when the `auth_verifier` binary cannot be built.
+
+```mermaid
+sequenceDiagram
+    participant Task as test:authz:opa-rbac
+    participant Script as test_opa_rbac.sh
+    participant Opa as OPA container
+    participant Kms as KMS (cargo run)
+    participant Verifier as Auth Verifier
+    Task->>Task: build auth_verifier (host toolchain)
+    Task->>Script: run in the nix shell
+    Script->>Opa: docker run with kms.rego
+    Script->>Opa: Phase 1, policy queries per role and domain
+    Script->>Kms: start with opa_rbac_integration.toml (enforcing)
+    Script->>Kms: Phase 2, KMIP requests with crafted JWTs
+    Kms->>Opa: allow or deny per request
+    Script->>Verifier: start with its opa_rbac_integration.toml
+    Script->>Verifier: provision users, collect JWTs
+    Script->>Kms: Phase 3, cargo test test_vec_opa_ (vector_runner.rs)
+    Script->>Script: summary, exit 1 on any failure
+    Script->>Opa: cleanup (container, KMS, verifier)
+```
 
 ---
 

@@ -52,6 +52,10 @@ where
 /// The JWKS endpoint is derived automatically from `auth_verifier_url` as
 /// `{auth_verifier_url}/.well-known/jwks.json` unless overridden via
 /// `auth_verifier_jwks_uri`.
+///
+/// TOML-only: `ClapConfig` skips this section (`#[clap(skip)]`), so the `--auth-verifier-*`
+/// flags and `KMS_AUTH_VERIFIER_*` variables named below only document the keys; they are
+/// not read.
 #[derive(Args, Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct AuthVerifierConfig {
@@ -160,8 +164,12 @@ impl AuthVerifierConfig {
     /// at login and for bearer tokens, so configuring it would only fail at runtime.
     ///
     /// # Errors
-    /// Returns the reason when one of the `auth_verifier_realm` entries is the admin realm `_`.
+    /// Returns the reason when one of the `auth_verifier_realm` entries is blank or the admin
+    /// realm `_`.
     pub fn validate_realm(&self) -> Result<(), String> {
+        if self.realms().iter().any(|realm| realm.trim().is_empty()) {
+            return Err("auth_verifier_realm: realm entries must not be empty".to_owned());
+        }
         if self.realms().iter().any(|realm| realm == "_") {
             return Err(
                 "auth_verifier_realm: the admin realm `_` cannot be used for KMS authentication; create a dedicated realm"
@@ -254,6 +262,17 @@ mod tests {
         assert!(mixed.validate_realm().is_err());
         assert_eq!(with_realm(Some("kms")).validate_realm(), Ok(()));
         assert_eq!(with_realm(None).validate_realm(), Ok(()));
+    }
+
+    #[test]
+    fn test_validate_realm_rejects_blank_entry() {
+        for realms in [vec![""], vec!["kms", " "]] {
+            let cfg = AuthVerifierConfig {
+                auth_verifier_realm: Some(realms.iter().map(|r| (*r).to_owned()).collect()),
+                ..AuthVerifierConfig::default()
+            };
+            assert!(cfg.validate_realm().is_err(), "{realms:?}");
+        }
     }
 
     #[test]
@@ -356,6 +375,20 @@ mod tests {
         assert_eq!(cfg.realms(), &["acme.com"]);
         assert!(cfg.ui_login_enabled());
         Ok(())
+    }
+
+    #[test]
+    fn test_realm_rejects_empty_string_and_empty_list() {
+        for value in [r#""""#, "[]"] {
+            let toml = format!(
+                "auth_verifier_url = \"https://auth.example.com\"\nauth_verifier_realm = {value}"
+            );
+            let err = toml::from_str::<AuthVerifierConfig>(&toml)
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_default();
+            assert!(err.contains("must not be empty"), "{value}: {err}");
+        }
     }
 
     #[test]

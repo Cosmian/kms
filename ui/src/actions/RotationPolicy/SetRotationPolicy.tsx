@@ -35,8 +35,9 @@ const SetRotationPolicyForm: React.FC = () => {
                 wasm.parse_set_attribute_ttlv_response(offsetResult);
             }
 
-            if (values.name) {
-                const nameRequest = wasm.set_rotate_name_ttlv_request(values.keyId, values.name);
+            const name = values.name?.trim();
+            if (name) {
+                const nameRequest = wasm.set_rotate_name_ttlv_request(values.keyId, name);
                 const nameResult = await sendKmipRequest(nameRequest, serverUrl);
                 if (!nameResult) return;
                 wasm.parse_set_attribute_ttlv_response(nameResult);
@@ -66,7 +67,7 @@ const SetRotationPolicyForm: React.FC = () => {
                             form={form}
                             fieldName="keyId"
                             label={t("common:keyId")}
-                            rules={[{ required: true, message: t("setRotationPolicy.pleaseEnterKeyId") }]}
+                            rules={[{ required: true, whitespace: true, message: t("setRotationPolicy.pleaseEnterKeyId") }]}
                             placeholder={t("setRotationPolicy.keyIdPlaceholder")}
                             data-testid="rotation-key-id"
                         />
@@ -75,6 +76,7 @@ const SetRotationPolicyForm: React.FC = () => {
                             <InputNumber
                                 className="w-[200px]"
                                 min={0}
+                                precision={0}
                                 placeholder={t("setRotationPolicy.intervalPlaceholder")}
                                 data-testid="rotation-interval"
                             />
@@ -84,6 +86,7 @@ const SetRotationPolicyForm: React.FC = () => {
                             <InputNumber
                                 className="w-[200px]"
                                 min={0}
+                                precision={0}
                                 placeholder={t("setRotationPolicy.offsetPlaceholder")}
                                 data-testid="rotation-offset"
                             />

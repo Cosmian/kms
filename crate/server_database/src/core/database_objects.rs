@@ -117,6 +117,29 @@ impl Database {
         map.insert(prefix.to_owned(), objects_store);
     }
 
+    /// Replace every HSM objects store (prefix `hsm` or `hsm::…`) by `stores`, under one write
+    /// lock: a request is routed either to the previous HSM stores or to the new ones.
+    ///
+    /// The object and unwrapped-key caches are emptied too, so that no object read from, or key
+    /// unwrapped by, a removed HSM keeps being served from memory.
+    pub async fn replace_hsm_object_stores(
+        &self,
+        stores: HashMap<String, Arc<dyn ObjectsStore + Sync + Send>>,
+    ) {
+        {
+            let mut map = self.objects.write().await;
+            map.retain(|prefix, _| prefix != "hsm" && !prefix.starts_with("hsm::"));
+            map.extend(stores);
+        }
+        self.clear_object_caches();
+    }
+
+    /// Empty the object and unwrapped-key caches (each unwrapped key is zeroized when dropped).
+    pub fn clear_object_caches(&self) {
+        self.object_cache.clear_all();
+        self.unwrapped_cache.clear_all();
+    }
+
     /// Unregister the default objects store or a store for the given prefix
     pub async fn unregister_object_store(&self, prefix: Option<&str>) {
         let mut map = self.objects.write().await;
@@ -714,6 +737,9 @@ impl Database {
     /// keys record no owner, so `options.hsm_granted_uids` and `options.hsm_admin_prefixes`
     /// decide which keys `user` sees. Lets a caller that already holds the database rows it
     /// needs reach the HSM keys without running the database grant query again.
+    ///
+    /// # Errors
+    /// Any HSM store failure: an HSM-only result has nothing else to fall back on.
     pub async fn find_in_hsm_stores_with_options(
         &self,
         researched_attributes: Option<&Attributes>,
@@ -769,7 +795,8 @@ impl Database {
                 Ok(found) => results.extend(found),
                 // A failure of the main store must not look like "nothing found": callers
                 // (OCSP, CRL, Validate) would otherwise treat a revoked certificate as unknown.
-                Err(e) if prefix.is_empty() => {
+                // HSM-only scans (inventory) must not report an empty HSM as success either.
+                Err(e) if prefix.is_empty() || hsm_only => {
                     if let Some(rec) = &self.recorder {
                         rec.record_operation(
                             "find",
@@ -2191,6 +2218,49 @@ mod tests {
             .await
             .expect("find must skip the failing HSM store");
         assert!(found.iter().any(|(found, _, _)| *found == uid));
+        // An HSM-only scan (inventory) has nothing else to return: the failure must surface.
+        db.find_in_hsm_stores_with_options(
+            None,
+            None,
+            &owner,
+            VENDOR_ID_COSMIAN,
+            &cosmian_kms_interfaces::FindOptions::default(),
+        )
+        .await
+        .expect_err("an HSM-only find must report the failing HSM store");
+    }
+
+    /// A store without its own `find_with_options` cannot evaluate Date ranges: it must
+    /// answer nothing rather than rows outside the range.
+    #[tokio::test]
+    async fn test_default_find_with_options_refuses_date_ranges() {
+        let (db, _tmp) = test_db().await;
+        let owner = UserId::from("owner@example.com");
+        let key = test_key();
+        let attributes = key.attributes().expect("key has attributes").clone();
+        db.create(None, &owner, &key, &attributes, &HashSet::new(), "")
+            .await
+            .expect("create key");
+        let real = db.get_object_store("").await.expect("default store");
+        let store = FailingGcmCleanupStore(real, false);
+        let options = cosmian_kms_interfaces::FindOptions {
+            date_ranges: vec![cosmian_kmip::kmip_2_1::kmip_operations::LocateDateRange {
+                attribute_name: "Initial Date".to_owned(),
+                start: OffsetDateTime::UNIX_EPOCH,
+                end: OffsetDateTime::UNIX_EPOCH + Duration::from_secs(3600),
+            }],
+            ..Default::default()
+        };
+        let found = store
+            .find_with_options(None, None, &owner, false, VENDOR_ID_COSMIAN, &options)
+            .await
+            .expect("find_with_options");
+        assert!(found.is_empty(), "date range ignored: {found:?}");
+        let all = store
+            .find_all_with_options(None, None, VENDOR_ID_COSMIAN, &options)
+            .await
+            .expect("find_all_with_options");
+        assert!(all.is_empty(), "date range ignored: {all:?}");
     }
 
     /// Create a key and warm its object, unwrapped (plaintext) and rotate-name cache entries.

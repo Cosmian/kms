@@ -537,7 +537,7 @@ mod tests {
         clippy::panic_in_result_fn,
         reason = "the assertion verifies that default users are denied Create"
     )]
-    async fn exclusive_opa_denies_create_for_default_user() -> KResult<()> {
+    async fn exclusive_opa_unreachable_fails_closed_on_create() -> KResult<()> {
         let mut config = crate::tests::test_utils::https_clap_config();
         config.opa.opa_url = Some("http://127.0.0.1:0".to_owned());
         config.opa.opa_mode = "exclusive".to_owned();
@@ -545,7 +545,11 @@ mod tests {
         let kms = crate::tests::test_utils::test_kms_with_config(config).await?;
         let default_user = UserId::from(kms.params.default_username.as_str());
 
-        assert!(kms.enforce_create_permission(&default_user).await.is_err());
+        let result = kms.enforce_create_permission(&default_user).await;
+        assert!(
+            matches!(&result, Err(KmsError::Unauthorized(msg)) if msg == "User does not have create access-right."),
+            "{result:?}"
+        );
         Ok(())
     }
 

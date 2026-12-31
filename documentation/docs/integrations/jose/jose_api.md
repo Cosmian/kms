@@ -15,6 +15,7 @@ Key material **never leaves the KMS**. Only ciphertext, signatures, and MACs tra
 ## Table of Contents
 
 - [Authentication](#authentication)
+    - [Permissions on HSM keys](#permissions-on-hsm-keys)
 - [Endpoints](#endpoints)
     - [POST /v1/crypto/keys](#post-v1cryptokeys)
     - [DELETE /v1/crypto/keys/{kid}](#delete-v1cryptokeyskid)
@@ -40,6 +41,16 @@ The `/v1/crypto` endpoints share the same authentication as the rest of the KMS 
 Pass a JWT bearer token, a TLS client certificate, or an API token, depending on your
 server configuration. See [Authentication](../../configuration/authentication.md).
 
+### Permissions on HSM keys
+
+Before signing, verifying or encrypting/decrypting with `alg: dir`, the API reads the
+attributes of `kid` to check `alg` or `enc` against the stored key. For a key stored in an HSM,
+a user who is not an administrator of that HSM therefore needs an explicit `GetAttributes` grant
+on the key, in addition to the grant for the operation itself (`Sign`, `SignatureVerify`,
+`Encrypt`, `Decrypt`). Without it, `/v1/crypto/sign`, `/v1/crypto/verify`,
+`/v1/crypto/encrypt` and `/v1/crypto/decrypt` with `alg: dir` answer HTTP 403. Keys stored in the
+KMS database are not affected.
+
 ---
 
 ## Endpoints
@@ -63,9 +74,9 @@ conventions — specify `kty` (key type) and `alg` (algorithm) at minimum.
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `kty` | ✓ | Key type: `oct` (symmetric), `RSA`, `EC`, `OKP` (non-FIPS) |
-| `alg` | ✓ | JOSE algorithm identifier (determines key size and usage) |
-| `crv` | EC/OKP | Curve name: `P-256`, `P-384`, `P-521`, `Ed25519` (non-FIPS) |
+| `kty` | ✓ | Key type: `oct` (symmetric), `RSA`, `EC`, `OKP` (non-FIPS), `AKP` (ML-DSA-44, generation only) |
+| `alg` | ✓ | JOSE algorithm identifier (determines key size and usage); must match `kty` and `crv`, see below |
+| `crv` | EC/OKP | Curve name: `P-256`, `P-384`, `P-521`, `Ed25519` (non-FIPS); not allowed for `AKP` |
 | `k` | import oct | Base64url-encoded symmetric key material |
 | `d` | import EC/RSA/OKP | Base64url-encoded private key scalar (EC/OKP) or private exponent (RSA) |
 | `n` | import RSA | Base64url-encoded RSA modulus |
@@ -76,6 +87,19 @@ conventions — specify `kty` (key type) and `alg` (algorithm) at minimum.
 | `dq` | import RSA | Base64url-encoded d mod (q-1) |
 | `qi` | import RSA | Base64url-encoded CRT coefficient (q^-1 mod p) |
 
+**`alg` must match the key.** `ES256` needs `crv: P-256`, `ES384` needs `P-384`, `ES512` needs
+`P-521` ([RFC 7518 §3.4](https://www.rfc-editor.org/rfc/rfc7518#section-3.4)); `EdDSA` needs
+`kty: OKP`; `ML-DSA-44` needs `kty: AKP`. Any other pairing is refused with HTTP 400.
+
+**ML-DSA-44 key pairs (`kty: AKP`).** Send `{"kty": "AKP", "alg": "ML-DSA-44"}`, without `crv`
+([RFC 9964 §4](https://www.rfc-editor.org/rfc/rfc9964#section-4)). The response carries the raw
+public key in `pub`, and the JWKS endpoint publishes the same JWK. AKP keys can't be imported
+(`priv` or `pub` in the request is refused with HTTP 400).
+
+`alg: MLDSA44` is refused for every `kty`. Before 5.32, `{"kty": "OKP", "alg": "MLDSA44"}`
+created an **Ed25519** key labelled `MLDSA44`, and its signatures were Ed25519 signatures. Destroy
+such keys, create an AKP key pair, and sign again whatever they signed.
+
 #### Response body
 
 ```json
@@ -84,6 +108,9 @@ conventions — specify `kty` (key type) and `alg` (algorithm) at minimum.
   "kid_public": "<public-key-uuid>"  // only for generated asymmetric key pairs
 }
 ```
+
+The response also carries the public JWK members of a generated pair: `x`/`y` (EC, OKP),
+`n`/`e` (RSA), or `pub` (AKP).
 
 > **Note**: Imported private asymmetric keys return `kid_public` too: the public key is derived
 > and stored next to the private one (`<kid>_pk`). A public-only RSA import (`n` + `e`, no `d`)
@@ -124,6 +151,12 @@ When `key_ops` is omitted, the key is imported with `["encrypt", "verify"]`. Dup
 
 ```json
 { "kty": "EC", "crv": "P-256", "alg": "ES256", "d": "<base64url-encoded-scalar>" }
+```
+
+**ML-DSA-44 key pair generation (AKP)**:
+
+```json
+{ "kty": "AKP", "alg": "ML-DSA-44" }
 ```
 
 **RSA key import**:
@@ -287,7 +320,7 @@ Encrypt plaintext using either:
 |-------|----------|-------------|
 | `kid` | ✓ | Key UUID (symmetric key for `dir`; RSA private or public key for `RSA-OAEP`/`RSA-OAEP-256`) |
 | `alg` | ✓ | Key management algorithm: `dir`, `RSA-OAEP`, or `RSA-OAEP-256` |
-| `enc` | ✓ | Content encryption algorithm: `A128GCM`, `A192GCM`, `A256GCM` |
+| `enc` | ✓ | Content encryption algorithm: `A128GCM`, `A192GCM`, `A256GCM`. With `dir` the key is the CEK, so it must be an AES key of that size (128, 192 or 256 bits), otherwise HTTP 400 |
 | `data` | ✓ | Base64url-encoded plaintext |
 | `aad` | | Optional additional authenticated data (base64url) |
 | `cek_kid` | | RSA-OAEP only: UID of a KMS AES key to use as the CEK instead of a random one (its size must match `enc`). Requires `Export` permission on that key; the key must be active, extractable and not in an HSM. The CEK is never returned: it leaves the KMS only wrapped under `kid`, under the rules of a KMIP `Export` with that wrapping: the key used to wrap (the public key of `kid`) must have the `WrapKey` usage (`key_ops` `wrapKey` on a public key import, set by `alg` `RSA-OAEP`/`RSA-OAEP-256` on a generated pair), and the OAEP hashes must pass the KMIP algorithm policy (`RSA-OAEP`, SHA-1, is refused when the configured policy excludes it, e.g. `DEFAULT`; with no policy, or an allowlist that includes SHA-1, it is accepted) |
@@ -391,7 +424,7 @@ the private key automatically).
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `protected` | ✓ | Base64url-encoded JWE Protected Header (must contain `alg`, `enc`, `kid`) |
+| `protected` | ✓ | Base64url-encoded JWE Protected Header (must contain `alg`, `enc`, `kid`). With `dir`, `enc` must match the AES key size, otherwise HTTP 400 |
 | `encrypted_key` | For RSA-OAEP | The RSA-OAEP-wrapped CEK (empty or absent for `dir`) |
 | `iv` | ✓ | 12-byte initialization vector (base64url) |
 | `ciphertext` | ✓ | Encrypted data (base64url) |
@@ -433,7 +466,16 @@ Sign data using an asymmetric private key. Returns a **detached JWS** (payload n
 in the response).
 
 **Supported algorithms**: `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`,
-`ES256`, `ES384`, `ES512`; `EdDSA` and `MLDSA44` (non-FIPS builds only).
+`ES256`, `ES384`, `ES512`, `ML-DSA-44`; `EdDSA` (non-FIPS builds only).
+
+`ML-DSA-44` is the registered JOSE name ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964)),
+and the KMS writes it in the protected header. KMS 5.31 and earlier used `MLDSA44`: that name is
+still accepted on input, so signatures they produced still verify.
+
+**`alg` must match the key**, otherwise HTTP 400: `RS*`/`PS*` need an RSA key, `ES256`/`ES384`/`ES512`
+an EC key on P-256/P-384/P-521, `EdDSA` an Ed25519 or Ed448 key, `ML-DSA-44` an ML-DSA-44 key
+(an AKP key pair, or one created with `ckms pqc keys create -a ml-dsa-44`), `HS*` an HMAC key of
+the same hash. The verify endpoint applies the same rule to the `alg` of the protected header.
 
 #### Flow — Sign and verify
 
@@ -745,7 +787,7 @@ an appropriate HTTP status code:
 
 | Status | Meaning |
 |--------|---------|
-| `400`  | Bad request (malformed base64, missing field, etc.) |
+| `400`  | Bad request (malformed base64, missing field, `alg`/`enc` that does not match the key, etc.) |
 | `403`  | Forbidden (key access denied) |
 | `404`  | Key not found |
 | `422`  | Unsupported or unknown algorithm |
@@ -796,7 +838,7 @@ The following JOSE features are **not yet implemented** in this API.
 | `PS256/384/512` | ✓    | sign / verify   |
 | `ES256/384/512` | ✓    | sign / verify   |
 | `EdDSA`         | ✗    | sign / verify (non-FIPS) |
-| `MLDSA44`       | ✗    | sign / verify (non-FIPS) |
+| `ML-DSA-44`     | ✓    | sign / verify   |
 
 ### MAC algorithms
 

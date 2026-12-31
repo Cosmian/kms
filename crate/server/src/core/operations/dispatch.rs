@@ -226,6 +226,14 @@ async fn dispatch_inner(
     // Enforce role-based access control before any other check.
     check_role_permission(kms, user, operation, &kms.params.crypto_officer).await?;
     reject_batch_relative_links(&ttlv)?;
+    if let TTLValue::Structure(fields) = &ttlv.value
+        && fields.iter().any(super::message::is_data_reference)
+    {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Invalid_Field,
+            "Data references are only valid inside a batched Request Message".to_owned()
+        ));
+    }
 
     // For operations where the request carries algorithm choices, validate them
     // before executing any cryptographic action.  Skip entirely when no policy
@@ -668,5 +676,58 @@ mod tests {
                 "a batch-relative link must be refused outside a batch: {other:?}"
             ))),
         }
+    }
+
+    /// A bare operation is not in a batch: a `Data` Enumeration or Integer designates nothing
+    /// and is refused, instead of being read as one byte (#1852); a Byte String is accepted.
+    #[tokio::test]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "tests: a panic is the failure signal"
+    )]
+    async fn bare_operation_rejects_data_reference() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::{
+            kmip_0::kmip_types::HashingAlgorithm,
+            kmip_2_1::{kmip_operations::Hash, kmip_types::CryptographicParameters},
+            ttlv::KmipEnumerationVariant,
+        };
+
+        let kms = test_kms().await?;
+        let user = UserId::from("dispatch-data@example.com");
+        let hash = to_ttlv(&Hash {
+            cryptographic_parameters: CryptographicParameters {
+                hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                ..CryptographicParameters::default()
+            },
+            data: Some(b"x".to_vec()),
+            ..Hash::default()
+        })?;
+        assert!(matches!(
+            dispatch(&kms, hash.clone(), &user).await?,
+            Operation::HashResponse(_)
+        ));
+        for value in [
+            TTLValue::Enumeration(KmipEnumerationVariant {
+                value: 3,
+                name: "Hash".into(),
+            }),
+            TTLValue::Integer(0),
+        ] {
+            let mut reference = hash.clone();
+            if let TTLValue::Structure(fields) = &mut reference.value
+                && let Some(data) = fields.iter_mut().find(|field| field.tag == "Data")
+            {
+                data.value = value;
+            }
+            let result = dispatch(&kms, reference, &user).await;
+            assert!(
+                matches!(
+                    result,
+                    Err(KmsError::Kmip21Error(ErrorReason::Invalid_Field, _))
+                ),
+                "{result:?}"
+            );
+        }
+        Ok(())
     }
 }

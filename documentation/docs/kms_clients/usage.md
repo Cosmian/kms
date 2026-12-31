@@ -11,6 +11,7 @@ Usage: ckms [OPTIONS] <COMMAND>
 
 Commands:
   audit          Inspect and verify the tamper-evident KMS audit log
+  events         Manage key lifecycle event notifications (webhooks); Crypto Officers only
   access-rights  Manage the users' access rights to the cryptographic objects
   attributes     Get/Set/Delete/Modify the KMIP object attributes
   azure          Support for Azure specific interactions

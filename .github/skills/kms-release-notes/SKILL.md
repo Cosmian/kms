@@ -38,6 +38,10 @@ Use this structure with **themed subsections** under each top-level category:
 ```markdown
 ## [X.Y.Z] - YYYY-MM-DD
 
+### ⚠️ Breaking Changes
+
+- <entry> (only when kms-changelog Step 6 applies)
+
 ### 🔒 Security
 
 - <entry> ([#N](...))

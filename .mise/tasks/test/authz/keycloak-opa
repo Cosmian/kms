@@ -40,7 +40,7 @@ cleanup() {
     wait "${KMS_PID}" 2>/dev/null || true
   fi
   "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
-  rm -rf "${WORK_DIR}"
+  rm -rf -- "${WORK_DIR:?}"
 }
 trap cleanup EXIT
 

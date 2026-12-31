@@ -6,8 +6,9 @@ use cosmian_kmip::{
     kmip_2_1::{KmipOperation, kmip_attributes::Attributes, kmip_objects::Object},
 };
 use cosmian_kms_interfaces::{
-    AtomicOperation, FindOptions, GCM_MAX_INVOCATIONS, InterfaceError, InterfaceResult,
-    KeyInventoryBucket, ObjectWithMetadata, ObjectsStore, PermissionsStore, UserId,
+    AtomicOperation, EventDeadLetterRow, EventSubscriptionRow, FindOptions, GCM_MAX_INVOCATIONS,
+    InterfaceError, InterfaceResult, KeyInventoryBucket, ObjectWithMetadata, ObjectsStore,
+    PermissionsStore, UserId,
 };
 use cosmian_logger::reexport::tracing;
 use deadpool_postgres::{Config as PgConfig, GenericClient, ManagerConfig, Pool, RecyclingMethod};
@@ -389,11 +390,9 @@ async fn write_index_entries(
     let nums: Vec<Option<i64>> = entries.iter().map(|e| e.num).collect();
     let stmt = tx
         .prepare_cached(pgsql_query("insert-object-attributes-unnest")?)
-        .await
-        .map_err(DbError::from)?;
+        .await?;
     tx.execute(&stmt, &[&uid, &names, &insts, &values, &nums])
-        .await
-        .map_err(DbError::from)?;
+        .await?;
     Ok(())
 }
 
@@ -403,9 +402,8 @@ async fn delete_attribute_index(
 ) -> DbResult<()> {
     let stmt = tx
         .prepare_cached(pgsql_query("delete-object-attributes")?)
-        .await
-        .map_err(DbError::from)?;
-    tx.execute(&stmt, &[&uid]).await.map_err(DbError::from)?;
+        .await?;
+    tx.execute(&stmt, &[&uid]).await?;
     Ok(())
 }
 
@@ -417,16 +415,15 @@ async fn reindex_object(
     version: i64,
     entries: &std::collections::BTreeSet<IndexEntry>,
 ) -> DbResult<()> {
-    let tx = client.transaction().await.map_err(DbError::from)?;
+    let tx = client.transaction().await?;
     let current = tx
         .query_opt(pgsql_query("select-object-version-for-update")?, &[&uid])
-        .await
-        .map_err(DbError::from)?
+        .await?
         .map(|row| row.get::<_, i64>(0));
     if current == Some(version) {
         write_index_entries(&tx, uid, entries).await?;
     }
-    tx.commit().await.map_err(DbError::from)?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -481,7 +478,11 @@ async fn timed_startup_step(client: &deadpool_postgres::Object, step: &str) -> D
     client
         .batch_execute(pgsql_query(step)?)
         .await
-        .map_err(|e| db_error!("startup step {step}: {e}"))?;
+        .map_err(|e| {
+            // Display of the driver error is only "db error": convert to keep the SQLSTATE.
+            let e = DbError::from(e);
+            db_error!("startup step {step}: {e}")
+        })?;
     tracing::info!(step, elapsed = ?started.elapsed(), "PostgreSQL startup step done");
     Ok(())
 }
@@ -623,6 +624,7 @@ impl PgPool {
             .map_err(DbError::from)?;
         let mut last = String::new();
         let mut total = 0_usize;
+        let mut failed = 0_usize;
         loop {
             let rows = client
                 .query(
@@ -647,20 +649,29 @@ impl PgPool {
                     Ok(entries) => entries,
                     Err(e) => {
                         tracing::warn!("attribute index: skipping object '{uid}': {e}");
+                        failed += 1;
                         continue;
                     }
                 };
                 if let Err(e) = reindex_object(&mut client, &uid, version, &entries).await {
                     tracing::warn!("attribute index: object '{uid}' not indexed: {e}");
+                    failed += 1;
                 }
             }
             total += count;
-            tracing::info!("attribute index: {count} objects reindexed ({total} so far)");
+            tracing::info!("attribute index: {count} objects checked ({total} so far)");
         }
-        tracing::info!(
-            "attribute index: reconciled {total} objects in {:?}",
-            started.elapsed()
-        );
+        if failed > 0 {
+            tracing::warn!(
+                "attribute index: reconciled {total} objects in {:?}, {failed} not indexed (Locate misses them until the next start)",
+                started.elapsed()
+            );
+        } else {
+            tracing::info!(
+                "attribute index: reconciled {total} objects in {:?}",
+                started.elapsed()
+            );
+        }
         Ok(())
     }
 
@@ -1066,7 +1077,9 @@ impl ObjectsStore for PgPool {
                     .map_err(|e| InterfaceError::from(DbError::from(e)))?;
                 let owner: String = row.get(3);
                 let state_str: String = row.get(4);
-                let domain: String = row.try_get(5).unwrap_or_default();
+                let domain: String = row
+                    .try_get(5)
+                    .map_err(|e| InterfaceError::from(DbError::from(e)))?;
                 let version: i64 = row.get(6);
                 let state = State::try_from(state_str.as_str())
                     .map_err(|e| InterfaceError::from(DbError::from(e)))?;
@@ -1778,7 +1791,9 @@ impl ObjectsStore for PgPool {
         length_bits: u32,
         counter: u32,
     ) -> InterfaceResult<bool> {
-        let length_bits = i32::try_from(length_bits).map_err(|e| db_error!("{e}"))?;
+        let length_bits = i32::try_from(length_bits).map_err(|e| {
+            db_error!("derivation length {length_bits} bits does not fit the database column: {e}")
+        })?;
         let counter = i64::from(counter);
         pg_retry!(self.pool, |client| {
             let inserted = client
@@ -1804,7 +1819,9 @@ impl ObjectsStore for PgPool {
         label_digest: &str,
         length_bits: u32,
     ) -> InterfaceResult<Option<u32>> {
-        let length_bits = i32::try_from(length_bits).map_err(|e| db_error!("{e}"))?;
+        let length_bits = i32::try_from(length_bits).map_err(|e| {
+            db_error!("derivation length {length_bits} bits does not fit the database column: {e}")
+        })?;
         pg_retry!(self.pool, |client| {
             let row = client
                 .query_one(
@@ -1816,7 +1833,11 @@ impl ObjectsStore for PgPool {
             row.get::<_, Option<i64>>(0)
                 .map(u32::try_from)
                 .transpose()
-                .map_err(|e| InterfaceError::from(db_error!("{e}")))
+                .map_err(|e| {
+                    InterfaceError::from(db_error!(
+                        "stored derivation counter is out of range: {e}"
+                    ))
+                })
         })
     }
 
@@ -1980,6 +2001,9 @@ impl Migrate for PgPool {
             "create-table-derivation_reservations",
             "create-index-derivation_reservations-keyset",
             "create-table-cluster-nodes",
+            "create-table-event_subscriptions",
+            "create-table-event_dead_letters",
+            "create-table-event_expiry_warnings",
             "create-table-object_state_events",
             "create-table-object_state_event_tombstones",
         ] {
@@ -2153,6 +2177,9 @@ impl Migrate for PgPool {
                 "clean-table-ui_session_revocations",
                 "clean-table-gcm_invocations",
                 "clean-table-derivation_reservations",
+                "clean-table-event_subscriptions",
+                "clean-table-event_dead_letters",
+                "clean-table-event_expiry_warnings",
             ] {
                 let sql = self.get_query(name)?;
                 client.batch_execute(sql).await.map_err(DbError::from)?;
@@ -2521,6 +2548,146 @@ impl PermissionsStore for PgPool {
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             Ok(!rows.is_empty())
+        })
+    }
+
+    async fn insert_event_subscription(&self, row: &EventSubscriptionRow) -> InterfaceResult<()> {
+        pg_retry!(self.pool, |client| {
+            client
+                .execute(
+                    pgsql_query("insert-event-subscription")?,
+                    &[&row.id, &row.owner, &row.definition, &row.created_at],
+                )
+                .await
+                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+            Ok(())
+        })
+    }
+
+    async fn list_event_subscriptions(&self) -> InterfaceResult<Vec<EventSubscriptionRow>> {
+        pg_retry!(self.pool, |client| {
+            let rows = client
+                .query(pgsql_query("list-event-subscriptions")?, &[])
+                .await
+                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+            Ok(rows
+                .iter()
+                .map(|r| EventSubscriptionRow {
+                    id: r.get(0),
+                    owner: r.get(1),
+                    definition: r.get(2),
+                    created_at: r.get(3),
+                })
+                .collect())
+        })
+    }
+
+    async fn delete_event_subscription(&self, id: &str) -> InterfaceResult<bool> {
+        async fn transact(tx: &deadpool_postgres::Transaction<'_>, id: &str) -> DbResult<bool> {
+            tx.execute(
+                pgsql_query("delete-event-dead-letters-of-subscription")?,
+                &[&id],
+            )
+            .await?;
+            Ok(tx
+                .execute(pgsql_query("delete-event-subscription")?, &[&id])
+                .await?
+                > 0)
+        }
+
+        pg_retry_tx!(self.pool, |tx| transact(&tx, id).await)
+    }
+
+    async fn insert_event_dead_letter(
+        &self,
+        row: &EventDeadLetterRow,
+        purge_before: i64,
+    ) -> InterfaceResult<()> {
+        pg_retry!(self.pool, |client| {
+            client
+                .execute(
+                    pgsql_query("insert-event-dead-letter")?,
+                    &[
+                        &row.id,
+                        &row.subscription_id,
+                        &row.event,
+                        &row.attempts,
+                        &row.last_error,
+                        &row.failed_at,
+                    ],
+                )
+                .await
+                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+            // Housekeeping only: a failed purge must not lose the dead letter just written.
+            if let Err(e) = client
+                .execute(pgsql_query("purge-event-dead-letters")?, &[&purge_before])
+                .await
+            {
+                tracing::warn!("Failed to purge old event dead letters: {e}");
+            }
+            Ok(())
+        })
+    }
+
+    async fn list_event_dead_letters(
+        &self,
+        limit: i64,
+    ) -> InterfaceResult<Vec<EventDeadLetterRow>> {
+        pg_retry!(self.pool, |client| {
+            let rows = client
+                .query(pgsql_query("list-event-dead-letters")?, &[&limit])
+                .await
+                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+            Ok(rows
+                .iter()
+                .map(|r| EventDeadLetterRow {
+                    id: r.get(0),
+                    subscription_id: r.get(1),
+                    event: r.get(2),
+                    attempts: r.get(3),
+                    last_error: r.get(4),
+                    failed_at: r.get(5),
+                })
+                .collect())
+        })
+    }
+
+    async fn delete_event_dead_letter(&self, id: &str) -> InterfaceResult<bool> {
+        pg_retry!(self.pool, |client| {
+            let deleted = client
+                .execute(pgsql_query("delete-event-dead-letter")?, &[&id])
+                .await
+                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+            Ok(deleted > 0)
+        })
+    }
+
+    async fn claim_expiry_warning(
+        &self,
+        uid: &str,
+        threshold_days: i64,
+        now: i64,
+        purge_before: i64,
+    ) -> InterfaceResult<bool> {
+        pg_retry!(self.pool, |client| {
+            // Housekeeping only: a failed purge must not prevent the claim.
+            if let Err(e) = client
+                .execute(
+                    pgsql_query("purge-event-expiry-warnings")?,
+                    &[&purge_before],
+                )
+                .await
+            {
+                tracing::warn!("Failed to purge old expiry warnings: {e}");
+            }
+            let claimed = client
+                .execute(
+                    pgsql_query("claim-event-expiry-warning")?,
+                    &[&uid, &threshold_days, &now],
+                )
+                .await
+                .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+            Ok(claimed > 0)
         })
     }
 }

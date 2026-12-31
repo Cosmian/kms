@@ -31,14 +31,14 @@
 //! - Support for sensitive key material handling
 //! - Secure session management
 //! - Zero-copy cleanup for sensitive data using `Zeroizing`
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
 use cosmian_kms_interfaces::{
     CryptoAlgorithm, EcCurve, EcdhRewrap, EncryptedContent, HSM, HsmKeyAlgorithm, HsmKeyPairIds,
     HsmKeypairAlgorithm, HsmObject, HsmObjectFilter, InterfaceError, InterfaceResult, KeyMetadata,
     KeyType, KeyUsageFlags, KeyWrapAlgorithm, MacAlgorithm, MacKeyMetadata, RotationSchedule,
-    RsaOaepRewrap, SigningAlgorithm, SigningKeyMetadata, Sp800108Derivation,
+    RsaOaepRewrap, SigningAlgorithm, SigningKeyMetadata, SlotReconfiguration, Sp800108Derivation,
 };
 use cosmian_logger::debug;
 use pkcs11_sys::{
@@ -160,6 +160,10 @@ fn generate_hsm_keypair(
                     .to_owned(),
             ));
         }
+        // HSS private keys are always sensitive: `sensitive` is ignored
+        HsmKeypairAlgorithm::Hss(parameters) => {
+            session.generate_hss_key_pair(sk_id, pk_id, &parameters, Some(tags))?;
+        }
     }
     Ok(())
 }
@@ -181,6 +185,18 @@ impl<P: HsmProvider> BaseHsm<P> {
     {
         let slot = self.get_slot(slot_id)?;
         let permit = slot.acquire_session_permit().await?;
+        let (slot, permit) = if let Some(permit) = permit {
+            (slot, permit)
+        } else {
+            // a reconfiguration replaced the slot while this request waited
+            let slot = self.get_slot(slot_id)?;
+            let permit = slot.acquire_session_permit().await?.ok_or_else(|| {
+                InterfaceError::Default(format!(
+                    "slot {slot_id} was reconfigured twice during the request: retry it"
+                ))
+            })?;
+            (slot, permit)
+        };
         tokio::task::spawn_blocking(move || {
             let checked_out = if for_signature {
                 slot.checkout_session_for_signature()?
@@ -219,6 +235,15 @@ fn cached_signing_metadata(
 impl<P: HsmProvider> HSM for BaseHsm<P> {
     async fn get_available_slot_list(&self) -> InterfaceResult<Vec<usize>> {
         Ok(self.get_available_slot_list()?)
+    }
+
+    async fn reconfigure_slots(
+        &self,
+        slot_passwords: &HashMap<usize, Option<String>>,
+    ) -> InterfaceResult<SlotReconfiguration> {
+        Ok(SlotReconfiguration {
+            pin_not_verified: self.reconfigure_slots(slot_passwords).await?,
+        })
     }
 
     async fn check_slot(&self, slot_id: usize) -> InterfaceResult<()> {
@@ -263,15 +288,7 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
             }
             match algorithm {
                 HsmKeyAlgorithm::AES => {
-                    let key_size = match key_length_in_bits {
-                        128 => AesKeySize::Aes128,
-                        256 => AesKeySize::Aes256,
-                        x => {
-                            return Err(InterfaceError::Default(format!(
-                                "Invalid key length: {x} bits, for and HSM AES key"
-                            )));
-                        }
-                    };
+                    let key_size = aes_key_size(key_length_in_bits)?;
                     let _ = session.generate_aes_key(&id, key_size, sensitive, Some(&tags))?;
                 }
             }
@@ -299,16 +316,8 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
             }
             match algorithm {
                 HsmKeyAlgorithm::AES => {
-                    let key_length_in_bytes = match key_length_in_bits {
-                        128 => 16,
-                        256 => 32,
-                        x => {
-                            return Err(InterfaceError::Default(format!(
-                                "Invalid key length: {x} bits, for and HSM AES key"
-                            )));
-                        }
-                    };
-                    session.generate_aes_key_with_usage(&id, key_length_in_bytes, usage, &tags)?;
+                    let key_size = aes_key_size(key_length_in_bits)?;
+                    session.generate_aes_key_with_usage(&id, key_size, usage, &tags)?;
                 }
             }
             Ok(())
@@ -420,10 +429,15 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
         let wrapped = wrapped.to_vec();
         let tags = tags.clone();
         self.with_session(slot_id, false, move |slot, session| {
-            if session.get_object_handle(&key_id).is_ok() {
-                return Err(InterfaceError::Default(
-                    "A secret key with this id already exists".to_owned(),
-                ));
+            match session.get_object_handle(&key_id) {
+                Ok(_) => {
+                    return Err(InterfaceError::ObjectAlreadyExists(format!(
+                        "a secret key with id {} already exists on HSM slot {slot_id}",
+                        String::from_utf8_lossy(&key_id)
+                    )));
+                }
+                Err(HError::ObjectNotFound(_)) => {}
+                Err(e) => return Err(e.into()),
             }
             let unwrapping =
                 session
@@ -926,5 +940,16 @@ impl<P: HsmProvider> HSM for BaseHsm<P> {
 
     fn hsm_lib(&self) -> Option<&dyn std::any::Any> {
         Some(self.hsm_lib())
+    }
+}
+
+/// The HSM AES key size of `bits`.
+fn aes_key_size(bits: usize) -> InterfaceResult<AesKeySize> {
+    match bits {
+        128 => Ok(AesKeySize::Aes128),
+        256 => Ok(AesKeySize::Aes256),
+        x => Err(InterfaceError::Default(format!(
+            "Invalid key length: {x} bits, for and HSM AES key"
+        ))),
     }
 }

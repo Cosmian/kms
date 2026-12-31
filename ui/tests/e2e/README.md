@@ -5,17 +5,18 @@ End-to-end tests validating the UI → WASM → KMIP → KMS pipeline.
 ## FIPS mode
 
 Run `mise run test:ui --variant fips` to execute the suite
-against a FIPS-mode KMS server. Six spec files are automatically skipped in
+against a FIPS-mode KMS server. Seven spec files are automatically skipped in
 FIPS mode because they exercise algorithms that are not NIST-approved:
 
-| Skipped spec          | Reason                                                                            |
-| --------------------- | --------------------------------------------------------------------------------- |
-| `covercrypt-flow`     | Covercrypt is a non-FIPS algorithm                                                |
-| `fpe`                 | FPE-FF1 is a non-FIPS algorithm                                                   |
-| `tokenize`            | Anonymization endpoints are non-FIPS only                                         |
-| `pgp-key-flow`        | OpenPGP is not available in FIPS mode                                             |
-| `non-fips-algorithms` | Camellia, ARIA, SM4 and Brainpool are non-FIPS only                               |
-| `pqc-hss-lms-verify`  | HSS/LMS verification is non-FIPS only (no LMS in the OpenSSL FIPS provider 3.5.9) |
+| Skipped spec             | Reason                                                                                               |
+| ------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `covercrypt-flow`        | Covercrypt is a non-FIPS algorithm                                                                   |
+| `fpe`                    | FPE-FF1 is a non-FIPS algorithm                                                                      |
+| `tokenize`               | Anonymization endpoints are non-FIPS only                                                            |
+| `pgp-key-flow`           | OpenPGP is not available in FIPS mode                                                                |
+| `non-fips-algorithms`    | Camellia, ARIA, SM4 and Brainpool are non-FIPS only                                                  |
+| `pqc-hss-lms-verify`     | HSS/LMS verification is non-FIPS only (no LMS in the OpenSSL FIPS provider 3.5.9)                    |
+| `pqc-hss-lms-hsm-create` | HSS/LMS key creation on an HSM is non-FIPS only (its FIPS test checks that `hss-lms` is not offered) |
 
 In addition, specific individual tests inside otherwise-FIPS-compatible spec files
 are skipped because the underlying algorithm is not FIPS 140-3 approved:
@@ -282,7 +283,20 @@ graph LR
     C --> D[Navigate Export]
     D --> E[Navigate Revoke]
     E --> F[Navigate Destroy]
+    F --> G[Navigate Expiry]
 ```
+
+### certificate-expiry
+
+```mermaid
+graph LR
+    A[Expiry page] --> B[Window 3650 days]
+    B --> C[Search]
+    C --> D[Result table + total, no error]
+```
+
+Needs no events configuration: the page lists the certificates the caller can see
+(`GET /certificates`).
 
 ### cert-lifecycle
 
@@ -375,7 +389,12 @@ identifier) and the Locate State filter offering only the six KMIP states (no `A
 graph LR
     A[Navigate Locate] --> B[Search]
     B --> C[View results table]
+    C --> D[Load more: next batch of 1000]
 ```
+
+"Load more" mocks the Locate responses (a full batch of 1000 identifiers without `LocatedItems`, then a short
+batch) and checks the appended count, the skip of an identifier already listed, and that a short batch or a real
+search with few matches offers no "Load more".
 
 ### locate-filters
 
@@ -655,6 +674,21 @@ signature, `Invalid` for a signature with one flipped bit, and refusal of a file
 public key. On Windows the Valid and Invalid tests are skipped: the vcpkg OpenSSL of Windows builds has
 no LMS, so the server refuses the import.
 
+### pqc-hss-lms-hsm-create
+
+```mermaid
+graph LR
+    A[Select HSS/LMS HSM only] --> B[HSM key id + parameter set fields]
+    B --> C[Software key id] --> D{Feature_Not_Supported}
+    B --> E[Invalid parameter set] --> F{Parser error}
+    B --> G[Empty key id] --> H{Form validation}
+```
+
+Covers the `hss-lms` option of the PQC key creation form (non-FIPS): the E2E server has no HSM with
+`CKM_HSS`, so a software key id is refused by the server, an invalid `hss-parameters` value shows the
+WASM parser error, and an empty HSM key id is blocked by the form. In FIPS mode it checks that the
+option is not offered.
+
 ## Cloud Integrations
 
 ### google-cmek-wrap-flow
@@ -850,6 +884,33 @@ Playwright authenticates as `owner.client@acme.com` (a CO candidate) via the
 certificates. A browser without the certificate installed fails at the TLS handshake —
 this is expected security behaviour. Playwright resolves it automatically.
 
+### events-subscriptions
+
+```mermaid
+graph LR
+    A[Events page — CO + events server] --> B[Subscribe: URL + revoked]
+    B --> C[Signing secret shown once: 64 hex]
+    C --> D[Subscription listed]
+    D --> E[Delete + confirm → row gone]
+    A --> F[Private URL 169.254.169.254]
+    F --> G[Refused: private, loopback, link-local or internal]
+```
+
+**Requires a server with `[events] enabled = true` and the client certificate user as
+Crypto Officer** — tests are skipped unless `PLAYWRIGHT_EVENTS_SERVER=true`.
+
+Run with:
+
+```bash
+pnpm -C ui build:vite
+cargo run -p cosmian_kms_server --features non-fips -- -c test_configs/server/rbac/events.toml &
+
+cd ui
+CI=true PLAYWRIGHT_BASE_URL=https://127.0.0.1:10005 PLAYWRIGHT_KMS_URL=https://127.0.0.1:10005 \
+PLAYWRIGHT_EVENTS_SERVER=true \
+  pnpm run test:e2e tests/e2e/events-subscriptions.spec.ts
+```
+
 ### attributes-flow
 
 ```mermaid
@@ -929,6 +990,20 @@ graph LR
     M[Auto-refresh period] --> N["Polls at chosen period<br/>until set to Manual"]
     I[Hostile server text] --> J[Rendered as inert text]
     K["Proxy 503, own body"] --> L["Red marker<br/>Layout still renders"]
+```
+
+### hsm-reload
+
+Tests the **Reload configuration** button of the HSM Status page (`/ui/hsm-status`, `POST /hsm/reload`).
+`/ui/config` is mocked (HSM configured, Crypto Officer or not) and `/hsm/reload` is mocked to reach
+answers the test server cannot produce on demand; the server-side reload is covered by Rust tests.
+
+```mermaid
+graph LR
+    A[Crypto Officer, changes] --> B["Added, removed and<br/>changed prefixes listed"]
+    C[Crypto Officer, no change] --> D["Configuration<br/>unchanged"]
+    E["Refused, HTTP 422"] --> F["Not reloaded message<br/>server text inert"]
+    G[Not a Crypto Officer] --> H[No reload button]
 ```
 
 ### inventory-flow
@@ -1021,6 +1096,12 @@ live outside `tests/e2e/` and have their own Playwright config and mise task:
 ### login-page-auth-method-matrix
 
 11 tests verifying that `LoginPage` renders the correct UI for every combination of authentication methods that `GET /ui/auth_method` can return. Tests 1-9 and 11 mock the API responses via `page.route()` and need only the Vite preview server. Test 10 sends the real `GET /ui/auth_method` request, which the preview server proxies to the KMS (`VITE_KMS_URL`, `http://localhost:9998` by default), so it needs a running KMS.
+
+The spec is opt-in: no CI job or `mise` task runs it, because the CI UI build sets `VITE_DEV_MODE=true`, which skips the login page. Run it locally against a Vite preview built without `VITE_DEV_MODE`:
+
+```bash
+PLAYWRIGHT_AUTH_MATRIX_TESTS=true CI=true pnpm run test:e2e --grep "Login page auth-method matrix"
+```
 
 | Test | `auth_methods`                                           | Expected primary                       | Expected secondary               |
 | ---- | -------------------------------------------------------- | -------------------------------------- | -------------------------------- |

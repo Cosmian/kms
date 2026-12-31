@@ -4,10 +4,10 @@
         "apiDocumentation": "API Documentation",
         "hsmSummary_one": "HSM: {{instances}} ({{count}} slot)",
         "hsmSummary_other": "HSM: {{instances}} ({{count}} slots)",
-        "hsmPreview": "HSM: 1 (2 slots) — example"
+        "hsmPreview": "HSM: 1 (2 slots) — example",
+        "hsmSlots": "slot {{slots}}"
     },
     "header": {
-        "hsmSlot": "slot",
         "shortTitle": "KMS",
         "homeLink": "{{name}} — go to Locate",
         "preferences": "Preferences",
@@ -19,6 +19,7 @@
         "documentation": "Documentation",
         "guidedTour": "New features",
         "userMenu": "User menu",
+        "userMenuFor": "User menu: {{user}}",
         "authNone": "No authentication",
         "moreActions": "More actions",
         "switchToLight": "Switch to light mode",

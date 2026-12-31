@@ -1,0 +1,27 @@
+# Test KMS server for the SIEM forwarding tests (`mise run test:obs`: cef-tcp-syslog, filebeat,
+# fluent-bit): SQLite database and the audit trail written as JSON Lines to a file the SIEM agent
+# under test tails.
+# Loaded through kms_config_from_fixture (.mise/lib/kms_server.sh) by
+# .mise/scripts/test/obs/test_siem_{cef_tcp_syslog,filebeat,fluent_bit}.sh, which override the port,
+# the SQLite directory and the audit file path per run.
+
+default_username = "admin"
+
+[db]
+database_type = "sqlite"
+sqlite_path = "/tmp/kms_test_siem"
+clear_database = true
+
+[http]
+hostname = "127.0.0.1"
+port = 9998
+
+[logging]
+rust_log = "info,cosmian_kms=info"
+ansi_colors = false
+
+[audit]
+enabled = true
+
+[audit.file]
+path = "/tmp/kms_test_siem_audit.jsonl"

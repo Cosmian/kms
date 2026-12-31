@@ -34,7 +34,7 @@ that satisfies the ISO/IEC 19790:2012 §7.4 / FIPS 140-3 mandatory two-role
 model.
 
 The role can optionally require a **split-key ceremony** (XOR n-of-n,
-NIST SP 800-57 Part 2 §4.6 dual control) before the CryptoOfficer gains
+NIST SP 800-57 Part 2 Rev. 1 dual control) before the CryptoOfficer gains
 unrestricted access:
 
 → **[Role management and key ceremony](key_ceremony.md)**
@@ -188,7 +188,7 @@ sidecar configuration.
 | RFC 7519 | JWT claims (`sub`, `exp`, `iat`, `iss`) |
 | RFC 9068 §2.2.3.1 | `roles` as IANA-registered JWT claim |
 | RFC 7643 §4.1.2 | SCIM `roles` attribute definition |
-| FIPS 140-3 §7.4 | `CryptoOfficer` and `User` mandatory module roles |
-| NIST SP 800-57 Part 2 §4.3 | Key management role definitions |
+| ISO/IEC 19790:2012 §7.4 (adopted by FIPS 140-3) | `CryptoOfficer` and `User` mandatory module roles |
+| NIST SP 800-57 Part 2 Rev. 1 | Key management role definitions |
 | ANSI/INCITS 359-2004 §4.2 | Hierarchical RBAC model |
 | NIST SP 800-53 Rev 5 AC-5, AC-6, AU-9 | Least privilege, separation of duties |

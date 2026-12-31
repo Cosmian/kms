@@ -12,7 +12,8 @@ use cosmian_kms_server_database::reexport::{
         },
     },
     cosmian_kms_crypto::openssl::{
-        kmip_private_key_to_openssl, kmip_public_key_to_openssl, x509_signing_digest,
+        drain_error_queue, kmip_private_key_to_openssl, kmip_public_key_to_openssl,
+        x509_signing_digest,
     },
 };
 use openssl::{
@@ -232,7 +233,7 @@ pub(crate) async fn generate_csr(
         (builder.build(), public_key)
     };
 
-    if !csr.verify(&public_key)? {
+    if !drain_error_queue(csr.verify(&public_key))? {
         kms_bail!(KmsError::ServerError(format!(
             "CSR generation: the signature does not verify with the public key of '{}'",
             sk.id()

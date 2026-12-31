@@ -286,7 +286,7 @@ mod disabled_key_tests {
     use actix_web::test::TestRequest;
     use base64::{Engine, engine::general_purpose::STANDARD};
     use cosmian_kms_server_database::reexport::cosmian_kmip::{
-        kmip_0::kmip_types::{HashingAlgorithm, PaddingMethod},
+        kmip_0::kmip_types::{ErrorReason, HashingAlgorithm, PaddingMethod},
         kmip_2_1::{
             extra::tagging::{SYSTEM_TAG_PUBLIC_KEY, VENDOR_ID_COSMIAN},
             kmip_operations::Encrypt,
@@ -368,7 +368,17 @@ mod disabled_key_tests {
 
         assert_eq!(STANDARD.decode(decrypt().await?.value)?, b"dke secret");
         toggle(true).await?;
-        assert!(decrypt().await.is_err(), "a disabled key must not decrypt");
+        let refused = decrypt().await;
+        assert!(
+            matches!(
+                refused,
+                Err(KmsError::Kmip21Error(
+                    ErrorReason::Wrong_Key_Lifecycle_State,
+                    _
+                ))
+            ),
+            "a disabled key must not decrypt: {refused:?}"
+        );
         toggle(false).await?;
         assert_eq!(STANDARD.decode(decrypt().await?.value)?, b"dke secret");
         Ok(())

@@ -1,3 +1,5 @@
+use std::{borrow::Cow, fmt};
+
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     KmipResultHelper,
     kmip_0::{
@@ -21,7 +23,9 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
         },
         kmip_objects::Object,
         kmip_operations::{Log, LogResponse, Operation, PingResponse},
-        kmip_types::{OperationEnumeration, UniqueIdentifier, UniqueIdentifierEnumeration},
+        kmip_types::{
+            DataEnumeration, OperationEnumeration, UniqueIdentifier, UniqueIdentifierEnumeration,
+        },
     },
     time_normalize,
     ttlv::{
@@ -32,10 +36,11 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
 use cosmian_logger::{error, info, trace};
 use serde::{Deserialize, de::DeserializeOwned};
 use strum::IntoEnumIterator;
+use zeroize::Zeroizing;
 
 use super::{batch_undo, modify_attribute, work_budget};
 use crate::{
-    core::{KMS, otel_metrics::outcome_label},
+    core::{KMS, events, otel_metrics::outcome_label},
     error::KmsError,
     middlewares::UserId,
     result::KResult,
@@ -131,10 +136,83 @@ const fn result_reason_for_version(
     }
 }
 
+/// A `Data` given as a reference to the Data output of an earlier item of the batch instead of
+/// a Byte String (KMIP 2.1 §7.9 Table 360).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum DataReference {
+    /// The most recent Data output of this operation
+    Enumeration(DataEnumeration),
+    /// The nth Data output of the batch; negative counts back from the current item
+    Index(i32),
+}
+
+impl fmt::Display for DataReference {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Enumeration(operation) => write!(f, "Enumeration {operation}"),
+            Self::Index(n) => write!(f, "Integer {n}"),
+        }
+    }
+}
+
+/// Data outputs of the earlier successful items of a batch, in response order.
+type DataOutputs = Vec<(DataEnumeration, Zeroizing<Vec<u8>>)>;
+
+/// Whether an operation payload field is a `Data` Enumeration or Integer reference.
+pub(crate) fn is_data_reference(field: &TTLV) -> bool {
+    field.tag == "Data" && matches!(field.value, TTLValue::Enumeration(_) | TTLValue::Integer(_))
+}
+
+fn fields(ttlv: &TTLV) -> &[TTLV] {
+    match &ttlv.value {
+        TTLValue::Structure(fields) => fields,
+        _ => &[],
+    }
+}
+
+fn fields_mut(ttlv: &mut TTLV) -> &mut [TTLV] {
+    match &mut ttlv.value {
+        TTLValue::Structure(fields) => fields,
+        _ => &mut [],
+    }
+}
+
+/// The `Data` reference of the payload of a batch item TTLV, if any.
+fn data_reference_field(item: &TTLV) -> Option<&TTLV> {
+    fields(item)
+        .iter()
+        .filter(|field| field.tag == "RequestPayload")
+        .flat_map(fields)
+        .find(|field| is_data_reference(field))
+}
+
+/// Takes the `Data` reference out of a KMIP 2.x batch item TTLV, leaving an empty Byte String
+/// so the typed payload decodes; the reference is resolved when the item runs. The item is
+/// cloned only when it carries a reference.
+fn take_data_reference(item: &TTLV) -> Result<(Cow<'_, TTLV>, Option<DataReference>), TtlvError> {
+    let Some(data) = data_reference_field(item) else {
+        return Ok((Cow::Borrowed(item), None));
+    };
+    let reference = match data.value {
+        TTLValue::Integer(n) => DataReference::Index(n),
+        _ => DataReference::Enumeration(decode(data)?),
+    };
+    let mut item = item.clone();
+    if let Some(data) = fields_mut(&mut item)
+        .iter_mut()
+        .filter(|field| field.tag == "RequestPayload")
+        .flat_map(fields_mut)
+        .find(|field| is_data_reference(field))
+    {
+        data.value = TTLValue::ByteString(Vec::new());
+    }
+    Ok((Cow::Owned(item), Some(reference)))
+}
+
 /// A request batch item, or the per-item failure that replaces an item the server cannot run.
 pub(crate) enum BatchItemInput {
-    /// A decoded batch item
-    Item(Box<RequestMessageBatchItemVersioned>),
+    /// A decoded batch item, with the reference its `Data` was given as, if any
+    Item(Box<RequestMessageBatchItemVersioned>, Option<DataReference>),
     /// An item whose operation the server does not implement. It is answered with
     /// `Operation Not Supported` while the other items run (KMIP 2.1 §11.42).
     Unsupported {
@@ -149,7 +227,7 @@ pub(crate) enum BatchItemInput {
 impl BatchItemInput {
     fn operation(&self) -> OperationEnumeration {
         match self {
-            Self::Item(item) => match &**item {
+            Self::Item(item, _) => match &**item {
                 RequestMessageBatchItemVersioned::V14(item) => item.operation.into(),
                 RequestMessageBatchItemVersioned::V21(item) => item.operation,
             },
@@ -159,7 +237,7 @@ impl BatchItemInput {
 
     fn unique_batch_item_id(&self) -> Option<&Vec<u8>> {
         match self {
-            Self::Item(item) => match &**item {
+            Self::Item(item, _) => match &**item {
                 RequestMessageBatchItemVersioned::V14(item) => item.unique_batch_item_id.as_ref(),
                 RequestMessageBatchItemVersioned::V21(item) => item.unique_batch_item_id.as_ref(),
             },
@@ -172,7 +250,7 @@ impl BatchItemInput {
 
     fn message_extension(&self) -> Option<&Vec<MessageExtension>> {
         match self {
-            Self::Item(item) => match &**item {
+            Self::Item(item, _) => match &**item {
                 RequestMessageBatchItemVersioned::V14(item) => item.message_extension.as_ref(),
                 RequestMessageBatchItemVersioned::V21(item) => item.message_extension.as_ref(),
             },
@@ -184,7 +262,7 @@ impl BatchItemInput {
 
     fn flavor(&self) -> KmipFlavor {
         match self {
-            Self::Item(item) => match &**item {
+            Self::Item(item, _) => match &**item {
                 RequestMessageBatchItemVersioned::V14(_) => KmipFlavor::Kmip1,
                 RequestMessageBatchItemVersioned::V21(_) => KmipFlavor::Kmip2,
             },
@@ -206,7 +284,7 @@ impl From<RequestMessage> for DecodedRequestMessage {
             batch_item: request
                 .batch_item
                 .into_iter()
-                .map(|item| BatchItemInput::Item(Box::new(item)))
+                .map(|item| BatchItemInput::Item(Box::new(item), None))
                 .collect(),
         }
     }
@@ -258,10 +336,16 @@ pub(crate) fn decode_request_message(ttlv: &TTLV) -> Result<DecodedRequestMessag
                 )));
             }
             let decoded = match major {
-                1 => decode(item).map(RequestMessageBatchItemVersioned::V14),
-                2 => normalize_locate_date_ranges(item)
-                    .and_then(|item| decode(&item))
-                    .map(RequestMessageBatchItemVersioned::V21),
+                // KMIP 1.x defines no Data reference: `Data` is a Byte String only
+                1 if data_reference_field(item).is_some() => Err(TtlvError::from(
+                    "a KMIP 1.x Data must be a Byte String, not an Enumeration or an Integer",
+                )),
+                1 => decode(item).map(|item| (RequestMessageBatchItemVersioned::V14(item), None)),
+                2 => take_data_reference(item).and_then(|(item, reference)| {
+                    normalize_locate_date_ranges(&item)
+                        .and_then(|item| decode(&item))
+                        .map(|item| (RequestMessageBatchItemVersioned::V21(item), reference))
+                }),
                 x => {
                     return Err(TtlvError::from(format!(
                         "unsupported protocol version: {x}"
@@ -269,7 +353,7 @@ pub(crate) fn decode_request_message(ttlv: &TTLV) -> Result<DecodedRequestMessag
                 }
             };
             match decoded {
-                Ok(item) => Ok(BatchItemInput::Item(Box::new(item))),
+                Ok((item, reference)) => Ok(BatchItemInput::Item(Box::new(item), reference)),
                 Err(error) if error.to_string().contains(UNSUPPORTED_OPERATION) => {
                     let (operation, unique_batch_item_id, message_extension, flavor) = if major == 1
                     {
@@ -600,6 +684,8 @@ pub(crate) async fn process_message(
     let mut undo_triggered = false;
     let mut undo_records = Vec::new();
     let mut undo_snapshot_budget = batch_undo::MAX_UNDO_SNAPSHOTS;
+    // With Undo, the events of each item are queued once the batch is known not to revert it.
+    let mut held_events: Vec<(usize, events::HeldEvents)> = Vec::new();
 
     let mut response_items = Vec::with_capacity(request_items.len());
     // The ID Placeholder lasts for this RequestMessage only. Operations that create or
@@ -608,17 +694,25 @@ pub(crate) async fn process_message(
     // Unique Identifiers returned by the earlier successful items, for the batch-relative
     // (Enumeration and Integer) Linked Object Identifiers.
     let mut returned: ReturnedIds = Vec::new();
+    // Data outputs of the earlier successful items, kept only up to the last item referencing
+    // one (KMIP 2.1 §7.9); their size counts against the batch response cap.
+    let last_data_reference = request_items
+        .iter()
+        .rposition(|input| matches!(input, BatchItemInput::Item(_, Some(_))));
+    let mut data_outputs: DataOutputs = Vec::new();
+    let mut retained_size: usize = 0;
 
     for input in request_items {
         let item_index = response_items.len();
         let kmip_version = input.flavor();
         let batch_item = match input {
-            BatchItemInput::Item(item) => match *item {
-                RequestMessageBatchItemVersioned::V21(item) => Ok(*item),
+            BatchItemInput::Item(item, data_reference) => match *item {
+                RequestMessageBatchItemVersioned::V21(item) => Ok((*item, data_reference)),
                 RequestMessageBatchItemVersioned::V14(item) => {
                     let operation = item.operation.into();
                     let unique_batch_item_id = item.unique_batch_item_id.clone();
                     V21RequestMessageBatchItem::try_from(*item)
+                        .map(|item| (item, data_reference))
                         .map_err(|e| (operation, unique_batch_item_id, KmsError::from(e)))
                 }
             },
@@ -641,7 +735,7 @@ pub(crate) async fn process_message(
             get_attrs_explicit_refs,
             pre_state,
         ) = match batch_item {
-            Ok(batch_item) => {
+            Ok((batch_item, data_reference)) => {
                 let ephemeral = batch_item.ephemeral == Some(true);
                 let mut request_operation = batch_item.request_payload;
 
@@ -657,7 +751,15 @@ pub(crate) async fn process_message(
                     &mut request_operation,
                     &returned,
                     &id_placeholder,
-                );
+                )
+                .and_then(|()| {
+                    data_reference.map_or(Ok(()), |reference| {
+                        set_request_data(
+                            &mut request_operation,
+                            resolve_data_reference(reference, &data_outputs)?,
+                        )
+                    })
+                });
 
                 // Capture whether this batch item explicitly requested attributes (used for KMIP 1.x shaping)
                 let get_attrs_explicit_refs = get_attrs_has_explicit_refs(&request_operation);
@@ -691,14 +793,18 @@ pub(crate) async fn process_message(
                     )),
                     // The cap is checked before running the item, never on its response: an item
                     // that ran (a Create, say) must not have its response replaced.
-                    Ok(()) if batch_len > 1 && response_size > MAX_BATCH_RESPONSE_SIZE => {
+                    Ok(())
+                        if batch_len > 1
+                            && response_size.saturating_add(retained_size)
+                                > MAX_BATCH_RESPONSE_SIZE =>
+                    {
                         Err(KmsError::Kmip21Error(
                             ErrorReason::Response_Too_Large,
                             "TOO_LARGE".to_owned(),
                         ))
                     }
                     Ok(()) => {
-                        work_budget::with_budget(
+                        let run = work_budget::with_budget(
                             work.clone(),
                             Box::pin(process_operation(
                                 kms,
@@ -706,12 +812,27 @@ pub(crate) async fn process_message(
                                 request_operation,
                                 Some(request_header.protocol_version),
                             )),
-                        )
-                        .await
+                        );
+                        if undo_mode {
+                            let held = events::HeldEvents::default();
+                            held_events.push((item_index, held.clone()));
+                            events::hold(held, run).await
+                        } else {
+                            run.await
+                        }
                     }
                     Err(error) => Err(error),
                 };
 
+                // Captured before Ephemeral clears it: an Ephemeral output is not returned but
+                // later items may reference it (KMIP 2.1 Table 396)
+                if last_data_reference.is_some_and(|last| item_index < last)
+                    && let Ok(payload) = &response_operation
+                    && let Some((operation, data)) = data_output(payload)
+                {
+                    retained_size = retained_size.saturating_add(data.len());
+                    data_outputs.push((operation, Zeroizing::new(data.to_vec())));
+                }
                 if ephemeral && let Ok(payload) = &mut response_operation {
                     clear_ephemeral_response(payload);
                 }
@@ -837,13 +958,21 @@ pub(crate) async fn process_message(
         }
     }
 
+    let mut reverted = Vec::new();
     if undo_triggered {
         for record in undo_records.iter().rev() {
-            if batch_undo::revert(kms, user, record).await
-                && let Some(item) = response_items.get_mut(record.item_index)
-            {
-                mark_undone(item);
+            if batch_undo::revert(kms, user, record).await {
+                reverted.push(record.item_index);
+                if let Some(item) = response_items.get_mut(record.item_index) {
+                    mark_undone(item);
+                }
             }
+        }
+    }
+    // An item whose revert failed did change the objects: its events are still sent.
+    for (item_index, held) in &held_events {
+        if !reverted.contains(item_index) {
+            kms.release_held_events(held);
         }
     }
 
@@ -1450,6 +1579,63 @@ fn get_attrs_has_explicit_refs(op: &Operation) -> bool {
     matches!(op, Operation::GetAttributes(ga) if ga.attribute_reference.as_ref().is_some_and(|v| !v.is_empty()))
 }
 
+/// The Data output of a response and the Data Enumeration designating it (KMIP 2.1 Table 444).
+fn data_output(response: &Operation) -> Option<(DataEnumeration, &[u8])> {
+    use DataEnumeration as D;
+    match response {
+        Operation::DecryptResponse(r) => r.data.as_ref().map(|d| (D::Decrypt, d.as_ref())),
+        Operation::EncryptResponse(r) => r.data.as_ref().map(|d| (D::Encrypt, d.as_ref())),
+        Operation::HashResponse(r) => r.data.as_deref().map(|d| (D::Hash, d)),
+        Operation::MACResponse(r) => r.mac_data.as_deref().map(|d| (D::MAC, d)),
+        Operation::RNGRetrieveResponse(r) => Some((D::RNGRetrieve, r.data.as_slice())),
+        Operation::SignResponse(r) => r.signature_data.as_deref().map(|d| (D::Sign, d)),
+        Operation::SignatureVerifyResponse(r) => r.data.as_deref().map(|d| (D::SignatureVerify, d)),
+        _ => None,
+    }
+}
+
+/// The Data output designated by a reference: the most recent of its operation for an
+/// Enumeration, the nth of the batch for an Integer.
+fn resolve_data_reference(reference: DataReference, outputs: &DataOutputs) -> KResult<&[u8]> {
+    match reference {
+        DataReference::Enumeration(wanted) => outputs
+            .iter()
+            .rev()
+            .find(|(operation, _)| *operation == wanted),
+        DataReference::Index(n) => {
+            batch_index(i64::from(n), outputs.len()).and_then(|i| outputs.get(i))
+        }
+    }
+    .map(|(_, data)| data.as_slice())
+    .ok_or_else(|| {
+        KmsError::Kmip21Error(
+            ErrorReason::Invalid_Field,
+            format!("Data {reference} does not designate a Data output earlier in this batch"),
+        )
+    })
+}
+
+/// Replaces the `Data` of a request by the bytes its reference designates.
+fn set_request_data(operation: &mut Operation, data: &[u8]) -> KResult<()> {
+    match operation {
+        Operation::Decrypt(r) => r.data = Some(data.to_vec()),
+        Operation::Encrypt(r) => r.data = Some(data.into()),
+        Operation::Hash(r) => r.data = Some(data.to_vec()),
+        Operation::MAC(r) => r.data = Some(data.to_vec()),
+        Operation::MACVerify(r) => r.data = data.to_vec(),
+        Operation::RNGSeed(r) => r.data = data.to_vec(),
+        Operation::Sign(r) => r.data = Some(data.into()),
+        Operation::SignatureVerify(r) => r.data = Some(data.to_vec()),
+        _ => {
+            return Err(KmsError::Kmip21Error(
+                ErrorReason::Invalid_Field,
+                "a Data reference is only valid for an operation with a Data field".to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn clear_ephemeral_response(response: &mut Operation) {
     match response {
         Operation::EncryptResponse(response) => response.data = None,
@@ -1827,19 +2013,21 @@ fn batch_designated<'a>(
                 .find(|(designator, _)| *designator == Some(wanted))
                 .map(|(_, uid)| uid)
         }
-        // Zero-based from the first returned identifier; negative counts back from this item
-        LinkedObjectIdentifier::Index(n) => {
-            let index = if *n >= 0 {
-                usize::try_from(*n).ok()
-            } else {
-                usize::try_from(n.unsigned_abs())
-                    .ok()
-                    .and_then(|back| returned.len().checked_sub(back))
-            };
-            index
-                .and_then(|index| returned.get(index))
-                .map(|(_, uid)| uid)
-        }
+        LinkedObjectIdentifier::Index(n) => batch_index(*n, returned.len())
+            .and_then(|index| returned.get(index))
+            .map(|(_, uid)| uid),
+    }
+}
+
+/// Position designated by a batch Integer among `len` earlier outputs: zero-based from the
+/// first; negative counts back from the current item. `None` when out of range.
+fn batch_index(n: i64, len: usize) -> Option<usize> {
+    if n >= 0 {
+        usize::try_from(n).ok()
+    } else {
+        usize::try_from(n.unsigned_abs())
+            .ok()
+            .and_then(|back| len.checked_sub(back))
     }
 }
 
@@ -2128,7 +2316,7 @@ mod tests {
                 unique_batch_item_id: Some(id),
                 ..
             },
-            BatchItemInput::Item(item),
+            BatchItemInput::Item(item, _),
         ] = decoded.batch_item.as_slice()
         else {
             kms_bail!("unexpected decoded batch items");
@@ -3658,6 +3846,444 @@ mod batch_tests {
         };
         assert_has_rotate_attributes(attrs_21, "2.1 wrapped Get inner KeyValue");
 
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "tests: a panic is the failure signal"
+)]
+mod data_reference_tests {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::{
+            kmip_messages::{
+                RequestMessage, RequestMessageBatchItemVersioned, RequestMessageHeader,
+                ResponseMessageBatchItemVersioned,
+            },
+            kmip_types::{
+                BatchErrorContinuationOption, ErrorReason, HashingAlgorithm, ProtocolVersion,
+                ResultStatusEnumeration,
+            },
+        },
+        kmip_2_1::{
+            kmip_attributes::Attributes,
+            kmip_messages::RequestMessageBatchItem,
+            kmip_objects::ObjectType,
+            kmip_operations::{Create, Decrypt, Encrypt, Hash, Operation, Query, RNGRetrieve},
+            kmip_types::{
+                CryptographicAlgorithm, CryptographicParameters, DataEnumeration, UniqueIdentifier,
+            },
+        },
+        time_normalize,
+        ttlv::{KmipEnumerationVariant, TTLV, TTLValue, UNKNOWN_ENUMERATION, to_ttlv},
+    };
+    use openssl::sha::sha256;
+
+    use super::{
+        BatchItemInput, DataReference, decode_request_message, fields_mut, process_message,
+    };
+    use crate::{
+        core::KMS, error::KmsError, middlewares::UserId, result::KResult,
+        tests::test_utils::test_kms,
+    };
+
+    const OWNER: &str = "data_reference_owner";
+
+    type ItemResult = (
+        ResultStatusEnumeration,
+        Option<ErrorReason>,
+        Option<Operation>,
+    );
+
+    fn item(operation: Operation, ephemeral: bool) -> RequestMessageBatchItemVersioned {
+        let mut item = RequestMessageBatchItem::new(operation);
+        item.ephemeral = ephemeral.then_some(true);
+        RequestMessageBatchItemVersioned::V21(Box::new(item))
+    }
+
+    fn hash(data: &[u8]) -> Operation {
+        Operation::Hash(Hash {
+            cryptographic_parameters: CryptographicParameters {
+                hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                ..CryptographicParameters::default()
+            },
+            data: Some(data.to_vec()),
+            ..Hash::default()
+        })
+    }
+
+    fn enumeration(value: u32) -> TTLValue {
+        TTLValue::Enumeration(KmipEnumerationVariant {
+            value,
+            name: "".into(),
+        })
+    }
+
+    /// Encodes a batch (Continue on error) and gives the `Data` of each listed item as the
+    /// paired TTLV value, as a client sending a Data reference does.
+    fn encode(
+        version: (i32, i32),
+        items: Vec<RequestMessageBatchItemVersioned>,
+        references: Vec<(usize, TTLValue)>,
+    ) -> KResult<TTLV> {
+        let request = RequestMessage {
+            request_header: RequestMessageHeader {
+                protocol_version: ProtocolVersion {
+                    protocol_version_major: version.0,
+                    protocol_version_minor: version.1,
+                },
+                batch_count: i32::try_from(items.len())?,
+                batch_error_continuation_option: Some(BatchErrorContinuationOption::Continue),
+                ..Default::default()
+            },
+            batch_item: items,
+        };
+        let mut ttlv = to_ttlv(&request)?;
+        for (index, value) in references {
+            // the Request Header is the first field of the message
+            let payload = fields_mut(&mut ttlv)
+                .get_mut(index + 1)
+                .and_then(|item| {
+                    fields_mut(item)
+                        .iter_mut()
+                        .find(|field| field.tag == "RequestPayload")
+                })
+                .ok_or_else(|| KmsError::ServerError(format!("no payload in item {index}")))?;
+            let TTLValue::Structure(fields) = &mut payload.value else {
+                return Err(KmsError::ServerError(
+                    "payload is not a Structure".to_owned(),
+                ));
+            };
+            match fields.iter_mut().find(|field| field.tag == "Data") {
+                Some(data) => data.value = value,
+                None => fields.push(TTLV {
+                    tag: "Data".into(),
+                    value,
+                }),
+            }
+        }
+        Ok(ttlv)
+    }
+
+    async fn run(kms: &KMS, ttlv: &TTLV) -> KResult<Vec<ItemResult>> {
+        let request = decode_request_message(ttlv)?;
+        let response = Box::pin(process_message(kms, request, &UserId::from(OWNER))).await?;
+        response
+            .batch_item
+            .into_iter()
+            .map(|item| match item {
+                ResponseMessageBatchItemVersioned::V21(item) => Ok((
+                    item.result_status,
+                    item.result_reason,
+                    item.response_payload,
+                )),
+                ResponseMessageBatchItemVersioned::V14(_) => {
+                    Err(KmsError::ServerError("unexpected KMIP 1.x item".to_owned()))
+                }
+            })
+            .collect()
+    }
+
+    fn digests(results: &[ItemResult]) -> Vec<Option<Vec<u8>>> {
+        results
+            .iter()
+            .map(|(_, _, payload)| match payload {
+                Some(Operation::HashResponse(response)) => response.data.clone(),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn reasons(results: &[ItemResult]) -> Vec<Option<ErrorReason>> {
+        results.iter().map(|(_, reason, _)| *reason).collect()
+    }
+
+    /// Regression #1852: an Enumeration designates the most recent output of its operation,
+    /// Ephemeral outputs included; it used to be read as the single byte 0x03.
+    #[tokio::test]
+    async fn data_reference_enumeration_designates_the_most_recent_output() -> KResult<()> {
+        let kms = test_kms().await?;
+        let ttlv = encode(
+            (2, 1),
+            vec![
+                item(hash(b"x"), true),
+                item(hash(b""), false),
+                item(hash(b"y"), false),
+                item(hash(b""), false),
+            ],
+            vec![(1, enumeration(3)), (3, enumeration(3))],
+        )?;
+        let results = run(&kms, &ttlv).await?;
+        assert_eq!(
+            digests(&results),
+            vec![
+                None,
+                Some(sha256(&sha256(b"x")).to_vec()),
+                Some(sha256(b"y").to_vec()),
+                Some(sha256(&sha256(b"y")).to_vec()),
+            ]
+        );
+        Ok(())
+    }
+
+    /// An Integer designates the nth Data output of the batch; negative counts back.
+    #[tokio::test]
+    async fn data_reference_integer_designates_the_nth_output() -> KResult<()> {
+        let kms = test_kms().await?;
+        let ttlv = encode(
+            (2, 1),
+            vec![
+                item(hash(b"x"), true),
+                item(hash(b"y"), false),
+                item(hash(b""), false),
+                item(hash(b""), false),
+            ],
+            vec![(2, TTLValue::Integer(0)), (3, TTLValue::Integer(-1))],
+        )?;
+        let results = run(&kms, &ttlv).await?;
+        let first = sha256(&sha256(b"x"));
+        assert_eq!(
+            digests(&results),
+            vec![
+                None,
+                Some(sha256(b"y").to_vec()),
+                Some(first.to_vec()),
+                Some(sha256(&first).to_vec()),
+            ]
+        );
+        Ok(())
+    }
+
+    /// The `KMIPKit` row: an Ephemeral Decrypt feeds an Encrypt under another key.
+    #[tokio::test]
+    async fn data_reference_encrypts_the_ephemeral_decrypt_output() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from(OWNER);
+        let aes = || -> KResult<Create> {
+            Ok(Create {
+                object_type: ObjectType::SymmetricKey,
+                attributes: Attributes {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                    cryptographic_length: Some(256),
+                    activation_date: Some(time_normalize()?),
+                    ..Attributes::default()
+                },
+                protection_storage_masks: None,
+            })
+        };
+        let key_a = kms.create(aes()?, &owner).await?.unique_identifier;
+        let key_b = kms.create(aes()?, &owner).await?.unique_identifier;
+        let plaintext = b"22 bytes of plaintext!";
+        let encrypted = kms
+            .encrypt(
+                Encrypt {
+                    unique_identifier: Some(key_a.clone()),
+                    data: Some(plaintext.as_slice().into()),
+                    ..Encrypt::default()
+                },
+                &owner,
+            )
+            .await?;
+        let decrypt = |key: UniqueIdentifier, encrypted: &_| {
+            let Operation::EncryptResponse(encrypted) = encrypted else {
+                return Err(KmsError::ServerError("not an Encrypt response".to_owned()));
+            };
+            Ok(Decrypt {
+                unique_identifier: Some(key),
+                data: encrypted.data.as_ref().map(|data| data.to_vec()),
+                i_v_counter_nonce: encrypted.i_v_counter_nonce.clone(),
+                authenticated_encryption_tag: encrypted.authenticated_encryption_tag.clone(),
+                ..Decrypt::default()
+            })
+        };
+        let ttlv = encode(
+            (2, 1),
+            vec![
+                item(
+                    Operation::Decrypt(Box::new(decrypt(
+                        key_a,
+                        &Operation::EncryptResponse(encrypted),
+                    )?)),
+                    true,
+                ),
+                item(
+                    Operation::Encrypt(Box::new(Encrypt {
+                        unique_identifier: Some(key_b.clone()),
+                        data: Some(Vec::new().into()),
+                        ..Encrypt::default()
+                    })),
+                    false,
+                ),
+            ],
+            vec![(1, enumeration(1))],
+        )?;
+        let results = run(&kms, &ttlv).await?;
+        let [
+            (_, None, Some(Operation::DecryptResponse(decrypted))),
+            (_, None, Some(reencrypted)),
+        ] = results.as_slice()
+        else {
+            return Err(KmsError::ServerError(format!(
+                "unexpected results: {:?}",
+                reasons(&results)
+            )));
+        };
+        assert!(
+            decrypted.data.is_none(),
+            "an Ephemeral output is not returned"
+        );
+        let decrypted = kms.decrypt(decrypt(key_b, reencrypted)?, &owner).await?;
+        assert_eq!(
+            decrypted.data.as_ref().map(|data| data.to_vec()),
+            Some(plaintext.to_vec())
+        );
+        Ok(())
+    }
+
+    /// A reference that designates nothing fails its item with Invalid Field and never runs
+    /// the operation on a stand-in.
+    #[tokio::test]
+    async fn data_reference_designating_nothing_is_invalid_field() -> KResult<()> {
+        let kms = test_kms().await?;
+        let failing_decrypt = Operation::Decrypt(Box::new(Decrypt {
+            unique_identifier: Some(UniqueIdentifier::TextString("missing".to_owned())),
+            data: Some(vec![0; 16]),
+            ..Decrypt::default()
+        }));
+        let ttlv = encode(
+            (2, 1),
+            vec![
+                item(hash(b"x"), false),
+                item(hash(b"y"), true),
+                item(hash(b""), false),
+                item(hash(b""), false),
+                item(hash(b""), false),
+                item(hash(b""), false),
+                item(failing_decrypt, false),
+                item(hash(b""), false),
+                item(Operation::Query(Query::default()), false),
+            ],
+            vec![
+                (2, TTLValue::Integer(i32::MIN)),
+                (3, TTLValue::Integer(-3)),
+                (4, TTLValue::Integer(2)),
+                (5, enumeration(2)),
+                // the failed Decrypt has no output
+                (7, enumeration(1)),
+                (8, enumeration(3)),
+            ],
+        )?;
+        let results = run(&kms, &ttlv).await?;
+        let invalid = Some(ErrorReason::Invalid_Field);
+        let reasons = reasons(&results);
+        assert_eq!(
+            reasons.get(..6),
+            Some([None, None, invalid, invalid, invalid, invalid].as_slice())
+        );
+        assert!(
+            reasons.get(6).is_some_and(Option::is_some),
+            "the Decrypt must fail"
+        );
+        assert_eq!(reasons.get(7..), Some([invalid, invalid].as_slice()));
+
+        // a single item has no earlier output
+        let single = encode(
+            (2, 1),
+            vec![item(hash(b""), false)],
+            vec![(0, TTLValue::Integer(0))],
+        )?;
+        assert_eq!(reasons_of(&kms, &single).await?, vec![invalid]);
+        Ok(())
+    }
+
+    async fn reasons_of(kms: &KMS, ttlv: &TTLV) -> KResult<Vec<Option<ErrorReason>>> {
+        Ok(reasons(&run(kms, ttlv).await?))
+    }
+
+    /// Retained outputs count against the batch response cap (2 MiB in tests): Ephemeral
+    /// outputs, which are not in the response, cannot grow memory without bound.
+    #[tokio::test]
+    async fn data_reference_retained_outputs_count_against_the_cap() -> KResult<()> {
+        let kms = test_kms().await?;
+        let mut items: Vec<_> = (0..40)
+            .map(|_| {
+                item(
+                    Operation::RNGRetrieve(RNGRetrieve {
+                        data_length: 64 * 1024,
+                    }),
+                    true,
+                )
+            })
+            .collect();
+        items.push(item(hash(b""), false));
+        let ttlv = encode((2, 1), items, vec![(40, TTLValue::Integer(0))])?;
+        let reasons = reasons_of(&kms, &ttlv).await?;
+        assert_eq!(reasons.last(), Some(&Some(ErrorReason::Response_Too_Large)));
+        assert!(
+            reasons.iter().filter(|reason| reason.is_none()).count() >= 30,
+            "the first 2 MiB of outputs must be produced"
+        );
+        Ok(())
+    }
+
+    fn decoded_reference(ttlv: &TTLV) -> KResult<Option<DataReference>> {
+        match decode_request_message(ttlv)?.batch_item.as_slice() {
+            [BatchItemInput::Item(_, reference)] => Ok(*reference),
+            _ => Err(KmsError::ServerError(
+                "expected one decoded item".to_owned(),
+            )),
+        }
+    }
+
+    /// A Data Enumeration decodes by value (binary, JSON hex) and by name (JSON); a Byte String
+    /// is no reference; an undefined value is an unknown enumeration; KMIP 1.x has none.
+    #[test]
+    fn data_reference_decoding() -> KResult<()> {
+        let with = |value| encode((2, 1), vec![item(hash(b""), false)], vec![(0, value)]);
+        for value in [
+            enumeration(3),
+            TTLValue::Enumeration(KmipEnumerationVariant {
+                value: 0,
+                name: "Hash".into(),
+            }),
+        ] {
+            assert!(matches!(
+                decoded_reference(&with(value)?)?,
+                Some(DataReference::Enumeration(DataEnumeration::Hash))
+            ));
+        }
+        assert!(matches!(
+            decoded_reference(&with(TTLValue::Integer(-1))?)?,
+            Some(DataReference::Index(-1))
+        ));
+        assert!(decoded_reference(&with(TTLValue::ByteString(Vec::new()))?)?.is_none());
+        for value in [0x08, 0x8000_0001] {
+            let error = decode_request_message(&with(enumeration(value))?)
+                .err()
+                .map(|error| error.to_string());
+            assert!(
+                error
+                    .as_deref()
+                    .is_some_and(|e| e.contains(UNKNOWN_ENUMERATION)),
+                "{value:#x}: {error:?}"
+            );
+        }
+        let kmip_1 = encode(
+            (1, 4),
+            vec![item(hash(b""), false)],
+            vec![(0, enumeration(3))],
+        )?;
+        let error = decode_request_message(&kmip_1)
+            .err()
+            .map(|error| error.to_string());
+        assert!(
+            error
+                .as_deref()
+                .is_some_and(|e| e.contains("a KMIP 1.x Data must be a Byte String")),
+            "{error:?}"
+        );
         Ok(())
     }
 }

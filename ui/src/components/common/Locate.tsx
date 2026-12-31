@@ -87,6 +87,16 @@ type AlgoOption = { value: string; label: string };
 const LOCATE_ENRICH_CONCURRENCY = 8;
 const LOCATE_ENRICH_DEFAULT_PAGE_SIZE = 50;
 const LOCATE_REQUEST_TIMEOUT_MS = 30_000;
+/** Identifiers asked per Locate request: the server returns at most 1000 per request. */
+const LOCATE_BATCH_SIZE = 1000;
+
+/** A full batch without a server total (`LocatedItems`) may be followed by more matches. */
+export const locateHasMore = (returned: number, requested: number, locatedItems: unknown): boolean =>
+    returned > 0 && returned >= requested && locatedItems == null;
+
+/** One Locate batch turned into table rows; `returned` counts the raw identifiers, the next offset step. */
+type LocateBatch = { rows: LocateObjectRow[]; returned: number; hasMore: boolean };
+type LocateBatchFetcher = (offset: number) => Promise<LocateBatch>;
 
 export const mapWithLocateConcurrency = async <Input, Output>(items: Input[], map: (item: Input) => Promise<Output>): Promise<Output[]> => {
     const results: Output[] = [];
@@ -158,6 +168,10 @@ const LocateForm: React.FC = () => {
     const hsmLabel = detailsData ? extractHsmLabel(detailsData) : undefined;
     const [detailsForId, setDetailsForId] = useState<string | undefined>(undefined);
     const [actionLoadingId, setActionLoadingId] = useState<string | undefined>(undefined);
+    // How to fetch the next Locate batch of the current search, and from which offset.
+    const nextBatchRef = useRef<{ fetchBatch: LocateBatchFetcher; offset: number } | undefined>(undefined);
+    const [canLoadMore, setCanLoadMore] = useState(false);
+    const [isLoadingMore, setIsLoadingMore] = useState(false);
 
     useEffect(() => {
         if (result && responseRef.current) {
@@ -268,14 +282,15 @@ const LocateForm: React.FC = () => {
         }
     };
 
-    // KMIP Locate helper
+    // KMIP Locate helper: one batch of at most LOCATE_BATCH_SIZE identifiers from `offsetItems`
     const runKmipLocate = async (
         values: LocateFormData,
         cryptographicAlgorithm: string | undefined,
         keyFormatType: string | undefined,
         objectType: string | undefined,
         serverUrl: string,
-    ): Promise<string[]> => {
+        offsetItems = 0,
+    ): Promise<{ ids: string[]; hasMore: boolean }> => {
         const req = wasm.locate_ttlv_request({
             tags: values.tags,
             cryptographic_algorithm: cryptographicAlgorithm,
@@ -287,11 +302,43 @@ const LocateForm: React.FC = () => {
             certificate_id: values.certificateId,
             vendor_attributes: values.vendorAttributes,
             date_ranges: values.dateRanges,
+            maximum_items: LOCATE_BATCH_SIZE,
+            offset_items: offsetItems,
         });
         const respStr = await sendKmipRequest(req, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
-        if (!respStr) return [];
+        if (!respStr) return { ids: [], hasMore: false };
         const resp = await wasm.parse_locate_ttlv_response(respStr);
-        return Array.isArray(resp.UniqueIdentifier) ? (resp.UniqueIdentifier as string[]) : [];
+        const ids = Array.isArray(resp.UniqueIdentifier) ? (resp.UniqueIdentifier as string[]) : [];
+        return { ids, hasMore: locateHasMore(ids.length, LOCATE_BATCH_SIZE, resp.LocatedItems) };
+    };
+
+    // Show the first batch of a search and remember how to fetch the next ones.
+    const showFirstBatch = (fetchBatch: LocateBatchFetcher, batch: LocateBatch) => {
+        nextBatchRef.current = batch.hasMore ? { fetchBatch, offset: batch.returned } : undefined;
+        setCanLoadMore(batch.hasMore);
+        setObjects(batch.rows);
+        setResult({ kind: "located", count: batch.rows.length });
+    };
+
+    const loadMore = async () => {
+        const next = nextBatchRef.current;
+        if (!next) return;
+        setIsLoadingMore(true);
+        try {
+            const batch = await next.fetchBatch(next.offset);
+            if (nextBatchRef.current !== next) return; // a new search started meanwhile
+            // Objects created between two batches shift the offsets: skip rows already listed.
+            const known = new Set((objects ?? []).map((row) => row.object_id));
+            const added = batch.rows.filter((row) => !known.has(row.object_id));
+            nextBatchRef.current = batch.hasMore ? { fetchBatch: next.fetchBatch, offset: next.offset + batch.returned } : undefined;
+            setCanLoadMore(batch.hasMore);
+            setObjects((current) => [...(current ?? []), ...added]);
+            setResult({ kind: "located", count: known.size + added.length });
+        } catch (e) {
+            setResult({ kind: "error", text: t("errorLocatingObject", { error: String(e) }) });
+        } finally {
+            setIsLoadingMore(false);
+        }
     };
 
     // Owned-fallback without criteria
@@ -307,6 +354,8 @@ const LocateForm: React.FC = () => {
         setIsLoading(true);
         setResult(undefined);
         setObjects(undefined);
+        nextBatchRef.current = undefined;
+        setCanLoadMore(false);
         try {
             // unauthenticated attempt allowed only when auth method is None
             const norm = (s?: string) => (s && s.trim() !== "" ? s : undefined);
@@ -344,7 +393,8 @@ const LocateForm: React.FC = () => {
                     );
 
                     // Always run KMIP Locate to capture HSM keys that may not appear in /access/owned
-                    const locatedIds = await runKmipLocate(values, cryptographicAlgorithm, keyFormatType, objectType, serverUrl);
+                    const located = await runKmipLocate(values, cryptographicAlgorithm, keyFormatType, objectType, serverUrl);
+                    const locatedIds = located.ids;
                     // HSM keys from Locate are always Active; include them even if not in owned set
                     const hsmLocatedIds = locatedIds.filter((id) => /^hsm[0-9]*::/.test(id));
                     const ownedIds = new Set(ownedFiltered.map((o) => o.id));
@@ -388,85 +438,97 @@ const LocateForm: React.FC = () => {
                     }
 
                     // Intersect Locate results with owned set, but keep HSM keys that Locate found
-                    let intersection = locatedIds.filter((id) => ownedIds.has(id) || /^hsm[0-9]*::/.test(id));
+                    const intersect = (ids: string[]) => ids.filter((id) => ownedIds.has(id) || /^hsm[0-9]*::/.test(id));
+                    let locateBatch = (offset: number) =>
+                        runKmipLocate(values, cryptographicAlgorithm, keyFormatType, objectType, serverUrl, offset);
+                    let firstLocated = located;
 
                     // Fallback: if KFT provided but intersection is empty, drop KFT server-side and filter locally
-                    if (keyFormatType && intersection.length === 0) {
+                    if (keyFormatType && intersect(locatedIds).length === 0) {
                         try {
-                            const fbIds = await runKmipLocate(
-                                { ...values, keyFormatType: undefined },
-                                cryptographicAlgorithm,
-                                undefined,
-                                objectType,
-                                serverUrl,
-                            );
-                            intersection = fbIds.filter((id) => ownedIds.has(id) || /^hsm[0-9]*::/.test(id));
+                            const withoutKft = (offset: number) =>
+                                runKmipLocate(
+                                    { ...values, keyFormatType: undefined },
+                                    cryptographicAlgorithm,
+                                    undefined,
+                                    objectType,
+                                    serverUrl,
+                                    offset,
+                                );
+                            firstLocated = await withoutKft(0);
+                            locateBatch = withoutKft;
                         } catch (e) {
                             console.warn("State+KFT fallback Locate without KFT failed:", e);
                         }
                     }
 
                     // Enrich only intersection
-                    let enriched = await mapWithLocateConcurrency(intersection, async (uid: string) => {
-                        try {
-                            const getReq = wasm.get_attributes_ttlv_request(uid);
-                            const getRespStr = await sendKmipRequest(getReq, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
-                            if (getRespStr) {
-                                const parsed = await wasm.parse_get_attributes_ttlv_response(getRespStr, getEnrichAttributeKeys());
-                                const m = extractMeta(parsed);
-                                return {
-                                    object_id: uid,
-                                    attributes: { ObjectType: m["object_type"] as string | undefined },
-                                    state: stateEnumToName(m["state"]) || stateVal,
-                                    meta: m,
-                                } as LocatedRow;
+                    const toRows = async (intersection: string[]): Promise<LocatedRow[]> => {
+                        let enriched = await mapWithLocateConcurrency(intersection, async (uid: string) => {
+                            try {
+                                const getReq = wasm.get_attributes_ttlv_request(uid);
+                                const getRespStr = await sendKmipRequest(getReq, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
+                                if (getRespStr) {
+                                    const parsed = await wasm.parse_get_attributes_ttlv_response(getRespStr, getEnrichAttributeKeys());
+                                    const m = extractMeta(parsed);
+                                    return {
+                                        object_id: uid,
+                                        attributes: { ObjectType: m["object_type"] as string | undefined },
+                                        state: stateEnumToName(m["state"]) || stateVal,
+                                        meta: m,
+                                    } as LocatedRow;
+                                }
+                            } catch (e) {
+                                if (e instanceof DOMException && e.name === "AbortError") throw e;
+                                console.error(`Error fetching Get for ${uid}:`, e);
                             }
-                        } catch (e) {
-                            if (e instanceof DOMException && e.name === "AbortError") throw e;
-                            console.error(`Error fetching Get for ${uid}:`, e);
-                        }
-                        return { object_id: uid, state: /^hsm[0-9]*::/.test(uid) ? "Active" : stateVal } as LocatedRow;
-                    });
-                    // Enforce KFT filter client-side if provided
-                    if (keyFormatType) {
-                        const target = normalizeKeyFormatType(keyFormatType);
-                        enriched = enriched.filter((row) => {
-                            const v = row.meta?.["key_format_type"] as string | undefined;
-                            return v ? normalizeKeyFormatType(v) === target : false;
+                            return { object_id: uid, state: /^hsm[0-9]*::/.test(uid) ? "Active" : stateVal } as LocatedRow;
                         });
-                    }
-                    setObjects(enriched);
-                    setResult({ kind: "located", count: enriched.length });
+                        // Enforce KFT filter client-side if provided
+                        if (keyFormatType) {
+                            const target = normalizeKeyFormatType(keyFormatType);
+                            enriched = enriched.filter((row) => {
+                                const v = row.meta?.["key_format_type"] as string | undefined;
+                                return v ? normalizeKeyFormatType(v) === target : false;
+                            });
+                        }
+                        return enriched;
+                    };
+                    const fetchBatch: LocateBatchFetcher = async (offset) => {
+                        const { ids, hasMore } = offset === 0 ? firstLocated : await locateBatch(offset);
+                        return { rows: await toRows(intersect(ids)), returned: ids.length, hasMore };
+                    };
+                    showFirstBatch(fetchBatch, await fetchBatch(0));
                     return;
                 } catch {
                     // Fall back to Locate below
                 }
             }
-            const idsGeneral = await runKmipLocate(values, cryptographicAlgorithm, keyFormatType, objectType, serverUrl);
-            if (idsGeneral.length) {
-                const mapped: LocatedRow[] = idsGeneral.map((uuid: string) => ({
+            // Resolve attributes only for the visible table page. A full Locate can
+            // return hundreds of objects, so fetching every object at once can stall KMS.
+            const fetchGeneral: LocateBatchFetcher = async (offset) => {
+                const { ids, hasMore } = await runKmipLocate(values, cryptographicAlgorithm, keyFormatType, objectType, serverUrl, offset);
+                const mapped: LocatedRow[] = ids.map((uuid: string) => ({
                     object_id: uuid,
                     attributes: { ObjectType: undefined },
                     state: undefined,
                     meta: undefined,
                 }));
-
-                setObjects(mapped);
-
-                // Resolve attributes only for the visible table page. A full Locate can
-                // return hundreds of objects, so fetching every object at once can stall KMS.
                 let merged = await supplementStateFromOwned(mapped, serverUrl);
                 if (stateVal) {
                     const target = normalizeState(stateVal);
                     merged = merged.filter((row) => normalizeState(row.state) === target);
                 }
-                const displayed = merged.map((row) => ({
+                const rows = merged.map((row) => ({
                     ...row,
                     state: row.state || (row.object_id.startsWith("hsm::") ? "Active" : undefined),
                 }));
-                setObjects(displayed);
-                void enrichVisibleRows(displayed.slice(0, LOCATE_ENRICH_DEFAULT_PAGE_SIZE));
-                setResult({ kind: "located", count: displayed.length });
+                return { rows, returned: ids.length, hasMore };
+            };
+            const general = await fetchGeneral(0);
+            if (general.returned) {
+                showFirstBatch(fetchGeneral, general);
+                void enrichVisibleRows(general.rows.slice(0, LOCATE_ENRICH_DEFAULT_PAGE_SIZE));
                 return;
             } else {
                 // No KMIP Locate results with no filters: fallback to /access/owned for a basic listing
@@ -496,21 +558,15 @@ const LocateForm: React.FC = () => {
                 // No results returned by Locate: if Key Format Type filter is set, try fallback client-side filtering
                 if (keyFormatType) {
                     try {
-                        const fallbackReq = wasm.locate_ttlv_request({
-                            tags: values.tags,
-                            cryptographic_algorithm: cryptographicAlgorithm,
-                            cryptographic_length: values.cryptographicLength,
-                            object_type: objectType,
-                            public_key_id: values.publicKeyId,
-                            private_key_id: values.privateKeyId,
-                            certificate_id: values.certificateId,
-                            vendor_attributes: values.vendorAttributes,
-                            date_ranges: values.dateRanges,
-                        });
-                        const fallbackStr = await sendKmipRequest(fallbackReq, serverUrl, { timeoutMs: LOCATE_REQUEST_TIMEOUT_MS });
-                        if (fallbackStr) {
-                            const fb = await wasm.parse_locate_ttlv_response(fallbackStr);
-                            const ids: string[] = Array.isArray(fb.UniqueIdentifier) ? fb.UniqueIdentifier : [];
+                        const fetchWithoutKft: LocateBatchFetcher = async (offset) => {
+                            const { ids, hasMore } = await runKmipLocate(
+                                values,
+                                cryptographicAlgorithm,
+                                undefined,
+                                objectType,
+                                serverUrl,
+                                offset,
+                            );
                             const target = normalizeKeyFormatType(keyFormatType);
                             const enriched = await mapWithLocateConcurrency(ids, async (uid: string) => {
                                 try {
@@ -562,10 +618,10 @@ const LocateForm: React.FC = () => {
                                 const targetState = normalizeState(stateVal);
                                 filtered = filtered.filter((r) => normalizeState(r.state) === targetState);
                             }
-                            setObjects(filtered);
-                            setResult({ kind: "located", count: filtered.length });
-                            return;
-                        }
+                            return { rows: filtered, returned: ids.length, hasMore };
+                        };
+                        showFirstBatch(fetchWithoutKft, await fetchWithoutKft(0));
+                        return;
                     } catch (e) {
                         console.error("Fallback Locate without KFT failed:", e);
                     }
@@ -783,12 +839,24 @@ const LocateForm: React.FC = () => {
                         <Row gutter={[16, 16]}>
                             <Col xs={24} md={12}>
                                 <Form.Item name="vendorAttributes" label={t("vendorAttributes")} help={t("vendorAttributesHelp")}>
-                                    <Select mode="tags" placeholder={t("enterVendorAttributes")} open={false} suffixIcon={null} />
+                                    <Select
+                                        mode="tags"
+                                        placeholder={t("enterVendorAttributes")}
+                                        open={false}
+                                        suffixIcon={null}
+                                        data-testid="locate-vendor-attributes"
+                                    />
                                 </Form.Item>
                             </Col>
                             <Col xs={24} md={12}>
                                 <Form.Item name="dateRanges" label={t("dateRanges")} help={t("dateRangesHelp")}>
-                                    <Select mode="tags" placeholder={t("enterDateRanges")} open={false} suffixIcon={null} />
+                                    <Select
+                                        mode="tags"
+                                        placeholder={t("enterDateRanges")}
+                                        open={false}
+                                        suffixIcon={null}
+                                        data-testid="locate-date-ranges"
+                                    />
                                 </Form.Item>
                             </Col>
                         </Row>
@@ -814,10 +882,21 @@ const LocateForm: React.FC = () => {
                             <div className="font-bold">
                                 {result.kind === "located" ? t("objectsLocated", { count: result.count }) : result.text}
                             </div>
+                            {canLoadMore && (
+                                <Space data-testid="locate-more-may-match">
+                                    <Typography.Text type="warning">
+                                        {t("moreObjectsMayMatch", { count: objects?.length ?? 0 })}
+                                    </Typography.Text>
+                                    <Button data-testid="locate-load-more" loading={isLoadingMore} onClick={() => void loadMore()}>
+                                        {t("loadMore")}
+                                    </Button>
+                                </Space>
+                            )}
 
                             <Table<LocateObjectRow>
                                 dataSource={objects || []}
                                 rowKey="object_id"
+                                onRow={() => ({ "data-testid": "locate-result-row" }) as React.HTMLAttributes<HTMLElement>}
                                 pagination={{
                                     defaultPageSize: 50,
                                     showSizeChanger: true,

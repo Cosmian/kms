@@ -123,7 +123,13 @@ async fn authorize_unwrapping_key(
     allow_server_kek: bool,
 ) -> KResult<()> {
     if ObjectHandle::from(unwrapping_key_uid).is_hsm() {
-        authorize_oracle_unwrap(kms, user, unwrapping_key_uid, allow_server_kek).await?;
+        authorize_oracle_unwrap(
+            kms,
+            user,
+            unwrapping_key_uid,
+            UnwrapPurpose::from_allow_server_kek(allow_server_kek),
+        )
+        .await?;
     } else {
         let unwrapping_key =
             authorized_kms_unwrapping_key(kms, user, unwrapping_key_uid, allow_server_kek).await?;
@@ -157,8 +163,13 @@ pub(super) async fn unwrap(
             "...unwrapping the key block with key uid: {unwrapping_key_uid} using an encryption \
              oracle, user: {user}"
         );
-        let oracle_key_uid =
-            authorize_oracle_unwrap(kms, user, &unwrapping_key_uid, allow_server_kek).await?;
+        let oracle_key_uid = authorize_oracle_unwrap(
+            kms,
+            user,
+            &unwrapping_key_uid,
+            UnwrapPurpose::from_allow_server_kek(allow_server_kek),
+        )
+        .await?;
         unwrap_using_crypto_oracle(object_key_block, kms, &oracle_key_uid, prefix).await?;
     } else {
         debug!(
@@ -386,6 +397,25 @@ async fn unwrap_using_kms(
     Ok(())
 }
 
+/// What an unwrap decrypts, which decides whether the server KEK exemption applies.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UnwrapPurpose {
+    /// A stored object wrapped by the server: the server KEK is usable by every user.
+    StoredObject,
+    /// Data supplied by the caller: no exemption.
+    CallerData,
+}
+
+impl UnwrapPurpose {
+    const fn from_allow_server_kek(allow_server_kek: bool) -> Self {
+        if allow_server_kek {
+            Self::StoredObject
+        } else {
+            Self::CallerData
+        }
+    }
+}
+
 /// Check `user` may unwrap with the HSM key `unwrapping_key_uid` and return the key to
 /// decrypt with (a public key UID is stripped of its `_pk` suffix).
 ///
@@ -395,8 +425,9 @@ pub(crate) async fn authorize_oracle_unwrap(
     kms: &KMS,
     user: &UserId,
     unwrapping_key_uid: &str,
-    allow_server_kek: bool,
+    purpose: UnwrapPurpose,
 ) -> KResult<String> {
+    let allow_server_kek = purpose == UnwrapPurpose::StoredObject;
     let oracle_key_uid = unwrapping_key_uid
         .strip_suffix(SYSTEM_TAG_PUBLIC_KEY)
         .unwrap_or(unwrapping_key_uid);
@@ -495,8 +526,8 @@ async fn unwrap_using_crypto_oracle(
         }
     };
     if let Some(metrics) = &kms.metrics {
-        let model =
-            crate::core::uid_utils::hsm_model_from_prefix(&kms.params.hsm_instances, prefix);
+        let runtime = kms.hsm_runtime();
+        let model = crate::core::uid_utils::hsm_model_from_prefix(&runtime.instances, prefix);
         metrics.record_hsm_operation("Unwrap", model, outcome_label(&plaintext));
     }
     let plaintext = plaintext?;
