@@ -8,5 +8,5 @@ jobs:
     permissions:
       actions: write
       contents: read
-    uses: Cosmian/reusable_workflows/.github/workflows/cleanup_cache.yml@2b366440fdc7363575b958ad9367763787926a17 # develop
+    uses: Cosmian/reusable_workflows/.github/workflows/cleanup_cache.yml@7db1a8715403fc9266aaafae7557c5efecbe4a9c # develop
     secrets: inherit

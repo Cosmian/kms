@@ -115,7 +115,7 @@ identification `cosmian`.
 
 | Attribute name | Value | Set by | Stored on the object | Client may set | Build | Why a vendor attribute | Details |
 |---|---|---|---|---|---|---|---|
-| `x-cosmian-disabled` (vendor `cosmian`) | Boolean `true` | server only: `POST /keys/disable` (`ckms keys disable`) sets it, `POST /keys/enable` removes it | yes; the server also adds the `_disabled` system tag so Locate by tag finds disabled keys | no | all | The block must be reversible, and the KMIP 2.1 states it could reuse (Deactivated, Compromised) are not. | [Disabling a key](../configuration/authorization/key_disable.md) |
+| `x-cosmian-disabled` (vendor `cosmian`) | Boolean `true` | server only: `POST /keys/disable` (`ckms sym keys disable`, likewise under `rsa`, `ec`, `pqc` and `cc`) sets it, `POST /keys/enable` (`ckms sym keys enable`) removes it | yes; the server also adds the `_disabled` system tag so Locate by tag finds disabled keys | no | all | The block must be reversible, and the KMIP 2.1 states it could reuse (Deactivated, Compromised) are not. | [Disabling a key](../configuration/authorization/key_disable.md) |
 
 ### Covercrypt
 

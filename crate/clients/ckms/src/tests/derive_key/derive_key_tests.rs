@@ -340,7 +340,7 @@ pub(crate) async fn test_derive_key_different_algorithms() -> CosmianResult<()> 
                 key_id: Some(base_key_id.clone()),
                 derivation_method: method.to_owned(),
                 salt: Some("0123456789abcdef0123456789abcdef".to_owned()),
-                digest_algorithm: digest.clone(),
+                digest_algorithm: digest,
                 derived_key_id: Some(format!("test-derived-{method}-{digest:?}")),
                 ..Default::default()
             },
@@ -530,6 +530,38 @@ pub(crate) async fn test_derive_nist800_108c_argument_errors() -> CosmianResult<
 }
 
 #[tokio::test]
+pub(crate) async fn test_derive_hsm_flags_refused_without_nist800_108c() -> CosmianResult<()> {
+    log_init(None);
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+    for flag in [
+        ["--counter", "1"],
+        ["--label", "l"],
+        ["--wrapping-key-id", "hsm::a::1::k"],
+    ] {
+        let err = run_ckms_expect_error(
+            &conf,
+            &[
+                SUB_COMMAND,
+                "--password",
+                "pwd",
+                "--derivation-method",
+                "HKDF",
+                "--salt",
+                "0011",
+                flag[0],
+                flag[1],
+            ],
+        )?;
+        assert!(
+            err.contains("only used with --derivation-method NIST800-108-C"),
+            "{err}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 pub(crate) async fn test_derive_nist800_108c_refuses_database_base_key() -> CosmianResult<()> {
     log_init(None);
     let ctx = start_default_test_kms_server().await;
@@ -613,6 +645,45 @@ pub(crate) async fn test_import_unwrapping_key_id_requires_unwrap() -> CosmianRe
         ],
     )?;
     assert!(err.contains("--unwrap"), "{err}");
+    Ok(())
+}
+
+#[tokio::test]
+pub(crate) async fn test_import_unwrapping_key_id_refused_on_unwrapped_key() -> CosmianResult<()> {
+    log_init(None);
+    let ctx = start_default_test_kms_server().await;
+    let conf = owner_config(ctx);
+    let key = create_symmetric_key(&conf, &[])?;
+    let tmp_dir = tempfile::TempDir::new()?;
+    let file = tmp_dir.path().join("plain.json");
+    let file = file.to_string_lossy();
+    run_ckms(
+        &conf,
+        &[
+            "sym",
+            "keys",
+            "export",
+            "--key-id",
+            &key,
+            "--key-format",
+            "json-ttlv",
+            "--unwrap",
+            &file,
+        ],
+    )?;
+    let err = run_ckms_expect_error(
+        &conf,
+        &[
+            "sym",
+            "keys",
+            "import",
+            "--unwrap",
+            "--unwrapping-key-id",
+            &key,
+            &file,
+        ],
+    )?;
+    assert!(err.contains("can only be set on a key wrapped"), "{err}");
     Ok(())
 }
 

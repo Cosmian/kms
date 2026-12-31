@@ -102,6 +102,23 @@ EOF
   done
 }
 
+# Copy a complete KMS server fixture and substitute its per-run port and SQLite directory.
+# Usage: kms_config_from_fixture <fixture.toml> <port> <sqlite_path>
+# Sets the same variables as kms_write_config; set other per-run keys with set_toml_value.
+kms_config_from_fixture() {
+  local fixture="$1"
+  KMS_PORT="$2"
+  KMS_URL="http://127.0.0.1:${KMS_PORT}"
+  _KMS_SQLITE_DIR="$3"
+  mkdir -p "$_KMS_SQLITE_DIR"
+  _KMS_TMP_DIR="${_KMS_TMP_DIR:-$(mktemp -d /tmp/kms-test-XXXXXX)}"
+  KMS_CONFIG_FILE="${_KMS_TMP_DIR}/kms.toml"
+  KMS_LOG_FILE="${_KMS_TMP_DIR}/kms.log"
+  cp "${fixture}" "${KMS_CONFIG_FILE}"
+  set_toml_value "${KMS_CONFIG_FILE}" port "${KMS_PORT}"
+  set_toml_value "${KMS_CONFIG_FILE}" sqlite_path "\"${_KMS_SQLITE_DIR}\""
+}
+
 # Start the KMS server in the background and wait for it to accept requests.
 # Builds the server first if needed.
 # Usage: kms_start [port] [sqlite_path] [extra_cargo_args...]

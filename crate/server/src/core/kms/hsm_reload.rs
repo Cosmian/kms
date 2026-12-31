@@ -216,6 +216,17 @@ fn check_wrapping_keys_kept(
     Ok(())
 }
 
+/// Whether a reload whose post-swap wrapping checks failed restored the previous configuration.
+#[derive(Clone, Copy)]
+enum Rollback {
+    /// No rollback was attempted.
+    NotNeeded,
+    /// The previous configuration is back in force.
+    Restored,
+    /// Restoring failed: the new configuration stays in force.
+    RestoreFailed,
+}
+
 /// A configuration refused by the startup parser or the HSM loader is a client error (HTTP 422),
 /// whatever variant they report it with.
 fn refused(error: KmsError) -> KmsError {
@@ -228,8 +239,8 @@ fn refused(error: KmsError) -> KmsError {
 /// Get the HSM of a removed or new `(prefix, model)` instance: reused from [`HSM_REGISTRY`], or
 /// loaded without any slot (the slots are set by `reconfigure_slots`). Reloads are serialized, so
 /// two of them never load the same instance.
-async fn registered_hsm(prefix: &str, model: &str) -> KResult<SharedHsm> {
-    let key = (prefix.to_owned(), model.to_owned());
+async fn registered_hsm(instance: &HsmInstanceParams) -> KResult<SharedHsm> {
+    let key = registry_key(instance);
     if let Some(hsm) = HSM_REGISTRY
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -238,27 +249,54 @@ async fn registered_hsm(prefix: &str, model: &str) -> KResult<SharedHsm> {
         return Ok(hsm.clone());
     }
     // `dlopen` and `C_Initialize` block, for seconds on a network HSM
-    let library_model = model.to_owned();
+    let library_model = instance.model.clone();
     let hsm = tokio::task::spawn_blocking(move || {
         KMS::instantiate_one_hsm(&library_model, HashMap::new())
     })
     .await
     .map_err(|e| KmsError::ServerError(format!("HSM loading task: {e}")))?
     .map_err(refused)?;
-    keep_loaded(prefix, model, hsm.clone());
+    keep_loaded(instance, hsm.clone());
     Ok(hsm)
 }
 
 /// Keep `hsm` loaded until the process exits (see [`HSM_REGISTRY`]).
-fn keep_loaded(prefix: &str, model: &str, hsm: SharedHsm) {
+fn keep_loaded(instance: &HsmInstanceParams, hsm: SharedHsm) {
     HSM_REGISTRY
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .insert((prefix.to_owned(), model.to_owned()), hsm);
+        .insert(registry_key(instance), hsm);
+}
+
+/// The [`HSM_REGISTRY`] key of an instance: its `(prefix, model)`.
+fn registry_key(instance: &HsmInstanceParams) -> (String, String) {
+    (instance.prefix.clone(), instance.model.clone())
 }
 
 /// One reconfigured HSM and the slots to give it back if the reload fails (`None`: no slot).
 type Undo<'a> = (SharedHsm, Option<&'a HashMap<usize, Option<String>>>);
+
+/// HSM object stores keyed by prefix.
+type HsmStores = HashMap<String, Arc<dyn ObjectsStore + Sync + Send>>;
+/// HSM crypto oracles keyed by prefix.
+type HsmOracles = HashMap<String, Box<dyn CryptoOracle + Sync + Send>>;
+
+/// The object stores and crypto oracles of the HSM instances, keyed by prefix (`instances` and
+/// `hsms` are aligned).
+pub(super) fn hsm_stores_and_oracles(
+    instances: &[HsmInstanceParams],
+    hsms: &[SharedHsm],
+    vendor_id: &str,
+) -> (HsmStores, HsmOracles) {
+    let mut stores = HsmStores::new();
+    let mut oracles = HsmOracles::new();
+    for (instance, hsm) in instances.iter().zip(hsms) {
+        let store = hsm_store(instance, hsm.clone(), vendor_id);
+        stores.insert(instance.prefix.clone(), Arc::new(store.clone()));
+        oracles.insert(instance.prefix.clone(), Box::new(store));
+    }
+    (stores, oracles)
+}
 
 /// The object store and crypto oracle of one HSM instance.
 pub(super) fn hsm_store(instance: &HsmInstanceParams, hsm: SharedHsm, vendor_id: &str) -> HsmStore {
@@ -343,56 +381,67 @@ impl KMS {
         };
         let (result, rolled_back) = match new_params {
             Ok(new_params) => Box::pin(self.apply_hsm_config(new_params)).await,
-            Err(e) => (Err(e), None),
+            Err(e) => (Err(e), Rollback::NotNeeded),
         };
         self.audit_hsm_reload(trigger, &result, rolled_back, started)
             .await;
         result
     }
 
-    /// Returns the outcome and, when the post-swap wrapping checks failed, whether the previous
-    /// configuration could be restored.
+    /// Returns the outcome and the rollback done when the post-swap wrapping checks failed.
     async fn apply_hsm_config(
         &self,
         new_params: ServerParams,
-    ) -> (KResult<HsmConfigDiff>, Option<bool>) {
+    ) -> (KResult<HsmConfigDiff>, Rollback) {
         let current = self.hsm_runtime();
         let mut diff = HsmConfigDiff::compute(&current.instances, &new_params.hsm_instances);
         if let Err(e) =
             check_wrapping_keys_kept(&self.params, &current.instances, &new_params.hsm_instances)
         {
-            return (Err(e), None);
+            return (Err(e), Rollback::NotNeeded);
         }
         if diff.is_empty() {
-            return (Ok(diff), None);
+            return (Ok(diff), Rollback::NotNeeded);
         }
         match self
             .apply_hsm_instances(&current, new_params.hsm_instances)
             .await
         {
             Ok(not_verified) => diff.pin_not_verified = not_verified,
-            Err(e) => return (Err(e), None),
+            Err(e) => return (Err(e), Rollback::NotNeeded),
         }
         if self.params.key_wrapping_key.is_none() && self.params.hsm_transport_key.is_none() {
-            return (Ok(diff), None);
+            return (Ok(diff), Rollback::NotNeeded);
         }
         let Err(e) = self.run_wrapping_checks().await else {
-            return (Ok(diff), None);
+            return (Ok(diff), Rollback::NotNeeded);
         };
         let restored = self
             .apply_hsm_instances(&self.hsm_runtime(), current.instances.clone())
             .await;
-        if let Err(restore_error) = &restored {
-            warn!(
-                "HSM configuration reload: restoring the previous configuration failed: {restore_error}"
-            );
+        match restored {
+            Ok(_) => {
+                let message =
+                    format!("the new HSM configuration fails the startup wrapping checks: {e}");
+                // a server-side failure stays a server error; only a refused configuration is a
+                // client error
+                let error = match e {
+                    KmsError::ServerError(_) | KmsError::Database(_) => {
+                        KmsError::ServerError(message)
+                    }
+                    _ => KmsError::InvalidRequest(message),
+                };
+                (Err(error), Rollback::Restored)
+            }
+            Err(restore_error) => (
+                Err(KmsError::ServerError(format!(
+                    "the new HSM configuration fails the startup wrapping checks ({e}) and \
+                     restoring the previous configuration failed ({restore_error}): the new \
+                     configuration is active"
+                ))),
+                Rollback::RestoreFailed,
+            ),
         }
-        (
-            Err(KmsError::InvalidRequest(format!(
-                "the new HSM configuration fails the startup wrapping checks: {e}"
-            ))),
-            Some(restored.is_ok()),
-        )
     }
 
     /// The startup checks of the key encryption key and of the HSM transport key, in startup
@@ -456,10 +505,7 @@ impl KMS {
                 .find(|(c, _)| same(c, instance));
             let (hsm, previous_slots) = match kept {
                 Some((kept, hsm)) => (hsm.clone(), Some(&kept.slot_passwords)),
-                None => (
-                    registered_hsm(&instance.prefix, &instance.model).await?,
-                    None,
-                ),
+                None => (registered_hsm(instance).await?, None),
             };
             let reconfigured = hsm
                 .reconfigure_slots(&instance.slot_passwords)
@@ -482,7 +528,7 @@ impl KMS {
             if target.iter().any(|t| same(t, removed)) {
                 continue;
             }
-            keep_loaded(&removed.prefix, &removed.model, hsm.clone());
+            keep_loaded(removed, hsm.clone());
             hsm.reconfigure_slots(&HashMap::new()).await.map_err(|e| {
                 KmsError::InvalidRequest(format!("HSM instance '{}': {e}", removed.prefix))
             })?;
@@ -494,13 +540,8 @@ impl KMS {
     /// Install the new HSM instances. The crypto oracle write lock waits for the oracle calls in
     /// flight and holds new ones until the object stores and the runtime are swapped too.
     async fn swap_hsm_runtime(&self, instances: Vec<HsmInstanceParams>, hsms: Vec<SharedHsm>) {
-        let mut stores: HashMap<String, Arc<dyn ObjectsStore + Sync + Send>> = HashMap::new();
-        let mut oracles: HashMap<String, Box<dyn CryptoOracle + Sync + Send>> = HashMap::new();
-        for (instance, hsm) in instances.iter().zip(&hsms) {
-            let store = hsm_store(instance, hsm.clone(), &self.params.vendor_identification);
-            stores.insert(instance.prefix.clone(), Arc::new(store.clone()));
-            oracles.insert(instance.prefix.clone(), Box::new(store));
-        }
+        let (stores, oracles) =
+            hsm_stores_and_oracles(&instances, &hsms, &self.params.vendor_identification);
         let mut oracle_map = self.crypto_oracles.write().await;
         oracle_map.retain(|prefix, _| prefix != "hsm" && !prefix.starts_with("hsm::"));
         oracle_map.extend(oracles);
@@ -522,7 +563,7 @@ impl KMS {
         &self,
         trigger: ReloadTrigger<'_>,
         result: &KResult<HsmConfigDiff>,
-        rolled_back: Option<bool>,
+        rolled_back: Rollback,
         started: Instant,
     ) {
         let (mut details, audit_result) = match result {
@@ -542,16 +583,27 @@ impl KMS {
                 (fields, AuditResult::Success)
             }
             Err(e) => {
+                let outcome = if matches!(rolled_back, Rollback::RestoreFailed) {
+                    "failed, the new configuration stays active"
+                } else {
+                    "refused, the previous configuration is kept"
+                };
                 warn!(
-                    "HSM configuration reload refused ({}), the previous configuration is kept: {e}",
+                    "HSM configuration reload {outcome} ({}): {e}",
                     trigger.name()
                 );
                 (serde_json::Map::new(), AuditResult::Failure(e.to_string()))
             }
         };
         details.insert("trigger".to_owned(), trigger.name().into());
-        if let Some(rolled_back) = rolled_back {
-            details.insert("rolled_back".to_owned(), rolled_back.into());
+        match rolled_back {
+            Rollback::NotNeeded => {}
+            Rollback::Restored => {
+                details.insert("rolled_back".to_owned(), true.into());
+            }
+            Rollback::RestoreFailed => {
+                details.insert("rolled_back".to_owned(), false.into());
+            }
         }
         let Some(store) = &self.audit_store else {
             return;

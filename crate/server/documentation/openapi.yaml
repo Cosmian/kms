@@ -3506,6 +3506,78 @@ paths:
         '500':
           description: Internal server error — signing failed
 
+  /cmc:
+    post:
+      tags: [Certificates]
+      summary: Certificate Management over CMS (RFC 5272)
+      description: |
+        Takes a CMC request, a DER CMS `SignedData` whose content is a `PKIData` (RFC 5272 §3.2;
+        HTTP binding: RFC 5273 §4), or a Simple PKI Request (a PKCS#10 request, RFC 5272 §3.1),
+        sent bare as `application/pkcs10` or wrapped in a `SignedData` of content type `id-data`,
+        and issues the certificates it asks for through the KMIP `Certify` operation, signed by
+        the CA `cmc_ca_uid`, under the `cmc_template` certificate template (key, subject, SAN and
+        extension policy). A Full PKI Request carries PKCS#10 or CRMF (`CertReqMsg`) requests
+        whose proof of possession is verified; a CRMF key must prove possession with a signature.
+        A `RevokeRequest` control revokes a certificate the CA issued. The response is a Full PKI
+        Response (`smime-type=CMC-response`) signed by the CA, or, for a Simple PKI Request, a
+        certificates-only message (`smime-type=certs-only`).
+
+        A request part the CA refuses (failed proof of possession, unsupported control, unknown
+        certificate) is reported in the response status with HTTP 200. At most 32 controls, 16
+        certification requests and 8 signers are accepted.
+
+        Deviation from RFC 5272 §3.2.1.3.4: a message whose signature does not verify is answered
+        with HTTP 400, not with a `badMessageCheck` Full PKI Response.
+
+        The caller needs the `certify` right on the CA certificate and its private key, and the
+        `create` and `revoke` rights it would need for a direct `Certify` or `Revoke`. The endpoint
+        is served only when `cmc_enabled = true`.
+      operationId: cmc
+      security:
+        - bearerAuth: []
+        - mtls: []
+      requestBody:
+        required: true
+        content:
+          application/pkcs7-mime:
+            schema:
+              type: string
+              format: binary
+          application/pkcs10:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: A DER `SignedData`, a Full PKI Response or a certificates-only message
+          content:
+            application/pkcs7-mime:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: >-
+            The body is not a CMC request: malformed CMS or `PKIData`, a bare PKCS#10 body that is
+            not one DER `SEQUENCE` (an invalid request inside one gets a `badRequest` response), a
+            signature that does not verify (RFC 5272 asks for a `badMessageCheck` response;
+            the KMS answers 400), too many controls, requests or signers, an indefinite length
+        '401':
+          description: >-
+            Unauthorized — missing or invalid credentials, or the caller's role
+            (`crypto_officer_users`) does not allow `Certify`
+        '404':
+          description: CMC disabled (`cmc_enabled = false`, the default)
+        '413':
+          description: Request larger than 64 KiB
+        '415':
+          description: >-
+            Content-Type is neither `application/pkcs7-mime` (`smime-type=CMC-request`) nor
+            `application/pkcs10`
+        '422':
+          description: >-
+            The caller lacks the `certify` right on the CA, or the CA key is unusable (disabled,
+            not Active, not held by the KMS) or refused by the algorithm policy
+
   # ── REST Crypto API ──────────────────────────────────────────────────────────
 
   /public/certificates/{issuer_id}/crl:
@@ -4341,78 +4413,6 @@ paths:
           description: >
             Bad request — invalid field, or the header `alg` does not match the key (same
             rules as `/v1/crypto/sign`)
-
-  /cmc:
-    post:
-      tags: [Certificates]
-      summary: Certificate Management over CMS (RFC 5272)
-      description: |
-        Takes a CMC request, a DER CMS `SignedData` whose content is a `PKIData` (RFC 5272 §3.2;
-        HTTP binding: RFC 5273 §4), or a Simple PKI Request (a PKCS#10 request, RFC 5272 §3.1),
-        sent bare as `application/pkcs10` or wrapped in a `SignedData` of content type `id-data`,
-        and issues the certificates it asks for through the KMIP `Certify` operation, signed by
-        the CA `cmc_ca_uid`, under the `cmc_template` certificate template (key, subject, SAN and
-        extension policy). A Full PKI Request carries PKCS#10 or CRMF (`CertReqMsg`) requests
-        whose proof of possession is verified; a CRMF key must prove possession with a signature.
-        A `RevokeRequest` control revokes a certificate the CA issued. The response is a Full PKI
-        Response (`smime-type=CMC-response`) signed by the CA, or, for a Simple PKI Request, a
-        certificates-only message (`smime-type=certs-only`).
-
-        A request part the CA refuses (failed proof of possession, unsupported control, unknown
-        certificate) is reported in the response status with HTTP 200. At most 32 controls, 16
-        certification requests and 8 signers are accepted.
-
-        Deviation from RFC 5272 §3.2.1.3.4: a message whose signature does not verify is answered
-        with HTTP 400, not with a `badMessageCheck` Full PKI Response.
-
-        The caller needs the `certify` right on the CA certificate and its private key, and the
-        `create` and `revoke` rights it would need for a direct `Certify` or `Revoke`. The endpoint
-        is served only when `cmc_enabled = true`.
-      operationId: cmc
-      security:
-        - bearerAuth: []
-        - mtls: []
-      requestBody:
-        required: true
-        content:
-          application/pkcs7-mime:
-            schema:
-              type: string
-              format: binary
-          application/pkcs10:
-            schema:
-              type: string
-              format: binary
-      responses:
-        '200':
-          description: A DER `SignedData`, a Full PKI Response or a certificates-only message
-          content:
-            application/pkcs7-mime:
-              schema:
-                type: string
-                format: binary
-        '400':
-          description: >-
-            The body is not a CMC request: malformed CMS or `PKIData`, a bare PKCS#10 body that is
-            not one DER `SEQUENCE` (an invalid request inside one gets a `badRequest` response), a
-            signature that does not verify (RFC 5272 asks for a `badMessageCheck` response;
-            the KMS answers 400), too many controls, requests or signers, an indefinite length
-        '401':
-          description: >-
-            Unauthorized — missing or invalid credentials, or the caller's role
-            (`crypto_officer_users`) does not allow `Certify`
-        '404':
-          description: CMC disabled (`cmc_enabled = false`, the default)
-        '413':
-          description: Request larger than 64 KiB
-        '415':
-          description: >-
-            Content-Type is neither `application/pkcs7-mime` (`smime-type=CMC-request`) nor
-            `application/pkcs10`
-        '422':
-          description: >-
-            The caller lacks the `certify` right on the CA, or the CA key is unusable (disabled,
-            not Active, not held by the KMS) or refused by the algorithm policy
 
   /v1/cms/sign:
     post:
@@ -5422,6 +5422,8 @@ paths:
           description: Unauthorized
         '404':
           description: Key not found
+        '422':
+          description: The key is disabled (`POST /keys/disable`) or not in a usable lifecycle state
 
   # ── Download CLI ──────────────────────────────────────────────────────────────
 
@@ -5483,9 +5485,10 @@ paths:
       description: |
         Authenticates the browser against the configured Cosmian authentication server
         ('AS') using username/password (and optionally a TOTP code), mirroring `ckms
-        login cosmian`. On success, only the validated username is stored in the
-        session cookie — the AS's JWT never reaches the browser. Only available when
-        `auth_verifier_url` and `auth_verifier_realm` are both configured.
+        login cosmian`. On success, the validated identity (`sub`, plus the `roles` and
+        `domain` claims used by OPA) is stored in the session cookie — the AS's JWT never
+        reaches the browser. Only available when `auth_verifier_url` and
+        `auth_verifier_realm` are both configured.
       operationId: uiLoginAs
       requestBody:
         required: true
@@ -5502,6 +5505,11 @@ paths:
                 totp_code:
                   type: string
                   description: 'Required when a prior call returned `next_step: "TotpRequired"`'
+                realm:
+                  type: string
+                  description: |
+                    Realm to authenticate against; must be one of the configured
+                    `auth_verifier_realm` entries. Defaults to the first configured realm.
       responses:
         '200':
           description: Authenticated, or a TOTP code is required to proceed
@@ -5515,7 +5523,7 @@ paths:
                     type: string
                     enum: [Authenticated, TotpRequired]
         '400':
-          description: Username longer than 256 bytes
+          description: Username longer than 256 bytes, or `realm` is not a configured realm
         '401':
           description: Invalid credentials or TOTP code
         '403':
@@ -5530,7 +5538,7 @@ paths:
                 type: string
               description: Seconds (or HTTP date) to wait before retrying
         '500':
-          description: Cosmian authentication server not configured for Web UI login
+          description: Cosmian authentication server not configured for Web UI login, or no realm configured
         '502':
           description: Cosmian authentication server unreachable or returned an unexpected response
 
@@ -5737,6 +5745,11 @@ paths:
                       type: string
                       enum: [JWT, AUTH_VERIFIER_SAML, AUTH_VERIFIER, CERT]
                     description: Configured UI login methods, ordered by priority (primary first).
+                  auth_verifier_realms:
+                    type: array
+                    items:
+                      type: string
+                    description: Configured `auth_verifier_realm` entries (empty when none); the UI shows a realm selector when there are several.
                   oidc_issuer:
                     type: string
                     description: OIDC issuer URL (only when auth_method is JWT)
@@ -6086,7 +6099,8 @@ paths:
       summary: JSON Web Key Set
       description: |
         Returns the public key set (RFC 7517) for all KMS keys that carry the
-        `"jwks"` tag and are in Active or Deactivated state.
+        `"jwks"` tag and are in Active or Deactivated state. Keys disabled with the
+        kill-switch (`POST /keys/disable`) are not published.
 
         This endpoint is **intentionally unauthenticated** — no credentials are
         required. Enable it only when you want third parties (e.g. JWT verifiers)
@@ -6114,7 +6128,7 @@ paths:
                       properties:
                         kty:
                           type: string
-                          description: Key type (EC, RSA, OKP)
+                          description: Key type (EC, RSA, OKP, or AKP for ML-DSA-44)
                           example: EC
                         kid:
                           type: string
@@ -6145,6 +6159,9 @@ paths:
                         e:
                           type: string
                           description: RSA public exponent (base64url)
+                        pub:
+                          type: string
+                          description: AKP raw public key (base64url, ML-DSA-44)
               example:
                 keys:
                   - kty: EC
@@ -6260,7 +6277,8 @@ paths:
         '400':
           description: Secret path exceeds the supported length.
         '403':
-          description: The caller lacks the `Get` right on the path, or the path does not exist (both answer the same).
+          description: The caller lacks the `Get` right on the path, or the path does not exist (both answer the same), or the requested version is disabled
+            (`POST /keys/disable`).
         '404':
           description: The requested version was destroyed, expired or never existed.
     delete:
@@ -6439,7 +6457,8 @@ paths:
         '400':
           description: Secret path exceeds the supported length.
         '403':
-          description: The caller lacks the `Get` right on the path, or the path does not exist (both answer the same).
+          description: The caller lacks the `Get` right on the path, or the path does not exist (both answer the same), or the requested version is disabled
+            (`POST /keys/disable`).
         '404':
           description: The requested version was destroyed, expired or never existed.
     delete:

@@ -104,6 +104,6 @@ Instead it stores:
 
 Redis-with-Findex databases created on KMS `5.12.0` or later upgrade in place at server startup. Databases created before `5.12.0` are refused at startup and must be exported from the old KMS and imported into a fresh Redis database on the new release.
 
-**Downgrade.** A database that already holds data keeps the legacy fixed salt (recorded in `kms_kdf_salt` on first start), so it can still be opened by an older KMS. A database created empty by this version uses a random salt: an older KMS derives a different master key from the same password and cannot read it. Do not roll a database created by this version back to an older release.
+**Downgrade.** A database that already holds data keeps the legacy fixed salt (recorded in `kms_kdf_salt` on first start), so it can still be opened by an older KMS. A database created empty by this version uses a random salt: an older KMS derives a different master key from the same password and cannot read it. Do not roll a database created by this version back to an older release. An older KMS that rewrites an object also drops its OPA domain (see [Database tables](tables.md#objects)).
 
 For full upgrade procedures and multi-instance startup behavior, see [Database Migrations](../../installation/upgrading/database_migrations.md).

@@ -9,8 +9,11 @@ use serde::Serialize;
 /// See `test_configs/opa/kms.rego` for the Rego policy that consumes this input.
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct OpaInput {
-    /// Authenticated identity: the JWT `email` claim (falling back to `sub` when it is absent
-    /// or blank), the TLS client-certificate CN, or `default_username` for API-token callers.
+    /// Authenticated identity (JWT rules in `resolve_authenticated_user`): the verified JWT
+    /// `email` claim, namespaced by issuer for secondary identity providers; without `email`,
+    /// the `sub` claim only when `--jwt-svid-auth` or `--jwt-subject-auth` allows it; `sub` for
+    /// Auth Verifier tokens; the TLS client-certificate CN; or `default_username` for API-token
+    /// callers.
     pub user: String,
     /// Domain from the JWT `as_rid` claim (`as_domain` is accepted as a legacy alias); `""`
     /// when the claim is absent and for non-JWT auth. An empty domain is "no domain": the

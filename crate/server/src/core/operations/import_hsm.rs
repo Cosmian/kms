@@ -21,7 +21,11 @@ use cosmian_logger::debug;
 
 use super::import::recover_tags;
 use crate::{
-    core::{KMS, uid_utils::ObjectHandle, wrapping::authorize_oracle_unwrap},
+    core::{
+        KMS,
+        uid_utils::ObjectHandle,
+        wrapping::{UnwrapPurpose, authorize_oracle_unwrap},
+    },
     error::KmsError,
     kms_bail,
     middlewares::UserId,
@@ -121,7 +125,7 @@ pub(crate) async fn import_into_hsm(
 
     // The HSM opens the blob with the unwrapping key: same explicit `Decrypt` grant as a direct
     // KMIP Decrypt with that key.
-    authorize_oracle_unwrap(kms, user, &unwrapping_uid, false).await?;
+    authorize_oracle_unwrap(kms, user, &unwrapping_uid, UnwrapPurpose::CallerData).await?;
 
     let usage = usage_flags(
         request

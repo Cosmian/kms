@@ -502,6 +502,7 @@ impl SqlitePool {
             .await?;
         let mut last = String::new();
         let mut total = 0_usize;
+        let mut failed = 0_usize;
         loop {
             let after = last.clone();
             let batch: Vec<(String, String, i64)> = self
@@ -531,6 +532,7 @@ impl SqlitePool {
                         Ok(entries) => entries.into_iter().collect(),
                         Err(e) => {
                             tracing::warn!("attribute index: skipping object '{uid}': {e}");
+                            failed += 1;
                             continue;
                         }
                     };
@@ -553,15 +555,23 @@ impl SqlitePool {
                     .await;
                 if let Err(e) = outcome {
                     tracing::warn!("attribute index: object '{uid_for_log}' not indexed: {e}");
+                    failed += 1;
                 }
             }
             total += count;
-            tracing::info!("attribute index: {count} objects reindexed ({total} so far)");
+            tracing::info!("attribute index: {count} objects checked ({total} so far)");
         }
-        tracing::info!(
-            "attribute index: reconciled {total} objects in {:?}",
-            started.elapsed()
-        );
+        if failed > 0 {
+            tracing::warn!(
+                "attribute index: reconciled {total} objects in {:?}, {failed} not indexed (Locate misses them until the next start)",
+                started.elapsed()
+            );
+        } else {
+            tracing::info!(
+                "attribute index: reconciled {total} objects in {:?}",
+                started.elapsed()
+            );
+        }
         Ok(())
     }
 
@@ -1001,7 +1011,7 @@ fn sqlite_row_to_owm(row: &Row<'_>) -> Result<ObjectWithMetadata, DbError> {
     let attributes_json: String = row.get(2)?;
     let owner: String = row.get(3)?;
     let state_str: String = row.get(4)?;
-    let domain: String = row.get::<_, String>(5).unwrap_or_default();
+    let domain: String = row.get(5)?;
     let object: Object = serde_json::from_str(&object_json)?;
     let object = migrate_block_cipher_mode_if_needed(object);
     let attributes: Attributes = serde_json::from_str(&attributes_json)?;
@@ -3043,6 +3053,33 @@ mod tests {
                 )
             })
             .await
+    }
+
+    /// A write that ends the whole transaction (as SQLite does on I/O error or disk full)
+    /// fails every write of the group, including those already run: none of them persists.
+    /// The `tx.commit()` failure branch cannot be injected without a faulty VFS.
+    #[test]
+    fn test_group_commit_whole_rollback_fails_every_write() -> DbResult<()> {
+        let mut c = rusqlite::Connection::open_in_memory()?;
+        c.execute_batch("CREATE TABLE t (id TEXT PRIMARY KEY)")?;
+        let insert = |id: &'static str| -> super::GroupedWrite {
+            Box::new(move |c| {
+                c.execute("INSERT INTO t (id) VALUES (?1)", [id])?;
+                Ok(vec![id.to_owned()])
+            })
+        };
+        let rollback: super::GroupedWrite = Box::new(|c| {
+            c.execute_batch("ROLLBACK")?;
+            Err(DbError::DatabaseError("injected rollback".to_owned()))
+        });
+        let results = super::run_group(&mut c, vec![insert("a"), rollback, insert("b")]);
+        crate::db_ensure!(
+            results.len() == 3 && results.iter().all(Result::is_err),
+            "every write of a rolled-back group must fail: {results:?}"
+        );
+        let rows: i64 = c.query_row("SELECT count(*) FROM t", [], |r| r.get(0))?;
+        crate::db_ensure!(rows == 0, "a rolled-back group persisted {rows} rows");
+        Ok(())
     }
 
     /// A failing write inside a group commit rolls back alone, the statements it already ran

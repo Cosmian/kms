@@ -1097,6 +1097,12 @@ live outside `tests/e2e/` and have their own Playwright config and mise task:
 
 11 tests verifying that `LoginPage` renders the correct UI for every combination of authentication methods that `GET /ui/auth_method` can return. Tests 1-9 and 11 mock the API responses via `page.route()` and need only the Vite preview server. Test 10 sends the real `GET /ui/auth_method` request, which the preview server proxies to the KMS (`VITE_KMS_URL`, `http://localhost:9998` by default), so it needs a running KMS.
 
+The spec is opt-in: no CI job or `mise` task runs it, because the CI UI build sets `VITE_DEV_MODE=true`, which skips the login page. Run it locally against a Vite preview built without `VITE_DEV_MODE`:
+
+```bash
+PLAYWRIGHT_AUTH_MATRIX_TESTS=true CI=true pnpm run test:e2e --grep "Login page auth-method matrix"
+```
+
 | Test | `auth_methods`                                           | Expected primary                       | Expected secondary               |
 | ---- | -------------------------------------------------------- | -------------------------------------- | -------------------------------- |
 | 1    | `["AUTH_VERIFIER"]`                                      | username/password form                 | none                             |

@@ -3,10 +3,10 @@
         "version": "Version du serveur KMS : {{version}}",
         "apiDocumentation": "Documentation de l'API",
         "hsmSummary_one": "HSM : {{instances}} ({{count}} slot)",
-        "hsmSummary_other": "HSM : {{instances}} ({{count}} slots)"
+        "hsmSummary_other": "HSM : {{instances}} ({{count}} slots)",
+        "hsmSlots": "slot {{slots}}"
     },
     "header": {
-        "hsmSlot": "slot",
         "shortTitle": "KMS",
         "homeLink": "{{name}} — aller à Localiser",
         "preferences": "Préférences",
@@ -17,6 +17,7 @@
         "help": "Aide",
         "documentation": "Documentation",
         "userMenu": "Menu utilisateur",
+        "userMenuFor": "Menu utilisateur : {{user}}",
         "authNone": "Sans authentification",
         "moreActions": "Plus d'actions",
         "switchToLight": "Passer en mode clair",

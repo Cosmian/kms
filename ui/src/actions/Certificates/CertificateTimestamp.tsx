@@ -3,7 +3,7 @@ import React from "react";
 import { useTranslation } from "react-i18next";
 import { FormUploadDragger } from "../../components/common/FormUpload";
 import { downloadFile } from "../../utils/utils";
-import { requestTimestamp } from "../../utils/timestamp";
+import { TimestampReplyError, requestTimestamp } from "../../utils/timestamp";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
 
@@ -20,7 +20,17 @@ const CertificateTimestampForm: React.FC = () => {
 
     const onFinish = async (values: CertificateTimestampFormData) => {
         await execute(async () => {
-            const reply = await requestTimestamp(values.inputFile, serverUrl);
+            let reply: Uint8Array;
+            try {
+                reply = await requestTimestamp(values.inputFile, serverUrl);
+            } catch (e) {
+                if (!(e instanceof TimestampReplyError)) throw e;
+                throw new Error(
+                    e.status === undefined
+                        ? t("certificateTimestamp.invalidReply")
+                        : t("certificateTimestamp.refused", { status: String(e.status) }),
+                );
+            }
             const filename = values.outputFile || `${values.fileName}.tsr`;
             downloadFile(reply, filename, "application/timestamp-reply");
             return t("certificateTimestamp.success", { filename });

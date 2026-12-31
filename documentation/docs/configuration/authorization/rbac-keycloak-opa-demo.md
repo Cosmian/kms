@@ -14,7 +14,7 @@ The stack is the Docker Compose project `deploy/rbac_rego` of the repository. Th
 - Docker Compose v2, `bash` 4 or later, `curl` and `jq`.
 - The `test_data` submodule: `git submodule update --init test_data`.
 - `keycloak.localhost` resolving to the loopback address. Most systems resolve any `*.localhost` name; otherwise add `127.0.0.1 keycloak.localhost` to `/etc/hosts`. The KMS container reaches Keycloak under the same name, so the `iss` claim of a token is identical for the host and for the KMS.
-- A KMS container image, built once from the repository root with `mise run build:docker --variant fips --load`.
+- A KMS container image, built once from the repository root with `mise run build:docker --variant fips --load` (needs Linux, or a Linux Nix builder). Set `KMS_IMAGE` in `.env` to the tag that `docker load` prints.
 
 ## Start the stack
 

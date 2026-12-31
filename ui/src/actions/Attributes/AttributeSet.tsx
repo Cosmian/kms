@@ -164,14 +164,14 @@ const AttributeSetForm: React.FC = () => {
                                 <Form.Item
                                     name="vendor_identification"
                                     label={t("attributeSet.vendorIdentification")}
-                                    rules={[{ required: true, message: t("attributeSet.vendorIdentification") }]}
+                                    rules={[{ required: true, message: t("attributeSet.pleaseEnterVendorIdentification") }]}
                                 >
                                     <Input data-testid="vendor-identification-input" />
                                 </Form.Item>
                                 <Form.Item
                                     name="vendor_attribute_name"
                                     label={t("attributeSet.vendorAttributeName")}
-                                    rules={[{ required: true, message: t("attributeSet.vendorAttributeName") }]}
+                                    rules={[{ required: true, message: t("attributeSet.pleaseEnterVendorAttributeName") }]}
                                 >
                                     <Input data-testid="vendor-attribute-name-input" />
                                 </Form.Item>

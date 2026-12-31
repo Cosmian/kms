@@ -89,21 +89,30 @@ fn cbom_property<'a>(page: &'a serde_json::Value, name: &str) -> Option<&'a str>
 }
 
 /// Offset of the next page, when the server reports one.
-fn next_cbom_offset(page: &serde_json::Value) -> Option<usize> {
-    cbom_property(page, "cosmian:cbom-next-offset")?
-        .parse()
-        .ok()
+fn next_cbom_offset(page: &serde_json::Value) -> Result<Option<usize>, KmsClientError> {
+    cbom_property(page, "cosmian:cbom-next-offset")
+        .map(|next| {
+            next.parse().map_err(|e| {
+                KmsClientError::Default(format!("CBOM pagination: invalid cursor {next}: {e}"))
+            })
+        })
+        .transpose()
 }
 
 /// Append the components of `page` to `merged` (algorithms are shared between pages) and
 /// recompute the `cosmian:cbom-*` counters over the merged assets.
-fn merge_cbom_page(merged: &mut serde_json::Value, mut page: serde_json::Value) {
+fn merge_cbom_page(
+    merged: &mut serde_json::Value,
+    mut page: serde_json::Value,
+) -> Result<(), KmsClientError> {
     let next = cbom_property(&page, "cosmian:cbom-next-offset").map(str::to_owned);
     let Some(components) = merged
         .get_mut("components")
         .and_then(serde_json::Value::as_array_mut)
     else {
-        return;
+        return Err(KmsClientError::Default(
+            "CBOM pagination: the server answer has no components".to_owned(),
+        ));
     };
     let bom_ref = |c: &serde_json::Value| c.get("bom-ref")?.as_str().map(str::to_owned);
     let mut seen: std::collections::HashSet<String> =
@@ -158,6 +167,7 @@ fn merge_cbom_page(merged: &mut serde_json::Value, mut page: serde_json::Value) 
     if let Some(slot) = merged.pointer_mut("/metadata/properties") {
         *slot = serde_json::Value::Array(properties);
     }
+    Ok(())
 }
 
 /// A struct implementing some of the 50+ operations a KMIP client should implement:
@@ -905,14 +915,17 @@ impl KmsClient {
     pub async fn cbom(&self, request: &CbomRequest) -> Result<serde_json::Value, KmsClientError> {
         let mut request = request.clone();
         let mut merged = self.cbom_page(&request).await?;
-        while let Some(next) = next_cbom_offset(&merged) {
+        while let Some(next) = next_cbom_offset(&merged)? {
             // a cursor that does not advance would loop forever
             if next <= request.offset {
-                break;
+                return Err(KmsClientError::Default(format!(
+                    "CBOM pagination: cursor {next} does not advance past {}",
+                    request.offset
+                )));
             }
             request.offset = next;
             let page = self.cbom_page(&request).await?;
-            merge_cbom_page(&mut merged, page);
+            merge_cbom_page(&mut merged, page)?;
         }
         Ok(merged)
     }
@@ -1317,9 +1330,9 @@ impl KmsClient {
     }
 
     /// Posts `request_message` as JSON TTLV to `/kmip/2_1`, whose responses keep the server's
-    /// enumeration names on every server since 5.0. `/kmip` JSON responses may use the KMIP
-    /// Profiles 2.1 names instead (`[kmip] json_spec_names`), which this client does not
-    /// decode.
+    /// enumeration names on every server since 5.0. `/kmip` JSON responses use the KMIP
+    /// Profiles 2.1 names by default (`[kmip] json_spec_names`, #1847), which this client does
+    /// not decode.
     pub async fn post_message(
         &self,
         request_message: &RequestMessage,
@@ -1392,7 +1405,7 @@ fn handle_error(
 mod cbom_tests {
     use serde_json::{Value, json};
 
-    use super::{merge_cbom_page, next_cbom_offset};
+    use super::{KmsClientError, merge_cbom_page, next_cbom_offset};
 
     fn asset(id: &str, safety: &str) -> Value {
         json!({"bom-ref": id, "cryptoProperties": {"assetType": "certificate"},
@@ -1408,14 +1421,18 @@ mod cbom_tests {
     }
 
     #[test]
-    fn pages_are_merged_without_duplicate_algorithms() {
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "the assertions check the merged page"
+    )]
+    fn pages_are_merged_without_duplicate_algorithms() -> Result<(), KmsClientError> {
         let alg =
             json!({"bom-ref": "alg-rsa-2048", "cryptoProperties": {"assetType": "algorithm"}});
         let mut merged = page(Some("2"), &[alg.clone(), asset("a", "vulnerable")]);
-        assert_eq!(next_cbom_offset(&merged), Some(2));
-        merge_cbom_page(&mut merged, page(None, &[alg, asset("b", "safe")]));
+        assert_eq!(next_cbom_offset(&merged)?, Some(2));
+        merge_cbom_page(&mut merged, page(None, &[alg, asset("b", "safe")]))?;
         assert_eq!(merged["components"].as_array().map(Vec::len), Some(3));
-        assert_eq!(next_cbom_offset(&merged), None);
+        assert_eq!(next_cbom_offset(&merged)?, None);
         let props = merged["metadata"]["properties"].to_string();
         assert!(
             props.contains("\"cosmian:cbom-assets\",\"value\":\"2\""),
@@ -1429,5 +1446,13 @@ mod cbom_tests {
             props.contains("\"cosmian:cbom-safe\",\"value\":\"1\""),
             "{props}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_pages_are_errors() {
+        next_cbom_offset(&page(Some("x"), &[])).unwrap_err();
+        let mut merged = json!({"metadata": {"properties": []}});
+        merge_cbom_page(&mut merged, page(None, &[])).unwrap_err();
     }
 }

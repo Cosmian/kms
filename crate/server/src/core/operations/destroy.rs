@@ -411,7 +411,7 @@ fn destroy_user_keys_of_master_key(
 }
 
 /// Like [`destroy_user_keys_of_master_key`], for the private key linked to a public key:
-/// a private key that cannot be read or is not a Covercrypt master key is skipped.
+/// a missing private key or one that is not a Covercrypt master key is skipped; a read error fails.
 #[cfg(feature = "non-fips")]
 async fn destroy_user_keys_of_linked_master_key(
     private_key_id: &str,
@@ -420,7 +420,7 @@ async fn destroy_user_keys_of_linked_master_key(
     user: &UserId,
     ids_to_skip: &HashSet<String>,
 ) -> KResult<()> {
-    if let Ok(Some(private_owm)) = kms.database.retrieve_object(private_key_id).await
+    if let Some(private_owm) = kms.database.retrieve_object(private_key_id).await?
         && let Ok(key_block) = private_owm.object().key_block()
         && key_block.key_format_type == KeyFormatType::CoverCryptSecretKey
     {

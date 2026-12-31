@@ -221,7 +221,7 @@ async fn test_cms_envelope_and_open() -> CosmianResult<()> {
 
     // Another key cannot open it, and nothing is written.
     let stranger = path("stranger.bin");
-    run_ckms_expect_error(
+    let err = run_ckms_expect_error(
         &conf,
         &[
             "cms",
@@ -234,6 +234,10 @@ async fn test_cms_envelope_and_open() -> CosmianResult<()> {
             &stranger,
         ],
     )?;
+    assert!(
+        err.contains("decryption_failed") || err.contains("Decryption failed"),
+        "{err}"
+    );
     assert!(!std::path::Path::new(&stranger).exists());
 
     // Two recipients with `--content-encryption-algorithm AES-128-CBC`: each key opens it.

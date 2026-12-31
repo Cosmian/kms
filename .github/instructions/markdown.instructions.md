@@ -26,7 +26,7 @@ applyTo: '**/*.md'
 - Instruction files must have valid YAML frontmatter with `name`, `description`, and `applyTo`.
 - Use fenced code blocks with language identifiers for all code examples.
 - Link to the code or configuration instead of copying inventories into agent instructions or `SKILL.md`. Use an on-demand skill reference only when it adds guidance the source cannot provide.
-- Sync rule 4.23: after changing `AGENTS.md`, `CONTRIBUTING.md`, `.github/copilot-instructions.md`, `.github/instructions/` or `.github/skills/`, run `mise run docs:check-ai`, then `/ai-docs-audit` on the changed files, and fix its confirmed findings.
+- Sync rule 4.23: after changing `AGENTS.md`, `CONTRIBUTING.md`, `.github/copilot-instructions.md`, `.github/instructions/` or `.github/skills/`, run `mise run docs:check-ai`, then `/ai-docs-audit` on the changed files, and apply the fixes the skill marks as safe to apply (Step 3); report `needs-human` items to the user.
 
 ## General formatting
 

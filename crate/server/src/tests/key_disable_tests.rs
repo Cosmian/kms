@@ -4,7 +4,9 @@
 use std::sync::Arc;
 
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::{ErrorReason, HashingAlgorithm, KeyWrapType, PaddingMethod, State},
+    kmip_0::kmip_types::{
+        CryptographicUsageMask, ErrorReason, HashingAlgorithm, KeyWrapType, PaddingMethod, State,
+    },
     kmip_2_1::{
         KmipOperation,
         extra::{
@@ -12,18 +14,21 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
             tagging::{EMPTY_TAGS, SYSTEM_TAG_DISABLED, VENDOR_ID_COSMIAN},
         },
         kmip_attributes::{Attribute, Attributes},
-        kmip_data_structures::KeyWrappingSpecification,
+        kmip_data_structures::{DerivationParameters, KeyWrappingSpecification},
         kmip_objects::ObjectType,
         kmip_operations::{
-            CreateSplitKey, Decrypt, Encrypt, Export, Get, GetAttributes, Import, JoinSplitKey,
-            Locate, MAC, SetAttribute, Sign,
+            Certify, CreateSplitKey, Decrypt, DeriveKey, Encrypt, Export, Get, GetAttributes,
+            Import, JoinSplitKey, Locate, MAC, SetAttribute, Sign,
         },
         kmip_types::{
-            CryptographicAlgorithm, CryptographicParameters, EncodingOption,
-            EncryptionKeyInformation, SplitKeyMethod, UniqueIdentifier, VendorAttribute,
-            VendorAttributeValue, WrappingMethod,
+            CertificateAttributes, CryptographicAlgorithm, CryptographicParameters,
+            DerivationMethod, EncodingOption, EncryptionKeyInformation, SplitKeyMethod,
+            UniqueIdentifier, VendorAttribute, VendorAttributeValue, WrappingMethod,
         },
-        requests::{create_rsa_key_pair_request, symmetric_key_create_request},
+        requests::{
+            create_derivation_object_request, create_rsa_key_pair_request,
+            symmetric_key_create_request,
+        },
     },
 };
 
@@ -535,6 +540,7 @@ async fn disable_reaches_another_instance_sharing_the_database() -> KResult<()> 
     // Warm the cache of instance A, then freeze the key through instance B.
     instance_a.encrypt(encrypt_request(&key), &owner).await?;
     set_disabled(&instance_b, &key, true, OWNER).await?;
+    // Outlast instance A's object-cache DEFAULT_REVALIDATION_INTERVAL (2 s) so it re-reads the state.
     tokio::time::sleep(std::time::Duration::from_millis(2_200)).await;
     assert!(is_disabled_error(
         &instance_a.encrypt(encrypt_request(&key), &owner).await
@@ -640,5 +646,87 @@ async fn disabled_key_cannot_be_rebuilt_from_its_shares_until_enabled() -> KResu
 
     set_disabled(&kms, &key, false, OWNER).await?;
     kms.join_split_key(join(), &owner).await?;
+    Ok(())
+}
+
+/// `DeriveKey` checks the kill-switch on its base key outside the shared retrieve path.
+#[tokio::test]
+async fn derive_key_refuses_a_disabled_base_key_until_enabled() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from(OWNER);
+    let base = kms
+        .create(
+            create_derivation_object_request(ObjectType::SymmetricKey)
+                .map_err(|e| KmsError::InvalidRequest(e.to_string()))?,
+            &owner,
+        )
+        .await?
+        .unique_identifier;
+    let derive = || {
+        DeriveKey::new_single_base(
+            ObjectType::SymmetricKey,
+            base.clone(),
+            DerivationMethod::HKDF,
+            DerivationParameters {
+                cryptographic_parameters: Some(CryptographicParameters {
+                    hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                    ..CryptographicParameters::default()
+                }),
+                initialization_vector: None,
+                derivation_data: Some(b"kill-switch info".to_vec().into()),
+                salt: Some(b"kill-switch salt".to_vec().into()),
+                iteration_count: None,
+            },
+            Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                cryptographic_length: Some(256),
+                cryptographic_usage_mask: Some(CryptographicUsageMask::Encrypt),
+                object_type: Some(ObjectType::SymmetricKey),
+                ..Attributes::default()
+            },
+        )
+    };
+
+    set_disabled(&kms, &base, true, OWNER).await?;
+    assert!(is_disabled_error(&kms.derive_key(derive(), &owner).await));
+
+    set_disabled(&kms, &base, false, OWNER).await?;
+    kms.derive_key(derive(), &owner).await?;
+    Ok(())
+}
+
+/// `Certify` over an existing disabled object is refused (it would overwrite the object and
+/// lift the disable), and the object stays disabled.
+#[tokio::test]
+async fn certify_over_a_disabled_object_is_refused() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from(OWNER);
+    let key = create_key(&kms, CryptographicAlgorithm::AES, &[]).await?;
+    set_disabled(&kms, &key, true, OWNER).await?;
+
+    let result = kms
+        .certify(
+            Certify {
+                attributes: Some(Attributes {
+                    unique_identifier: Some(key.clone()),
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::RSA),
+                    cryptographic_length: Some(2048),
+                    certificate_attributes: Some(Box::new(
+                        CertificateAttributes::parse_subject_line("CN=kill-switch certify")?,
+                    )),
+                    ..Attributes::default()
+                }),
+                ..Certify::default()
+            },
+            &owner,
+        )
+        .await;
+    assert!(is_disabled_error(&result), "{result:?}");
+    let owm = kms
+        .database
+        .retrieve_object(&key.to_string())
+        .await?
+        .ok_or_else(|| KmsError::ItemNotFound(key.to_string()))?;
+    assert!(owm.is_disabled());
     Ok(())
 }

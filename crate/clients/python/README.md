@@ -13,7 +13,10 @@ async def main():
     key = await client.create_symmetric_key(256, tags=["demo"])
     encrypted = await client.encrypt(b"secret", key)
     plaintext = await client.decrypt(
-        encrypted.data(), key, encrypted.iv_counter_nonce(), encrypted.authenticated_encryption_tag()
+        encrypted.data(),
+        key,
+        iv_counter_nonce=encrypted.iv_counter_nonce(),
+        authentication_encryption_tag=encrypted.authenticated_encryption_tag(),
     )
     assert plaintext == b"secret"
 

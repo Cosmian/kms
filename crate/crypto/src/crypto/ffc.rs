@@ -13,6 +13,7 @@ use cosmian_kmip::{
         },
     },
 };
+use cosmian_logger::debug;
 use openssl::{
     bn::BigNum,
     derive::Deriver,
@@ -35,6 +36,9 @@ use crate::{
 /// `common_attributes.cryptographic_length` bits of the identity.
 ///
 /// The caller validates the length; it is required here.
+///
+/// # Errors
+/// The length is missing or invalid, or OpenSSL fails to generate or encode the key.
 pub fn create_dsa_key_pair(identity: KeyPairIdentity<'_>) -> Result<KeyPair, CryptoError> {
     let bits = requested_bits(&identity, "DSA")?;
     let private_key = PKey::from_dsa(Dsa::generate(bits)?)?;
@@ -53,6 +57,9 @@ pub fn create_dsa_key_pair(identity: KeyPairIdentity<'_>) -> Result<KeyPair, Cry
 /// `common_attributes.cryptographic_length` bits of the identity: 2048 (group 14),
 /// 3072 (group 15) or 4096 (group 16). These safe-prime groups are approved by
 /// NIST SP 800-56A Rev. 3 Appendix D.
+///
+/// # Errors
+/// The length is missing or not one of these groups, or OpenSSL fails to generate the key.
 pub fn create_dh_key_pair(identity: KeyPairIdentity<'_>) -> Result<KeyPair, CryptoError> {
     let prime = match requested_bits(&identity, "DH")? {
         2048 => BigNum::get_rfc3526_prime_2048()?,
@@ -129,6 +136,9 @@ fn check_dsa_digest_length(
 
 /// Sign the Data (hashed with [`dsa_digest`]) or the Digested Data of `request` with a DSA
 /// private key. The signature is the DER `Dss-Sig-Value` of RFC 3279 §2.2.2.
+///
+/// # Errors
+/// Unsupported or contradictory parameters, a digest of the wrong length, or an OpenSSL failure.
 pub fn dsa_sign(request: &Sign, private_key: &PKey<Private>) -> Result<Vec<u8>, CryptoError> {
     let no_parameters = CryptographicParameters::default();
     let params = request
@@ -151,6 +161,9 @@ pub fn dsa_sign(request: &Sign, private_key: &PKey<Private>) -> Result<Vec<u8>, 
 
 /// Verify a DSA `signature` of `data` (a digest when `is_digested`). A malformed signature is
 /// `Invalid`, not an error.
+///
+/// # Errors
+/// Unsupported or contradictory parameters, or a digest of the wrong length.
 pub fn dsa_verify(
     verification_key: &PKey<Public>,
     data: &[u8],
@@ -163,11 +176,17 @@ pub fn dsa_verify(
         check_dsa_digest_length(crypto_params, digest, data.len())?;
         let mut ctx = PkeyCtx::new(verification_key)?;
         ctx.verify_init()?;
-        ctx.verify(data, signature).unwrap_or(false)
+        ctx.verify(data, signature).unwrap_or_else(|e| {
+            debug!("DSA verify: {e}");
+            false
+        })
     } else {
         Verifier::new(digest, verification_key)?
             .verify_oneshot(signature, data)
-            .unwrap_or(false)
+            .unwrap_or_else(|e| {
+                debug!("DSA verify: {e}");
+                false
+            })
     };
     Ok(if valid {
         ValidityIndicator::Valid

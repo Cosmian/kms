@@ -134,6 +134,15 @@ impl actix_web::error::ResponseError for KmsError {
     }
 }
 
+/// Build flavour reported by `/version` and `/server-info`.
+#[cfg(feature = "non-fips")]
+const FLAVOUR: &str = "non-FIPS";
+/// Build flavour reported by `/version` and `/server-info`.
+#[cfg(not(feature = "non-fips"))]
+const FLAVOUR: &str = "FIPS";
+/// Whether this build runs in FIPS mode.
+const FIPS_MODE: bool = cfg!(not(feature = "non-fips"));
+
 /// Get the KMS version. The route is public: it reports the FIPS flavour (a documented property)
 /// but not the OpenSSL build string.
 ///
@@ -141,15 +150,7 @@ impl actix_web::error::ResponseError for KmsError {
 /// when it is served from another origin.
 pub(crate) async fn get_version(req: HttpRequest, kms: Data<KMS>) -> KResult<Json<String>> {
     info!("GET /version {}", kms.get_user(&req));
-    Ok(Json(format!(
-        "{} ({})",
-        crate_version!().to_owned(),
-        if cfg!(feature = "non-fips") {
-            "non-FIPS"
-        } else {
-            "FIPS"
-        }
-    )))
+    Ok(Json(format!("{} ({FLAVOUR})", crate_version!())))
 }
 
 #[derive(Serialize)]
@@ -228,20 +229,14 @@ pub(crate) async fn reload_hsm_config(
 #[get("/server-info")]
 pub(crate) async fn get_server_info(req: HttpRequest, kms: Data<KMS>) -> KResult<Json<ServerInfo>> {
     info!("GET /server-info {}", kms.get_user(&req));
-    let fips_mode = !cfg!(feature = "non-fips");
     let hsm_instances = hsm_instance_statuses(&kms.hsm_runtime().instances);
     Ok(Json(ServerInfo {
         version: format!(
-            "{} ({}-{})",
-            crate_version!().to_owned(),
+            "{} ({}-{FLAVOUR})",
+            crate_version!(),
             openssl::version::version(),
-            if cfg!(feature = "non-fips") {
-                "non-FIPS"
-            } else {
-                "FIPS"
-            }
         ),
-        fips_mode,
+        fips_mode: FIPS_MODE,
         hsm_instances,
         default_username: kms.params.default_username.clone(),
     }))

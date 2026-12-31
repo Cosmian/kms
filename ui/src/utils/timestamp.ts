@@ -4,6 +4,16 @@ import { stripHtml } from "./utils";
 const SHA256_ALGORITHM_ID = [0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00];
 
 /** A DER INTEGER is signed and minimal: force the top bit to 0 and the first byte to non-zero. */
+/** A time-stamp reply that was refused (`status` set) or cannot be used; the UI translates it. */
+export class TimestampReplyError extends Error {
+    constructor(
+        message: string,
+        readonly status?: number,
+    ) {
+        super(message);
+    }
+}
+
 const derPositiveNonce = (nonce: Uint8Array): Uint8Array => {
     const positive = Uint8Array.from(nonce);
     positive[0] = (positive[0] & 0x7f) | 0x01;
@@ -53,14 +63,14 @@ export const buildTimestampRequest = (imprint: Uint8Array, nonce: Uint8Array): U
 /** The end offset of the DER element of tag `tag` at `pos`, and where its content starts. */
 const readHeader = (der: Uint8Array, pos: number, tag: number): { start: number; end: number } => {
     if (der[pos] !== tag) {
-        throw new Error("Malformed time-stamp response");
+        throw new TimestampReplyError("Malformed time-stamp response");
     }
     let length = der[pos + 1];
     let start = pos + 2;
     if (length & 0x80) {
         const count = length & 0x7f;
         if (count === 0 || count > 4) {
-            throw new Error("Malformed time-stamp response");
+            throw new TimestampReplyError("Malformed time-stamp response");
         }
         length = 0;
         for (let i = 0; i < count; i++) {
@@ -69,7 +79,7 @@ const readHeader = (der: Uint8Array, pos: number, tag: number): { start: number;
         start = pos + 2 + count;
     }
     if (start + length > der.length) {
-        throw new Error("Truncated time-stamp response");
+        throw new TimestampReplyError("Truncated time-stamp response");
     }
     return { start, end: start + length };
 };
@@ -80,7 +90,7 @@ export const timestampResponseStatus = (der: Uint8Array): number => {
     const statusInfo = readHeader(der, response.start, 0x30);
     const status = readHeader(der, statusInfo.start, 0x02);
     if (status.end - status.start !== 1) {
-        throw new Error("Malformed time-stamp response");
+        throw new TimestampReplyError("Malformed time-stamp response");
     }
     return der[status.start];
 };
@@ -102,12 +112,12 @@ export const requestTimestamp = async (data: Uint8Array, serverUrl: string): Pro
     const reply = new Uint8Array(await response.arrayBuffer());
     const status = timestampResponseStatus(reply);
     if (status > 1) {
-        throw new Error(`The time-stamp request was refused (status ${status})`);
+        throw new TimestampReplyError(`The time-stamp request was refused (status ${status})`, status);
     }
     // Sanity check only (RFC 3161 §2.4.2): the token must echo our imprint and nonce. The
     // signature is NOT verified here; use `ckms tsp verify` or `openssl ts -verify` for that.
     if (!containsBytes(reply, imprint) || !containsBytes(reply, derPositiveNonce(nonce))) {
-        throw new Error("The time-stamp reply does not match the request (imprint or nonce)");
+        throw new TimestampReplyError("The time-stamp reply does not match the request (imprint or nonce)");
     }
     return reply;
 };

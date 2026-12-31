@@ -49,8 +49,9 @@ pub enum SignatureScheme {
 ///    `PKCS1v15` gives RSASSA-PKCS1-v1_5, any other padding is `BadCryptographicParameters`.
 ///    The hash is the Hashing Algorithm, else inferred from the digest length, else SHA-256.
 /// 3. EC, no Digital Signature Algorithm: ECDSA with the Hashing Algorithm, else SHA-256.
-/// 4. An explicit hash whose output length differs from the digest length is
-///    `BadCryptographicParameters`.
+/// 4. RSA: a hash fixed by the Digital Signature Algorithm or the Hashing Algorithm must match
+///    the digest length. ECDSA: only an explicit Hashing Algorithm is checked (FIPS 186-5
+///    truncates the digest). A mismatch is `BadCryptographicParameters`.
 ///
 /// # Errors
 /// `BadCryptographicParameters` for contradictory parameters, `NotSupported` for an

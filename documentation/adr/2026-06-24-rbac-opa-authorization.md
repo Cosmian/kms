@@ -126,7 +126,7 @@ The repository ships a reference policy implementing five standard roles:
 | `SuperAdmin` | Global (cross-domain) | All operations | ANSI/INCITS 359-2004 §4.2 |
 | `DomainAdmin` | Own domain | All operations | ANSI/INCITS 359-2004 §4.2 |
 | `CryptoOfficer` | Own domain | Key lifecycle: `create`, `create_key_pair`, `import`, `get`, `export`, `locate`, `get_attributes`, `set_attribute`, `modify_attribute`, `delete_attribute`, `add_attribute`, `activate`, `revoke`, `archive`, `recover`, `destroy`, `rekey`, `rekey_key_pair` | FIPS 140-3 §7.4; NIST SP 800-57 Part 2 §4.3 |
-| `Auditor` | Own domain | Read-only metadata: `locate`, `get_attributes`, `list_access`, `query_access`, `mac_verify` (no `get`: an Auditor cannot read key material) | NIST SP 800-57 Part 2 §4.3; NIST SP 800-53 AU-9 |
+| `Auditor` | Own domain | Read-only metadata: `locate`, `get_attributes` (no `get`: an Auditor cannot read key material; no `mac`, which the KMS sends for both MAC and MACVerify) | NIST SP 800-57 Part 2 §4.3; NIST SP 800-53 AU-9 |
 | `User` | Own domain | Crypto-use only: `encrypt`, `decrypt`, `sign`, `signature_verify`, `mac`, `mac_verify`, `derive_key`, `locate`, `get_attributes` | FIPS 140-3 §7.4; PKCS#11 v3.0 |
 
 Owners always have full access to their objects, regardless of role. The domain-scoped roles (every role except `SuperAdmin`) also require the caller's domain and the object's domain to be non-empty and equal, so a caller without a domain, or an object without one, never matches them.
