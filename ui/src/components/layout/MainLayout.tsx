@@ -1,5 +1,5 @@
 import { Alert, Layout, Spin } from "antd";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../contexts/useAuth";
@@ -18,7 +18,7 @@ import Footer, { type HsmInstanceStatus } from "./Footer";
 import Header from "./Header";
 import HeaderActions from "./HeaderActions";
 import QuickJump from "./QuickJump";
-import Sidebar from "./Sidebar";
+import Sidebar, { type SidebarOpenRequest } from "./Sidebar";
 import SidebarModulesDrawer from "./SidebarModulesDrawer";
 import UiTour, { type TourStepId } from "./UiTour";
 import type { LayoutOutletContext } from "./NonFipsRoute";
@@ -57,7 +57,8 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
     const [tourStepId, setTourStepId] = useState<TourStepId>("welcome");
     const [accessRefreshKey, setAccessRefreshKey] = useState(0);
     const [legacyUi, setLegacyUi] = useState<boolean>(() => loadLegacyUiMode());
-    const [legacyOpenKeys, setLegacyOpenKeys] = useState<string[]>([]);
+    const [legacyOpenRequest, setLegacyOpenRequest] = useState<SidebarOpenRequest | null>(null);
+    const [compactOverlayOpen, setCompactOverlayOpen] = useState(false);
     const [visibleModules, setVisibleModules] = useState<string[]>(() => loadVisibleSidebarModules());
     const [sidebarModulesOpen, setSidebarModulesOpen] = useState(false);
     const [modulesReturnFocusEl, setModulesReturnFocusEl] = useState<HTMLElement | null>(null);
@@ -200,35 +201,60 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
         setSidebarModulesOpen(true);
     }, []);
 
+    const latestToggleCtxRef = useRef({
+        legacyUi,
+        pathname: location.pathname,
+        search: location.search,
+        isFips,
+        features,
+        enableCovercrypt: branding.enableCovercrypt,
+        pqcLabel: branding.pqcLabel,
+    });
+    latestToggleCtxRef.current = {
+        legacyUi,
+        pathname: location.pathname,
+        search: location.search,
+        isFips,
+        features,
+        enableCovercrypt: branding.enableCovercrypt,
+        pqcLabel: branding.pqcLabel,
+    };
+
     const handleToggleLegacyUi = useCallback(() => {
-        const nextLegacy = !legacyUi;
+        const ctx = latestToggleCtxRef.current;
+        const nextLegacy = !ctx.legacyUi;
         saveLegacyUiMode(nextLegacy);
         setLegacyUi(nextLegacy);
         if (nextLegacy) {
             const legacyItems = getLegacyMenuItems(
                 getMenuItems({
-                    enableCovercrypt: branding.enableCovercrypt,
-                    pqcLabel: branding.pqcLabel,
-                    isFips,
-                    features,
+                    enableCovercrypt: ctx.enableCovercrypt,
+                    pqcLabel: ctx.pqcLabel,
+                    isFips: ctx.isFips,
+                    features: ctx.features,
                 }),
             );
-            const target = resolveLegacyUiTarget(location.pathname, location.search, {
-                isFips,
+            const target = resolveLegacyUiTarget(ctx.pathname, ctx.search, {
+                isFips: ctx.isFips,
                 legacyMenuItems: legacyItems,
             });
-            setLegacyOpenKeys(target.openKeys);
-            if (target.path !== `${location.pathname}${location.search}`) {
+            const targetKey = target.path.replace(/^\/+/, "").split("?")[0] || "locate";
+            setLegacyOpenRequest((prev) => ({
+                id: (prev?.id ?? 0) + 1,
+                keys: target.openKeys,
+                targetKey,
+            }));
+            if (target.path !== `${ctx.pathname}${ctx.search}`) {
                 void navigate(target.path);
             }
         } else {
-            setLegacyOpenKeys([]);
-            const modernPath = resolveModernUiTarget(location.pathname, location.search);
-            if (modernPath !== `${location.pathname}${location.search}`) {
+            setLegacyOpenRequest(null);
+            const modernPath = resolveModernUiTarget(ctx.pathname, ctx.search);
+            if (modernPath !== `${ctx.pathname}${ctx.search}`) {
                 void navigate(modernPath);
             }
         }
-    }, [branding.enableCovercrypt, branding.pqcLabel, features, isFips, legacyUi, location.pathname, location.search, navigate]);
+    }, [navigate]);
 
     const hasUserMenu = SESSION_AUTH_METHODS.has(authMethod) || Boolean(currentUser) || Boolean(onCertLogout);
     const hasHsm = (serverInfo?.hsm_instances?.length ?? 0) > 0;
@@ -276,9 +302,10 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                     hasCreateAccess={hasCreateAccess}
                     legacyUi={legacyUi}
                     visibleModules={visibleModules}
-                    externalOpenKeys={legacyOpenKeys}
+                    externalOpenRequest={legacyOpenRequest}
+                    onCompactOverlayChange={setCompactOverlayOpen}
                 />
-                <Layout id="main-center" className="flex min-w-0 flex-col overflow-hidden">
+                <Layout id="main-center" inert={compactOverlayOpen || undefined} className="flex min-w-0 flex-col overflow-hidden">
                     <Layout.Content id="main-content" className="min-w-0 flex-grow overflow-auto p-2 sm:p-4">
                         {import.meta.env.VITE_DEV_MODE === "true" && (
                             // antd resets the Alert margin, so the spacing lives on a wrapper.

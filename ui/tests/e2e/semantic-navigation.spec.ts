@@ -146,12 +146,37 @@ test.describe("Semantic OOUX sidebar, module customization, and Legacy UI bridge
         await expect(page.locator(".ant-tour")).toContainText(/switch to the new UI/i);
         await page.keyboard.press("Escape");
 
-        // Switch back to New UI -> returns to /ui/create-import?tab=import&family=certificate and focuses Preferences!
+        // Navigating to another Legacy UI submenu (e.g. Symmetric > Keys > Create) keeps that submenu open (W1).
+        await page.getByTestId("menu-sym").click();
+        await page.getByTestId("menu-sym/keys").click();
+        await page.getByTestId("menu-sym/keys/create").click();
+        await expect(page).toHaveURL(/\/ui\/sym\/keys\/create$/);
+        await expect(page.getByTestId("menu-sym/keys/create")).toBeVisible();
+        await expect(page.getByTestId("menu-certificates/certs/import")).toBeHidden();
+
+        // Switch back to New UI -> returns to /ui/create-import?tab=create&family=sym and focuses Preferences!
         await page.getByTestId("preferences-menu-trigger").click();
         await expect(page.getByTestId("preferences-popover")).toBeVisible();
         await page.getByTestId("legacy-ui-toggle-btn").click();
-        await expect(page).toHaveURL(/\/ui\/create-import\?tab=import&family=certificate$/);
+        await expect(page).toHaveURL(/\/ui\/create-import\?tab=create&family=sym$/);
         await expect(page.getByTestId("preferences-menu-trigger")).toBeFocused();
+        await expect(page.getByTestId("menu-group-objects")).toBeVisible();
+
+        // MAC Verify round-trips cleanly between New UI and Legacy UI in both directions (W4, W5).
+        await gotoAndWait(page, "/ui/crypto-studio?verb=mac");
+        await page.getByTestId("studio-mac-verify").click();
+        await page.getByTestId("preferences-menu-trigger").click();
+        await page.getByTestId("legacy-ui-toggle-btn").click();
+        await expect(page).toHaveURL(/\/ui\/mac\/verify$/);
+        await page.getByTestId("preferences-menu-trigger").click();
+        await page.getByTestId("legacy-ui-toggle-btn").click();
+        await expect(page).toHaveURL(/\/ui\/crypto-studio\?verb=mac&mode=verify$/);
+        await page.getByTestId("preferences-menu-trigger").click();
+        await page.getByTestId("legacy-ui-toggle-btn").click();
+        await expect(page).toHaveURL(/\/ui\/mac\/verify$/);
+        // Leave in New UI
+        await page.getByTestId("preferences-menu-trigger").click();
+        await page.getByTestId("legacy-ui-toggle-btn").click();
         await expect(page.getByTestId("menu-group-objects")).toBeVisible();
     });
 
@@ -189,9 +214,37 @@ test.describe("Semantic OOUX sidebar, module customization, and Legacy UI bridge
         await page.setViewportSize({ width: 320, height: 256 });
         await expect(page.locator(".ant-layout-sider-collapsed")).toBeVisible();
 
-        // Opening the sidebar at 320x800 overlays the page instead of shrinking #main-content, and closes on navigation.
+        // Opening the sidebar at 320x800 via keyboard only (W3): trigger is a real button, Tab stays inside the overlay, and Escape closes & restores focus.
         await page.setViewportSize({ width: 320, height: 800 });
-        await page.locator(".ant-layout-sider-trigger").click();
+        const triggerBtn = page.getByTestId("sidebar-collapse-trigger");
+        await expect(triggerBtn).toHaveAttribute("aria-expanded", "false");
+        await expect(triggerBtn).toHaveAttribute("aria-label", "Expand sidebar");
+        await triggerBtn.focus();
+        await expect(triggerBtn).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(triggerBtn).toHaveAttribute("aria-expanded", "true");
+        await expect(triggerBtn).toHaveAttribute("aria-label", "Collapse sidebar");
+        await expect(page.getByTestId("sidebar-compact-backdrop")).toBeVisible();
+        await expect(page.locator("#main-center")).toHaveAttribute("inert", "");
+
+        for (let step = 0; step < 18; step += 1) {
+            await page.keyboard.press("Tab");
+            const leakedToMainOrFooter = await page.evaluate(() => {
+                const active = document.activeElement;
+                const main = document.getElementById("main-content");
+                const footer = document.querySelector("footer");
+                return Boolean((main && main.contains(active)) || (footer && footer.contains(active)));
+            });
+            expect(leakedToMainOrFooter).toBe(false);
+        }
+
+        await page.keyboard.press("Escape");
+        await expect(triggerBtn).toHaveAttribute("aria-expanded", "false");
+        await expect(page.getByTestId("sidebar-compact-backdrop")).toHaveCount(0);
+        await expect(triggerBtn).toBeFocused();
+
+        // Clicking a menu item in the compact overlay navigates and closes the overlay without shrinking #main-content.
+        await triggerBtn.click();
         await expect(page.getByTestId("sidebar-compact-backdrop")).toBeVisible();
         const mainWidthDuringOverlay = await page.evaluate(
             () => document.getElementById("main-content")?.getBoundingClientRect().width ?? 0,
@@ -199,6 +252,12 @@ test.describe("Semantic OOUX sidebar, module customization, and Legacy UI bridge
         expect(mainWidthDuringOverlay).toBeGreaterThanOrEqual(240);
         await page.getByTestId("menu-create-import").click();
         await expect(page.locator(".ant-layout-sider-collapsed")).toBeVisible();
+        await expect(page.locator("#main-center")).not.toHaveAttribute("inert");
+        await expect(page.getByTestId("create-import-page")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+
+        // Ensure at least one owned key exists before checking /ui/access-rights/owned at 320 px (W6).
+        await page.getByTestId("submit-btn").click();
+        await expect(page.getByTestId("response-output")).toBeVisible({ timeout: UI_READY_TIMEOUT });
 
         const routesToCheck = [
             "/ui/locate",
@@ -209,6 +268,7 @@ test.describe("Semantic OOUX sidebar, module customization, and Legacy UI bridge
             "/ui/server-health",
             "/ui/events",
             "/ui/azure/import-kek",
+            "/ui/access-rights/owned",
             "/ui/access-rights/obtained",
             "/ui/certificates/certs/expiry",
             "/ui/secret-data/create",
@@ -230,6 +290,12 @@ test.describe("Semantic OOUX sidebar, module customization, and Legacy UI bridge
             } else if (path === "/ui/inventory") {
                 await page.getByTestId("submit-btn").click();
                 await expect(page.getByTestId("inventory-count-total")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+            } else if (path === "/ui/access-rights/owned") {
+                await expect(page.locator(".ant-table-tbody tr.ant-table-row").first()).toBeVisible({
+                    timeout: UI_READY_TIMEOUT,
+                });
+            } else if (path === "/ui/secret-data/create") {
+                await expect(page.locator("#main-content")).toContainText("Once this date has passed, the object is Deactivated");
             }
 
             await expect

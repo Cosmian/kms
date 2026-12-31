@@ -90,7 +90,7 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                 container?.querySelector<HTMLElement>("input:checked") ??
                 container?.querySelector<HTMLElement>('input:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])');
             if (target) {
-                target.focus();
+                target.focus({ preventScroll: true });
                 if (document.activeElement === target) return;
             }
             if (++attempts < 10) {
@@ -103,7 +103,7 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
 
     const closePreferences = () => {
         setPrefsOpen(false);
-        prefsTriggerRef.current?.focus();
+        prefsTriggerRef.current?.focus({ preventScroll: true });
     };
 
     const isSessionAuth = SESSION_AUTH_METHODS.has(authMethod);
@@ -209,7 +209,7 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                                 setPrefsOpen(false);
                                 onToggleLegacyUi();
                                 setTimeout(() => {
-                                    prefsTriggerRef.current?.focus();
+                                    prefsTriggerRef.current?.focus({ preventScroll: true });
                                 }, 30);
                             }}
                             data-testid="legacy-ui-toggle-btn"
@@ -405,7 +405,7 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                       onClick: () => {
                           onToggleLegacyUi();
                           setTimeout(() => {
-                              overflowTriggerRef.current?.focus();
+                              overflowTriggerRef.current?.focus({ preventScroll: true });
                           }, 30);
                       },
                   },
@@ -439,10 +439,12 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                     trigger="click"
                     placement="bottomRight"
                     arrow={false}
+                    transitionName=""
+                    destroyOnHidden
                     open={prefsOpen}
                     onOpenChange={setPrefsOpen}
                 >
-                    <Tooltip title={prefsOpen ? undefined : t("header.preferences")}>
+                    <Tooltip title={t("header.preferences")} open={prefsOpen ? false : undefined}>
                         <Button
                             ref={prefsTriggerRef}
                             type="text"

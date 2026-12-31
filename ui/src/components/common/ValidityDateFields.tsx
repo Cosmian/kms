@@ -10,7 +10,7 @@ const ValidityDateFields: React.FC = () => {
             <Form.Item name="activationDate" label={t("validityDates.activationDate")} extra={t("validityDates.activationDateHelp")}>
                 <DatePicker showTime className="w-[260px] max-w-full" data-testid="activation-date" />
             </Form.Item>
-            <Form.Item name="deactivationDate" label={t("validityDates.deactivationDate")} extra={t("validityDates.activationDateHelp")}>
+            <Form.Item name="deactivationDate" label={t("validityDates.deactivationDate")} extra={t("validityDates.deactivationDateHelp")}>
                 <DatePicker showTime className="w-[260px] max-w-full" data-testid="deactivation-date" />
             </Form.Item>
         </>

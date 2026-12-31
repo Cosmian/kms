@@ -1,5 +1,6 @@
+import { LeftOutlined, RightOutlined } from "@ant-design/icons";
 import { Layout, Menu, MenuProps } from "antd";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useBranding } from "../../contexts/useBranding";
@@ -15,6 +16,12 @@ interface LevelKeysProps {
     children?: LevelKeysProps[];
 }
 
+export interface SidebarOpenRequest {
+    id: number;
+    keys: readonly string[];
+    targetKey: string;
+}
+
 interface SidebarProps {
     isFips?: boolean;
     isDarkMode?: boolean;
@@ -22,11 +29,13 @@ interface SidebarProps {
     hasCreateAccess?: boolean;
     legacyUi?: boolean;
     visibleModules?: readonly string[];
-    externalOpenKeys?: readonly string[];
+    externalOpenRequest?: SidebarOpenRequest | null;
+    onCompactOverlayChange?: (open: boolean) => void;
 }
 
 const NARROW_COLLAPSE_WIDTH = 768;
 const COMPACT_SIDER_WIDTH = 640;
+const OVERLAY_TABBABLE_SELECTOR = 'button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 const Sidebar: React.FC<SidebarProps> = ({
     isFips = false,
@@ -35,16 +44,19 @@ const Sidebar: React.FC<SidebarProps> = ({
     hasCreateAccess = true,
     legacyUi = false,
     visibleModules = DEFAULT_VISIBLE_MODULES,
-    externalOpenKeys,
+    externalOpenRequest,
+    onCompactOverlayChange,
 }) => {
     const [viewportWidth, setViewportWidth] = useState<number>(() => (typeof window !== "undefined" ? window.innerWidth : 1024));
     const [collapsed, setCollapsed] = useState<boolean>(() => typeof window !== "undefined" && window.innerWidth < NARROW_COLLAPSE_WIDTH);
     const wasNarrowRef = useRef<boolean>(typeof window !== "undefined" && window.innerWidth < NARROW_COLLAPSE_WIDTH);
+    const triggerBtnRef = useRef<HTMLButtonElement>(null);
     const navigate = useNavigate();
     const location = useLocation();
     const [stateOpenKeys, setStateOpenKeys] = useState<string[]>([]);
     const branding = useBranding();
     const { t } = useTranslation("menu");
+    const { t: tLayout } = useTranslation("layout");
 
     useEffect(() => {
         const syncViewport = () => {
@@ -67,17 +79,18 @@ const Sidebar: React.FC<SidebarProps> = ({
 
     const selectedKey = location.pathname.replace(/^\/+/, "") || "locate";
 
+    // Apply externalOpenRequest ONCE per Legacy UI switch so later navigations keep user submenu choices (W1, V8).
     useEffect(() => {
-        if (!externalOpenKeys || externalOpenKeys.length === 0) return;
-        setStateOpenKeys([...externalOpenKeys]);
+        if (!externalOpenRequest || externalOpenRequest.keys.length === 0) return;
+        setStateOpenKeys([...externalOpenRequest.keys]);
+        const targetKey = externalOpenRequest.targetKey || "locate";
         let cancelled = false;
         let attempts = 0;
         const tryScroll = () => {
             if (cancelled) return;
             const siderEl = document.querySelector<HTMLElement>('[data-testid="main-sidebar"]');
-            const target = siderEl?.querySelector<HTMLElement>(`[data-testid="menu-${CSS.escape(selectedKey)}"]`);
+            const target = siderEl?.querySelector<HTMLElement>(`[data-testid="menu-${CSS.escape(targetKey)}"]`);
             if (target && target.getBoundingClientRect().height > 0) {
-                // Wait one more short beat if submenu expand transition is still growing
                 if (attempts < 8) {
                     attempts += 1;
                     setTimeout(tryScroll, 45);
@@ -95,7 +108,7 @@ const Sidebar: React.FC<SidebarProps> = ({
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [externalOpenKeys, selectedKey]);
+    }, [externalOpenRequest]);
 
     const menuItems = useMemo(
         () => getMenuItems({ enableCovercrypt: branding.enableCovercrypt, pqcLabel: branding.pqcLabel, isFips, features }),
@@ -221,6 +234,65 @@ const Sidebar: React.FC<SidebarProps> = ({
     const collapsedWidth = isCompactViewport ? 48 : 80;
     const isCompactOverlayOpen = isCompactViewport && !collapsed;
 
+    useLayoutEffect(() => {
+        onCompactOverlayChange?.(isCompactOverlayOpen);
+        return () => onCompactOverlayChange?.(false);
+    }, [isCompactOverlayOpen, onCompactOverlayChange]);
+
+    // Trap Tab focus inside the compact overlay and close on Escape returning focus to the trigger button (W3).
+    useEffect(() => {
+        if (!isCompactOverlayOpen) return;
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === "Escape" && !event.defaultPrevented) {
+                event.preventDefault();
+                event.stopPropagation();
+                setCollapsed(true);
+                requestAnimationFrame(() => {
+                    triggerBtnRef.current?.focus({ preventScroll: true });
+                });
+                return;
+            }
+            if (event.key === "Tab") {
+                const siderEl = document.querySelector<HTMLElement>('[data-testid="main-sidebar"]');
+                if (!siderEl) return;
+                const tabbables = Array.from(siderEl.querySelectorAll<HTMLElement>(OVERLAY_TABBABLE_SELECTOR));
+                if (tabbables.length === 0) return;
+                const first = tabbables[0];
+                const last = tabbables[tabbables.length - 1];
+                const active = document.activeElement as HTMLElement | null;
+                if (event.shiftKey) {
+                    if (!active || active === first || !siderEl.contains(active)) {
+                        event.preventDefault();
+                        last.focus();
+                    }
+                } else if (!active || active === last || !siderEl.contains(active)) {
+                    event.preventDefault();
+                    first.focus();
+                }
+            }
+        };
+        window.addEventListener("keydown", onKeyDown, true);
+        return () => window.removeEventListener("keydown", onKeyDown, true);
+    }, [isCompactOverlayOpen]);
+
+    const triggerLabel = collapsed ? tLayout("header.expandSidebar") : tLayout("header.collapseSidebar");
+    const customTrigger = (
+        <button
+            ref={triggerBtnRef}
+            type="button"
+            aria-label={triggerLabel}
+            aria-expanded={!collapsed}
+            data-testid="sidebar-collapse-trigger"
+            onClick={(e) => {
+                e.stopPropagation();
+                setCollapsed((prev) => !prev);
+            }}
+            className="flex h-full w-full cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-inherit"
+        >
+            {collapsed ? <RightOutlined aria-hidden="true" /> : <LeftOutlined aria-hidden="true" />}
+        </button>
+    );
+
     return (
         <>
             {/* Keep the 48 px rail space reserved so opening the compact menu overlays the page instead of crushing it */}
@@ -238,6 +310,7 @@ const Sidebar: React.FC<SidebarProps> = ({
             <Sider
                 collapsible
                 collapsed={collapsed}
+                trigger={customTrigger}
                 onCollapse={(val) => {
                     setCollapsed(val);
                 }}

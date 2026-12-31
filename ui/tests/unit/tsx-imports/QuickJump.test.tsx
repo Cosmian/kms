@@ -231,5 +231,9 @@ describe("QuickJump", () => {
         expect(await firstOptionKey("key")).toBe("create-import");
         expect(await firstOptionKey("aes")).toBe("create-import");
         expect(await firstOptionKey("rsa")).toBe("create-import");
+
+        // "create certificate" finds Certify instead of Create / Import (which only imports certificates).
+        expect(await firstOptionKey("create certificate")).toBe("certificates/certs/certify");
+        expect(screen.queryByTestId("quick-jump-option-create-import")).not.toBeInTheDocument();
     });
 });

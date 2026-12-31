@@ -32,7 +32,9 @@
         "coNotAssigned": "暗号責任者ではない",
         "customizeSidebar": "サイドバーをカスタマイズ…",
         "goBackToLegacyUi": "従来の UI に戻す",
-        "switchToNewUi": "新しい UI に切り替え"
+        "switchToNewUi": "新しい UI に切り替え",
+        "expandSidebar": "サイドバーを展開",
+        "collapseSidebar": "サイドバーを折りたたむ"
     },
     "main": {
         "devUnrestricted": "DEV 無制限モードで実行中",

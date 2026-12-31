@@ -63,7 +63,7 @@ const ObjectsOwnedList: React.FC = () => {
 
     return (
         <div className="p-6">
-            <div className="flex justify-between items-center mb-6">
+            <div className="flex flex-wrap justify-between items-center gap-2 mb-6">
                 <h1 className="text-2xl font-bold">{t("objectsOwned.title")}</h1>
                 <Button type="primary" onClick={fetchOwnedObjects} loading={isLoading} className="bg-black-500 hover:bg-blue-700 border-0">
                     {t("objectsOwned.refresh")}
@@ -81,9 +81,11 @@ const ObjectsOwnedList: React.FC = () => {
                         columns={columns}
                         rowKey="object_id"
                         loading={isLoading}
+                        scroll={{ x: "max-content" }}
                         pagination={{
                             defaultPageSize: 50,
                             showSizeChanger: true,
+                            responsive: true,
                             pageSizeOptions: [50, 100, 500, 1000],
                         }}
                         className="border rounded"

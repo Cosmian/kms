@@ -11,9 +11,14 @@ const UNIFIED_ONLY_MENU_KEYS = new Set(["create-import", "crypto-studio"]);
  * when the user clicks "Go back to legacy UI" from Crypto Studio.
  */
 let activeStudioFamilyHint: CryptoFamily | undefined;
+let activeStudioMacModeHint: "compute" | "verify" | undefined;
 
 export function setActiveStudioFamilyHint(family: CryptoFamily | undefined): void {
     activeStudioFamilyHint = family;
+}
+
+export function setActiveStudioMacModeHint(mode: "compute" | "verify" | undefined): void {
+    activeStudioMacModeHint = mode;
 }
 
 export function loadLegacyUiMode(): boolean {
@@ -68,6 +73,7 @@ export function resolveLegacyUiTarget(
     options?: {
         isFips?: boolean;
         studioFamily?: CryptoFamily;
+        macSubMode?: "compute" | "verify";
         legacyMenuItems?: readonly MenuItem[];
     },
 ): LegacyUiNavigationTarget {
@@ -101,13 +107,17 @@ export function resolveLegacyUiTarget(
 
     if (cleanPath === "crypto-studio") {
         const verb = params.get("verb") ?? "encrypt";
-        const family = options?.studioFamily ?? activeStudioFamilyHint;
+        const urlFamily = params.get("family") as CryptoFamily | null;
+        const urlMacMode = params.get("mode");
+        // A loaded key always wins; while no key is loaded, the URL family hint preserves round-trip fidelity (W5).
+        const family = options?.studioFamily ?? activeStudioFamilyHint ?? (urlFamily || undefined);
 
         if (verb === "hash") {
             return { path: "/sym/hash", openKeys: ["sym"] };
         }
         if (verb === "mac") {
-            return { path: "/mac/compute", openKeys: ["mac"] };
+            const macMode = options?.macSubMode ?? activeStudioMacModeHint ?? (urlMacMode === "verify" ? "verify" : "compute");
+            return { path: `/mac/${macMode}`, openKeys: ["mac"] };
         }
         if (verb === "encapsulate" || verb === "decapsulate") {
             return { path: `/pqc/${verb}`, openKeys: ["pqc"] };
@@ -154,12 +164,12 @@ export function resolveModernUiTarget(pathname: string, search = ""): string {
 
     const encMatch = /^(sym|rsa|ec|pqc|pgp|fpe|certificates)\/(encrypt|decrypt)$/.exec(clean);
     if (encMatch) {
-        return `/crypto-studio?verb=${encMatch[2]}`;
+        return `/crypto-studio?verb=${encMatch[2]}&family=${encMatch[1]}`;
     }
 
     const signMatch = /^(rsa|ec|pqc|pgp)\/(sign|verify)$/.exec(clean);
     if (signMatch) {
-        return `/crypto-studio?verb=${signMatch[2]}`;
+        return `/crypto-studio?verb=${signMatch[2]}&family=${signMatch[1]}`;
     }
 
     const kemMatch = /^pqc\/(encapsulate|decapsulate)$/.exec(clean);
@@ -167,8 +177,12 @@ export function resolveModernUiTarget(pathname: string, search = ""): string {
         return `/crypto-studio?verb=${kemMatch[1]}`;
     }
 
-    if (clean === "mac/compute" || clean === "mac/verify") {
-        return "/crypto-studio?verb=mac";
+    if (clean === "mac/compute") {
+        return "/crypto-studio?verb=mac&mode=compute";
+    }
+
+    if (clean === "mac/verify") {
+        return "/crypto-studio?verb=mac&mode=verify";
     }
 
     if (clean === "sym/hash") {

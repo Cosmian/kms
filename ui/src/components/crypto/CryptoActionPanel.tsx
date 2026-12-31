@@ -41,6 +41,8 @@ interface CryptoActionPanelProps {
     object?: KmsObjectSummary;
     keyId?: string;
     verb?: CryptoVerb;
+    initialMacSubMode?: "compute" | "verify";
+    onEffectiveMacSubModeChange?: (mode: "compute" | "verify") => void;
     onVerbChange?: (verb: CryptoVerb) => void;
     onEnsureObject?: () => Promise<KmsObjectSummary | undefined>;
     onRoundTrip?: (nextVerb: CryptoVerb, handoff: Omit<StudioHandoff, "id">, sourceObject?: KmsObjectSummary) => void;
@@ -202,6 +204,8 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
     object,
     keyId,
     verb: controlledVerb,
+    initialMacSubMode,
+    onEffectiveMacSubModeChange,
     onVerbChange,
     onEnsureObject,
     onRoundTrip,
@@ -248,7 +252,12 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
     const [fpeAlphabet, setFpeAlphabet] = useState<string>("alpha_numeric");
     const [fpeTweak, setFpeTweak] = useState<string>("");
 
-    const [macSubMode, setMacSubMode] = useState<"compute" | "verify">("compute");
+    const [macSubMode, setMacSubMode] = useState<"compute" | "verify">(initialMacSubMode ?? "compute");
+    const [prevInitMacSubMode, setPrevInitMacSubMode] = useState(initialMacSubMode);
+    if (initialMacSubMode && initialMacSubMode !== prevInitMacSubMode) {
+        setPrevInitMacSubMode(initialMacSubMode);
+        setMacSubMode(initialMacSubMode);
+    }
     const [macType, setMacType] = useState<MacType>("HMAC");
     const [macHash, setMacHash] = useState<string>("SHA256");
     const [macDataEncoding, setMacDataEncoding] = useState<"utf8" | "hex">("utf8");
@@ -319,6 +328,10 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
     }, [availableVerbs, controlledVerb, internalVerb]);
 
     const effectiveMacSubMode: "compute" | "verify" = caps?.macVerifyOnly ? "verify" : macSubMode;
+
+    useEffect(() => {
+        onEffectiveMacSubModeChange?.(effectiveMacSubMode);
+    }, [effectiveMacSubMode, onEffectiveMacSubModeChange]);
 
     const currentSnapshot: ExecutionSnapshot = useMemo(
         () => ({

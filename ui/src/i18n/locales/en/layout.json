@@ -32,7 +32,9 @@
         "coNotAssigned": "Not a Crypto Officer",
         "customizeSidebar": "Customize sidebar…",
         "goBackToLegacyUi": "Go back to legacy UI",
-        "switchToNewUi": "Switch to new UI"
+        "switchToNewUi": "Switch to new UI",
+        "expandSidebar": "Expand sidebar",
+        "collapseSidebar": "Collapse sidebar"
     },
     "main": {
         "devUnrestricted": "DEV unrestricted mode running",

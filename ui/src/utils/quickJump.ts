@@ -8,7 +8,7 @@ export const QUICK_JUMP_MAX_RESULTS = 50;
  * They are matched but never displayed, and they are inherited by every entry of the section.
  */
 const SECTION_ALIASES: Readonly<Record<string, string>> = {
-    "create-import": "create import key keypair generate new aes chacha20 rsa ec ecdsa ed25519 pqc ml-kem ml-dsa slh-dsa x509 certificate",
+    "create-import": "create import key keypair generate new aes chacha20 rsa ec ecdsa ed25519 pqc ml-kem ml-dsa slh-dsa",
     "crypto-studio":
         "encrypt decrypt sign verify encapsulate decapsulate mac hash hmac sha256 kem key aes gcm rsa oaep pss ec ecdsa pqc ml-kem ml-dsa",
     archive: "archive cold storage",
@@ -37,6 +37,11 @@ const SECTION_ALIASES: Readonly<Record<string, string>> = {
     ssh: "openssh authorized-keys",
     "generate-password": "random passphrase",
     hyperscalers: "cloud byok kek",
+};
+
+const LEAF_ALIASES: Readonly<Record<string, string>> = {
+    "certificates/certs/certify": "create issue sign",
+    "certificates/certs/generate-csr": "create request",
 };
 
 /** One navigable destination of the quick jump, with its search fields pre-normalized. */
@@ -89,7 +94,7 @@ export function buildQuickJumpEntries(
             const breadcrumb = ancestors.map(displayLabel).join(" › ");
             // Matching the English labels keeps "encrypt" working in every locale.
             const englishTrail = [...ancestors, item].map((node) => node.label).join(" ");
-            const aliases = SECTION_ALIASES[(ancestors[0] ?? item).key] ?? "";
+            const aliases = [SECTION_ALIASES[(ancestors[0] ?? item).key], LEAF_ALIASES[item.key]].filter(Boolean).join(" ");
             entries.push({
                 key: item.key,
                 label,

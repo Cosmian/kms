@@ -32,7 +32,9 @@
         "coNotAssigned": "Pas Crypto Officer",
         "customizeSidebar": "Personnaliser la barre latérale…",
         "goBackToLegacyUi": "Revenir à l'interface classique",
-        "switchToNewUi": "Passer à la nouvelle interface"
+        "switchToNewUi": "Passer à la nouvelle interface",
+        "expandSidebar": "Déplier la barre latérale",
+        "collapseSidebar": "Replier la barre latérale"
     },
     "main": {
         "devUnrestricted": "Mode DEV sans restriction actif",

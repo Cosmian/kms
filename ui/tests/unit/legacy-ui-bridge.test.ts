@@ -6,6 +6,7 @@ import {
     resolveLegacyUiTarget,
     resolveModernUiTarget,
     setActiveStudioFamilyHint,
+    setActiveStudioMacModeHint,
 } from "../../src/utils/legacyUiBridge";
 import {
     DEFAULT_VISIBLE_MODULES,
@@ -18,6 +19,7 @@ import {
 describe("legacyUiBridge and sidebarModules", () => {
     afterEach(() => {
         setActiveStudioFamilyHint(undefined);
+        setActiveStudioMacModeHint(undefined);
     });
 
     test("resolveLegacyUiTarget maps Create / Import tabs and families (including FIPS guard)", () => {
@@ -70,15 +72,64 @@ describe("legacyUiBridge and sidebarModules", () => {
         });
     });
 
-    test("resolveModernUiTarget maps classic create/import/crypto routes back to unified workspaces and keeps other routes", () => {
+    test("resolveModernUiTarget maps classic create/import/crypto routes back to unified workspaces and round-trips all 27 crypto pages", () => {
         expect(resolveModernUiTarget("/ec/keys/create")).toBe("/create-import?tab=create&family=ec");
         expect(resolveModernUiTarget("/sym/keys/import")).toBe("/create-import?tab=import&family=symmetric");
         expect(resolveModernUiTarget("/certificates/certs/import")).toBe("/create-import?tab=import&family=certificate");
-        expect(resolveModernUiTarget("/rsa/verify")).toBe("/crypto-studio?verb=verify");
+        expect(resolveModernUiTarget("/rsa/verify")).toBe("/crypto-studio?verb=verify&family=rsa");
         expect(resolveModernUiTarget("/pqc/decapsulate")).toBe("/crypto-studio?verb=decapsulate");
-        expect(resolveModernUiTarget("/mac/compute")).toBe("/crypto-studio?verb=mac");
+        expect(resolveModernUiTarget("/mac/compute")).toBe("/crypto-studio?verb=mac&mode=compute");
+        expect(resolveModernUiTarget("/mac/verify")).toBe("/crypto-studio?verb=mac&mode=verify");
         expect(resolveModernUiTarget("/sym/hash")).toBe("/crypto-studio?verb=hash");
         expect(resolveModernUiTarget("/azure/import-kek")).toBe("/azure/import-kek");
+
+        const all27CryptoPages = [
+            "/sym/encrypt",
+            "/sym/decrypt",
+            "/rsa/encrypt",
+            "/rsa/decrypt",
+            "/ec/encrypt",
+            "/ec/decrypt",
+            "/pqc/encrypt",
+            "/pqc/decrypt",
+            "/pgp/encrypt",
+            "/pgp/decrypt",
+            "/fpe/encrypt",
+            "/fpe/decrypt",
+            "/certificates/encrypt",
+            "/certificates/decrypt",
+            "/rsa/sign",
+            "/rsa/verify",
+            "/ec/sign",
+            "/ec/verify",
+            "/pqc/sign",
+            "/pqc/verify",
+            "/pgp/sign",
+            "/pgp/verify",
+            "/pqc/encapsulate",
+            "/pqc/decapsulate",
+            "/mac/compute",
+            "/mac/verify",
+            "/sym/hash",
+        ];
+        expect(all27CryptoPages).toHaveLength(27);
+
+        for (const legacyPath of all27CryptoPages) {
+            const modernUrl = resolveModernUiTarget(legacyPath);
+            const [modernPathname, modernQuery = ""] = modernUrl.split("?");
+            const backToLegacy = resolveLegacyUiTarget(modernPathname, modernQuery ? `?${modernQuery}` : "", {
+                isFips: false,
+            });
+            expect(backToLegacy.path, `round-trip failed for ${legacyPath} -> ${modernUrl}`).toBe(legacyPath);
+        }
+
+        // While a key is loaded in Crypto Studio, the loaded key's family wins over the URL family hint (W5).
+        setActiveStudioFamilyHint("rsa");
+        expect(resolveLegacyUiTarget("/crypto-studio", "?verb=sign&family=ec", { isFips: false }).path).toBe("/rsa/sign");
+
+        // Effective MAC sub-mode (including verify-only revoked HMAC keys) wins over default compute (W4).
+        setActiveStudioMacModeHint("verify");
+        expect(resolveLegacyUiTarget("/crypto-studio", "?verb=mac", { isFips: true }).path).toBe("/mac/verify");
     });
 
     test("findMenuAncestorKeys and getLegacyMenuItems preserve classic hierarchy while excluding unified pages", () => {
