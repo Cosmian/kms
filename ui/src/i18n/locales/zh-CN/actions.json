@@ -2619,6 +2619,9 @@
         "signatureInvalid": "签名验证失败（签名无效）。",
         "disabledNonFips": "服务器处于 FIPS 模式时，{{family}} 操作不可用。",
         "disabledUnsupportedType": "对象类型 {{objectType}} 不支持直接执行密码操作。",
-        "disabledInactiveState": "密钥状态为 {{state}}（需要 Active 状态）。"
+        "disabledInactiveState": "密钥状态为 {{state}}（需要 Active 状态）。",
+        "disabledKeyFlag": "此密钥已被停用。请先启用该密钥再执行密码操作。",
+        "verbRequiresActive": "「{{verb}}」需要 Active 状态的密钥（当前状态：{{state}}）。解密与验证仍可使用。",
+        "invalidHexAad": "附加认证数据必须为有效的偶数长度十六进制字节。"
     }
 }

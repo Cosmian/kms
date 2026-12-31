@@ -2619,6 +2619,9 @@
         "signatureInvalid": "署名の検証に失敗しました（無効な署名）。",
         "disabledNonFips": "サーバーが FIPS モードで動作中は {{family}} 操作を利用できません。",
         "disabledUnsupportedType": "オブジェクトタイプ {{objectType}} は直接の暗号操作をサポートしていません。",
-        "disabledInactiveState": "鍵の状態が {{state}} です（Active が必要です）。"
+        "disabledInactiveState": "鍵の状態が {{state}} です（Active が必要です）。",
+        "disabledKeyFlag": "この鍵は無効化されています。暗号操作を実行するには先に有効化してください。",
+        "verbRequiresActive": "「{{verb}}」には Active 状態の鍵が必要です（現在の状態: {{state}}）。復号と検証は引き続き利用できます。",
+        "invalidHexAad": "認証データは有効な偶数長の 16 進数バイト列で入力してください。"
     }
 }

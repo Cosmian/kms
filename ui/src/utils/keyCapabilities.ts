@@ -17,8 +17,37 @@ export interface KmsObjectSummary {
     metadataUnavailable?: boolean;
 }
 
+function getEntryField(entry: unknown, key: string): unknown {
+    if (entry instanceof Map) return entry.get(key);
+    if (entry && typeof entry === "object") return (entry as Record<string, unknown>)[key];
+    return undefined;
+}
+
+/** True when KMIP vendor attributes carry `x-cosmian-disabled = true`. */
+export function isObjectDisabled(meta?: Record<string, unknown>): boolean {
+    if (!meta) return false;
+    if (meta["disabled"] === true) return true;
+    const candidates = [meta["vendor_attributes"], meta["Attribute"]];
+    for (const list of candidates) {
+        if (!Array.isArray(list)) continue;
+        for (const item of list) {
+            const name = getEntryField(item, "AttributeName") ?? getEntryField(item, "attribute_name");
+            if (name !== "x-cosmian-disabled") continue;
+            const rawVal = getEntryField(item, "AttributeValue") ?? getEntryField(item, "attribute_value");
+            if (rawVal === true || rawVal === "true") return true;
+            const inner = getEntryField(rawVal, "_c") ?? getEntryField(rawVal, "value");
+            if (inner === true || inner === "true") return true;
+        }
+    }
+    return false;
+}
+
 interface CapabilityDisabledReason {
-    key: "cryptoStudio.disabledNonFips" | "cryptoStudio.disabledUnsupportedType" | "cryptoStudio.disabledInactiveState";
+    key:
+        | "cryptoStudio.disabledNonFips"
+        | "cryptoStudio.disabledUnsupportedType"
+        | "cryptoStudio.disabledInactiveState"
+        | "cryptoStudio.disabledKeyFlag";
     values: Record<string, string>;
 }
 
@@ -27,6 +56,8 @@ export interface KeyCapabilities {
     primaryVerb?: CryptoVerb;
     disabledReason?: CapabilityDisabledReason;
     family: CryptoFamily;
+    /** True when MAC is restricted to verification because the key is Deactivated or Compromised. */
+    macVerifyOnly?: boolean;
 }
 
 export interface StudioHandoff {
@@ -44,6 +75,7 @@ const SUMMARY_ATTRIBUTE_KEYS = [
     "state",
     "tags",
     "user_tags",
+    "vendor_attributes",
     "cryptographic_algorithm",
     "cryptographic_length",
     "key_format_type",
@@ -191,10 +223,42 @@ export function getKeyCapabilities(obj: KmsObjectSummary, isFips = true): KeyCap
         };
     }
 
+    if (isObjectDisabled(obj.meta)) {
+        return {
+            verbs: [],
+            family,
+            disabledReason: {
+                key: "cryptoStudio.disabledKeyFlag",
+                values: {},
+            },
+        };
+    }
+
+    // Per KMIP lifecycle matrix: Decrypt, Decapsulate, Signature Verify, and MAC Verify are permitted on
+    // Deactivated and Compromised keys; Encrypt, Encapsulate, Sign, and MAC Compute require Active.
+    if (stateNorm === "deactivated" || stateNorm === "compromised") {
+        const allowedVerbs = verbs.filter((v) => v === "decrypt" || v === "decapsulate" || v === "verify" || v === "mac");
+        if (allowedVerbs.length === 0) {
+            return {
+                verbs: [],
+                family,
+                disabledReason: {
+                    key: "cryptoStudio.disabledInactiveState",
+                    values: { state: obj.state },
+                },
+            };
+        }
+        return {
+            verbs: allowedVerbs,
+            primaryVerb: allowedVerbs[0],
+            family,
+            ...(allowedVerbs.includes("mac") ? { macVerifyOnly: true } : {}),
+        };
+    }
+
     if (stateNorm !== "active" && stateNorm !== "unknown") {
         return {
-            verbs,
-            primaryVerb: verbs[0],
+            verbs: [],
             family,
             disabledReason: {
                 key: "cryptoStudio.disabledInactiveState",

@@ -5,6 +5,7 @@ import {
     buildManualFamilySummary,
     findCounterpartKeyUid,
     getKeyCapabilities,
+    isObjectDisabled,
 } from "../../src/utils/keyCapabilities";
 
 const makeObj = (overrides: Partial<KmsObjectSummary>): KmsObjectSummary => ({
@@ -82,6 +83,49 @@ describe("getKeyCapabilities", () => {
         // Unknown state (e.g. operation-only RBAC grant without GetAttributes) stays runnable.
         const unknownState = makeObj({ state: "Unknown" });
         expect(getKeyCapabilities(unknownState, true).disabledReason).toBeUndefined();
+    });
+
+    test("F7: allows Decrypt, Decapsulate, Signature Verify, and MAC Verify on Deactivated and Compromised keys while blocking Encrypt/Sign/Encapsulate", () => {
+        const deactSym = getKeyCapabilities(makeObj({ state: "Deactivated" }), true);
+        expect(deactSym.disabledReason).toBeUndefined();
+        expect(deactSym.verbs).toEqual(["decrypt", "mac"]);
+        expect(deactSym.primaryVerb).toBe("decrypt");
+        expect(deactSym.macVerifyOnly).toBe(true);
+
+        const compRsaPriv = getKeyCapabilities(makeObj({ objectType: "PrivateKey", algorithm: "RSA", state: "Compromised" }), true);
+        expect(compRsaPriv.disabledReason).toBeUndefined();
+        expect(compRsaPriv.verbs).toEqual(["decrypt"]);
+
+        const deactRsaPub = getKeyCapabilities(makeObj({ objectType: "PublicKey", algorithm: "RSA", state: "Deactivated" }), true);
+        expect(deactRsaPub.disabledReason).toBeUndefined();
+        expect(deactRsaPub.verbs).toEqual(["verify"]);
+
+        const deactKemPriv = getKeyCapabilities(makeObj({ objectType: "PrivateKey", algorithm: "ML-KEM-768", state: "Deactivated" }), true);
+        expect(deactKemPriv.disabledReason).toBeUndefined();
+        expect(deactKemPriv.verbs).toEqual(["decapsulate", "decrypt"]);
+
+        // Public KEM key only supports encapsulate/encrypt, so Deactivated leaves 0 permitted verbs.
+        const deactKemPub = getKeyCapabilities(makeObj({ objectType: "PublicKey", algorithm: "ML-KEM-768", state: "Deactivated" }), true);
+        expect(deactKemPub.verbs).toEqual([]);
+        expect(deactKemPub.disabledReason?.key).toBe("cryptoStudio.disabledInactiveState");
+
+        const disabledMeta = {
+            vendor_attributes: [
+                new Map<string, unknown>([
+                    ["AttributeName", "x-cosmian-disabled"],
+                    [
+                        "AttributeValue",
+                        new Map<string, unknown>([
+                            ["_t", "Boolean"],
+                            ["_c", true],
+                        ]),
+                    ],
+                ]),
+            ],
+        };
+        expect(isObjectDisabled(disabledMeta)).toBe(true);
+        expect(isObjectDisabled({})).toBe(false);
+        expect(getKeyCapabilities(makeObj({ meta: disabledMeta }), true).disabledReason?.key).toBe("cryptoStudio.disabledKeyFlag");
     });
 });
 

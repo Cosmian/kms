@@ -317,6 +317,8 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
         }
     }, [availableVerbs, controlledVerb, internalVerb]);
 
+    const effectiveMacSubMode: "compute" | "verify" = caps?.macVerifyOnly ? "verify" : macSubMode;
+
     const currentSnapshot: ExecutionSnapshot = useMemo(
         () => ({
             keyId: activeVerb === "hash" ? "" : currentKeyId,
@@ -339,7 +341,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
             fpeDataType,
             fpeAlphabet,
             fpeTweak,
-            macSubMode,
+            macSubMode: effectiveMacSubMode,
             macType,
             macHash: macType === "HMAC" ? macHash : "",
             macDataEncoding: effectiveInputMode === "text" ? macDataEncoding : "utf8",
@@ -352,6 +354,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
             currentKeyId,
             digested,
             effectiveInputMode,
+            effectiveMacSubMode,
             effectiveRsaAlgo,
             effectiveSymAlgo,
             fileBytes,
@@ -362,7 +365,6 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
             hashAlgo,
             macDataEncoding,
             macHash,
-            macSubMode,
             macTagHex,
             macType,
             payload,
@@ -377,6 +379,8 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
     );
 
     const runIdRef = useRef<number>(0);
+    const fileLoadIdRef = useRef<number>(0);
+    const sigFileLoadIdRef = useRef<number>(0);
     const latestSnapshotRef = useRef<ExecutionSnapshot>(currentSnapshot);
 
     useLayoutEffect(() => {
@@ -407,21 +411,33 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
         setVerifyResult(null);
     }
 
+    const clearOutputs = () => {
+        setOutputText(null);
+        setOutputBytes(null);
+        setOutputIsBinary(false);
+        setSharedSecretBytes(null);
+        setRevealSecret(false);
+        setVerifyResult(null);
+    };
+
     if (handoff && handoff.id !== appliedHandoffId) {
         setAppliedHandoffId(handoff.id);
         if (handoff.fileBytes && handoff.fileName) {
+            fileLoadIdRef.current += 1;
             setInputMode("file");
             setFileBytes(handoff.fileBytes);
             setFileName(handoff.fileName);
             setFileRevision((n) => n + 1);
             setPayload("");
         } else if (handoff.textPayload !== undefined) {
+            fileLoadIdRef.current += 1;
             setInputMode("text");
             setPayload(handoff.textPayload);
             setFileBytes(null);
             setFileName(null);
         }
         if (handoff.signatureText !== undefined) {
+            sigFileLoadIdRef.current += 1;
             setSigInputMode("text");
             setSignatureText(handoff.signatureText);
             setSigFileBytes(null);
@@ -446,6 +462,8 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
 
     const handleClear = () => {
         runIdRef.current += 1;
+        fileLoadIdRef.current += 1;
+        sigFileLoadIdRef.current += 1;
         setRunning(false);
         setPayload("");
         setFileName(null);
@@ -457,12 +475,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
         setSigFileRevision((n) => n + 1);
         setMacTagHex("");
         setErrorMsg(null);
-        setOutputText(null);
-        setOutputBytes(null);
-        setOutputIsBinary(false);
-        setSharedSecretBytes(null);
-        setRevealSecret(false);
-        setVerifyResult(null);
+        clearOutputs();
         setResultSnapshot(null);
     };
 
@@ -565,7 +578,23 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
             if (resolvedCaps.disabledReason) {
                 throw new Error(t(resolvedCaps.disabledReason.key, resolvedCaps.disabledReason.values));
             }
-            if (!resolvedCaps.verbs.includes(startedVerb)) {
+            const stateNorm = resolvedObj.state.toLowerCase().replace(/[\s_-]/g, "");
+            const isNonActiveKey = stateNorm === "deactivated" || stateNorm === "compromised";
+            if (
+                !resolvedCaps.verbs.includes(startedVerb) ||
+                (resolvedCaps.macVerifyOnly && startedVerb === "mac" && startedMacSubMode === "compute")
+            ) {
+                if (
+                    isNonActiveKey &&
+                    (startedVerb === "encrypt" || startedVerb === "encapsulate" || startedVerb === "sign" || startedVerb === "mac")
+                ) {
+                    throw new Error(
+                        t("cryptoStudio.verbRequiresActive", {
+                            verb: t(`cryptoStudio.verb.${startedVerb}`),
+                            state: resolvedObj.state,
+                        }),
+                    );
+                }
                 throw new Error(
                     t("cryptoStudio.incompatibleVerb", {
                         verb: t(`cryptoStudio.verb.${startedVerb}`),
@@ -577,6 +606,15 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
 
             const uid = resolvedObj.uid;
             const family = resolvedCaps.family;
+
+            const decodeOptionalHexAad = (): Uint8Array | undefined => {
+                if (UNAUTHENTICATED_SYM_MODES.has(effectiveSymAlgo) || !symAad.trim()) return undefined;
+                const cleanAad = symAad.trim().replace(/\s+/g, "");
+                if (!HEX_BYTES_PATTERN.test(cleanAad)) {
+                    throw new Error(t("cryptoStudio.invalidHexAad"));
+                }
+                return hexToBytes(cleanAad);
+            };
 
             // 2. Symmetric Encrypt / Decrypt
             if (family === "sym" && startedVerb === "encrypt") {
@@ -591,7 +629,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                     }
                     nonceBytes = hexToBytes(cleanNonce);
                 }
-                const aadBytes = !unauth && symAad.trim() ? new TextEncoder().encode(symAad) : undefined;
+                const aadBytes = decodeOptionalHexAad();
 
                 const req = wasm.encrypt_sym_ttlv_request(uid, undefined, bytes, nonceBytes, aadBytes, effectiveSymAlgo);
                 const respStr = await sendKmipRequest(req, serverUrl);
@@ -618,8 +656,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
 
             if (family === "sym" && startedVerb === "decrypt") {
                 const { bytes, baseName } = readInputBytes({ expectBase64Text: true, uid });
-                const unauth = UNAUTHENTICATED_SYM_MODES.has(effectiveSymAlgo);
-                const aadBytes = !unauth && symAad.trim() ? new TextEncoder().encode(symAad) : undefined;
+                const aadBytes = decodeOptionalHexAad();
 
                 const req = wasm.decrypt_sym_ttlv_request(uid, bytes, aadBytes, effectiveSymAlgo);
                 const respStr = await sendKmipRequest(req, serverUrl);
@@ -1027,7 +1064,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                         : { textPayload: payload, signatureText: outputText },
             };
         }
-        if (activeVerb === "mac" && macSubMode === "compute" && outputText) {
+        if (activeVerb === "mac" && effectiveMacSubMode === "compute" && outputText) {
             return {
                 nextVerb: "mac",
                 label: t("cryptoStudio.roundTripMacVerify"),
@@ -1038,11 +1075,25 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
             };
         }
         return null;
-    }, [activeVerb, contextMatchesResult, effectiveInputMode, fileBytes, fileName, macSubMode, onRoundTrip, outputText, payload, t]);
+    }, [
+        activeVerb,
+        contextMatchesResult,
+        effectiveInputMode,
+        effectiveMacSubMode,
+        fileBytes,
+        fileName,
+        onRoundTrip,
+        outputText,
+        payload,
+        t,
+    ]);
 
     const fpePrefix = activeVerb === "decrypt" ? "fpeDecrypt" : "fpeEncrypt";
     const symUnauthenticated = UNAUTHENTICATED_SYM_MODES.has(effectiveSymAlgo);
     const symCallerNonce = !(isFips && effectiveSymAlgo === "AesGcm") && !symUnauthenticated;
+    const verbBlockedByInactiveState =
+        Boolean(caps && !caps.disabledReason && object && activeVerb !== "hash" && !caps.verbs.includes(activeVerb)) &&
+        ["deactivated", "compromised"].includes((object?.state ?? "").toLowerCase().replace(/[\s_-]/g, ""));
 
     return (
         <div className="space-y-4" data-testid="crypto-action-panel">
@@ -1072,6 +1123,18 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                     type="warning"
                     showIcon
                     message={t(caps.disabledReason.key, caps.disabledReason.values)}
+                />
+            )}
+
+            {verbBlockedByInactiveState && object && (
+                <Alert
+                    data-testid="studio-disabled-alert"
+                    type="warning"
+                    showIcon
+                    message={t("cryptoStudio.verbRequiresActive", {
+                        verb: t(`cryptoStudio.verb.${activeVerb}`),
+                        state: object.state,
+                    })}
                 />
             )}
 
@@ -1216,10 +1279,14 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                     <div className="flex flex-wrap items-center gap-4">
                         <Segmented
                             data-testid="studio-mac-mode"
-                            value={macSubMode}
+                            value={effectiveMacSubMode}
                             onChange={(v) => setMacSubMode(v as "compute" | "verify")}
                             options={[
-                                { value: "compute", label: <span data-testid="studio-mac-compute">{t("common:compute")}</span> },
+                                {
+                                    value: "compute",
+                                    disabled: Boolean(caps?.macVerifyOnly),
+                                    label: <span data-testid="studio-mac-compute">{t("common:compute")}</span>,
+                                },
                                 { value: "verify", label: <span data-testid="studio-mac-verify">{t("common:verify")}</span> },
                             ]}
                         />
@@ -1334,11 +1401,13 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                             maxCount={1}
                             showUploadList={false}
                             beforeUpload={(file) => {
+                                const loadId = ++fileLoadIdRef.current;
                                 if (file.size > MAX_UPLOAD_SIZE_BYTES) {
                                     const nextRev = fileRevision + 1;
                                     setFileRevision(nextRev);
                                     setFileBytes(null);
                                     setFileName(null);
+                                    clearOutputs();
                                     setResultSnapshot({ ...currentSnapshot, fileBytes: null, fileRevision: nextRev });
                                     setErrorMsg(
                                         t("common:fileTooLarge", {
@@ -1352,6 +1421,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                                 setFileBytes(null);
                                 setFileName(file.name);
                                 void file.arrayBuffer().then((buf) => {
+                                    if (loadId !== fileLoadIdRef.current) return;
                                     setFileBytes(new Uint8Array(buf));
                                     setFileRevision((n) => n + 1);
                                     setErrorMsg(null);
@@ -1403,11 +1473,13 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                             maxCount={1}
                             showUploadList={false}
                             beforeUpload={(file) => {
+                                const loadId = ++sigFileLoadIdRef.current;
                                 if (file.size > MAX_UPLOAD_SIZE_BYTES) {
                                     const nextRev = sigFileRevision + 1;
                                     setSigFileRevision(nextRev);
                                     setSigFileBytes(null);
                                     setSigFileName(null);
+                                    clearOutputs();
                                     setResultSnapshot({ ...currentSnapshot, sigFileBytes: null, sigFileRevision: nextRev });
                                     setErrorMsg(
                                         t("common:fileTooLarge", {
@@ -1421,8 +1493,10 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                                 setSigFileBytes(null);
                                 setSigFileName(file.name);
                                 void file.arrayBuffer().then((buf) => {
+                                    if (loadId !== sigFileLoadIdRef.current) return;
                                     setSigFileBytes(new Uint8Array(buf));
                                     setSigFileRevision((n) => n + 1);
+                                    setErrorMsg(null);
                                 });
                                 return false;
                             }}
@@ -1438,7 +1512,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
             )}
 
             {/* MAC tag input for MAC Verify */}
-            {activeVerb === "mac" && macSubMode === "verify" && (
+            {activeVerb === "mac" && effectiveMacSubMode === "verify" && (
                 <div>
                     <label className="block text-sm font-medium mb-1">{t("macVerify.macDataLabel")}</label>
                     <Input
@@ -1455,12 +1529,12 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                 <Button
                     type="primary"
                     loading={running}
-                    disabled={Boolean(caps?.disabledReason) && activeVerb !== "hash"}
+                    disabled={(Boolean(caps?.disabledReason) || verbBlockedByInactiveState) && activeVerb !== "hash"}
                     onClick={() => void handleRun()}
                     data-testid="studio-submit-btn"
                 >
                     {activeVerb === "mac"
-                        ? macSubMode === "verify"
+                        ? effectiveMacSubMode === "verify"
                             ? t("macVerify.submit")
                             : t("macCompute.submit")
                         : t(`cryptoStudio.verb.${activeVerb}`)}

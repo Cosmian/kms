@@ -2619,6 +2619,9 @@
         "signatureInvalid": "Échec de la vérification (signature invalide).",
         "disabledNonFips": "Les opérations {{family}} sont désactivées lorsque le serveur fonctionne en mode FIPS.",
         "disabledUnsupportedType": "Le type d'objet {{objectType}} ne prend pas en charge les opérations cryptographiques directes.",
-        "disabledInactiveState": "L'état de la clé est {{state}} (état Active requis)."
+        "disabledInactiveState": "L'état de la clé est {{state}} (état Active requis).",
+        "disabledKeyFlag": "Cette clé est désactivée. Réactivez-la avant d'exécuter une opération cryptographique.",
+        "verbRequiresActive": "L'opération {{verb}} requiert une clé Active (état actuel : {{state}}). Le déchiffrement et la vérification restent disponibles.",
+        "invalidHexAad": "Les données d'authentification doivent être en hexadécimal valide (longueur paire)."
     }
 }

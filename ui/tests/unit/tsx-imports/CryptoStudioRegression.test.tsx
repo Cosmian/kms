@@ -347,4 +347,93 @@ describe("CryptoActionPanel & CryptoStudioPage regressions", () => {
         expect(await screen.findByTestId("studio-error-alert")).toHaveTextContent(/Please enter or select a key ID/i);
         expect(screen.getByTestId("studio-submit-btn")).not.toHaveClass("ant-btn-loading");
     });
+
+    test("6 (F16). decodes symmetric authentication data as hex bytes and rejects non-hex AAD", async () => {
+        const encSpy = vi.spyOn(wasm, "encrypt_sym_ttlv_request").mockReturnValue({} as never);
+        vi.spyOn(utils, "sendKmipRequest").mockResolvedValue("{}");
+        vi.spyOn(wasm, "parse_encrypt_ttlv_response").mockResolvedValue({
+            IVCounterNonce: new Uint8Array([1]),
+            Data: new Uint8Array([2]),
+            AuthenticatedEncryptionTag: new Uint8Array([3]),
+        } as never);
+
+        wrapRouter(<CryptoActionPanel object={SYM_KEY_A} keyId="sym-a" verb="encrypt" hideVerbSelector />);
+
+        fireEvent.change(screen.getByTestId("studio-input-text"), { target: { value: "hello" } });
+        fireEvent.change(screen.getByTestId("studio-sym-aad"), { target: { value: "not-hex!" } });
+        fireEvent.click(screen.getByTestId("studio-submit-btn"));
+        expect(await screen.findByTestId("studio-error-alert")).toBeInTheDocument();
+        expect(encSpy).not.toHaveBeenCalled();
+
+        fireEvent.change(screen.getByTestId("studio-sym-aad"), { target: { value: "aabbccdd" } });
+        fireEvent.click(screen.getByTestId("studio-submit-btn"));
+        await screen.findByTestId("studio-output");
+        expect(encSpy).toHaveBeenCalledTimes(1);
+        expect(Array.from(encSpy.mock.calls[0][4] as Uint8Array)).toEqual([0xaa, 0xbb, 0xcc, 0xdd]);
+    });
+
+    test("7 (F23). oversized file upload clears previous valid verification result on both input and signature uploads", async () => {
+        vi.spyOn(wasm, "signature_verify_ttlv_request").mockResolvedValue({} as never);
+        vi.spyOn(utils, "sendKmipRequest").mockResolvedValue("{}");
+        vi.spyOn(wasm, "parse_signature_verify_ttlv_response").mockResolvedValue({
+            ValidityIndicator: "Valid",
+        } as never);
+
+        wrapRouter(<CryptoActionPanel object={KEY_A_PUB} keyId="key-a" verb="verify" hideVerbSelector />);
+
+        // Verify in file mode first so verifyResult is active while already in file mode
+        fireEvent.click(screen.getByTestId("studio-input-mode-file"));
+        const smallFile = new File([new Uint8Array([1, 2, 3])], "small.bin");
+        await act(async () => {
+            fireEvent.change(screen.getByTestId("studio-input-file"), { target: { files: [smallFile] } });
+            await smallFile.arrayBuffer();
+        });
+        fireEvent.change(screen.getByTestId("studio-signature-input"), { target: { value: "deadbeef" } });
+        fireEvent.click(screen.getByTestId("studio-submit-btn"));
+        expect(await screen.findByTestId("studio-verify-result")).toHaveTextContent(/Signature is valid/i);
+
+        // Choose a > 30 MB input file: error appears AND old valid verdict MUST disappear!
+        const hugeFile = new File([new Uint8Array([1])], "huge.bin");
+        Object.defineProperty(hugeFile, "size", { value: 35 * 1024 * 1024 });
+        fireEvent.change(screen.getByTestId("studio-input-file"), { target: { files: [hugeFile] } });
+
+        expect(await screen.findByTestId("studio-error-alert")).toHaveTextContent(/too large/i);
+        expect(screen.queryByTestId("studio-verify-result")).not.toBeInTheDocument();
+    });
+
+    test("8 (F24). ignores out-of-order slow file read when a newer file was chosen or Clear was clicked", async () => {
+        const hashSpy = vi.spyOn(wasm, "hash_ttlv_request").mockReturnValue({} as never);
+        vi.spyOn(utils, "sendKmipRequest").mockResolvedValue("{}");
+        vi.spyOn(wasm, "parse_hash_ttlv_response").mockReturnValue({ data: new Uint8Array([0x99]) } as never);
+
+        wrapRouter(<CryptoActionPanel object={undefined} verb="hash" hideVerbSelector />);
+        fireEvent.click(screen.getByTestId("studio-input-mode-file"));
+
+        let resolveSlow!: (buf: ArrayBuffer) => void;
+        const slowFile = new File([new Uint8Array([0x51, 0x00])], "slow.txt");
+        slowFile.arrayBuffer = () =>
+            new Promise<ArrayBuffer>((r) => {
+                resolveSlow = r;
+            });
+
+        const fastBytes = new Uint8Array([0xfa, 0x57]);
+        const fastFile = new File([fastBytes], "fast.txt");
+        fastFile.arrayBuffer = async () => fastBytes.buffer;
+
+        // Pick slow.txt first, then fast.txt before slow.txt finishes reading.
+        fireEvent.change(screen.getByTestId("studio-input-file"), { target: { files: [slowFile] } });
+        await act(async () => {
+            fireEvent.change(screen.getByTestId("studio-input-file"), { target: { files: [fastFile] } });
+            await Promise.resolve();
+        });
+        // Now slow.txt finishes reading late: it MUST be ignored!
+        await act(async () => {
+            resolveSlow(new Uint8Array([0x51, 0x00]).buffer);
+            await Promise.resolve();
+        });
+
+        fireEvent.click(screen.getByTestId("studio-submit-btn"));
+        await screen.findByTestId("studio-output");
+        expect(hashSpy).toHaveBeenCalledWith(new Uint8Array([0xfa, 0x57]), "SHA256");
+    });
 });

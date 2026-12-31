@@ -2619,6 +2619,9 @@
         "signatureInvalid": "Signature verification failed (invalid signature).",
         "disabledNonFips": "{{family}} operations are disabled when the server runs in FIPS mode.",
         "disabledUnsupportedType": "Object type {{objectType}} does not support direct cryptographic operations.",
-        "disabledInactiveState": "Key state is {{state}} (Active required)."
+        "disabledInactiveState": "Key state is {{state}} (Active required).",
+        "disabledKeyFlag": "This key is disabled. Enable it first to run cryptographic operations.",
+        "verbRequiresActive": "{{verb}} requires an Active key (current state: {{state}}). Decrypt and Verify remain available.",
+        "invalidHexAad": "Authentication data must be valid even-length hexadecimal bytes."
     }
 }
