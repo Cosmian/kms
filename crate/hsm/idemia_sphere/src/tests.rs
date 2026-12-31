@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use cosmian_kms_base_hsm::{
-    HResult, RsaOaepDigest,
+    HResult,
     test_helpers::{get_hsm_password, get_hsm_slot_id, idemia_simulator_is_fips},
     tests_shared as shared,
 };
@@ -108,7 +108,7 @@ fn test_hsm_idemia_sphere_rsa_oaep_encrypt() -> HResult<()> {
     let slot = shared::instantiate_and_get_slot::<IdemiaSphereCapabilityProvider>(&cfg()?)?;
     non_fips_only_step(
         "rsa_oaep_encrypt",
-        shared::rsa_oaep_encrypt(&slot, RsaOaepDigest::SHA1),
+        shared::rsa_oaep_encrypt(&slot, cosmian_kms_base_hsm::RsaOaepDigest::SHA1),
     )
 }
 
