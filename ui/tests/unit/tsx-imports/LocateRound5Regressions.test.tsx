@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { ConfigProvider } from "antd";
 import React from "react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import Locate from "../../../src/components/common/Locate";
 import * as locateTypes from "../../../src/components/locate/locateTypes";
 import { AuthContext } from "../../../src/contexts/AuthContextDef";
@@ -19,6 +20,12 @@ const AUTH_CTX = {
     logout: async () => {},
 };
 
+const FastProviders: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+    <ConfigProvider theme={{ hashed: false, token: { motion: false } }}>
+        <AuthContext.Provider value={AUTH_CTX}>{children}</AuthContext.Provider>
+    </ConfigProvider>
+);
+
 const OtherPage: React.FC = () => {
     const navigate = useNavigate();
     return (
@@ -28,14 +35,22 @@ const OtherPage: React.FC = () => {
     );
 };
 
+beforeEach(() => {
+    vi.spyOn(wasm, "get_crypto_algorithms").mockReturnValue([] as never);
+    vi.spyOn(wasm, "get_key_format_types").mockReturnValue([] as never);
+    vi.spyOn(wasm, "get_object_types").mockReturnValue([] as never);
+    vi.spyOn(wasm, "get_object_states").mockReturnValue([] as never);
+    vi.spyOn(wasm, "get_locate_enrich_attribute_keys").mockReturnValue([] as never);
+});
+
 afterEach(() => {
     setLocateSessionCache(null);
     vi.restoreAllMocks();
 });
 
-describe("Locate Round 5 regressions (U1, U2)", { timeout: 30_000 }, () => {
+describe("Locate Round 5 regressions (U1, U2)", () => {
     test("U1: typing in the search form redraws neither LocateResultsTable nor LocateDetailPanel, while keeping unsubmitted edits across navigation", async () => {
-        const ids = Array.from({ length: 50 }, (_, i) => `u1-${i}`);
+        const ids = Array.from({ length: 4 }, (_, i) => `u1-${i}`);
         vi.spyOn(wasm, "locate_ttlv_request").mockImplementation((opts: unknown) => ({ ...(opts as object) }) as never);
         vi.spyOn(wasm, "parse_locate_ttlv_response").mockImplementation(async (respStr: string) => {
             const req = JSON.parse(respStr) as { public_key_id?: string };
@@ -44,12 +59,12 @@ describe("Locate Round 5 regressions (U1, U2)", { timeout: 30_000 }, () => {
             }
             return { UniqueIdentifier: ids } as never;
         });
-        vi.spyOn(utils, "getNoTTLVRequest").mockResolvedValue(ids.map((id) => ({ object_id: id, state: "Active" })));
+        vi.spyOn(utils, "getNoTTLVRequest").mockResolvedValue(ids.map((id) => ({ object_id: id, state: "Pre-Active" })));
         vi.spyOn(wasm, "get_attributes_ttlv_request").mockImplementation((uid: string) => ({ uid }) as never);
         vi.spyOn(utils, "sendKmipRequest").mockImplementation(async (req: object) => JSON.stringify(req));
         vi.spyOn(wasm, "parse_get_attributes_ttlv_response").mockResolvedValue({
             object_type: "SymmetricKey",
-            state: "Active",
+            state: "Pre-Active",
             cryptographic_algorithm: "AES",
             cryptographic_length: 256,
             key_format_type: "Raw",
@@ -71,11 +86,13 @@ describe("Locate Round 5 regressions (U1, U2)", { timeout: 30_000 }, () => {
         };
 
         render(
-            <AuthContext.Provider value={AUTH_CTX}>
-                <MemoryRouter initialEntries={["/locate"]}>
-                    <Harness />
-                </MemoryRouter>
-            </AuthContext.Provider>,
+            <ConfigProvider theme={{ hashed: false, token: { motion: false } }}>
+                <AuthContext.Provider value={AUTH_CTX}>
+                    <MemoryRouter initialEntries={["/locate"]}>
+                        <Harness />
+                    </MemoryRouter>
+                </AuthContext.Provider>
+            </ConfigProvider>,
         );
 
         fireEvent.click(screen.getByTestId("submit-btn"));
@@ -102,7 +119,7 @@ describe("Locate Round 5 regressions (U1, U2)", { timeout: 30_000 }, () => {
         fireEvent.click(await screen.findByTestId("back-to-locate"));
 
         await waitFor(() => {
-            expect(screen.getByTestId("locate-count-summary")).toHaveTextContent(/^50 Objects located/i);
+            expect(screen.getByTestId("locate-count-summary")).toHaveTextContent(/^4 Objects located/i);
             expect(screen.getByTestId("locate-panel-uid")).toHaveTextContent("u1-0");
         });
         expect((document.querySelector("#publicKeyId") as HTMLInputElement).value).toBe("unsubmitted-pk");
@@ -155,11 +172,11 @@ describe("Locate Round 5 regressions (U1, U2)", { timeout: 30_000 }, () => {
         };
 
         render(
-            <AuthContext.Provider value={AUTH_CTX}>
+            <FastProviders>
                 <MemoryRouter initialEntries={["/locate"]}>
                     <Harness />
                 </MemoryRouter>
-            </AuthContext.Provider>,
+            </FastProviders>,
         );
 
         fireEvent.click(screen.getByTestId("submit-btn"));

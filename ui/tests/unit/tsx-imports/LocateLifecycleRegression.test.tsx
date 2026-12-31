@@ -164,7 +164,7 @@ describe("Locate lifecycle & safety regressions (F1, F2, F8-F15)", { timeout: 30
         fireEvent.click(screen.getByTestId("locate-tab-lifecycle"));
         fireEvent.click(await screen.findByTestId("locate-action-rekey"));
         expect(await screen.findByTestId("locate-confirm-rekey")).toBeInTheDocument();
-        fireEvent.click(screen.getByRole("button", { name: /cancel/i }));
+        fireEvent.click(screen.getByTestId("locate-dialog-cancel"));
 
         // F1 + F9 + F10 + F12: Right-click priv-1 -> Revoke opens dialog naming priv-1 & paired pub-1, with "Revoke key" button
         fireEvent.contextMenu(screen.getAllByText("priv-1")[0]);

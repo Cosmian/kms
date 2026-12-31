@@ -186,7 +186,7 @@ export const LocateLifecycleDialog: React.FC<LocateLifecycleDialogProps> = ({
             }}
             footer={
                 <div className="flex justify-end gap-2">
-                    <Button ref={cancelBtnRef} disabled={submitting} onClick={onClose}>
+                    <Button ref={cancelBtnRef} data-testid="locate-dialog-cancel" disabled={submitting} onClick={onClose}>
                         {t("common:cancel", { defaultValue: "Cancel" })}
                     </Button>
                     <Button

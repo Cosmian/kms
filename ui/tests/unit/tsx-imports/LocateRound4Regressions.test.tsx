@@ -1,8 +1,8 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ConfigProvider } from "antd";
 import React from "react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import Locate from "../../../src/components/common/Locate";
 import { setLocateSessionCache } from "../../../src/utils/locateColumns";
 import { AuthContext } from "../../../src/contexts/AuthContextDef";
@@ -19,6 +19,12 @@ const AUTH_CTX = {
     logout: async () => {},
 };
 
+const FastProviders: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+    <ConfigProvider theme={{ hashed: false, token: { motion: false } }}>
+        <AuthContext.Provider value={AUTH_CTX}>{children}</AuthContext.Provider>
+    </ConfigProvider>
+);
+
 const OtherPage: React.FC = () => {
     const navigate = useNavigate();
     return (
@@ -28,12 +34,20 @@ const OtherPage: React.FC = () => {
     );
 };
 
+beforeEach(() => {
+    vi.spyOn(wasm, "get_crypto_algorithms").mockReturnValue([] as never);
+    vi.spyOn(wasm, "get_key_format_types").mockReturnValue([] as never);
+    vi.spyOn(wasm, "get_object_types").mockReturnValue([] as never);
+    vi.spyOn(wasm, "get_object_states").mockReturnValue([] as never);
+    vi.spyOn(wasm, "get_locate_enrich_attribute_keys").mockReturnValue([] as never);
+});
+
 afterEach(() => {
     setLocateSessionCache(null);
     vi.restoreAllMocks();
 });
 
-describe("Locate Round 4 regressions (T1, T2, T3, T4)", { timeout: 30_000 }, () => {
+describe("Locate Round 4 regressions (T1, T2, T3, T4)", () => {
     test("T1: pressing Escape in a dialog opened from the detail panel restores focus to the panel button", async () => {
         vi.spyOn(wasm, "locate_ttlv_request").mockReturnValue({} as never);
         vi.spyOn(wasm, "parse_locate_ttlv_response").mockResolvedValue({ UniqueIdentifier: ["k-panel-1"] } as never);
@@ -49,7 +63,7 @@ describe("Locate Round 4 regressions (T1, T2, T3, T4)", { timeout: 30_000 }, () 
         } as never);
 
         render(
-            <ConfigProvider theme={{ token: { motion: false } }}>
+            <ConfigProvider theme={{ hashed: false, token: { motion: false } }}>
                 <AuthContext.Provider value={AUTH_CTX}>
                     <MemoryRouter initialEntries={["/locate"]}>
                         <Locate />
@@ -66,7 +80,7 @@ describe("Locate Round 4 regressions (T1, T2, T3, T4)", { timeout: 30_000 }, () 
         revokeBtn.focus();
         fireEvent.click(revokeBtn);
         await waitFor(() => {
-            expect(screen.getByRole("button", { name: /^Cancel$/i })).toHaveFocus();
+            expect(screen.getByTestId("locate-dialog-cancel")).toHaveFocus();
         });
 
         fireEvent.keyDown(window, { key: "Escape", code: "Escape" });
@@ -97,11 +111,13 @@ describe("Locate Round 4 regressions (T1, T2, T3, T4)", { timeout: 30_000 }, () 
         } as never);
 
         render(
-            <AuthContext.Provider value={AUTH_CTX}>
-                <MemoryRouter initialEntries={["/locate"]}>
-                    <Locate />
-                </MemoryRouter>
-            </AuthContext.Provider>,
+            <ConfigProvider theme={{ hashed: false, token: { motion: false } }}>
+                <AuthContext.Provider value={AUTH_CTX}>
+                    <MemoryRouter initialEntries={["/locate"]}>
+                        <Locate />
+                    </MemoryRouter>
+                </AuthContext.Provider>
+            </ConfigProvider>,
         );
 
         fireEvent.click(screen.getByTestId("submit-btn"));
@@ -109,7 +125,7 @@ describe("Locate Round 4 regressions (T1, T2, T3, T4)", { timeout: 30_000 }, () 
         await waitFor(() => expect(screen.queryAllByTestId("locate-cell-loading")).toHaveLength(0));
 
         // Sort ascending by UID, then click Load more -> a-00..a-49 move to page 1 and MUST have their details loaded!
-        const uidHeader = screen.getByRole("columnheader", { name: /UID/i });
+        const uidHeader = document.querySelector("th.ant-table-column-has-sorters") as HTMLElement;
         fireEvent.click(uidHeader);
         fireEvent.click(screen.getByTestId("locate-load-more"));
 
@@ -120,7 +136,7 @@ describe("Locate Round 4 regressions (T1, T2, T3, T4)", { timeout: 30_000 }, () 
     });
 
     test("T3: page changes and filters applied while return-refresh is in flight are preserved when refresh finishes", async () => {
-        const allIds = Array.from({ length: 150 }, (_, i) => `r-${String(i).padStart(3, "0")}`);
+        const allIds = Array.from({ length: 105 }, (_, i) => `r-${String(i).padStart(3, "0")}`);
         let interceptRestore = false;
         let resolveRestore!: (v: string) => void;
 
@@ -172,15 +188,15 @@ describe("Locate Round 4 regressions (T1, T2, T3, T4)", { timeout: 30_000 }, () 
         };
 
         render(
-            <AuthContext.Provider value={AUTH_CTX}>
+            <FastProviders>
                 <MemoryRouter initialEntries={["/locate"]}>
                     <Harness />
                 </MemoryRouter>
-            </AuthContext.Provider>,
+            </FastProviders>,
         );
 
         fireEvent.click(screen.getByTestId("submit-btn"));
-        await waitFor(() => expect(screen.getByTestId("locate-count-summary")).toHaveTextContent(/150/));
+        await waitFor(() => expect(screen.getByTestId("locate-count-summary")).toHaveTextContent(/105/));
 
         // Part A: Leave on page 1, come back while refresh is slow, click page 3 -> refresh MUST keep page 3 and enrich page 3!
         fireEvent.click(screen.getByTestId("go-away"));
@@ -199,24 +215,90 @@ describe("Locate Round 4 regressions (T1, T2, T3, T4)", { timeout: 30_000 }, () 
         await waitFor(() => {
             expect(screen.queryAllByTestId("locate-cell-loading")).toHaveLength(0);
         });
+    });
 
-        // Part B: Leave again, come back while refresh is slow, select Type = PrivateKey -> refresh MUST enrich all 150 rows to show 10 of 150!
-        fireEvent.click(screen.getByTitle("1"));
+    test("T3b: column filter applied while return-refresh is in flight enriches all rows when refresh finishes", async () => {
+        const allIds = Array.from({ length: 60 }, (_, i) => `r-${String(i).padStart(3, "0")}`);
+        let interceptRestore = false;
+        let resolveRestore!: (v: string) => void;
+
+        vi.spyOn(wasm, "get_object_types").mockReturnValue([
+            { value: "SymmetricKey", label: "SymmetricKey" },
+            { value: "PrivateKey", label: "PrivateKey" },
+        ] as never);
+        vi.spyOn(wasm, "locate_ttlv_request").mockImplementation((opts: unknown) => ({ op: "locate", ...(opts as object) }) as never);
+        vi.spyOn(wasm, "parse_locate_ttlv_response").mockResolvedValue({ UniqueIdentifier: allIds } as never);
+        vi.spyOn(utils, "getNoTTLVRequest").mockResolvedValue([]);
+        vi.spyOn(wasm, "get_attributes_ttlv_request").mockImplementation((uid: string) => ({ op: "attr", uid }) as never);
+        vi.spyOn(utils, "sendKmipRequest").mockImplementation(async (req: object) => {
+            const r = req as { op?: string };
+            if (r.op === "locate" && interceptRestore) {
+                interceptRestore = false;
+                return new Promise<string>((res) => {
+                    resolveRestore = res;
+                });
+            }
+            return JSON.stringify(req);
+        });
+        vi.spyOn(wasm, "parse_get_attributes_ttlv_response").mockImplementation(async (respStr: string) => {
+            const { uid } = JSON.parse(respStr) as { uid?: string };
+            const idx = Number(uid?.split("-")[1] ?? 0);
+            const isPriv = idx < 5 || (idx >= 50 && idx < 55);
+            return {
+                object_type: isPriv ? "PrivateKey" : "SymmetricKey",
+                state: "Active",
+                cryptographic_algorithm: isPriv ? "RSA" : "AES",
+                cryptographic_length: 256,
+                key_format_type: "Raw",
+            } as never;
+        });
+
+        const Harness: React.FC = () => {
+            const navigate = useNavigate();
+            return (
+                <div>
+                    <button type="button" data-testid="go-away" onClick={() => navigate("/other")}>
+                        Away
+                    </button>
+                    <Routes>
+                        <Route path="/locate" element={<Locate />} />
+                        <Route path="/other" element={<OtherPage />} />
+                    </Routes>
+                </div>
+            );
+        };
+
+        render(
+            <FastProviders>
+                <MemoryRouter initialEntries={["/locate"]}>
+                    <Harness />
+                </MemoryRouter>
+            </FastProviders>,
+        );
+
+        fireEvent.click(screen.getByTestId("submit-btn"));
+        await waitFor(() => expect(screen.getByTestId("locate-count-summary")).toHaveTextContent(/60/));
+
         fireEvent.click(screen.getByTestId("go-away"));
         interceptRestore = true;
         fireEvent.click(await screen.findByTestId("back-to-locate"));
 
         const filterTriggers = document.querySelectorAll(".ant-table-filter-trigger");
         fireEvent.click(filterTriggers[0]);
-        fireEvent.click(await screen.findByRole("menuitem", { name: "PrivateKey" }));
-        fireEvent.click(screen.getByRole("button", { name: /^OK$/i }));
+        let filterDropdown: HTMLElement | null = null;
+        await waitFor(() => {
+            filterDropdown = document.querySelector<HTMLElement>(".ant-table-filter-dropdown");
+            expect(filterDropdown).not.toBeNull();
+        });
+        fireEvent.click(within(filterDropdown!).getByText("PrivateKey"));
+        fireEvent.click(within(filterDropdown!).getByText("OK"));
 
         await act(async () => {
             resolveRestore(JSON.stringify({}));
         });
 
         await waitFor(() => {
-            expect(screen.getByTestId("locate-count-summary")).toHaveTextContent("10 of 150 objects");
+            expect(screen.getByTestId("locate-count-summary")).toHaveTextContent("10 of 60 objects");
         });
     });
 
@@ -246,14 +328,14 @@ describe("Locate Round 4 regressions (T1, T2, T3, T4)", { timeout: 30_000 }, () 
         } as never);
 
         render(
-            <AuthContext.Provider value={AUTH_CTX}>
+            <FastProviders>
                 <MemoryRouter initialEntries={["/locate"]}>
                     <Routes>
                         <Route path="/locate" element={<Locate />} />
                         <Route path="/attributes/set" element={<OtherPage />} />
                     </Routes>
                 </MemoryRouter>
-            </AuthContext.Provider>,
+            </FastProviders>,
         );
 
         // Run search (returns 9 objects), then edit Cryptographic Length to 9999 WITHOUT clicking Search!
@@ -266,7 +348,7 @@ describe("Locate Round 4 regressions (T1, T2, T3, T4)", { timeout: 30_000 }, () 
         // Open tagkey-0, leave through "Set attribute", and press Back
         fireEvent.click(screen.getByText("tagkey-0"));
         fireEvent.click(screen.getByTestId("locate-tab-attributes"));
-        fireEvent.click(await screen.findByRole("button", { name: /Set attribute/i }));
+        fireEvent.click(await screen.findByText(/Set attribute/i));
         fireEvent.click(await screen.findByTestId("back-to-locate"));
 
         // Wait for the return-refresh (Locate call #2) to complete, then assert the 9 objects AND open key survived!

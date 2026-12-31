@@ -158,7 +158,7 @@ describe("Locate layout, keyboard, progressive filter, and session regressions (
 
         // F18: Navigate to /attributes/set from Attributes tab, then Back -> results and open key are restored!
         fireEvent.click(screen.getByTestId("locate-tab-attributes"));
-        fireEvent.click(await screen.findByRole("button", { name: /Set attribute/i }));
+        fireEvent.click(await screen.findByText(/Set attribute/i));
         fireEvent.click(await screen.findByTestId("go-back-btn"));
 
         expect(await screen.findByTestId("locate-panel-uid")).toHaveTextContent("persist-mem-1");
