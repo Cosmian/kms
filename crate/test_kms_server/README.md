@@ -600,6 +600,7 @@ replays the steps sequentially.
 | Negative / RSA | `negative/rsa/rsa_encrypt_oversized_data` | Tests that RSA-OAEP encryption fails when plaintext exceeds modulus size limit | 2 |
 | Negative / Security | `negative/security/constraints_enforced` | Server constraints restrict Create and Register for every user until cleared | 10 |
 | Negative / Security | `negative/security/foreign_key_operations_hidden` | A user with no grant cannot read or alter another user's key | 7 |
+| Negative / Security | `negative/security/hsm_markers_server_vendor_id` | Non-regression for #1920: on a server whose vendor identification is `acme`, the HSM distribution markers it stamps and reads under that identification (`acme/hsm-bound`, `acme/derivation-counter`, `acme/derivation-label`) are server-owned. A Create may carry them (stored as sent), but Set, Add and Delete Attribute refuse them. The same name under `cosmian`, not this server's identification, stays client-editable. | 6 |
 | Negative / Security | `negative/security/import_replace_existing_foreign` | Import with ReplaceExisting cannot overwrite another user's object | 3 |
 | Negative / Security | `negative/security/locate_cross_tenant` | Locate by Name does not reveal another user's object | 4 |
 | Negative / Security | `negative/security/multipart_correlation_value_theft` | A user granted Sign cannot continue another user's multi-part Sign stream | 6 |

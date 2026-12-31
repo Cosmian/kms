@@ -26,6 +26,7 @@
 - Export lifts the Not Extractable check for an `hsm-bound` key only when it is stored wrapped under a distribution KEK; a client-set marker on any other object does not.
 - Re-Key of a derived key honours the Offset: the replacement is derived with the next counter and its Activation Date is now + Offset (Pre-Active until then), so scheduled rotation with a Rotate Offset no longer fails. An out-of-range Offset and request attributes are refused.
 - Import into an HSM is reserved to the HSM admin, like any other HSM object creation, and a distribution KEK cannot wrap a caller-chosen key (key-wrap Encrypt, or wrapping an object with it): it only wraps inside an HSM, through Derive Key.
+- The `hsm-bound`, `derivation-counter` and `derivation-label` markers live under the server's configured vendor identification (`cosmian` by default, `--vendor-identification`): under that identification Set, Add, Modify and Delete Attribute refuse them and a wildcard Delete Attribute keeps them, whatever the identification is ([#1920](https://github.com/Cosmian/kms/issues/1920)).
 
 ### Database
 - New `derivation_reservations` table (Redis-with-Findex: `derivation_reservations::*` and `derivation_max_counter::*` keys), created at startup; an older KMS ignores it. **Upgrade action:** on a multi-region PostgreSQL/Spock deployment, run `SELECT spock.repset_add_table('default', 'derivation_reservations');` on every node.

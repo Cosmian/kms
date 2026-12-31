@@ -72,6 +72,7 @@ pub(crate) async fn delete_attribute(
             }
             AttributeReference::Vendor(vendor_ref) => {
                 if is_server_vendor_attribute(
+                    kms.vendor_id(),
                     &vendor_ref.vendor_identification,
                     &vendor_ref.attribute_name,
                 ) {

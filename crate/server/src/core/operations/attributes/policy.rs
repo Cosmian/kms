@@ -289,7 +289,12 @@ pub(crate) fn remove_instances<T: PartialEq>(instances: &mut Option<Vec<T>>, val
 /// split-key bookkeeping that `JoinSplitKey` trusts, and the HSM key distribution markers (see
 /// [`is_hsm_distribution_attribute`]). The ceremony marker
 /// (`x-cosmian-crypto-officer-ceremony`) stays client-settable: the CLI `--ceremony` flag sets it.
+///
+/// `kms_vendor_id` is the server's configured vendor identification. The split-key bookkeeping
+/// and `x-cosmian-disabled` always live under `cosmian`; the HSM markers live under
+/// `kms_vendor_id`.
 pub(crate) fn is_server_vendor_attribute(
+    kms_vendor_id: &str,
     vendor_identification: &str,
     attribute_name: &str,
 ) -> bool {
@@ -302,15 +307,23 @@ pub(crate) fn is_server_vendor_attribute(
                     | "x-cosmian-share-wrapping-key"
                     | VENDOR_ATTR_DISABLED
             ))
-        || is_hsm_distribution_attribute(vendor_identification, attribute_name)
+        || is_hsm_distribution_attribute(kms_vendor_id, vendor_identification, attribute_name)
 }
 
 /// The attributes only the server stamps on a key it derived for HSM distribution (`hsm-bound`
 /// and the derivation counter and label): a client rewriting them could lift the `hsm-bound`
 /// guards or forge the re-derivation parameters. Import, Register and Create requests may still
 /// carry them (they are stored as sent), so [`reject_server_vendor_attributes`] skips them.
-fn is_hsm_distribution_attribute(vendor_identification: &str, attribute_name: &str) -> bool {
-    vendor_identification == VENDOR_ID_COSMIAN
+///
+/// The server stamps and reads them under its configured vendor identification
+/// (`kms_vendor_id`), so only that identification is protected: the same names under another
+/// identification are never read by this server.
+fn is_hsm_distribution_attribute(
+    kms_vendor_id: &str,
+    vendor_identification: &str,
+    attribute_name: &str,
+) -> bool {
+    vendor_identification == kms_vendor_id
         && matches!(
             attribute_name,
             VENDOR_ATTR_HSM_BOUND | VENDOR_ATTR_DERIVATION_COUNTER | VENDOR_ATTR_DERIVATION_LABEL
@@ -319,10 +332,17 @@ fn is_hsm_distribution_attribute(vendor_identification: &str, attribute_name: &s
 
 /// Rejects server-owned custom attributes in the attributes a client supplies when creating,
 /// importing or registering an object.
-pub(crate) fn reject_server_vendor_attributes(attributes: &Attributes) -> KResult<()> {
+pub(crate) fn reject_server_vendor_attributes(
+    kms_vendor_id: &str,
+    attributes: &Attributes,
+) -> KResult<()> {
     if let Some(va) = attributes.vendor_attributes.iter().flatten().find(|va| {
-        is_server_vendor_attribute(&va.vendor_identification, &va.attribute_name)
-            && !is_hsm_distribution_attribute(&va.vendor_identification, &va.attribute_name)
+        is_server_vendor_attribute(kms_vendor_id, &va.vendor_identification, &va.attribute_name)
+            && !is_hsm_distribution_attribute(
+                kms_vendor_id,
+                &va.vendor_identification,
+                &va.attribute_name,
+            )
     }) {
         return Err(KmsError::InvalidRequest(format!(
             "the custom attribute {}/{} is server-owned and cannot be set by a client",
@@ -344,7 +364,7 @@ pub(crate) fn reject_server_vendor_attributes(attributes: &Attributes) -> KResul
 /// `Import`, `Register` and `CreateSplitKey` do not call it: they drop `_` tags instead of
 /// refusing them, a behaviour existing clients rely on (an exported key carries its system tags).
 pub(crate) fn check_generation_attributes(vendor_id: &str, attributes: &Attributes) -> KResult<()> {
-    reject_server_vendor_attributes(attributes)?;
+    reject_server_vendor_attributes(vendor_id, attributes)?;
     Attributes::check_user_tags(&attributes.get_tags(vendor_id))?;
     Ok(())
 }
@@ -364,7 +384,7 @@ pub(crate) fn is_protected_attribute_edit(
     vendor_identification: &str,
     attribute_name: &str,
 ) -> bool {
-    is_server_vendor_attribute(vendor_identification, attribute_name)
+    is_server_vendor_attribute(kms_vendor_id, vendor_identification, attribute_name)
         || is_tag_vendor_attribute(kms_vendor_id, vendor_identification, attribute_name)
 }
 
@@ -374,13 +394,17 @@ pub(crate) fn is_protected_attribute_edit(
 /// and [`apply_kmip_tag_edit`] so valid user-tag edits stay backward-compatible while `_` system
 /// tags remain server-owned and DB-indexed.
 pub(crate) fn check_vendor_attribute(
-    _kms_vendor_id: &str,
+    kms_vendor_id: &str,
     attribute: &Attribute,
     operation: KmipOperation,
 ) -> KResult<()> {
     match attribute {
         Attribute::VendorAttribute(va)
-            if is_server_vendor_attribute(&va.vendor_identification, &va.attribute_name) =>
+            if is_server_vendor_attribute(
+                kms_vendor_id,
+                &va.vendor_identification,
+                &va.attribute_name,
+            ) =>
         {
             Err(read_only_error(operation))
         }
@@ -657,9 +681,17 @@ mod tests {
 
     #[test]
     fn vendor_identification_y_is_server_owned() {
-        assert!(is_server_vendor_attribute("y", "anything"));
-        assert!(!is_server_vendor_attribute("x", "anything"));
-        assert!(!is_server_vendor_attribute("acme", "y"));
+        assert!(is_server_vendor_attribute(
+            VENDOR_ID_COSMIAN,
+            "y",
+            "anything"
+        ));
+        assert!(!is_server_vendor_attribute(
+            VENDOR_ID_COSMIAN,
+            "x",
+            "anything"
+        ));
+        assert!(!is_server_vendor_attribute(VENDOR_ID_COSMIAN, "acme", "y"));
     }
 
     #[test]
@@ -708,9 +740,106 @@ mod tests {
         let mut attributes = Attributes::default();
         attributes.set_hsm_bound(VENDOR_ID_COSMIAN);
         attributes.set_derivation(VENDOR_ID_COSMIAN, b"payments", 42);
-        reject_server_vendor_attributes(&attributes).unwrap();
+        reject_server_vendor_attributes(VENDOR_ID_COSMIAN, &attributes).unwrap();
         // another vendor namespace is not ours
-        assert!(!is_server_vendor_attribute("other", VENDOR_ATTR_HSM_BOUND));
+        assert!(!is_server_vendor_attribute(
+            VENDOR_ID_COSMIAN,
+            "other",
+            VENDOR_ATTR_HSM_BOUND
+        ));
+    }
+
+    /// #1920: the HSM markers follow the server's vendor identification, while the split-key
+    /// bookkeeping and `x-cosmian-disabled` stay under `cosmian` whatever the configuration.
+    #[test]
+    fn hsm_distribution_attributes_follow_server_vendor_identification() {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::{
+            VendorAttribute, VendorAttributeValue,
+        };
+
+        const SERVER: &str = "acme";
+        let marker = |vendor: &str, name: &str| {
+            Attribute::VendorAttribute(VendorAttribute {
+                vendor_identification: vendor.to_owned(),
+                attribute_name: name.to_owned(),
+                attribute_value: VendorAttributeValue::Boolean(false),
+            })
+        };
+
+        for name in [
+            VENDOR_ATTR_HSM_BOUND,
+            VENDOR_ATTR_DERIVATION_COUNTER,
+            VENDOR_ATTR_DERIVATION_LABEL,
+        ] {
+            // positive: protected under the server's identification
+            assert!(is_server_vendor_attribute(SERVER, SERVER, name), "{name}");
+            assert!(is_protected_attribute_edit(SERVER, SERVER, name), "{name}");
+            for operation in [
+                KmipOperation::AddAttribute,
+                KmipOperation::SetAttribute,
+                KmipOperation::ModifyAttribute,
+                KmipOperation::DeleteAttribute,
+            ] {
+                assert!(
+                    matches!(
+                        check_vendor_attribute(SERVER, &marker(SERVER, name), operation),
+                        Err(KmsError::Kmip21Error(..))
+                    ),
+                    "{name} {operation:?}"
+                );
+            }
+            // negative: the default identification, a different case and an empty one are not
+            // this server's markers
+            for other in [VENDOR_ID_COSMIAN, "ACME", ""] {
+                assert!(
+                    !is_server_vendor_attribute(SERVER, other, name),
+                    "{other}/{name}"
+                );
+                check_vendor_attribute(SERVER, &marker(other, name), KmipOperation::SetAttribute)
+                    .unwrap();
+            }
+        }
+
+        // a request may still carry them under the server's identification: stored as sent
+        let mut attributes = Attributes::default();
+        attributes.set_hsm_bound(SERVER);
+        attributes.set_derivation(SERVER, b"payments", 42);
+        reject_server_vendor_attributes(SERVER, &attributes).unwrap();
+        check_generation_attributes(SERVER, &attributes).unwrap();
+
+        // edge: an empty server identification only protects the empty identification
+        assert!(is_server_vendor_attribute("", "", VENDOR_ATTR_HSM_BOUND));
+        assert!(!is_server_vendor_attribute(
+            "",
+            VENDOR_ID_COSMIAN,
+            VENDOR_ATTR_HSM_BOUND
+        ));
+
+        // the fixed `cosmian` attributes stay server-owned under `cosmian` only
+        for name in [
+            "x-cosmian-split-key-source",
+            "x-cosmian-share-wrapping-key",
+            VENDOR_ATTR_DISABLED,
+        ] {
+            assert!(
+                is_server_vendor_attribute(SERVER, VENDOR_ID_COSMIAN, name),
+                "{name}"
+            );
+            assert!(!is_server_vendor_attribute(SERVER, SERVER, name), "{name}");
+            assert!(
+                reject_server_vendor_attributes(SERVER, &{
+                    let mut a = Attributes::default();
+                    a.set_vendor_attribute(
+                        VENDOR_ID_COSMIAN,
+                        name,
+                        VendorAttributeValue::Boolean(true),
+                    );
+                    a
+                })
+                .is_err(),
+                "{name}"
+            );
+        }
     }
 
     #[test]
