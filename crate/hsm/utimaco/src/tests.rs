@@ -51,7 +51,10 @@ fn test_hsm_utimaco_all() -> HResult<()> {
     // where the same composite was green before these additions. The failure surfaces at
     // the first signing call after `aes_cbc_multi_round` (~460 rapid C_EncryptInit/
     // C_DecryptInit cycles on one session), but the root cause has not been confirmed
-    // against the simulator directly (no local Utimaco access in this investigation).
+    // against the simulator directly (no local Utimaco access in this investigation). CI
+    // (#1911) shows it is the simulator, not the session: run alone in its own process,
+    // `aes_cbc_multi_round` passes, then the next process's first signing call gets
+    // `CKR_DEVICE_REMOVED`, so `test:hsm:utimaco` runs that step last.
     // Each omitted function still has its own standalone `#[ignore]` test below for
     // targeted investigation by whoever has simulator access; re-add here once resolved.
     shared::rsa_key_wrap(&slot, RsaOaepDigest::SHA256)?;
