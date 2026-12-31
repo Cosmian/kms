@@ -6,7 +6,7 @@
 //! `HSM_USER_PASSWORD`. It reconfigures the HSM shared by the test servers of its process, so it
 //! runs alone (`tests::hsm::test_hsm_reload`).
 
-use std::{future::Future, path::Path, pin::Pin, time::Duration};
+use std::{future::Future, path::Path, pin::Pin, sync::Arc, time::Duration};
 
 use cosmian_kms_access::audit::{AuditEvent, AuditResult};
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
@@ -28,6 +28,7 @@ use crate::{
     error::KmsError,
     middlewares::UserId,
     result::KResult,
+    routes::{health::health_report, hsm_instance_statuses},
     tests::{
         hsm::{
             create_sym_key,
@@ -106,6 +107,25 @@ async fn encrypt(kms: &KMS, user: &str, uid: &str) -> KResult<()> {
     Ok(())
 }
 
+/// The HSM instances probed by `/health` and listed by `/hsm/status` (and the support bundle).
+async fn reported_instances(kms: &Arc<KMS>) -> KResult<[Vec<String>; 2]> {
+    let health = serde_json::to_value(health_report(kms).await)
+        .map_err(|e| KmsError::Default(format!("health report: {e}")))?;
+    let probed = health
+        .pointer("/dependencies/hsm")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|dep| dep.get("name").and_then(serde_json::Value::as_str))
+        .map(str::to_owned)
+        .collect();
+    let listed = hsm_instance_statuses(&kms.hsm_runtime().instances)
+        .into_iter()
+        .map(|instance| instance.prefix)
+        .collect();
+    Ok([probed, listed])
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "one scenario walking through the reload cases"
@@ -178,6 +198,11 @@ pub(super) async fn test_hsm_config_reload() -> KResult<()> {
     )
     .await?;
     assert_eq!(diff.changed[0].slots_added, vec![s2]);
+    let listed_slots: Vec<usize> = hsm_instance_statuses(&kms.hsm_runtime().instances)
+        .iter()
+        .flat_map(|instance| instance.slots.iter().map(|slot| slot.slot_id))
+        .collect();
+    assert!(listed_slots.contains(&s2), "{listed_slots:?}");
     create_sym_key(&k2, &owner, &kms).await?;
     encrypt(&kms, &owner, &k2).await?;
 
@@ -246,9 +271,20 @@ pub(super) async fn test_hsm_config_reload() -> KResult<()> {
     )
     .await?;
     assert_eq!(diff.added, vec!["hsm::softhsm2".to_owned()]);
+    let softhsm2 = "hsm::softhsm2".to_owned();
+    let reported = reported_instances(&kms).await?;
+    assert!(
+        reported.iter().all(|listed| listed.contains(&softhsm2)),
+        "{reported:?}"
+    );
     create_sym_key(&k3, &owner, &kms).await?;
     let diff = reload(&kms, setup.config(&s1_only, &admins, None)).await?;
     assert_eq!(diff.removed, vec!["hsm::softhsm2".to_owned()]);
+    let reported = reported_instances(&kms).await?;
+    assert!(
+        reported.iter().all(|listed| !listed.contains(&softhsm2)),
+        "{reported:?}"
+    );
     assert!(encrypt(&kms, &owner, &k3).await.is_err());
     reload(
         &kms,

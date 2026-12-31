@@ -7,6 +7,7 @@
 #USAGE flag "-o --output <f>" env="BENCH_COMPARE_OUTPUT" default="" help="Report file (default: target/bench_compare/<base>_vs_<new>.md)"
 #USAGE flag "--all" help="Show every compared benchmark, not only the regressions"
 #USAGE flag "--fail" help="Exit non-zero on a regression, a collapsed load point, or an encryption/signature load point dropped from the new version"
+#USAGE flag "--root <dir>" env="BENCH_COMPARE_ROOT" default="" help="Compare reports laid out as <dir>/kms/<version>/benchmarks/<dir>/ instead of package.cosmian.com (served on a local port)"
 set -euo pipefail
 source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
 
@@ -20,6 +21,18 @@ print_header "Benchmark regression report ${BASE} -> ${NEW}"
 FLAGS=()
 [ "${usage_fail:-}" = "true" ] && FLAGS+=(--fail)
 [ "${usage_all:-}" = "true" ] && FLAGS+=(--all)
+ROOT_DIR="${usage_root:-}"
+if [ -n "${ROOT_DIR}" ]; then
+  [ -d "${ROOT_DIR}" ] || print_error "--root: ${ROOT_DIR} not found"
+  source "${MISE_CONFIG_ROOT}/.mise/lib/kms_server.sh"
+  # regression_report.py reads the folders over HTTP, as on package.cosmian.com (directory listings included).
+  PORT="$(kms_pick_free_port)"
+  python3 -m http.server --bind 127.0.0.1 --directory "${ROOT_DIR}" "${PORT}" >/dev/null 2>&1 &
+  HTTP_PID=$!
+  trap 'kill "${HTTP_PID}" 2>/dev/null || true' EXIT
+  wait_for_port 127.0.0.1 "${PORT}" 15 || print_error "report server did not start"
+  FLAGS+=(--base-url "http://127.0.0.1:${PORT}")
+fi
 python3 "${MISE_CONFIG_ROOT}/.mise/scripts/bench/regression_report.py" "${BASE}" "${NEW}" \
   --dir "${usage_dir:-ckms_bench}" --threshold "${usage_threshold:-5}" --output "${OUT}" \
   ${FLAGS[@]+"${FLAGS[@]}"}

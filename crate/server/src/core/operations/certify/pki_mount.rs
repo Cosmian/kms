@@ -22,8 +22,17 @@ use crate::{
     result::KResult,
 };
 
-/// Other fixed scopes under `/v1/` (Vault auth proxy, `/v1/crypto`, KV UI mounts, secrets).
-const RESERVED_V1_SCOPES: &[&str] = &["auth", "crypto", "inventory", "secrets", "ssh", "sys"];
+/// Other fixed scopes under `/v1/` (Vault auth proxy, `/v1/crypto`, `/v1/cms`, KV UI mounts,
+/// secrets).
+const RESERVED_V1_SCOPES: &[&str] = &[
+    "auth",
+    "cms",
+    "crypto",
+    "inventory",
+    "secrets",
+    "ssh",
+    "sys",
+];
 
 /// Validity of a mount without `max_ttl_days`, as the profile maximum (`i32::MAX` days).
 const UNLIMITED_VALIDITY_DAYS: u32 = i32::MAX.unsigned_abs();
@@ -68,6 +77,11 @@ impl PkiMountPolicy {
         reserved: &[&str],
     ) -> KResult<Vec<Self>> {
         if config.mounts.is_empty() {
+            if RESERVED_V1_SCOPES.contains(&legacy_mount) {
+                return Err(server_error(format!(
+                    "mount `{legacy_mount}` collides with another scope served under /v1/"
+                )));
+            }
             return Ok(vec![Self::unconstrained(legacy_mount, legacy_ca_key_label)]);
         }
         let mut policies: Vec<Self> = Vec::with_capacity(config.mounts.len());
@@ -219,24 +233,27 @@ impl PkiMountPolicy {
     /// `requested` untouched.
     ///
     /// # Errors
-    /// A message for the client when `ttl` is unparsable or exceeds `max_ttl_days`.
+    /// A message for the client when `ttl` is unparsable (on every mount) or exceeds
+    /// `max_ttl_days`.
     pub fn effective_ttl_days(
         &self,
         ttl: Option<&str>,
         requested: Option<i32>,
     ) -> Result<Option<i32>, String> {
+        if let (Some(ttl), None) = (ttl, requested) {
+            return Err(format!("invalid ttl `{ttl}`"));
+        }
         let Some(max) = self.max_ttl_days else {
             return Ok(requested);
         };
         let max = i32::try_from(max).unwrap_or(i32::MAX);
         match (ttl, requested) {
             (None, _) => Ok(Some(max)),
-            (Some(ttl), None) => Err(format!("invalid ttl `{ttl}`")),
             (Some(ttl), Some(days)) if days > max => Err(format!(
                 "ttl `{ttl}` exceeds the {max}-day maximum of mount `{}`",
                 self.name
             )),
-            (Some(_), Some(days)) => Ok(Some(days)),
+            (Some(_), days) => Ok(days),
         }
     }
 
@@ -244,12 +261,12 @@ impl PkiMountPolicy {
     /// with neither accepts anything.
     ///
     /// # Errors
-    /// A message for the client naming the first offending URI, or the absence of any.
-    pub fn check_uri_sans(&self, uris: &[String]) -> Result<(), String> {
+    /// `InvalidRequest` naming the first offending URI, or the absence of any; any other
+    /// variant is a server fault.
+    pub fn check_uri_sans(&self, uris: &[String]) -> KResult<()> {
         self.profile
             .as_ref()
             .map_or(Ok(()), |profile| profile.check_uris(uris))
-            .map_err(reason)
     }
 
     /// Refuse a CSR (DER) the mount profile does not accept, subject alternative names other
@@ -258,34 +275,27 @@ impl PkiMountPolicy {
     /// sets its own on the intermediate, and a second one would be signed next to it.
     ///
     /// # Errors
-    /// A message for the client naming the violated constraint.
-    pub fn check_csr(&self, csr_der: &[u8]) -> Result<(), String> {
+    /// `InvalidRequest` naming the violated constraint; any other variant is a server fault.
+    pub fn check_csr(&self, csr_der: &[u8]) -> KResult<()> {
         let Some(profile) = &self.profile else {
             return Ok(());
         };
-        let (_, parsed) =
-            X509CertificationRequest::from_der(csr_der).map_err(|e| format!("invalid CSR: {e}"))?;
+        let (_, parsed) = X509CertificationRequest::from_der(csr_der)
+            .map_err(|e| KmsError::InvalidRequest(format!("invalid CSR: {e}")))?;
         if parsed
             .requested_extensions()
             .into_iter()
             .flatten()
             .any(|ext| matches!(ext, ParsedExtension::KeyUsage(_)))
         {
-            return Err(format!(
+            return Err(KmsError::InvalidRequest(format!(
                 "CSR keyUsage is refused by mount `{}`: the server sets it",
                 self.name
-            ));
+            )));
         }
-        let csr = X509Req::from_der(csr_der).map_err(|e| format!("invalid CSR: {e}"))?;
-        profile.validate_csr(&csr).map(drop).map_err(reason)
-    }
-}
-
-/// Client message of a profile refusal.
-fn reason(e: KmsError) -> String {
-    match e {
-        KmsError::InvalidRequest(message) => message,
-        other => other.to_string(),
+        let csr = X509Req::from_der(csr_der)
+            .map_err(|e| KmsError::InvalidRequest(format!("invalid CSR: {e}")))?;
+        profile.validate_csr(&csr).map(drop)
     }
 }
 
@@ -322,7 +332,10 @@ mod tests {
         legacy
             .check_uri_sans(&["https://anything".to_owned()])
             .unwrap();
-        assert_eq!(legacy.effective_ttl_days(Some("bad"), None), Ok(None));
+        assert_eq!(
+            legacy.effective_ttl_days(Some("bad"), None),
+            Err("invalid ttl `bad`".to_owned())
+        );
         assert_eq!(legacy.effective_ttl_days(None, None), Ok(None));
         assert!(legacy.name_constraints_extension().is_none());
     }
@@ -337,6 +350,13 @@ mod tests {
         assert!(bad(mount("crypto", "a")).contains("collides"));
         assert!(bad(mount("ssh", "a")).contains("collides"));
         assert!(bad(mount("inventory", "a")).contains("collides"));
+        assert!(bad(mount("cms", "a")).contains("collides"));
+        assert!(
+            PkiMountPolicy::resolve_all(&VaultPkiConfig::default(), "cms", "legacy", &[])
+                .unwrap_err()
+                .to_string()
+                .contains("collides")
+        );
         assert!(bad(mount("..", "a")).contains("single URL path segment"));
         let mut m = mount("a", "a");
         m.allowed_trust_domains = vec!["Bad Domain".to_owned()];

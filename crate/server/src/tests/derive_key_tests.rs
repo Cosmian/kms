@@ -2942,3 +2942,53 @@ async fn test_derive_key_aws_sigv4() -> KResult<()> {
         .expect_err("512 bits exceed the 256-bit signing key");
     Ok(())
 }
+
+/// Asymmetric `DeriveKey` checks the kill-switch on both the private key and the peer key.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_derive_key_x25519_refuses_a_disabled_private_or_peer_key() -> KResult<()> {
+    use crate::core::operations::disable_key::{KeyDisableRequest, set_keys_disabled};
+
+    let kms = test_kms().await?;
+    let owner = UserId::from("x25519_disable_owner");
+    derive_rfc7748_secret(&kms, &owner, "x25519-disable-0").await?;
+    let set = |uid: &str, disabled: bool| {
+        set_keys_disabled(
+            &kms,
+            KeyDisableRequest {
+                unique_identifier: Some(uid.to_owned()),
+                tags: None,
+            },
+            disabled,
+            &owner,
+        )
+    };
+    for (n, uid) in [(1, "alice-private"), (2, "bob-public")] {
+        set(uid, true).await?;
+        let result = kms
+            .derive_key(
+                build_x25519_derive_request(
+                    "alice-private",
+                    "bob-public",
+                    &format!("x25519-disable-{n}"),
+                ),
+                &owner,
+            )
+            .await;
+        assert!(
+            matches!(
+                &result,
+                Err(KmsError::Kmip21Error(ErrorReason::Wrong_Key_Lifecycle_State, m))
+                    if m.contains("disabled")
+            ),
+            "{uid}: {result:?}"
+        );
+        set(uid, false).await?;
+    }
+    kms.derive_key(
+        build_x25519_derive_request("alice-private", "bob-public", "x25519-disable-3"),
+        &owner,
+    )
+    .await?;
+    Ok(())
+}

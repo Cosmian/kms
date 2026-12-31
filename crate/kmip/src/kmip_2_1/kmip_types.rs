@@ -270,12 +270,13 @@ pub enum CryptographicAlgorithm {
     X448MLKEM1024 = 0x8880_0007,
     // SecP256r1MLKEM768 (0x8880_0008) and SecP384r1MLKEM1024 (0x8880_0009)
     // are not supported: OpenSSL 3.6.5 cannot serialize/deserialize their private keys.
-    /// HSS/LMS stateful hash-based signatures (NIST SP 800-208, RFC 8554), verify-only.
+    /// HSS/LMS stateful hash-based signatures (NIST SP 800-208, RFC 8554).
     ///
     /// Neither KMIP 2.1 nor 3.0 defines LMS or HSS, hence the extension value. Public keys use
     /// key format `Raw` with the RFC 8554 §6.1 HSS encoding (`u32str(L) || pub[0]`); a plain
-    /// LMS key is HSS with `L = 1`. The KMS never holds the private key and never signs:
-    /// stateful one-time keys cannot be reused safely across replicated servers.
+    /// LMS key is HSS with `L = 1`. Software keys are verify-only: the KMS holds no software HSS
+    /// private key. HSS key pairs can be generated in an HSM and sign only there; the one-time
+    /// key state never leaves the HSM.
     HSS_LMS = 0x8880_000A,
 }
 

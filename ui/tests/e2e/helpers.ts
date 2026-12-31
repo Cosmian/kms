@@ -17,6 +17,7 @@ export async function addTag(page: Page, id: string, value: string): Promise<voi
     await page.locator(id).click();
     await page.keyboard.type(value);
     await page.keyboard.press("Enter");
+    await expect(page.getByText(value, { exact: true }).last()).toBeVisible({ timeout: UI_READY_TIMEOUT });
 }
 
 /** Extract the numeric count from a locate response string like "5 Object(s) located." */

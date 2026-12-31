@@ -26,7 +26,7 @@ import {
 
 /** Count visible table rows on the current page. */
 async function countTableRows(page: Page): Promise<number> {
-    const rows = page.locator(".ant-table-tbody .ant-table-row");
+    const rows = page.getByTestId("locate-result-row");
     return rows.count();
 }
 
@@ -218,7 +218,7 @@ test.describe("Locate filters – attributes and date ranges", () => {
         await gotoAndWait(page, "/ui/locate");
         await addTag(page, "#dateRanges", "InitialDate=0..1");
         const text = await submitAndWaitForResponse(page);
-        expect(text).toMatch(/0 object/i);
+        expect(extractCount(text)).toBe(0);
     });
 
     // equivalent to: ckms locate --vendor-attribute acme:no-such-attribute=00
@@ -228,7 +228,7 @@ test.describe("Locate filters – attributes and date ranges", () => {
         await gotoAndWait(page, "/ui/locate");
         await addTag(page, "#vendorAttributes", "acme:no-such-attribute=00");
         const text = await submitAndWaitForResponse(page);
-        expect(text).toMatch(/0 object/i);
+        expect(extractCount(text)).toBe(0);
     });
 
     test("an unknown custom attribute type is reported", async ({ page }) => {
@@ -255,7 +255,7 @@ test.describe("Locate – response table rendering", () => {
         await submitAndWaitForResponse(page);
 
         await page.waitForLoadState("networkidle");
-        const rows = page.locator(".ant-table-tbody .ant-table-row");
+        const rows = page.getByTestId("locate-result-row");
         await rows.first().waitFor({ state: "visible", timeout: UI_READY_TIMEOUT });
 
         // The response header says "N Object(s) located."
@@ -284,7 +284,7 @@ test.describe("Locate – response table rendering", () => {
         await submitAndWaitForResponse(page);
 
         await page.waitForLoadState("networkidle");
-        const rows = page.locator(".ant-table-tbody .ant-table-row");
+        const rows = page.getByTestId("locate-result-row");
         await rows.first().waitFor({ state: "visible", timeout: UI_READY_TIMEOUT });
 
         // Each row should have a non-empty first cell (the UID)
@@ -341,9 +341,9 @@ test.describe("Locate – response table rendering", () => {
 
         // Verify that the created key is present in the result table.
         await page.waitForLoadState("networkidle");
-        const rows = page.locator(".ant-table-tbody .ant-table-row");
+        const rows = page.getByTestId("locate-result-row");
         await rows.first().waitFor({ state: "visible", timeout: UI_READY_TIMEOUT });
-        const allText = await page.locator(".ant-table-tbody").textContent();
+        const allText = (await page.getByTestId("locate-result-row").allTextContents()).join(" ");
         expect(allText).toContain(keyId!);
     });
 });

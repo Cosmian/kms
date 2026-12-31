@@ -105,8 +105,9 @@ fn sign_with(
     }
     let content = MemBio::over(data)?;
     // SAFETY: `cms` is a partial `SignedData` with its signers added; `content` outlives the call.
-    let ok =
-        unsafe { super::cms_ffi::CMS_final(cms.as_ptr(), content.0, ptr::null_mut(), CMS_BINARY) };
+    let ok = unsafe {
+        super::cms_ffi::CMS_final(cms.as_ptr(), content.as_ptr(), ptr::null_mut(), CMS_BINARY)
+    };
     if ok != 1 {
         return Err(openssl::error::ErrorStack::get().into());
     }
@@ -280,7 +281,8 @@ pub fn envelope_algorithms(der: &[u8]) -> CryptoResult<EnvelopeAlgorithms> {
 /// and SHA-512 are refused.
 ///
 /// Returns `Err` for input that is not a usable `SignedData`, and `Ok(Err(reason))` when the
-/// message is well-formed but does not verify.
+/// message is well-formed but does not verify. Any `CMS_verify` failure, including an OpenSSL,
+/// provider or allocation error, is reported as `Ok(Err(reason))`.
 ///
 /// # Errors
 /// See above.
@@ -353,7 +355,9 @@ pub fn verify(
             ));
         }
         if index == 0 {
-            signing_time = get_attr(each, OID_SIGNING_TIME)?.and_then(|time| rfc3339(&time));
+            signing_time = get_attr(each, OID_SIGNING_TIME)?.map(|time| {
+                rfc3339(&time).unwrap_or_else(|| String::from_utf8_lossy(&time).into_owned())
+            });
         }
         signers.push(signer);
     }

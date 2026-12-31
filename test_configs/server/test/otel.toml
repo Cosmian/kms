@@ -1,0 +1,18 @@
+# Test KMS server for the OTLP metrics export test (`mise run test:obs:otel`): SQLite database,
+# metering enabled and OTLP export to a local OpenTelemetry collector over plain gRPC.
+# Loaded by .mise/tasks/test/obs/otel, which overrides the hostname, the port, the OTLP endpoint
+# and the SQLite directory per run.
+
+[http]
+hostname = "127.0.0.1"
+port = 9998
+
+[logging]
+enable_metering = true
+otlp = "http://127.0.0.1:4317"
+otlp_allow_insecure = true
+
+[db]
+database_type = "sqlite"
+sqlite_path = "/tmp/kms_test_otel"
+clear_database = true

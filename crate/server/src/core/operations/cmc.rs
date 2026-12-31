@@ -41,7 +41,9 @@ use cosmian_kms_server_database::reexport::{
                 parse_revoke_request, verified_pkcs10,
             },
             cms::{SignatureScheme, signer_algorithms},
-            kmip_certificate_to_openssl, openssl_public_key_to_kmip,
+            kmip_certificate_to_openssl,
+            oid::nid_of,
+            openssl_public_key_to_kmip,
             scep_cms::certs_only_der,
         },
     },
@@ -131,7 +133,8 @@ fn failure(body_part_ids: Vec<u32>, rejection: &Rejection) -> StatusInfo {
         status: rejection.status,
         body_part_ids,
         message: Some(failure_text(rejection.fail_info).to_owned()),
-        fail_info: Some(rejection.fail_info),
+        // RFC 5272 §6.1.4: failInfo only accompanies a failed status
+        fail_info: (rejection.status == STATUS_FAILED).then_some(rejection.fail_info),
     }
 }
 
@@ -363,8 +366,8 @@ fn full_response(
 
 /// The subject attributes `Certify` takes, from the DER `Name` of a CRMF request.
 ///
-/// The KMIP attributes carry only CN, O, OU, C, ST, L and e-mail, each once, one per RDN: a
-/// subject outside that is refused rather than silently altered.
+/// This CMC path maps only CN, O, OU, C, ST, L and e-mail, each once, one per RDN: a subject
+/// outside that is refused rather than silently altered.
 fn subject_attributes(name_der: &[u8]) -> Result<CertificateAttributes, Rejection> {
     let bad = |reason: &str| Rejection {
         status: STATUS_FAILED,
@@ -386,14 +389,14 @@ fn subject_attributes(name_der: &[u8]) -> Result<CertificateAttributes, Rejectio
             .as_str()
             .map_err(|e| bad(&format!("a subject attribute is not a string: {e}")))?
             .to_owned();
-        let field = match attribute.attr_type().to_id_string().as_str() {
-            "2.5.4.3" => &mut attributes.certificate_subject_cn,
-            "2.5.4.10" => &mut attributes.certificate_subject_o,
-            "2.5.4.11" => &mut attributes.certificate_subject_ou,
-            "2.5.4.6" => &mut attributes.certificate_subject_c,
-            "2.5.4.8" => &mut attributes.certificate_subject_st,
-            "2.5.4.7" => &mut attributes.certificate_subject_l,
-            "1.2.840.113549.1.9.1" => &mut attributes.certificate_subject_email,
+        let field = match nid_of(&attribute.attr_type().to_id_string()) {
+            Nid::COMMONNAME => &mut attributes.certificate_subject_cn,
+            Nid::ORGANIZATIONNAME => &mut attributes.certificate_subject_o,
+            Nid::ORGANIZATIONALUNITNAME => &mut attributes.certificate_subject_ou,
+            Nid::COUNTRYNAME => &mut attributes.certificate_subject_c,
+            Nid::STATEORPROVINCENAME => &mut attributes.certificate_subject_st,
+            Nid::LOCALITYNAME => &mut attributes.certificate_subject_l,
+            Nid::PKCS9_EMAILADDRESS => &mut attributes.certificate_subject_email,
             _ => return Err(bad("a subject attribute is not supported")),
         };
         if !field.is_empty() || value.is_empty() {
@@ -510,7 +513,8 @@ async fn register_crmf_key(
     Ok(response.unique_identifier.to_string())
 }
 
-/// The KMIP revocation reason of an RFC 5280 §5.3.1 `CRLReason`.
+/// The KMIP revocation reason of an RFC 5280 §5.3.1 `CRLReason`. `certificateHold` (6) and
+/// `removeFromCRL` (8) are refused: Revoke is permanent, so a hold could never be released.
 const fn revocation_reason(crl_reason: u8) -> Option<RevocationReasonCode> {
     Some(match crl_reason {
         0 => RevocationReasonCode::Unspecified,
@@ -519,8 +523,6 @@ const fn revocation_reason(crl_reason: u8) -> Option<RevocationReasonCode> {
         3 => RevocationReasonCode::AffiliationChanged,
         4 => RevocationReasonCode::Superseded,
         5 => RevocationReasonCode::CessationOfOperation,
-        6 => RevocationReasonCode::CertificateHold,
-        8 => RevocationReasonCode::RemoveFromCRL,
         9 => RevocationReasonCode::PrivilegeWithdrawn,
         10 => RevocationReasonCode::AaCompromise,
         _ => return None,
@@ -654,6 +656,8 @@ async fn revoke(
         match outcome {
             Ok(_) => revoked = true,
             Err(e) => {
+                // a failure on one copy is hidden from the client when another copy succeeds
+                warn!("CMC: revoke of {uid} failed: {}", log_safe(&e.to_string()));
                 first_error.get_or_insert(e);
             }
         }
@@ -668,7 +672,7 @@ async fn revoke(
 mod tests {
     use openssl::x509::X509NameBuilder;
 
-    use super::{FAIL_BAD_REQUEST, subject_attributes};
+    use super::{FAIL_BAD_REQUEST, revocation_reason, subject_attributes};
 
     fn name(entries: &[(&str, &str)]) -> Vec<u8> {
         let mut builder = X509NameBuilder::new().unwrap();
@@ -702,5 +706,12 @@ mod tests {
                 FAIL_BAD_REQUEST
             );
         }
+    }
+
+    #[test]
+    fn a_hold_or_remove_from_crl_reason_is_refused() {
+        assert!(revocation_reason(1).is_some());
+        assert!(revocation_reason(6).is_none());
+        assert!(revocation_reason(8).is_none());
     }
 }

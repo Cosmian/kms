@@ -24,7 +24,7 @@ pub struct OpaConfig {
     /// only) or `"enforcing"` (OPA is authoritative: an OPA allow is sufficient, with no
     /// ownership or DB grant check, and an OPA denial, error or timeout is final). In
     /// `"enforcing"` mode the KMS permission logic still applies to native Crypto Officers (and
-    /// the candidates listed in `crypto_officer.users`) on non-HSM objects, who skip OPA, and to
+    /// the candidates listed in `[roles] crypto_officer_users`) on non-HSM objects, who skip OPA, and to
     /// HSM-backed objects, which must also pass it after OPA allows. `"exclusive"` and
     /// `"enforcing"` require `--opa-url`.
     #[clap(long, env = "KMS_OPA_MODE", default_value = "disabled")]

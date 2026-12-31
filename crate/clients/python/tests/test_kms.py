@@ -32,18 +32,18 @@ def test_aes_gcm_round_trip_keeps_nonce_and_tag(client, tag):
         plaintext = await client.decrypt(
             encrypted.data(),
             [tag],  # reference the key by tags
-            encrypted.iv_counter_nonce(),
-            encrypted.authenticated_encryption_tag(),
-            b'aad',
+            iv_counter_nonce=encrypted.iv_counter_nonce(),
+            authentication_encryption_tag=encrypted.authenticated_encryption_tag(),
+            authentication_data=b'aad',
         )
         assert plaintext == b'secret message'
         with pytest.raises(Exception):
             await client.decrypt(
                 encrypted.data(),
                 key,
-                encrypted.iv_counter_nonce(),
-                encrypted.authenticated_encryption_tag(),
-                b'other aad',
+                iv_counter_nonce=encrypted.iv_counter_nonce(),
+                authentication_encryption_tag=encrypted.authenticated_encryption_tag(),
+                authentication_data=b'other aad',
             )
 
     run(scenario())

@@ -70,8 +70,8 @@ pub(crate) struct AuthVerifierClaims {
     /// Realm / domain the authenticated user belongs to.
     ///
     /// The auth server sets this as `as_rid` (realm ID). The legacy alias
-    /// `as_domain` is also accepted for tokens issued before the field was
-    /// renamed, matching the same alias on [`UserClaim`].
+    /// `as_domain` is also accepted for tokens issued before that separate claim
+    /// was removed from the auth server, matching the same alias on [`UserClaim`].
     #[serde(rename = "as_rid", alias = "as_domain", default)]
     pub domain: Option<String>,
 }
