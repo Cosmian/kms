@@ -89,6 +89,7 @@ replays the steps sequentially.
 | **Asymmetric** | | | |
 | Asymmetric | `ec_k256_sign_verify` | Creates a secp256k1 ECDSA key pair (non-FIPS), signs data with SHA-256, verifies the signature | 3 |
 | Asymmetric | `ec_p256_ecies_encrypt_decrypt` | Creates an ECDH P-256 key pair (non-FIPS), encrypts with ECIES using the public key, decrypts with the private key | 3 |
+| Asymmetric | `ec_p256_register_import_keeps_algorithm` | KMIP 2.1 §4.13 (#1934, KMIPKit D34): Get returns the ECDSA algorithm a P-256 key pair was created with (not ECDH). The PKCS#8 private key registered with EC in its Key Block is stored as EC; the SPKI public key imported with ECDSA in its Attributes is stored as ECDSA; the registered and imported keys sign and verify. The private key registered with no algorithm keeps the ECDH default. | 11 |
 | Asymmetric | `ec_p256_sign_verify` | Creates a NIST P-256 key pair, signs data, verifies the signature | 3 |
 | Asymmetric | `ec_p384_hashing_algorithm_only_sign` | Creates a NIST P-384 key pair, signs with only HashingAlgorithm SHA-384 (KMIP 2.1 §4.16), and verifies the signature as ECDSAWithSHA384 | 3 |
 | Asymmetric | `ec_p384_sign_verify` | Creates a NIST P-384 key pair, signs data, verifies the signature | 3 |
@@ -388,6 +389,7 @@ replays the steps sequentially.
 | Integrations | `fips/integrations/kmip_3_0_mac` | Creates HMAC-SHA256 key, computes MAC, and verifies it using KMIP 3.0 binary wire format | 6 |
 | Integrations | `fips/integrations/kmip_3_0_query` | Queries server operations and objects using KMIP 3.0 JSON wire format | 1 |
 | Integrations | `fips/integrations/kmip_3_0_symmetric` | Creates AES-256 key, encrypts, decrypts, and destroys using KMIP 3.0 binary wire format | 6 |
+| Integrations | `fips/integrations/kmipkit_register_ec_keeps_algorithm` | Replays the KMIPKit report D34 (#1934, KMIP 2.1 §4.13), seen over KMIP 2.1 binary TTLV: Register a P-256 private key in PKCS#8 with Cryptographic Algorithm EC in its Key Block and Usage Mask Sign, then Get Attributes (Cryptographic Algorithm) returns EC, not ECDH. The matching SPKI public key registered with ECDSA in its Key Block reads back as ECDSA, and Get of the private key (the "transfer" read-back) returns EC. Both Pre-Active keys are then destroyed. The key material is a fixed test-only P-256 key. | 7 |
 | Integrations | `fips/integrations/mysql` | Simulates MySQL Enterprise Transparent Data Encryption (TDE) KMIP 1.1 protocol: Create AES-256 key → Activate → Get → Revoke → Destroy. | 5 |
 | Integrations | `fips/integrations/percona` | Simulates the Percona PostgreSQL TDE KMIP 1.4 protocol: Register (AES-128 symmetric key) → Locate (by ObjectType + Name) → Get. Mirrors crate/server/src/tests/ttlv_tests/integrations/postgres.rs exactly. | 5 |
 | Integrations | `fips/integrations/sybase_ase` | Simulates SAP Sybase ASE 16.x Transparent Data Encryption (TDE) KMIP 1.1 protocol: Create named AES-256 master key → Activate → Get → Revoke → Destroy. | 5 |
