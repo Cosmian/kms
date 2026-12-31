@@ -15,6 +15,10 @@ ensure_pnpm
 REPO_ROOT="$(get_repo_root)"
 UI_DIR="${REPO_ROOT}/ui"
 
+# `pnpm run build` rebuilds the WASM package: wasm32-unknown-unknown does not accept the macOS
+# framework link flags (-F ...) that ensure_macos_frameworks_ldflags puts in RUSTFLAGS/LDFLAGS.
+unset RUSTFLAGS LDFLAGS
+
 cd "$UI_DIR"
 run_isolated pnpm install --frozen-lockfile
 run_isolated pnpm run build

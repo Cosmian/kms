@@ -19,9 +19,13 @@ async function hasWasmOpt() {
     }
 }
 
+// rustc emits bulk-memory and non-trapping float-to-int instructions for wasm32, which wasm-opt
+// rejects unless enabled. Keep this list in sync with the wasm-opt call of nix/ui.nix.
+const WASM_OPT_FEATURES = ["--enable-bulk-memory", "--enable-nontrapping-float-to-int"];
+
 async function optimizeWasmInPlace(wasmPath) {
     const tmpPath = `${wasmPath}.opt`;
-    await execFileAsync("wasm-opt", ["-Oz", wasmPath, "-o", tmpPath], { windowsHide: true });
+    await execFileAsync("wasm-opt", ["-Oz", ...WASM_OPT_FEATURES, wasmPath, "-o", tmpPath], { windowsHide: true });
     await fs.rename(tmpPath, wasmPath);
 }
 
