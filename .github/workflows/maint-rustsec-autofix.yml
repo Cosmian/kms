@@ -64,12 +64,7 @@ jobs:
         id: base
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - uses: ./.github/actions/setup/install-rust
-
-      - uses: ./.github/actions/setup/install-mise
-
-      - name: Probe that dependency code receives no release credential
-        run: python3 .mise/scripts/dev/test_release_security.py --probe "$GITHUB_WORKSPACE"
+      - uses: ./.github/actions/release-setup
 
       - name: Install cargo-audit and cargo-vet
         run: |

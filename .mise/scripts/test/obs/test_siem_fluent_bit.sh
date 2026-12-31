@@ -89,16 +89,9 @@ touch "${AUDIT_JSONL}" "${FLUENT_OUTPUT}"
 
 KMS_PORT="$(kms_pick_free_port)"
 echo "==> Starting KMS server on port ${KMS_PORT} with audit logging..."
-kms_write_config "${KMS_PORT}" "$(mktemp -d /tmp/kms-siem-fluent-XXXXXX)"
-
-cat >>"${KMS_CONFIG_FILE}" <<EOF
-
-[audit]
-enabled = true
-
-[audit.file]
-path = "${AUDIT_JSONL}"
-EOF
+kms_config_from_fixture "$(get_repo_root)/test_configs/server/test/siem_audit_file.toml" \
+  "${KMS_PORT}" "$(mktemp -d /tmp/kms-siem-fluent-XXXXXX)"
+set_toml_value "${KMS_CONFIG_FILE}" path "\"${AUDIT_JSONL}\""
 
 kms_start_from_bin "${kms_bin}"
 kms_write_ckms_conf "${KMS_URL}" >/dev/null

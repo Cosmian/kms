@@ -448,7 +448,7 @@ variants = ["fips", "non-fips"]
 sets = ["kmip_wire", "interop_shared"]
 files = '''
   ^\.mise/tasks/test/interop/kmipkit$
-| ^\.mise/scripts/test/kmipkit/
+| ^\.mise/scripts/test/interop/kmipkit/
 '''
 variants = ["non-fips"]
 
@@ -562,6 +562,7 @@ sets = ["windows"]
 files = '''
   ^crate/hsm/
 | ^crate/server/src/tests/
+| ^test_vectors/hsm/
 | ^crate/test_kms_server/src/(hsm_startup_tests|test_server)\.rs$
 | ^\.mise/tasks/test/hsm/(idemia-sphere-simulator|other)$
 | ^\.mise/scripts/windows/(test_hsm_idemia|test_hsm_other|hsm_common|prepare_windows_fips_provider)\.ps1$

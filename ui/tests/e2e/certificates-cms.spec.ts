@@ -15,7 +15,7 @@ const CONTENT = "Hello Cosmian KMS – CMS E2E round trip!";
 async function createRsaCertificate(page: Page): Promise<{ certId: string; privKeyId: string }> {
     const { privKeyId, pubKeyId } = await createRsaKeyPair(page);
     await gotoAndWait(page, "/ui/certificates/certs/certify");
-    await page.getByText("2. Public Key ID to Certify").click();
+    await page.getByTestId("certify-method-public-key").click();
     await page.fill('input[placeholder="Enter public key ID"]', pubKeyId);
     await page.fill('input[placeholder="CN=John Doe,OU=Org Unit,O=Org Name,L=City,ST=State,C=US"]', "CN=CMS E2E,O=Cosmian");
     const text = await submitAndWaitForResponse(page);
@@ -29,7 +29,7 @@ async function createRsaCertificate(page: Page): Promise<{ certId: string; privK
 async function openTab(page: Page, tab: "Sign" | "Verify" | "Envelope" | "Open"): Promise<Locator> {
     await gotoAndWait(page, "/ui/certificates/certs/cms");
     await page.getByRole("tab", { name: tab, exact: true }).click();
-    const pane = page.locator(".ant-tabs-tabpane-active");
+    const pane = page.getByTestId(`cms-${tab.toLowerCase()}-form`);
     await pane.locator('[data-testid="submit-btn"]').waitFor({ state: "visible" });
     return pane;
 }

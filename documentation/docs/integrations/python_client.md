@@ -62,8 +62,8 @@ async def main():
     plaintext = await client.decrypt(
         encrypted.data(),
         key,
-        encrypted.iv_counter_nonce(),
-        encrypted.authenticated_encryption_tag(),
+        iv_counter_nonce=encrypted.iv_counter_nonce(),
+        authentication_encryption_tag=encrypted.authenticated_encryption_tag(),
     )
     assert plaintext == b"secret message"
 
@@ -99,7 +99,7 @@ certificate = await client.certify(
 
 | Method | KMIP operation | Notes |
 |--------|----------------|-------|
-| `create_symmetric_key` | Create | `AES`, `HMACSHA256`, ... (KMIP algorithm names); `ChaCha20` is not FIPS-approved: a FIPS server creates the key but refuses every use of it |
+| `create_symmetric_key` | Create | `AES`, `HMACSHA256`, ... (KMIP algorithm names); `ChaCha20` is not FIPS-approved: a FIPS server refuses to create it |
 | `create_key_pair` | Create Key Pair | `rsa3072` (default), `rsa2048`, `rsa4096`, `nist-p224` (112-bit security, below the BSI and ANSSI recommendations), `nist-p256`/`384`/`521`, `ed25519`, `ed448`, `ml-dsa-*`, `slh-dsa-*` |
 | `import_key` | Import | Formats of `ckms ... keys import -f`: `aes`, `chacha20`, `pem`, `pkcs8-priv`, `pkcs8-pub`, `pkcs1-priv`, `pkcs1-pub`, `sec1`, `json-ttlv`, `pgp` |
 | `get_object`, `export_object` | Get, Export | Returns a `KmsObject` (`object_type()`, `key_block()` bytes, `unique_identifier()`); `export_object` can export revoked objects and choose a key format (`PKCS8`, `Raw`, ...) |

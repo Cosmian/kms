@@ -62,14 +62,18 @@ const DisableForm: React.FC<DisableFormProps> = ({ action }) => {
                             <div className="flex items-center gap-2">
                                 {/* No `required` rule: tags are the alternative identifier. */}
                                 <Form.Item noStyle name="objectId">
-                                    <Input placeholder={t("objectsDisable.enterObjectId")} style={{ flex: 1 }} />
+                                    <Input
+                                        placeholder={t("objectsDisable.enterObjectId")}
+                                        style={{ flex: 1 }}
+                                        data-testid="disable-object-id"
+                                    />
                                 </Form.Item>
                                 <LocateButton onSelect={(uid: string) => form.setFieldValue("objectId", uid)} />
                             </div>
                         </Form.Item>
 
                         <Form.Item name="tags" label={t("common:tags")} help={t("objectsDisable.tagsHelp")}>
-                            <Select mode="tags" placeholder={t("common:enterTags")} open={false} />
+                            <Select mode="tags" placeholder={t("common:enterTags")} open={false} data-testid="disable-tags" />
                         </Form.Item>
                     </Card>
                     <Form.Item>

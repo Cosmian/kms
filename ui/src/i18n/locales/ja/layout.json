@@ -3,10 +3,10 @@
         "version": "KMS サーバーバージョン: {{version}}",
         "apiDocumentation": "API ドキュメント",
         "hsmSummary_one": "HSM: {{instances}}（{{count}} スロット）",
-        "hsmSummary_other": "HSM: {{instances}}（{{count}} スロット）"
+        "hsmSummary_other": "HSM: {{instances}}（{{count}} スロット）",
+        "hsmSlots": "スロット {{slots}}"
     },
     "header": {
-        "hsmSlot": "スロット",
         "shortTitle": "KMS",
         "homeLink": "{{name}} — 検索へ移動",
         "preferences": "設定",
@@ -17,6 +17,7 @@
         "help": "ヘルプ",
         "documentation": "ドキュメント",
         "userMenu": "ユーザーメニュー",
+        "userMenuFor": "ユーザーメニュー: {{user}}",
         "authNone": "認証なし",
         "moreActions": "その他の操作",
         "switchToLight": "ライトモードに切り替え",

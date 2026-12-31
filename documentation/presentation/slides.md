@@ -207,7 +207,7 @@ Server + CLI (`ckms`) + Web UI for complete operator and developer experience wi
 
 <div class="img-center">
 
-![w:740](../../documentation/docs/drawings/cosmian_kms_architecture.drawio.svg)
+![w:740](../docs/diagrams/index_overview.svg)
 
 </div>
 
@@ -589,7 +589,7 @@ printf <16-digit-ciphertext> | ckms fpe decrypt \
 
 <div class="img-center">
 
-![w:440](../../documentation/docs/drawings/high-availability.drawio.svg)
+![w:440](../docs/installation/diagrams/high_availability_mode_overview.svg)
 
 </div>
 

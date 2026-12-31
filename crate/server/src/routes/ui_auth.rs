@@ -25,6 +25,7 @@ use crate::{
         reject_reserved_service_identity, request_cookie, validate_jwt_svid,
     },
     result::KResult,
+    routes::enrollment::secrets_equal,
 };
 
 fn random_b64url(rng: &KmsRng, len_bytes: usize) -> Result<String, ()> {
@@ -140,10 +141,7 @@ pub(crate) async fn callback(
     let Some(received_csrf_token) = query.get("state") else {
         return HttpResponse::BadRequest().body("Missing state parameter");
     };
-    if !openssl::memcmp::eq(
-        &openssl::sha::sha256(received_csrf_token.as_bytes()),
-        &openssl::sha::sha256(stored_csrf_token.as_bytes()),
-    ) {
+    if !secrets_equal(received_csrf_token, &stored_csrf_token) {
         return HttpResponse::BadRequest().body("CSRF token mismatch");
     }
 
@@ -305,12 +303,7 @@ pub(crate) async fn callback(
 
     // Validate nonce to prevent authorization code injection.
     let nonce_claim = claims.get("nonce").and_then(|v| v.as_str());
-    if !nonce_claim.is_some_and(|nonce| {
-        openssl::memcmp::eq(
-            &openssl::sha::sha256(nonce.as_bytes()),
-            &openssl::sha::sha256(stored_nonce.as_bytes()),
-        )
-    }) {
+    if !nonce_claim.is_some_and(|nonce| secrets_equal(nonce, &stored_nonce)) {
         return HttpResponse::BadRequest().json(serde_json::json!({ "error": "Nonce mismatch" }));
     }
 

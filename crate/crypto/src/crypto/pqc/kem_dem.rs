@@ -34,8 +34,11 @@ pub const KEM_DEM_HKDF_INFO: &[u8] = b"Cosmian KMS PQC KEM-DEM v1";
 
 /// Encrypt `plaintext` with the shared secret of `kem` and prepend its encapsulation.
 ///
-/// Takes the tuple returned by [`super::unpack_kem_encapsulation`] so the two byte strings
-/// cannot be swapped.
+/// Takes the `(shared_secret, encapsulation)` tuple returned by
+/// [`super::unpack_kem_encapsulation`] unchanged.
+///
+/// # Errors
+/// The shared secret is too short to be a KEM secret, or the encryption fails.
 pub fn kem_dem_encrypt(kem: &KemEncapsulation, plaintext: &[u8]) -> Result<Vec<u8>, CryptoError> {
     let (shared_secret, encapsulation) = kem;
     // Every KEM served by the KMS yields >= 32 bytes; a shorter "secret" means the key is not a
@@ -84,6 +87,9 @@ pub struct KemDemCiphertext<'a> {
 impl<'a> KemDemCiphertext<'a> {
     /// Split a KEM-DEM file; refuses another format version, a bad length prefix, an empty
     /// encapsulation and truncated data. Nothing is authenticated yet.
+    ///
+    /// # Errors
+    /// `InvalidSize` on truncated data or a bad length prefix; an error on another version.
     pub fn parse(blob: &'a [u8]) -> Result<Self, CryptoError> {
         let truncated =
             || CryptoError::InvalidSize("KEM-DEM: the encrypted data is truncated".to_owned());
@@ -138,7 +144,10 @@ impl<'a> KemDemCiphertext<'a> {
         self.encapsulation
     }
 
-    /// Decrypt with the decapsulated shared secret; fails on a wrong key or altered data.
+    /// Decrypt with the decapsulated shared secret.
+    ///
+    /// # Errors
+    /// A wrong key or altered data.
     pub fn decrypt(&self, shared_secret: &[u8]) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
         let key = hkdf_sha256(shared_secret)?;
         decrypt(

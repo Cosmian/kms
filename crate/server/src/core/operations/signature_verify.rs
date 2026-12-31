@@ -292,11 +292,7 @@ async fn verify_with_oracle(
         .await?;
     Ok(SignatureVerifyResponse {
         unique_identifier: UniqueIdentifier::TextString(uid.to_owned()),
-        validity_indicator: Some(if valid {
-            ValidityIndicator::Valid
-        } else {
-            ValidityIndicator::Invalid
-        }),
+        validity_indicator: Some(ValidityIndicator::from_bool(valid)),
         data: None,
         correlation_value: None,
     })
@@ -527,13 +523,9 @@ fn verify_hss_lms_message(
                 .to_owned(),
         ));
     }
-    Ok(
-        if HssLmsPublicKey::parse(public_key)?.verify(data, signature)? {
-            ValidityIndicator::Valid
-        } else {
-            ValidityIndicator::Invalid
-        },
-    )
+    Ok(ValidityIndicator::from_bool(
+        HssLmsPublicKey::parse(public_key)?.verify(data, signature)?,
+    ))
 }
 
 /// Verify with an OpenSSL key: ML-DSA/SLH-DSA, RSA, ECDSA or `EdDSA`.
@@ -561,11 +553,11 @@ fn verify_openssl_message(
             .is_some_and(|a| a.is_pqc_signature())
         {
             use cosmian_kms_server_database::reexport::cosmian_kms_crypto::crypto::pqc::ml_dsa::ml_dsa_verify;
-            return Ok(if ml_dsa_verify(verification_key, data, signature)? {
-                ValidityIndicator::Valid
-            } else {
-                ValidityIndicator::Invalid
-            });
+            return Ok(ValidityIndicator::from_bool(ml_dsa_verify(
+                verification_key,
+                data,
+                signature,
+            )?));
         }
     }
 

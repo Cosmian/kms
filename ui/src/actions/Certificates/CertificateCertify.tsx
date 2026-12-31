@@ -152,10 +152,18 @@ const CertificateCertifyForm: React.FC = () => {
                         <h3 className="text-m font-bold mb-4">{t("certificateCertify.certificationMethod")}</h3>
                         <Radio.Group onChange={onCertifyMethodChange} value={certifyMethod}>
                             <Space direction="vertical">
-                                <Radio value="csr">{t("certificateCertify.radioCsr")}</Radio>
-                                <Radio value="publicKey">{t("certificateCertify.radioPublicKey")}</Radio>
-                                <Radio value="reCertify">{t("certificateCertify.radioReCertify")}</Radio>
-                                <Radio value="generate">{t("certificateCertify.radioGenerate")}</Radio>
+                                <Radio value="csr" data-testid="certify-method-csr">
+                                    {t("certificateCertify.radioCsr")}
+                                </Radio>
+                                <Radio value="publicKey" data-testid="certify-method-public-key">
+                                    {t("certificateCertify.radioPublicKey")}
+                                </Radio>
+                                <Radio value="reCertify" data-testid="certify-method-re-certify">
+                                    {t("certificateCertify.radioReCertify")}
+                                </Radio>
+                                <Radio value="generate" data-testid="certify-method-generate">
+                                    {t("certificateCertify.radioGenerate")}
+                                </Radio>
                             </Space>
                         </Radio.Group>
 

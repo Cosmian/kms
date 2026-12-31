@@ -11,7 +11,7 @@
 # binary TTLV on a mutual-TLS socket, TTLV over HTTPS and JSON over HTTPS, for KMIP 2.0 and 2.1.
 # The battery exits 0 whatever the server supports. The task fails when the run cannot complete,
 # leaves objects on the server, or when a row marked OK (or FLEX) in
-# .mise/scripts/test/kmipkit/expected.tsv is no longer measured so (compare.sh). A fix that makes a
+# .mise/scripts/test/interop/kmipkit/expected.tsv is no longer measured so (compare.sh). A fix that makes a
 # FAIL row pass is printed as IMPROVED: flip that row in expected.tsv in the same PR.
 
 set -euo pipefail
@@ -137,6 +137,6 @@ if ! (cd "${KMIPKIT_DIR}" &&
 fi
 sed -n '/^| Configuration |/,/^| \*\*Total/p' "${REPORT_DIR}/cosmian-kms-local-results.md"
 print_status "KMIPKit verification report: ${REPORT_DIR}/cosmian-kms-local-results.md"
-bash "${REPO_ROOT}/.mise/scripts/test/kmipkit/compare.sh" \
-  "${REPORT_DIR}/cosmian-kms-local-results.md" "${REPO_ROOT}/.mise/scripts/test/kmipkit/expected.tsv"
+bash "${REPO_ROOT}/.mise/scripts/test/interop/kmipkit/compare.sh" \
+  "${REPORT_DIR}/cosmian-kms-local-results.md" "${REPO_ROOT}/.mise/scripts/test/interop/kmipkit/expected.tsv"
 print_success "KMIPKit results match the expected baseline"

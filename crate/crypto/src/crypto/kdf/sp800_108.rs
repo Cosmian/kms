@@ -34,7 +34,7 @@ pub struct FixedInput {
 
 impl FixedInput {
     /// `derivation_data || [8 * length_in_bytes]_32`; the derivation data is taken as is
-    /// (SP 800-108r1 §5 leaves `Label || 0x00 || Context` to the caller, the zero byte optional).
+    /// (SP 800-108r1 §4 leaves `Label || 0x00 || Context` to the caller, the zero byte optional).
     ///
     /// # Errors
     /// The length is zero, or its bit count does not fit the 32-bit `[L]_32`.
@@ -93,7 +93,7 @@ pub enum Sp800108Mode<'a> {
     DoublePipeline,
 }
 
-/// Derive `fixed_input`'s length in bytes from `key`.
+/// Derive the number of bytes `fixed_input` encodes in `[L]_32` from `key`, with `prf` in `mode`.
 ///
 /// # Errors
 /// The key is empty, a CMAC key is not an AES key length, a feedback IV is neither empty nor
@@ -209,7 +209,7 @@ fn kbkdf(
         utf8(algorithm_key, &algorithm),
         octets(c"key", key),
         octets(c"salt", &fixed_input.bytes),
-        // SAFETY: the integers outlive the derive call; OpenSSL reads them as `int`.
+        // SAFETY: the `c_uint` values outlive the derive call; OpenSSL only reads them.
         unsafe { openssl_sys::OSSL_PARAM_construct_uint(c"use-l".as_ptr(), &raw mut use_l) },
         // SAFETY: as above.
         unsafe {

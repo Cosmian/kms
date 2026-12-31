@@ -2,7 +2,7 @@
 
 Eviden KMS supports **scheduled, policy-driven rotation** for symmetric keys,
 asymmetric key pairs and certificates stored in the database (SQLite,
-PostgreSQL, MySQL, Redis-with-Findex).  A per-key *rotation policy* is
+PostgreSQL, MySQL, Redis-with-Findex (non-FIPS only)).  A per-key *rotation policy* is
 attached to a key object; a background scheduler then rotates any key whose
 interval has elapsed — without any operator action.
 

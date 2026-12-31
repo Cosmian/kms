@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::{Parser, Subcommand};
-use cosmian_kms_client::{KmsClient, write_bytes_to_file};
+use cosmian_kms_client::{KmsClient, read_bytes_from_file, write_bytes_to_file};
 use serde_json::{Value, json};
 
 use crate::{
@@ -42,10 +42,6 @@ impl CmsCommands {
             Self::Open(action) => action.run(&kms_rest_client).await,
         }
     }
-}
-
-fn read(path: &Path) -> KmsCliResult<Vec<u8>> {
-    std::fs::read(path).map_err(|e| KmsCliError::Default(format!("{}: {e}", path.display())))
 }
 
 fn write(path: &Path, bytes: &[u8]) -> KmsCliResult<()> {
@@ -99,7 +95,7 @@ impl SignAction {
     async fn run(&self, kms_rest_client: &KmsClient) -> KmsCliResult<()> {
         let body = json!({
             "signing_key_id": self.key_id,
-            "data": URL_SAFE_NO_PAD.encode(read(&self.input_file)?),
+            "data": URL_SAFE_NO_PAD.encode(read_bytes_from_file(&self.input_file)?),
             "detached": self.detached,
             "hash_algorithm": self.hash_algorithm,
         });
@@ -136,10 +132,10 @@ impl VerifyAction {
         let data = self
             .input_file
             .as_deref()
-            .map(|path| read(path).map(|bytes| URL_SAFE_NO_PAD.encode(bytes)))
+            .map(|path| read_bytes_from_file(&path).map(|bytes| URL_SAFE_NO_PAD.encode(bytes)))
             .transpose()?;
         let body = json!({
-            "cms": URL_SAFE_NO_PAD.encode(read(&self.cms)?),
+            "cms": URL_SAFE_NO_PAD.encode(read_bytes_from_file(&self.cms)?),
             "data": data,
             "ca_certificate_id": self.ca_certificate_id,
         });
@@ -184,7 +180,7 @@ impl EnvelopeAction {
     async fn run(&self, kms_rest_client: &KmsClient) -> KmsCliResult<()> {
         let body = json!({
             "recipient_certificate_ids": self.recipient_cert_id,
-            "data": URL_SAFE_NO_PAD.encode(read(&self.input_file)?),
+            "data": URL_SAFE_NO_PAD.encode(read_bytes_from_file(&self.input_file)?),
             "content_encryption_algorithm": self.content_encryption_algorithm,
         });
         let answer = post(kms_rest_client, "envelope", &body).await?;
@@ -218,7 +214,7 @@ impl OpenAction {
     async fn run(&self, kms_rest_client: &KmsClient) -> KmsCliResult<()> {
         let body = json!({
             "recipient_private_key_id": self.key_id,
-            "cms": URL_SAFE_NO_PAD.encode(read(&self.input_file)?),
+            "cms": URL_SAFE_NO_PAD.encode(read_bytes_from_file(&self.input_file)?),
         });
         let answer = post(kms_rest_client, "open", &body).await?;
         write(&self.out, &decode_field(&answer, "data")?)?;

@@ -557,6 +557,24 @@ impl SymCipher {
         }
     }
 
+    /// Whether this cipher is an AES-CTR, CFB or OFB cipher (SP 800-38A); never in a FIPS build.
+    #[cfg(feature = "non-fips")]
+    #[must_use]
+    pub const fn is_sp800_38a(&self) -> bool {
+        matches!(
+            self,
+            Self::Aes128Ctr
+                | Self::Aes192Ctr
+                | Self::Aes256Ctr
+                | Self::Aes128Cfb
+                | Self::Aes192Cfb
+                | Self::Aes256Cfb
+                | Self::Aes128Ofb
+                | Self::Aes192Ofb
+                | Self::Aes256Ofb
+        )
+    }
+
     /// Whether this cipher is pure `ChaCha20` (no Poly1305); never in a FIPS build.
     #[cfg(feature = "non-fips")]
     #[must_use]
@@ -832,6 +850,7 @@ impl SymCipher {
                 }
             }
             // shortcut: SM4 is CBC only; the vendored `openssl` crate has no SM4-GCM `Cipher`.
+            // Add Sm4Gcm when the crate exposes `Cipher::sm4_gcm` or a client needs SM4 AEAD.
             #[cfg(feature = "non-fips")]
             CryptographicAlgorithm::SM4 => {
                 match (block_cipher_mode.unwrap_or(BlockCipherMode::CBC), key_size) {
@@ -1058,15 +1077,7 @@ pub fn encrypt(
         }
         // No padding, no authentication: the padding method and the AAD are ignored.
         #[cfg(feature = "non-fips")]
-        SymCipher::Aes128Ctr
-        | SymCipher::Aes192Ctr
-        | SymCipher::Aes256Ctr
-        | SymCipher::Aes128Cfb
-        | SymCipher::Aes192Cfb
-        | SymCipher::Aes256Cfb
-        | SymCipher::Aes128Ofb
-        | SymCipher::Aes192Ofb
-        | SymCipher::Aes256Ofb => {
+        sp800_38a if sp800_38a.is_sp800_38a() => {
             check_sp800_38a_iv(nonce)?;
             Ok((
                 openssl_encrypt(sym_cipher.to_openssl_cipher()?, key, Some(nonce), plaintext)?,
@@ -1227,15 +1238,7 @@ pub fn decrypt(
             aes_gcm_siv::decrypt(key, nonce, aad, ciphertext, tag)?
         }
         #[cfg(feature = "non-fips")]
-        SymCipher::Aes128Ctr
-        | SymCipher::Aes192Ctr
-        | SymCipher::Aes256Ctr
-        | SymCipher::Aes128Cfb
-        | SymCipher::Aes192Cfb
-        | SymCipher::Aes256Cfb
-        | SymCipher::Aes128Ofb
-        | SymCipher::Aes192Ofb
-        | SymCipher::Aes256Ofb => {
+        sp800_38a if sp800_38a.is_sp800_38a() => {
             check_sp800_38a_iv(nonce)?;
             Zeroizing::from(openssl_decrypt(
                 sym_cipher.to_openssl_cipher()?,
@@ -1493,15 +1496,7 @@ impl StreamCipher {
                 ))
             }
             #[cfg(feature = "non-fips")]
-            SymCipher::Aes128Ctr
-            | SymCipher::Aes192Ctr
-            | SymCipher::Aes256Ctr
-            | SymCipher::Aes128Cfb
-            | SymCipher::Aes192Cfb
-            | SymCipher::Aes256Cfb
-            | SymCipher::Aes128Ofb
-            | SymCipher::Aes192Ofb
-            | SymCipher::Aes256Ofb => {
+            sp800_38a if sp800_38a.is_sp800_38a() => {
                 check_sp800_38a_iv(nonce)?;
                 Self::new_openssl(sym_cipher, mode, key, nonce, aad)
             }

@@ -2,7 +2,7 @@ import { Alert, Button, Card, Form, Input, InputNumber, Select, Space } from "an
 import React from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { useActionState } from "../../hooks/useActionState";
-import { postNoTTLVRequest } from "../../utils/utils";
+import { numericFieldRule, parseNumericInput, postNoTTLVRequest } from "../../utils/utils";
 
 interface AggregateNumberFormData {
     data: string;
@@ -22,7 +22,8 @@ const TokenizeAggregateNumberForm: React.FC = () => {
     const onFinish = (values: AggregateNumberFormData) =>
         execute(async () => {
             try {
-                const data: number = values.data_type === "float" ? parseFloat(values.data) : parseInt(values.data, 10);
+                const data = parseNumericInput(values.data, values.data_type);
+                if (data === null) throw new Error(t("common:invalidNumber"));
                 const response = await postNoTTLVRequest(
                     "/tokenize/aggregate-number",
                     { data, data_type: values.data_type, power_of_ten: values.power_of_ten },
@@ -64,9 +65,13 @@ const TokenizeAggregateNumberForm: React.FC = () => {
 
                         <Form.Item
                             name="data"
+                            dependencies={["data_type"]}
                             label={t("tokenizeAggregateNumber.inputNumber")}
-                            rules={[{ required: true, message: t("tokenizeAggregateNumber.pleaseEnterNumber") }]}
-                            help={t("tokenizeAggregateNumber.inputNumberHelp")}
+                            rules={[
+                                { required: true, whitespace: true, message: t("tokenizeAggregateNumber.pleaseEnterNumber") },
+                                numericFieldRule(t("common:invalidNumber")),
+                            ]}
+                            extra={t("tokenizeAggregateNumber.inputNumberHelp")}
                         >
                             <Input placeholder={t("tokenizeAggregateNumber.inputNumberPlaceholder")} />
                         </Form.Item>

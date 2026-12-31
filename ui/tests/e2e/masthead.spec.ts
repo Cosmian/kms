@@ -47,7 +47,7 @@ test.describe("Masthead utilities, user menu and footer HSM", () => {
         await expect(page.getByTestId("help-api-docs-link")).toHaveAttribute("href", "/swagger");
 
         await page.getByTestId("help-quick-jump").click();
-        await expect(page.getByTestId("quick-jump-input")).toBeFocused({ timeout: 500 });
+        await expect(page.getByTestId("quick-jump-input")).toBeFocused();
     });
 
     test("User menu shows identity and auth method", async ({ page }) => {

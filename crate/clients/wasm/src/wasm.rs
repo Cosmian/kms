@@ -1178,7 +1178,7 @@ const NON_FIPS_PQC_HSS: &[(&str, &str)] = &[("hss-lms", "HSS/LMS (HSM only)")];
 const NON_FIPS_PQC_HSS: &[(&str, &str)] = &[];
 
 /// Build a `CreateKeyPair` request for an HSS/LMS key pair generated on an HSM.
-/// `private_key_id` is the HSM id `hsm::<slot>::<key id>`; `hss_parameters` lists the
+/// `private_key_id` is the HSM id `hsm::[<model>::]<slot>::<key id>`; `hss_parameters` lists the
 /// levels, e.g. `LMS_SHA256_M32_H10/LMOTS_SHA256_N32_W4,LMS_SHA256_M32_H5/LMOTS_SHA256_N32_W8`.
 /// Exported by every build so the UI type-checks; FIPS servers refuse `HSS_LMS`.
 #[wasm_bindgen]
@@ -1748,9 +1748,7 @@ pub fn create_fpe_key_ttlv_request(
     if !all_tags.iter().any(|tag| tag == "fpe-ff1") {
         all_tags.push("fpe-ff1".to_owned());
     }
-    let key_id = key_id
-        .filter(|s| !s.is_empty())
-        .map(UniqueIdentifier::TextString);
+    let key_id = none_if_empty(key_id).map(UniqueIdentifier::TextString);
     let mut request = symmetric_key_create_request(
         vendor_id,
         key_id,
