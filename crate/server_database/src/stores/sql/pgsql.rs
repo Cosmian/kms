@@ -7,8 +7,8 @@ use cosmian_kmip::{
 };
 use cosmian_kms_interfaces::{
     AtomicOperation, EventDeadLetterRow, EventSubscriptionRow, FindOptions, GCM_MAX_INVOCATIONS,
-    InterfaceError, InterfaceResult, KeyInventoryBucket, ObjectWithMetadata, ObjectsStore,
-    PermissionsStore, UserId,
+    InterfaceError, InterfaceResult, KeyInventoryBucket, ObjectRevision, ObjectWithMetadata,
+    ObjectsStore, PermissionsStore, UserId,
 };
 use cosmian_logger::reexport::tracing;
 use deadpool_postgres::{Config as PgConfig, GenericClient, ManagerConfig, Pool, RecyclingMethod};
@@ -1081,11 +1081,15 @@ impl ObjectsStore for PgPool {
                     .try_get(5)
                     .map_err(|e| InterfaceError::from(DbError::from(e)))?;
                 let version: i64 = row.get(6);
+                let written_at_micros: Option<i64> = row
+                    .try_get(7)
+                    .map_err(|e| InterfaceError::from(DbError::from(e)))?;
                 let state = State::try_from(state_str.as_str())
                     .map_err(|e| InterfaceError::from(DbError::from(e)))?;
                 Ok(Some(
                     ObjectWithMetadata::new(id, object, owner, state, attributes, domain)
-                        .with_version(u64::try_from(version).unwrap_or_default()),
+                        .with_version(u64::try_from(version).unwrap_or_default())
+                        .with_written_at_micros(written_at_micros),
                 ))
             } else {
                 Ok(None)
@@ -1094,6 +1098,16 @@ impl ObjectsStore for PgPool {
     }
 
     async fn retrieve_state(&self, uid: &str) -> InterfaceResult<Option<(State, Attributes)>> {
+        Ok(self
+            .retrieve_state_with_revision(uid)
+            .await?
+            .map(|(state, attributes, _)| (state, attributes)))
+    }
+
+    async fn retrieve_state_with_revision(
+        &self,
+        uid: &str,
+    ) -> InterfaceResult<Option<(State, Attributes, Option<ObjectRevision>)>> {
         pg_retry!(self.pool, |client| {
             let stmt = client
                 .prepare_cached(pgsql_query("select-object-state")?)
@@ -1110,7 +1124,17 @@ impl ObjectsStore for PgPool {
                 let Json(attrs): Json<Attributes> = row
                     .try_get(1)
                     .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-                Ok(Some((state, attrs)))
+                let version: i64 = row
+                    .try_get(2)
+                    .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+                let written_at_micros: Option<i64> = row
+                    .try_get(3)
+                    .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+                let revision = ObjectRevision {
+                    version: u64::try_from(version).unwrap_or_default(),
+                    written_at_micros,
+                };
+                Ok(Some((state, attrs, Some(revision))))
             } else {
                 Ok(None)
             }

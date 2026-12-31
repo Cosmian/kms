@@ -335,10 +335,12 @@ impl Database {
     /// Retrieve a single object straight from its object store, bypassing (and not
     /// populating) the object cache.
     ///
-    /// The cache revalidates a hit against the object's state and `sensitive` attribute only,
-    /// so on a multi-node deployment it can serve content another node has since replaced.
-    /// Use this for authorization records whose content, not only their state, must be
-    /// current on every request (e.g. the SSH roles).
+    /// The cache revalidates a hit at most every revalidation interval, and only the SQL stores
+    /// give it a content marker (the row `version`, plus `written_at` on PostgreSQL): on Redis
+    /// with Findex and on HSM stores it compares the state and attributes only, so a node can
+    /// serve content another node has since replaced. Use this for authorization records whose
+    /// content must be current on every request, without waiting for the interval (e.g. the
+    /// SSH roles).
     pub async fn retrieve_object_uncached(
         &self,
         uid: &str,
@@ -376,11 +378,15 @@ impl Database {
                 return Ok(Some(cached_owm));
             }
             let db = self.get_object_store(uid).await?;
-            if let Some((current_state, current_attrs)) = db.retrieve_state(uid).await?
+            if let Some((current_state, current_attrs, current_revision)) =
+                db.retrieve_state_with_revision(uid).await?
                 && cached_owm.state() == current_state
                 && cached_owm.attributes().sensitive == current_attrs.sensitive
                 // The kill-switch flag must reach every node within the revalidation interval.
                 && cached_owm.attributes().is_disabled() == current_attrs.is_disabled()
+                // Content another node rewrote, state unchanged (#1954). Stores without a
+                // content marker return `None` and keep the state-only revalidation.
+                && current_revision.is_none_or(|revision| cached_owm.revision() == Some(revision))
             {
                 self.object_cache.touch_validated(uid).await;
                 return Ok(Some(cached_owm));
@@ -1913,8 +1919,8 @@ mod tests {
         );
     }
 
-    /// The object cache revalidates a hit against state and `sensitive` only, so content another
-    /// node replaced stays stale in it; `retrieve_object_uncached` must always see the new content.
+    /// `retrieve_object_uncached` sees content another node replaced at once; the object cache
+    /// sees it once the revalidation interval elapsed, through the row version.
     #[tokio::test]
     async fn test_uncached_retrieval_sees_content_replaced_by_another_node() {
         let tmp = TempDir::new().expect("Failed to create temp dir");
@@ -1976,26 +1982,7 @@ mod tests {
             .await
             .expect("Node A update_object failed");
 
-        // Even after the revalidation window, the cache keeps serving the old bytes ...
-        tokio::time::sleep(crate::core::object_cache::DEFAULT_REVALIDATION_INTERVAL).await;
-        let stale = node_b
-            .retrieve_object_arc(&uid)
-            .await
-            .expect("cached retrieve on node B")
-            .expect("key must exist");
-        assert_eq!(
-            stale
-                .object()
-                .key_block()
-                .expect("key block")
-                .key_bytes()
-                .expect("key bytes")
-                .as_slice(),
-            &[0_u8; 32],
-            "the cache is expected to serve stale content: that is why the uncached read exists"
-        );
-
-        // ... while the uncached read sees the replacement.
+        // The uncached read sees the replacement at once, without waiting for revalidation ...
         let fresh = node_b
             .retrieve_object_uncached(&uid)
             .await
@@ -2010,6 +1997,26 @@ mod tests {
                 .expect("key bytes")
                 .as_slice(),
             &[1_u8; 32]
+        );
+
+        // ... and the cached read sees it once the revalidation interval elapsed: the row
+        // version is the SQL stores' content marker (#1954).
+        tokio::time::sleep(crate::core::object_cache::DEFAULT_REVALIDATION_INTERVAL).await;
+        let revalidated = node_b
+            .retrieve_object_arc(&uid)
+            .await
+            .expect("cached retrieve on node B")
+            .expect("key must exist");
+        assert_eq!(
+            revalidated
+                .object()
+                .key_block()
+                .expect("key block")
+                .key_bytes()
+                .expect("key bytes")
+                .as_slice(),
+            &[1_u8; 32],
+            "the cache must not serve content another node replaced past the revalidation interval"
         );
     }
 

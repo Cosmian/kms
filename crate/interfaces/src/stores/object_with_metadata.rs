@@ -11,6 +11,26 @@ use cosmian_kmip::{
 
 use crate::UserId;
 
+/// Marker of the stored content of an object, compared by the object cache revalidation.
+///
+/// A cache hit is revalidated against a light probe of the stored row
+/// ([`crate::ObjectsStore::retrieve_state_with_revision`]), not against the full object. State and
+/// attributes alone miss a content change that keeps the state: another node rewriting the
+/// object, or (multi-region `PostgreSQL`) same-UID convergence keeping the creation of the other
+/// region. The revision catches both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ObjectRevision {
+    /// Optimistic-lock counter of the row: every update of the object, its attributes or its
+    /// state increments it. Two creations of one UID in two regions can carry the same value,
+    /// hence `written_at`.
+    pub version: u64,
+    /// `PostgreSQL` only: time of the last local write of the row, in microseconds since the Unix
+    /// epoch, stamped by the `objects_state_derive` trigger and replicated with the row. `None`
+    /// on the stores that do not track it (`SQLite`, `MySQL`) or on a row written before the
+    /// trigger existed.
+    pub written_at_micros: Option<i64>,
+}
+
 /// An object with its metadata such as owner, permissions and state
 ///
 /// This is the main representation of objects through the KMS server.
@@ -25,6 +45,8 @@ pub struct ObjectWithMetadata {
     attributes: Attributes,
     // optimistic-lock counter as read from the store; `None` if the store does not track it
     version: Option<u64>,
+    // `PostgreSQL` write clock of the row (see `ObjectRevision::written_at_micros`)
+    written_at_micros: Option<i64>,
 
     /// The domain this object belongs to (for OPA domain-scoped RBAC).
     /// Stamped at creation from the creator's `user_domain`; empty string for legacy objects.
@@ -48,6 +70,7 @@ impl ObjectWithMetadata {
             state,
             attributes,
             version: None,
+            written_at_micros: None,
             domain,
         }
     }
@@ -56,6 +79,13 @@ impl ObjectWithMetadata {
     #[must_use]
     pub const fn with_version(mut self, version: u64) -> Self {
         self.version = Some(version);
+        self
+    }
+
+    /// Set the write clock of the row read from the store (`PostgreSQL` only).
+    #[must_use]
+    pub const fn with_written_at_micros(mut self, written_at_micros: Option<i64>) -> Self {
+        self.written_at_micros = written_at_micros;
         self
     }
 
@@ -70,6 +100,19 @@ impl ObjectWithMetadata {
     #[must_use]
     pub const fn version(&self) -> Option<u64> {
         self.version
+    }
+
+    /// The content marker of the row this object was read from, `None` if the store does not
+    /// track a version (the object cache then revalidates on state and attributes only).
+    #[must_use]
+    pub const fn revision(&self) -> Option<ObjectRevision> {
+        match self.version {
+            Some(version) => Some(ObjectRevision {
+                version,
+                written_at_micros: self.written_at_micros,
+            }),
+            None => None,
+        }
     }
 
     #[must_use]

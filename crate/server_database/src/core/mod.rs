@@ -23,6 +23,8 @@ mod main_db_params;
 pub use main_db_params::{AdditionalObjectStoresParams, MainDbParams, redact_connection_string};
 pub(crate) mod fingerprinter;
 mod object_cache;
+#[cfg(test)]
+pub(crate) use object_cache::DEFAULT_REVALIDATION_INTERVAL;
 mod rotate_name_cache;
 mod unwrapped_cache;
 

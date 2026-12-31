@@ -16,8 +16,8 @@ use cosmian_kmip::{
 };
 use cosmian_kms_interfaces::{
     AtomicOperation, EventDeadLetterRow, EventSubscriptionRow, FindOptions, GCM_MAX_INVOCATIONS,
-    InterfaceError, InterfaceResult, KeyInventoryBucket, ObjectWithMetadata, ObjectsStore,
-    PermissionsStore, UserId,
+    InterfaceError, InterfaceResult, KeyInventoryBucket, ObjectRevision, ObjectWithMetadata,
+    ObjectsStore, PermissionsStore, UserId,
 };
 use cosmian_logger::reexport::tracing;
 use rusqlite::{OptionalExtension, Row, params_from_iter};
@@ -1099,25 +1099,45 @@ impl ObjectsStore for SqlitePool {
     }
 
     async fn retrieve_state(&self, uid: &str) -> InterfaceResult<Option<(State, Attributes)>> {
+        Ok(self
+            .retrieve_state_with_revision(uid)
+            .await?
+            .map(|(state, attributes, _)| (state, attributes)))
+    }
+
+    async fn retrieve_state_with_revision(
+        &self,
+        uid: &str,
+    ) -> InterfaceResult<Option<(State, Attributes, Option<ObjectRevision>)>> {
         let sql: &str = sqlite_query("select-object-state")?;
         let uid_s = uid.to_owned();
         let res = self
             .reader()
-            .call(move |c: &mut rusqlite::Connection| -> Result<Option<(State, Attributes)>, rusqlite::Error> {
-                let mut stmt = c.prepare_cached(sql)?;
-                let row = stmt
-                    .query_row(params_from_iter([&uid_s]), |row| {
-                        let state_str: String = row.get(0)?;
-                        let state = State::try_from(state_str.as_str())
-                            .map_err(|_e| rusqlite::Error::InvalidQuery)?;
-                        let attrs_str: String = row.get(1)?;
-                        let attrs: Attributes = serde_json::from_str(&attrs_str)
-                            .map_err(|_e| rusqlite::Error::InvalidQuery)?;
-                        Ok((state, attrs))
-                    })
-                    .optional()?;
-                Ok(row)
-            })
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<
+                    Option<(State, Attributes, Option<ObjectRevision>)>,
+                    rusqlite::Error,
+                > {
+                    let mut stmt = c.prepare_cached(sql)?;
+                    let row = stmt
+                        .query_row(params_from_iter([&uid_s]), |row| {
+                            let state_str: String = row.get(0)?;
+                            let state = State::try_from(state_str.as_str())
+                                .map_err(|_e| rusqlite::Error::InvalidQuery)?;
+                            let attrs_str: String = row.get(1)?;
+                            let attrs: Attributes = serde_json::from_str(&attrs_str)
+                                .map_err(|_e| rusqlite::Error::InvalidQuery)?;
+                            let version: i64 = row.get(2)?;
+                            let revision = ObjectRevision {
+                                version: u64::try_from(version).unwrap_or_default(),
+                                written_at_micros: None,
+                            };
+                            Ok((state, attrs, Some(revision)))
+                        })
+                        .optional()?;
+                    Ok(row)
+                },
+            )
             .await?;
         Ok(res)
     }

@@ -13,7 +13,7 @@ use cosmian_kmip::{
 use cosmian_logger::warn;
 use time::OffsetDateTime;
 
-use crate::{InterfaceError, InterfaceResult, ObjectWithMetadata, UserId};
+use crate::{InterfaceError, InterfaceResult, ObjectRevision, ObjectWithMetadata, UserId};
 
 /// Maximum number of AES-GCM invocations with a random IV under one key (NIST SP 800-38D §8.3).
 pub const GCM_MAX_INVOCATIONS: u64 = 1 << 32;
@@ -211,6 +211,23 @@ pub trait ObjectsStore {
             .retrieve(uid)
             .await?
             .map(|owm| (owm.state(), owm.attributes().clone())))
+    }
+
+    /// [`Self::retrieve_state`] plus the content marker of the stored row, read in the same probe:
+    /// the object cache compares it with the cached object's [`ObjectWithMetadata::revision`] to
+    /// catch a content change that keeps the state.
+    ///
+    /// The default returns no revision: a store that does not override it (Redis-with-Findex, HSM
+    /// stores) keeps the state-and-attributes revalidation only, so content another node replaces
+    /// without changing the state stays cached until it is evicted.
+    async fn retrieve_state_with_revision(
+        &self,
+        uid: &str,
+    ) -> InterfaceResult<Option<(State, Attributes, Option<ObjectRevision>)>> {
+        Ok(self
+            .retrieve_state(uid)
+            .await?
+            .map(|(state, attributes)| (state, attributes, None)))
     }
 
     /// Update an object in the database.

@@ -146,6 +146,11 @@ CREATE TABLE IF NOT EXISTS cluster_nodes (
     is_leader       INTEGER NOT NULL DEFAULT 0
 );
 
+-- `version` is the row's content marker, compared by the object cache on revalidation (SQLite has
+-- no `written_at`).
+-- name: select-object-state
+SELECT objects.state, objects.attributes, objects.version FROM objects WHERE objects.id=$1;
+
 -- name: select-object-version-for-update
 SELECT version FROM objects WHERE id = $1;
 

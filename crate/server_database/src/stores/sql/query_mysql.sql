@@ -172,8 +172,10 @@ SELECT objects.id, objects.object, objects.attributes, objects.owner, objects.st
 FROM objects
 WHERE objects.id = ?;
 
+-- `version` is the row's content marker, compared by the object cache on revalidation (MySQL has
+-- no `written_at`).
 -- name: select-object-state
-SELECT objects.state, objects.attributes FROM objects WHERE objects.id = ?;
+SELECT objects.state, objects.attributes, objects.version FROM objects WHERE objects.id = ?;
 
 -- name: select-object-for-update
 SELECT objects.id, objects.object, objects.attributes, objects.owner, objects.state, objects.version

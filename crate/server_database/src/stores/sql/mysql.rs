@@ -12,8 +12,8 @@ use cosmian_kmip::{
 };
 use cosmian_kms_interfaces::{
     AtomicOperation, EventDeadLetterRow, EventSubscriptionRow, FindOptions, GCM_MAX_INVOCATIONS,
-    InterfaceError, InterfaceResult, KeyInventoryBucket, ObjectWithMetadata, ObjectsStore,
-    PermissionsStore, UserId,
+    InterfaceError, InterfaceResult, KeyInventoryBucket, ObjectRevision, ObjectWithMetadata,
+    ObjectsStore, PermissionsStore, UserId,
 };
 use cosmian_logger::{debug, info, trace, warn};
 #[cfg(feature = "non-fips")]
@@ -824,6 +824,16 @@ impl ObjectsStore for MySqlPool {
     }
 
     async fn retrieve_state(&self, uid: &str) -> InterfaceResult<Option<(State, Attributes)>> {
+        Ok(self
+            .retrieve_state_with_revision(uid)
+            .await?
+            .map(|(state, attributes, _)| (state, attributes)))
+    }
+
+    async fn retrieve_state_with_revision(
+        &self,
+        uid: &str,
+    ) -> InterfaceResult<Option<(State, Attributes, Option<ObjectRevision>)>> {
         let mut conn = self.pool.get_conn().await.map_err(DbError::from)?;
         let row_opt: Option<mysql_async::Row> = conn
             .exec_first(mysql_query("select-object-state")?, (uid,))
@@ -840,7 +850,15 @@ impl ObjectsStore for MySqlPool {
                 .ok_or_else(|| InterfaceError::Db("missing attributes".to_owned()))?;
             let attrs: Attributes = serde_json::from_value(attrs_json)
                 .map_err(|e| InterfaceError::Db(format!("invalid attributes: {e}")))?;
-            Ok(Some((state, attrs)))
+            // Read as `u64`, like `my_sql_row_to_owm`, so both sides of the comparison agree.
+            let version: u64 = row
+                .get(2)
+                .ok_or_else(|| InterfaceError::Db("missing version".to_owned()))?;
+            let revision = ObjectRevision {
+                version,
+                written_at_micros: None,
+            };
+            Ok(Some((state, attrs, Some(revision))))
         } else {
             Ok(None)
         }

@@ -114,13 +114,17 @@ DELETE FROM crls;
 -- name: insert-objects
 INSERT INTO objects (id, object, attributes, state, owner, wrapping_key_id, domain) VALUES ($1, $2, $3, $4, $5, $6, $7);
 
+-- `version` and `written_at` (microseconds since the epoch) form the row's content marker, which
+-- the object cache compares on revalidation (`ObjectRevision`).
 -- name: select-object
-SELECT objects.id, objects.object, objects.attributes, objects.owner, objects.state, objects.domain, objects.version
+SELECT objects.id, objects.object, objects.attributes, objects.owner, objects.state, objects.domain, objects.version,
+        (EXTRACT(EPOCH FROM objects.written_at) * 1000000)::bigint
         FROM objects
         WHERE objects.id=$1;
 
 -- name: select-object-state
-SELECT objects.state, objects.attributes FROM objects WHERE objects.id=$1;
+SELECT objects.state, objects.attributes, objects.version, (EXTRACT(EPOCH FROM objects.written_at) * 1000000)::bigint
+        FROM objects WHERE objects.id=$1;
 
 -- name: update-object-with-object
 UPDATE objects SET object=$1, attributes=$2, wrapping_key_id=$3, version=version+1 WHERE id=$4;

@@ -61,7 +61,7 @@ writes `region_role` for profile 6 and prints the profile's operating notes.
 
 Because the KMS nodes are stateless, the **shared database is the source of truth**: ensure you have **regular database backups**
 (and periodically test restores) using your database engine's recommended procedures.
-In-memory object caches validate lifecycle state and security-sensitive attributes against the shared database using a short bounded revalidation interval (2 seconds by default). This preserves hot-path cache performance while bounding cross-node propagation lag when keys are revoked, deactivated, or destroyed on any node.
+In-memory object caches validate lifecycle state, security-sensitive attributes and, on the SQL databases, the stored content (the row `version`, and on PostgreSQL its `written_at` stamp) against the shared database using a short bounded revalidation interval (2 seconds by default). This preserves hot-path cache performance while bounding cross-node propagation lag when keys are revoked, deactivated, destroyed or rewritten on any node.
 
 ### What `/health` tells a load balancer
 

@@ -29,6 +29,7 @@ use crate::stores::additional_redis_findex_tests::{
     test_wrapped_by_backfill,
 };
 use crate::{
+    MainDbParams,
     error::{DbError, DbResult},
     stores::{MySqlPool, PgPool, SqlitePool},
     tests::{
@@ -44,6 +45,7 @@ use crate::{
     },
 };
 
+mod cache_revalidation_test;
 mod database_tests;
 mod domain_migration_test;
 mod find_attributes_test;
@@ -2365,6 +2367,15 @@ pub(crate) async fn test_db_mysql() -> DbResult<()> {
         },
         || MySqlPool::instantiate(mysql_url, false, None),
     )
+    .await?;
+    // Not a separate test: it waits for cache revalidation, long enough for a concurrent
+    // `get_mysql()` to clear the shared database under it.
+    let url = mysql_url
+        .parse()
+        .map_err(|e| DbError::DatabaseError(format!("invalid MySQL URL: {e}")))?;
+    Box::pin(cache_revalidation_test::cache_content_revalidation_test(
+        &MainDbParams::Mysql(url, None),
+    ))
     .await?;
     Box::pin(sql_migration_tests::mysql_migration_scenarios()).await?;
     Ok(())
