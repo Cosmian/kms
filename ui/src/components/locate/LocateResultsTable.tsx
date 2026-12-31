@@ -192,6 +192,8 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
         [],
     );
 
+    const compactUid = splitPanelOpen || (availableTableWidth > 0 && availableTableWidth < 420);
+
     const pickBestDate = useCallback(
         (m?: Record<string, unknown>): { ts?: number; label?: string; rotated?: boolean } => {
             if (!m) return {};
@@ -291,7 +293,7 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                         title={v}
                         className={`font-mono text-xs text-left bg-transparent border-0 p-0 text-inherit hover:underline cursor-pointer ${
                             r.object_id === selectedUid ? "font-semibold" : ""
-                        } ${splitPanelOpen ? "truncate max-w-[125px] inline-block align-bottom" : "break-all"}`.trim()}
+                        } ${compactUid ? "truncate max-w-[125px] inline-block align-bottom" : "break-all"}`.trim()}
                         onClick={(e) => {
                             e.stopPropagation();
                             onSelectRow(r);
@@ -425,7 +427,7 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
         renderHeaderTitle,
         rows,
         selectedUid,
-        splitPanelOpen,
+        compactUid,
         t,
     ]);
 
@@ -433,8 +435,9 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
         const displayOrder: LocateColumnKey[] = splitPanelOpen
             ? ["object_id", "state", ...columnPrefs.order.filter((k) => k !== "object_id" && k !== "state")]
             : columnPrefs.order;
-        const widthOf = (colKey: LocateColumnKey) => (colKey === "object_id" && splitPanelOpen ? COMPACT_UID_WIDTH : COLUMN_WIDTHS[colKey]);
-        const hasExtraLocked = columnPrefs.locked.length > 1;
+        const widthOf = (colKey: LocateColumnKey) => (colKey === "object_id" && compactUid ? COMPACT_UID_WIDTH : COLUMN_WIDTHS[colKey]);
+        const narrowTable = availableTableWidth > 0 && availableTableWidth < 420;
+        const hasExtraLocked = !narrowTable && columnPrefs.locked.length > 1;
         const lockedWidthSum = columnPrefs.locked.reduce((acc, k) => acc + widthOf(k), 0);
         const releaseExtraPins = splitPanelOpen && availableTableWidth > 0 && lockedWidthSum > availableTableWidth * 0.5;
 
@@ -461,7 +464,16 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                     }) as React.ThHTMLAttributes<HTMLTableCellElement>,
             };
         });
-    }, [availableTableWidth, baseColumnDefs, columnPrefs.locked, columnPrefs.order, customizingColumns, onReorderColumn, splitPanelOpen]);
+    }, [
+        availableTableWidth,
+        baseColumnDefs,
+        columnPrefs.locked,
+        columnPrefs.order,
+        compactUid,
+        customizingColumns,
+        onReorderColumn,
+        splitPanelOpen,
+    ]);
 
     // Perf Guard #2: single page-level controlled Dropdown menu computed only for the right-clicked row.
     const contextMenuItems: MenuProps["items"] = useMemo(() => {
@@ -614,6 +626,7 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
             current: currentPage,
             pageSize,
             showSizeChanger: true,
+            responsive: true,
             pageSizeOptions: [50, 100, 500, 1000],
         }),
         [currentPage, pageSize],
@@ -641,45 +654,47 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                 <div ref={contextAnchorRef} className="kms-locate-context-anchor" aria-hidden="true" />
             </Dropdown>
 
-            <Table<LocateObjectRow>
-                size="small"
-                components={TABLE_COMPONENTS}
-                columns={columns}
-                dataSource={rows}
-                rowKey="object_id"
-                scroll={{ x: "max-content" }}
-                pagination={paginationConfig}
-                onChange={(pagination, filters, sorter, extra) => {
-                    const nextPage = pagination.current || 1;
-                    const nextSize = pagination.pageSize || pageSize;
-                    const hasColumnFilters = Object.values(filters).some((v) => Array.isArray(v) && v.length > 0);
-                    const sortArr = Array.isArray(sorter) ? sorter : [sorter];
-                    const hasAttributeSort = sortArr.some((s) => Boolean(s?.order && s?.columnKey && s.columnKey !== "object_id"));
-                    const uidSorter = sortArr.find((s) => (s?.columnKey ?? s?.field) === "object_id");
-                    const uidSortOrder: UidSortOrder =
-                        uidSorter?.order === "ascend" || uidSorter?.order === "descend" ? uidSorter.order : null;
-                    const start = (nextPage - 1) * nextSize;
-                    onTableQueryChange({
-                        page: nextPage,
-                        pageSize: nextSize,
-                        hasColumnFilters,
-                        columnFilters: filters as ActiveColumnFilters,
-                        hasAttributeSort,
-                        uidSortOrder,
-                        visibleRows: extra.currentDataSource.slice(start, start + nextSize),
-                    });
-                }}
-                rowClassName={(record) => `cursor-pointer ${record.object_id === selectedUid ? "kms-locate-selected-row" : ""}`.trim()}
-                onRow={(record) => ({
-                    "aria-selected": record.object_id === selectedUid,
-                    onClick: () => onSelectRow(record),
-                    onContextMenu: (e) => {
-                        e.preventDefault();
-                        const uidBtn = (e.currentTarget as HTMLElement).querySelector<HTMLElement>('[data-testid="locate-uid-btn"]');
-                        openContextMenuAt(e.clientX, e.clientY, record, false, uidBtn);
-                    },
-                })}
-            />
+            <div className="[&_.ant-pagination]:flex-wrap [&_.ant-pagination]:gap-y-1">
+                <Table<LocateObjectRow>
+                    size="small"
+                    components={TABLE_COMPONENTS}
+                    columns={columns}
+                    dataSource={rows}
+                    rowKey="object_id"
+                    scroll={{ x: "max-content" }}
+                    pagination={paginationConfig}
+                    onChange={(pagination, filters, sorter, extra) => {
+                        const nextPage = pagination.current || 1;
+                        const nextSize = pagination.pageSize || pageSize;
+                        const hasColumnFilters = Object.values(filters).some((v) => Array.isArray(v) && v.length > 0);
+                        const sortArr = Array.isArray(sorter) ? sorter : [sorter];
+                        const hasAttributeSort = sortArr.some((s) => Boolean(s?.order && s?.columnKey && s.columnKey !== "object_id"));
+                        const uidSorter = sortArr.find((s) => (s?.columnKey ?? s?.field) === "object_id");
+                        const uidSortOrder: UidSortOrder =
+                            uidSorter?.order === "ascend" || uidSorter?.order === "descend" ? uidSorter.order : null;
+                        const start = (nextPage - 1) * nextSize;
+                        onTableQueryChange({
+                            page: nextPage,
+                            pageSize: nextSize,
+                            hasColumnFilters,
+                            columnFilters: filters as ActiveColumnFilters,
+                            hasAttributeSort,
+                            uidSortOrder,
+                            visibleRows: extra.currentDataSource.slice(start, start + nextSize),
+                        });
+                    }}
+                    rowClassName={(record) => `cursor-pointer ${record.object_id === selectedUid ? "kms-locate-selected-row" : ""}`.trim()}
+                    onRow={(record) => ({
+                        "aria-selected": record.object_id === selectedUid,
+                        onClick: () => onSelectRow(record),
+                        onContextMenu: (e) => {
+                            e.preventDefault();
+                            const uidBtn = (e.currentTarget as HTMLElement).querySelector<HTMLElement>('[data-testid="locate-uid-btn"]');
+                            openContextMenuAt(e.clientX, e.clientY, record, false, uidBtn);
+                        },
+                    })}
+                />
+            </div>
         </>
     );
 };

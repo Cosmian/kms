@@ -185,5 +185,11 @@
     "cc/encrypt": "加密",
     "cc/decrypt": "解密",
     "cc/access-structure": "访问结构",
-    "events": "事件"
+    "events": "事件",
+    "split-keys": "密钥拆分",
+    "group-objects": "对象",
+    "group-crypto": "密码运算",
+    "group-integrations": "集成",
+    "group-governance": "治理",
+    "group-operations": "运维"
 }

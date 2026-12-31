@@ -1,14 +1,25 @@
 import { Alert, Layout, Spin } from "antd";
 import React, { useCallback, useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
-import { Link, Outlet } from "react-router-dom";
+import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../contexts/useAuth";
+import { useBranding } from "../../contexts/useBranding";
 import { useCreateAccess } from "../../hooks/useCreateAccess";
+import { getMenuItems } from "../../menuItems";
+import {
+    getLegacyMenuItems,
+    loadLegacyUiMode,
+    resolveLegacyUiTarget,
+    resolveModernUiTarget,
+    saveLegacyUiMode,
+} from "../../utils/legacyUiBridge";
+import { DEFAULT_VISIBLE_MODULES, loadVisibleSidebarModules, saveVisibleSidebarModules } from "../../utils/sidebarModules";
 import Footer, { type HsmInstanceStatus } from "./Footer";
 import Header from "./Header";
 import HeaderActions from "./HeaderActions";
 import QuickJump from "./QuickJump";
 import Sidebar from "./Sidebar";
+import SidebarModulesDrawer from "./SidebarModulesDrawer";
 import UiTour, { type TourStepId } from "./UiTour";
 import type { LayoutOutletContext } from "./NonFipsRoute";
 import { fetchUiConfig, type UiFeatures } from "../../utils/uiConfig";
@@ -45,6 +56,14 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
     const [tourOpen, setTourOpen] = useState(false);
     const [tourStepId, setTourStepId] = useState<TourStepId>("welcome");
     const [accessRefreshKey, setAccessRefreshKey] = useState(0);
+    const [legacyUi, setLegacyUi] = useState<boolean>(() => loadLegacyUiMode());
+    const [legacyOpenKeys, setLegacyOpenKeys] = useState<string[]>([]);
+    const [visibleModules, setVisibleModules] = useState<string[]>(() => loadVisibleSidebarModules());
+    const [sidebarModulesOpen, setSidebarModulesOpen] = useState(false);
+    const [modulesReturnFocusEl, setModulesReturnFocusEl] = useState<HTMLElement | null>(null);
+    const navigate = useNavigate();
+    const location = useLocation();
+    const branding = useBranding();
     const hasCreateAccess = useCreateAccess(serverUrl, authMethod, accessRefreshKey);
     const [uiConfig, setUiConfig] = useState<{ serverUrl: string; userId: typeof userId; features?: UiFeatures }>();
     const features = uiConfig && uiConfig.serverUrl === serverUrl && uiConfig.userId === userId ? uiConfig.features : null;
@@ -162,20 +181,69 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
         setAccessRefreshKey((n) => n + 1);
     }, []);
 
+    const handleToggleModule = useCallback((moduleKey: string) => {
+        setVisibleModules((prev) => {
+            const next = prev.includes(moduleKey) ? prev.filter((k) => k !== moduleKey) : [...prev, moduleKey];
+            saveVisibleSidebarModules(next);
+            return next;
+        });
+    }, []);
+
+    const handleResetModules = useCallback(() => {
+        const defaults = [...DEFAULT_VISIBLE_MODULES];
+        saveVisibleSidebarModules(defaults);
+        setVisibleModules(defaults);
+    }, []);
+
+    const handleOpenSidebarModules = useCallback((triggerEl: HTMLElement | null) => {
+        setModulesReturnFocusEl(triggerEl);
+        setSidebarModulesOpen(true);
+    }, []);
+
+    const handleToggleLegacyUi = useCallback(() => {
+        const nextLegacy = !legacyUi;
+        saveLegacyUiMode(nextLegacy);
+        setLegacyUi(nextLegacy);
+        if (nextLegacy) {
+            const legacyItems = getLegacyMenuItems(
+                getMenuItems({
+                    enableCovercrypt: branding.enableCovercrypt,
+                    pqcLabel: branding.pqcLabel,
+                    isFips,
+                    features,
+                }),
+            );
+            const target = resolveLegacyUiTarget(location.pathname, location.search, {
+                isFips,
+                legacyMenuItems: legacyItems,
+            });
+            setLegacyOpenKeys(target.openKeys);
+            if (target.path !== `${location.pathname}${location.search}`) {
+                void navigate(target.path);
+            }
+        } else {
+            setLegacyOpenKeys([]);
+            const modernPath = resolveModernUiTarget(location.pathname, location.search);
+            if (modernPath !== `${location.pathname}${location.search}`) {
+                void navigate(modernPath);
+            }
+        }
+    }, [branding.enableCovercrypt, branding.pqcLabel, features, isFips, legacyUi, location.pathname, location.search, navigate]);
+
     const hasUserMenu = SESSION_AUTH_METHODS.has(authMethod) || Boolean(currentUser) || Boolean(onCertLogout);
     const hasHsm = (serverInfo?.hsm_instances?.length ?? 0) > 0;
     const showTourHsmPreview = tourOpen && !hasHsm && tourStepId === "hsm";
 
     return (
         <Layout>
-            <Layout.Header className="fixed w-full z-10 h-16 px-3! sm:px-6! lg:px-[50px]! border-b flex items-center justify-between border-gray-300 dark:border-gray-700">
+            <Layout.Header className="fixed w-full z-10 h-16 px-2! sm:px-6! lg:px-[50px]! border-b flex items-center justify-between border-gray-300 dark:border-gray-700">
                 <div className="flex items-center justify-between w-full h-full">
                     {/* Brand and actions share the free width equally from `lg` up, centering the search field;
                         below `lg` they take their natural widths so phone and tablet headers never clip. */}
                     <div className="flex min-w-0 items-center h-full lg:min-w-max lg:flex-1 lg:basis-0">
                         <Header isDarkMode={isDarkMode} />
                     </div>
-                    <div className="mx-2 flex shrink-0 items-center lg:mx-3 lg:min-w-0 lg:shrink">
+                    <div className="mx-1.5 flex shrink-0 items-center sm:mx-2 lg:mx-3 lg:min-w-0 lg:shrink">
                         <QuickJump isFips={isFips} features={features} hasCreateAccess={hasCreateAccess} />
                     </div>
                     <div className="flex shrink-0 items-center justify-end h-full lg:min-w-max lg:flex-1 lg:basis-0">
@@ -188,6 +256,9 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                             currentUser={currentUser}
                             serverUrl={serverUrl}
                             hasCreateAccess={hasCreateAccess}
+                            legacyUi={legacyUi}
+                            onToggleLegacyUi={handleToggleLegacyUi}
+                            onOpenSidebarModules={handleOpenSidebarModules}
                             onLogout={handleLogout}
                             onCertLogout={onCertLogout}
                             onStartTour={startTour}
@@ -198,9 +269,17 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
             </Layout.Header>
 
             <Layout id="main-page" className="overflow-hidden" style={{ marginTop: 64, height: "calc(100vh - 64px)" }}>
-                <Sidebar isFips={isFips} isDarkMode={isDarkMode} features={features} hasCreateAccess={hasCreateAccess} />
-                <Layout id="main-center" className="flex flex-col overflow-hidden">
-                    <Layout.Content id="main-content" className="flex-grow overflow-auto p-4">
+                <Sidebar
+                    isFips={isFips}
+                    isDarkMode={isDarkMode}
+                    features={features}
+                    hasCreateAccess={hasCreateAccess}
+                    legacyUi={legacyUi}
+                    visibleModules={visibleModules}
+                    externalOpenKeys={legacyOpenKeys}
+                />
+                <Layout id="main-center" className="flex min-w-0 flex-col overflow-hidden">
+                    <Layout.Content id="main-content" className="min-w-0 flex-grow overflow-x-hidden overflow-y-auto p-2 sm:p-4">
                         {import.meta.env.VITE_DEV_MODE === "true" && (
                             // antd resets the Alert margin, so the spacing lives on a wrapper.
                             <div className="mb-4" data-testid="dev-mode-banner">
@@ -265,9 +344,21 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                     />
                 </Layout>
             </Layout>
+            <SidebarModulesDrawer
+                open={sidebarModulesOpen}
+                onClose={() => setSidebarModulesOpen(false)}
+                isFips={isFips}
+                features={features}
+                hasCreateAccess={hasCreateAccess}
+                visibleModules={visibleModules}
+                onToggleModule={handleToggleModule}
+                onResetModules={handleResetModules}
+                returnFocusEl={modulesReturnFocusEl}
+            />
             <UiTour
                 open={tourOpen}
                 stepId={tourStepId}
+                hasSidebar={!legacyUi}
                 hasHsm={hasHsm}
                 hasUserMenu={hasUserMenu}
                 onStepChange={setTourStepId}

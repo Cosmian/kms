@@ -30,11 +30,11 @@ const Header: React.FC<HeaderProps> = ({ isDarkMode }) => {
                     <img
                         src={logoUrl}
                         alt={branding.logoAlt}
-                        className="h-10 max-w-48 shrink-0 object-contain object-left sm:h-16 sm:mr-4 transition-opacity duration-300 hover:opacity-80"
+                        className="h-8 max-w-28 shrink-0 object-contain object-left sm:mr-4 sm:h-16 sm:max-w-48 transition-opacity duration-300 hover:opacity-80"
                     />
                 )}
                 {/* Long white-label titles truncate: below `lg` to the space left, from `lg` up to a fixed width. */}
-                <h1 className="m-0 min-w-0 truncate text-lg sm:text-xl font-bold pl-3 sm:pl-10 lg:max-w-56 wide:max-w-md">
+                <h1 className="m-0 min-w-0 truncate text-base sm:text-xl font-bold pl-2 sm:pl-10 lg:max-w-56 wide:max-w-md">
                     <span className="wide:hidden" data-testid="header-title-short">
                         {shortTitle}
                     </span>

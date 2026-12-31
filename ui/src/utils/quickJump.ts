@@ -8,6 +8,11 @@ export const QUICK_JUMP_MAX_RESULTS = 50;
  * They are matched but never displayed, and they are inherited by every entry of the section.
  */
 const SECTION_ALIASES: Readonly<Record<string, string>> = {
+    "create-import": "create import key keypair generate new",
+    "crypto-studio": "encrypt decrypt sign verify encapsulate decapsulate mac hash kem",
+    archive: "archive cold storage",
+    recover: "recover restore archive",
+    events: "webhook notification subscription",
     sym: "aes chacha20 poly1305 gcm xts symmetric",
     rsa: "oaep pss pkcs1 pkcs8 asymmetric",
     ec: "ecdsa ecdh eddsa ed25519 x25519 curve25519 nist p-256 p-384 p-521 secp256k1",

@@ -1,9 +1,11 @@
 import { Layout, Menu, MenuProps } from "antd";
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useBranding } from "../../contexts/useBranding";
 import { MenuItem, getMenuItems, isCreateOrImportItem } from "../../menuItems.tsx";
+import { getLegacyMenuItems } from "../../utils/legacyUiBridge";
+import { DEFAULT_VISIBLE_MODULES, buildSemanticSidebarGroups } from "../../utils/sidebarModules";
 import type { UiFeatures } from "../../utils/uiConfig";
 
 const { Sider } = Layout;
@@ -13,17 +15,55 @@ interface LevelKeysProps {
     children?: LevelKeysProps[];
 }
 
-const Sidebar: React.FC<{ isFips?: boolean; isDarkMode?: boolean; features?: UiFeatures | null; hasCreateAccess?: boolean }> = ({
+interface SidebarProps {
+    isFips?: boolean;
+    isDarkMode?: boolean;
+    features?: UiFeatures | null;
+    hasCreateAccess?: boolean;
+    legacyUi?: boolean;
+    visibleModules?: readonly string[];
+    externalOpenKeys?: readonly string[];
+}
+
+const NARROW_COLLAPSE_WIDTH = 768;
+const COMPACT_SIDER_WIDTH = 640;
+
+const Sidebar: React.FC<SidebarProps> = ({
     isFips = false,
     isDarkMode = false,
     features,
     hasCreateAccess = true,
+    legacyUi = false,
+    visibleModules = DEFAULT_VISIBLE_MODULES,
+    externalOpenKeys,
 }) => {
-    const [collapsed, setCollapsed] = useState(false);
+    const [viewportWidth, setViewportWidth] = useState<number>(() => (typeof window !== "undefined" ? window.innerWidth : 1024));
+    const [collapsed, setCollapsed] = useState<boolean>(() => typeof window !== "undefined" && window.innerWidth < NARROW_COLLAPSE_WIDTH);
+    const userToggledRef = useRef(false);
     const navigate = useNavigate();
+    const location = useLocation();
     const [stateOpenKeys, setStateOpenKeys] = useState<string[]>([]);
     const branding = useBranding();
     const { t } = useTranslation("menu");
+
+    useEffect(() => {
+        const onResize = () => {
+            const w = window.innerWidth;
+            setViewportWidth(w);
+            if (!userToggledRef.current) {
+                setCollapsed(w < NARROW_COLLAPSE_WIDTH);
+            }
+        };
+        window.addEventListener("resize", onResize);
+        return () => window.removeEventListener("resize", onResize);
+    }, []);
+
+    useEffect(() => {
+        if (externalOpenKeys && externalOpenKeys.length > 0) {
+            setStateOpenKeys([...externalOpenKeys]);
+        }
+    }, [externalOpenKeys]);
+
     const menuItems = useMemo(
         () => getMenuItems({ enableCovercrypt: branding.enableCovercrypt, pqcLabel: branding.pqcLabel, isFips, features }),
         [branding.enableCovercrypt, branding.pqcLabel, isFips, features],
@@ -34,13 +74,9 @@ const Sidebar: React.FC<{ isFips?: boolean; isDarkMode?: boolean; features?: UiF
         const processItems = (items: MenuItem[]): MenuItem[] => {
             return items.map((item) => {
                 const newItem = { ...item };
-
-                // Handle disabled state based on access rights
                 if (isCreateOrImportItem(item)) {
                     newItem.disabled = !hasCreateAccess;
                 }
-
-                // Process children recursively if they exist
                 if (newItem.children) {
                     newItem.children = processItems(newItem.children);
                 }
@@ -51,7 +87,17 @@ const Sidebar: React.FC<{ isFips?: boolean; isDarkMode?: boolean; features?: UiF
         return processItems(menuItems);
     }, [menuItems, hasCreateAccess]);
 
-    const getLevelKeys = (items1: LevelKeysProps[]) => {
+    const semanticGroups = useMemo(
+        () => buildSemanticSidebarGroups(processedMenuItems, visibleModules, hasCreateAccess),
+        [hasCreateAccess, processedMenuItems, visibleModules],
+    );
+
+    const activeTreeForSizingAndLevels = useMemo<MenuItem[]>(
+        () => (legacyUi ? getLegacyMenuItems(processedMenuItems) : semanticGroups.flatMap((g) => g.items)),
+        [legacyUi, processedMenuItems, semanticGroups],
+    );
+
+    const levelKeys = useMemo(() => {
         const key: Record<string, number> = {};
         const func = (items2: LevelKeysProps[], level = 1) => {
             items2.forEach((item) => {
@@ -63,15 +109,12 @@ const Sidebar: React.FC<{ isFips?: boolean; isDarkMode?: boolean; features?: UiF
                 }
             });
         };
-        func(items1);
+        func(activeTreeForSizingAndLevels as LevelKeysProps[]);
         return key;
-    };
-
-    const levelKeys = getLevelKeys(menuItems as LevelKeysProps[]);
+    }, [activeTreeForSizingAndLevels]);
 
     const onOpenChange: MenuProps["onOpenChange"] = (openKeys: string[]) => {
         const currentOpenKey = openKeys.find((key) => stateOpenKeys.indexOf(key) === -1);
-        // open
         if (currentOpenKey !== undefined) {
             const repeatIndex = openKeys
                 .filter((key: string) => key !== currentOpenKey)
@@ -80,10 +123,9 @@ const Sidebar: React.FC<{ isFips?: boolean; isDarkMode?: boolean; features?: UiF
             setStateOpenKeys(
                 openKeys
                     .filter((_, index: number) => index !== repeatIndex)
-                    .filter((key: string) => levelKeys[key] <= levelKeys[currentOpenKey]),
+                    .filter((key: string) => (levelKeys[key] ?? 1) <= (levelKeys[currentOpenKey] ?? 1)),
             );
         } else {
-            // close
             setStateOpenKeys(openKeys);
         }
     };
@@ -96,50 +138,77 @@ const Sidebar: React.FC<{ isFips?: boolean; isDarkMode?: boolean; features?: UiF
     // Calculate sidebar width based on longest label in the current language.
     const siderWidth = useMemo(() => {
         if (collapsed) {
-            return undefined; // Let AntD handle collapsedWidth
+            return undefined;
         }
-        // Recursively extract all translated labels from menu items.
         const allLabels: string[] = [];
         const traverse = (menuItem: MenuItem) => {
             allLabels.push(displayLabel(menuItem));
             menuItem.children?.forEach(traverse);
         };
-        processedMenuItems.forEach(traverse);
+        activeTreeForSizingAndLevels.forEach(traverse);
         const longestLabelLength = allLabels.reduce((max, label) => Math.max(max, label.length), 0);
-        // Base width calculation: ~8.5 px per character + 80 px for padding/icon/chevron.
-        // Clamp between 220 px (minimum for "Symmetric" or similar) and 360 px (reasonable max).
-        return Math.max(220, Math.min(360, Math.ceil(longestLabelLength * 8.5 + 80)));
-    }, [processedMenuItems, collapsed, displayLabel]);
+        const computed = Math.max(220, Math.min(360, Math.ceil(longestLabelLength * 8.5 + 80)));
+        if (viewportWidth < COMPACT_SIDER_WIDTH) {
+            return Math.min(computed, Math.max(180, viewportWidth - 72));
+        }
+        return computed;
+    }, [activeTreeForSizingAndLevels, collapsed, displayLabel, viewportWidth]);
 
-    // Recursively decorate every menu level so that sub-menu labels are
-    // translated too, not just the top level. Ant Design handles hiding text
-    // when collapsed (showing only the icon) and uses the label as the popup
-    // sub-menu title — no custom tooltip wrapping needed.
-    const decorateMenuItems = (items: MenuItem[]): NonNullable<MenuProps["items"]> =>
-        items.map((item) => ({
-            ...item,
-            label: <span data-testid={`menu-${item.key}`}>{displayLabel(item)}</span>,
-            ...(item.children ? { children: decorateMenuItems(item.children) } : {}),
-        }));
+    // Strip custom MenuItem fields (rawLabel, feature, collapsedlabel) so React never warns on DOM props.
+    const decorateMenuItems = useCallback(
+        (items: MenuItem[]): NonNullable<MenuProps["items"]> =>
+            items.map((item) => ({
+                key: item.key,
+                icon: item.icon,
+                disabled: item.disabled,
+                label: <span data-testid={`menu-${item.key}`}>{displayLabel(item)}</span>,
+                ...(item.children ? { children: decorateMenuItems(item.children) } : {}),
+            })),
+        [displayLabel],
+    );
 
-    const modifiedMenuItems = decorateMenuItems(processedMenuItems);
+    const modifiedMenuItems = useMemo<NonNullable<MenuProps["items"]>>(() => {
+        if (legacyUi) {
+            return decorateMenuItems(getLegacyMenuItems(processedMenuItems));
+        }
+        const result: NonNullable<MenuProps["items"]> = [];
+        semanticGroups.forEach((group, idx) => {
+            if (idx > 0) {
+                result.push({ type: "divider", key: `div-${group.id}` });
+            }
+            const groupLabel = t(group.i18nKey);
+            result.push({
+                type: "group",
+                key: `grp-${group.id}`,
+                label: collapsed ? "" : <span data-testid={`menu-group-${group.id}`}>{groupLabel}</span>,
+                children: decorateMenuItems(group.items),
+            });
+        });
+        return result;
+    }, [collapsed, decorateMenuItems, legacyUi, processedMenuItems, semanticGroups, t]);
+
+    const selectedKey = location.pathname.replace(/^\/+/, "") || "locate";
+    const collapsedWidth = viewportWidth < COMPACT_SIDER_WIDTH ? 48 : 80;
 
     return (
         <Sider
             collapsible
             collapsed={collapsed}
-            onCollapse={setCollapsed}
+            onCollapse={(val) => {
+                userToggledRef.current = true;
+                setCollapsed(val);
+            }}
             width={siderWidth}
-            collapsedWidth={80}
-            className="h-full"
+            collapsedWidth={collapsedWidth}
+            data-testid="main-sidebar"
+            className="h-full shrink-0"
             style={{ position: "sticky", top: 0, overflow: "auto", background: "var(--cosmian-sidebar-bg)" }}
         >
             <Menu
                 mode="inline"
                 theme={isDarkMode ? "dark" : (branding.menuTheme ?? "light")}
-                defaultSelectedKeys={["1"]}
-                defaultOpenKeys={["access-rights"]}
-                openKeys={stateOpenKeys}
+                selectedKeys={[selectedKey]}
+                openKeys={collapsed ? undefined : stateOpenKeys}
                 onOpenChange={onOpenChange}
                 items={modifiedMenuItems}
                 onClick={({ key }: { key: string }) => navigate(key)}

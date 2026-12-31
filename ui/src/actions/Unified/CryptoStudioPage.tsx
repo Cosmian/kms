@@ -14,7 +14,9 @@ import {
     buildManualFamilySummary,
     fetchObjectSummary,
     findCounterpartKeyUid,
+    getKeyCapabilities,
 } from "../../utils/keyCapabilities";
+import { setActiveStudioFamilyHint } from "../../utils/legacyUiBridge";
 
 const STUDIO_VERBS: readonly CryptoVerb[] = ["encrypt", "decrypt", "sign", "verify", "encapsulate", "decapsulate", "mac", "hash"];
 
@@ -144,6 +146,12 @@ const CryptoStudioPage: React.FC = () => {
         return resolvedObject;
     }, [activeVerb, keyInput, manualFamily, resolvedObject]);
 
+    useEffect(() => {
+        const fam = effectiveObject ? getKeyCapabilities(effectiveObject, isFips).family : undefined;
+        setActiveStudioFamilyHint(fam === "other" ? undefined : fam);
+        return () => setActiveStudioFamilyHint(undefined);
+    }, [effectiveObject, isFips]);
+
     const manualFamilyOptions = useMemo(() => {
         const opts: { value: Exclude<CryptoFamily, "other">; label: string }[] = [
             { value: "sym", label: t("createImport.familySym") },
@@ -172,7 +180,7 @@ const CryptoStudioPage: React.FC = () => {
     );
 
     return (
-        <div className="p-6 space-y-5" data-testid="crypto-studio-page">
+        <div className="p-2 sm:p-6 space-y-5 [&_.ant-card-body]:max-sm:p-3!" data-testid="crypto-studio-page">
             <div>
                 <h1 className="text-2xl font-bold mb-2">{t("cryptoStudio.title")}</h1>
                 <p className="text-gray-600 dark:text-gray-400 max-w-[72ch]">{t("cryptoStudio.subtitle")}</p>

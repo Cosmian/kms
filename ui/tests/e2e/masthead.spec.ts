@@ -82,7 +82,9 @@ test.describe("Masthead utilities, user menu and footer HSM", () => {
         await expect(page.getByTestId("tour-step-welcome")).toBeHidden();
     });
 
-    test("Guided tour walks all 4 passes and shows a temporary fictitious HSM preview when no HSM is configured", async ({ page }) => {
+    test("Guided tour walks all passes including the grouped sidebar and shows a temporary fictitious HSM preview when no HSM is configured", async ({
+        page,
+    }) => {
         await page.route("**/server-info", async (route) => {
             const response = await route.fetch();
             const info = (await response.json()) as Record<string, unknown>;
@@ -96,6 +98,9 @@ test.describe("Masthead utilities, user menu and footer HSM", () => {
         await page.getByTestId("help-menu-trigger").click();
         await page.getByTestId("help-guided-tour").click();
         await expect(page.getByTestId("tour-step-welcome")).toBeVisible();
+
+        await page.getByTestId("tour-next-btn").click();
+        await expect(page.getByTestId("tour-step-sidebar")).toBeVisible();
 
         await page.getByTestId("tour-next-btn").click();
         await expect(page.getByTestId("tour-step-quick-jump")).toBeVisible();
@@ -133,6 +138,7 @@ test.describe("Masthead utilities, user menu and footer HSM", () => {
 
         await page.getByTestId("help-menu-trigger").click();
         await page.getByTestId("help-guided-tour").click();
+        await page.getByTestId("tour-next-btn").click(); // sidebar
         await page.getByTestId("tour-next-btn").click(); // quick-jump
         await page.getByTestId("tour-next-btn").click(); // utilities
         await page.getByTestId("tour-next-btn").click(); // user-menu

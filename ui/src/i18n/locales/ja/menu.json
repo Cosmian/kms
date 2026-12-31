@@ -185,5 +185,11 @@
     "cc/encrypt": "暗号化",
     "cc/decrypt": "復号",
     "cc/access-structure": "アクセス構造",
-    "events": "イベント"
+    "events": "イベント",
+    "split-keys": "鍵分割",
+    "group-objects": "オブジェクト",
+    "group-crypto": "暗号操作",
+    "group-integrations": "連携",
+    "group-governance": "ガバナンス",
+    "group-operations": "運用"
 }

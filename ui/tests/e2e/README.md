@@ -73,16 +73,28 @@ graph LR
 
 ### masthead
 
-Covers the PatternFly-style masthead (brand link to `/ui/locate`, Download CLI icon, Preferences popover for theme and language, Help dropdown with Docs/API Docs/New features tour, User menu with permissions checklist, narrow kebab overflow), the optional 4-step guided tour (with and without configured HSMs), the footer HSM status link (`/ui/hsm-status`), header layout checks across six laptop viewports (`1280x720` to `2560x1440`), and a white-label brand with a long name and a wide logo at `1024` and `768` px, also with a small (`12 px`) browser font.
+Covers the PatternFly-style masthead (brand link to `/ui/locate`, Download CLI icon, Preferences popover for theme, language, sidebar modules and Legacy UI toggle, Help dropdown with Docs/API Docs/New features tour, User menu with permissions checklist, narrow kebab overflow), the optional 5-step guided tour (including the grouped sidebar and with/without configured HSMs), the footer HSM status link (`/ui/hsm-status`), header layout checks across six laptop viewports (`1280x720` to `2560x1440`), and a white-label brand with a long name and a wide logo at `1024` and `768` px, also with a small (`12 px`) browser font.
 
 ```mermaid
 graph LR
     A[Brand logo] --> B[Navigates to /ui/locate]
-    C[Preferences popover] --> D[Toggles theme and language]
-    E[Help menu] --> F[Docs, Swagger and New features tour]
-    G[User menu] --> H[Identity, auth method and permissions]
-    I[HSM in server-info] --> J[Footer HSM link opens /ui/hsm-status]
-    K[6 laptop viewports] --> L[No overlap or horizontal overflow]
+    C[Preferences popover] --> D[Theme, language, modules]
+    E[Help menu] --> F[Docs, Swagger and tour]
+    G[User menu] --> H[Identity and permissions]
+    I[HSM in server-info] --> J[Footer HSM opens status]
+    K[6 laptop viewports] --> L[No overlap or overflow]
+```
+
+### semantic-navigation
+
+Covers the 5-group semantic OOUX sidebar (`Objects`, `Crypto`, `Integrations`, `Governance`, `Operations`) and group translations across all 4 locales, optional module customization in `Preferences` (including empty-group auto-hide, direct module opening, and `Reset defaults`), the `"Go back to legacy UI"` / `"Switch to new UI"` route and submenu bridge, `Ctrl+K` Quick Jump reachability for `/ui/archive` and `/ui/sym/keys/split`, and WCAG 1.4.10 reflow at `320 CSS px` (`400%` zoom).
+
+```mermaid
+flowchart TB
+    A["5 semantic groups<br/>Objects to Operations"] --> B["Customize sidebar<br/>in Preferences"]
+    B --> C["Empty group auto-hides<br/>and Reset restores"]
+    A --> D["Go back to legacy UI<br/>opens matching submenu"]
+    A --> E["320 CSS px reflow<br/>no page overflow"]
 ```
 
 ### unified-surfaces

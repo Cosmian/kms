@@ -47,8 +47,8 @@ const Footer: React.FC<FooterProps> = ({ version, health, hsmInstances, showTour
         ) : undefined;
 
     return (
-        <Layout.Footer className="text-center">
-            <p>
+        <Layout.Footer className="px-2! py-3! sm:px-6! sm:py-4! text-center text-xs sm:text-sm break-words">
+            <p className="m-0">
                 {t("footer.version", { version })}
                 {health && (
                     <>

@@ -29,7 +29,10 @@
         "coActive": "Crypto Officer",
         "coCeremonyActive": "Crypto Officer (active)",
         "coCeremonyInactive": "Crypto Officer (ceremony inactive)",
-        "coNotAssigned": "Not a Crypto Officer"
+        "coNotAssigned": "Not a Crypto Officer",
+        "customizeSidebar": "Customize sidebar…",
+        "goBackToLegacyUi": "Go back to legacy UI",
+        "switchToNewUi": "Switch to new UI"
     },
     "main": {
         "devUnrestricted": "DEV unrestricted mode running",
@@ -82,17 +85,37 @@
         "truncated": "Showing the first {{count}} results. Refine your search to see more.",
         "hint": "↑ ↓ to navigate · Enter to open · Esc to close"
     },
+    "sidebarModules": {
+        "title": "Sidebar modules",
+        "subtitle": "Show or hide optional modules in their sidebar group, or click a module name to open it directly. Symmetric, RSA, EC, PQC, OpenPGP, and FPE are unified under Create / Import and Crypto Studio.",
+        "resetDefaults": "Reset defaults",
+        "desc": {
+            "sd": "KMIP Secret Data (seeds and passwords)",
+            "opaqueObject": "Raw vendor and opaque KMIP objects",
+            "attributes": "Standalone KMIP attribute Get, Set, Modify, and Delete forms",
+            "cc": "Covercrypt attribute-based encryption (ABE)",
+            "mac": "Standalone HMAC compute and verify forms",
+            "deriveKey": "Key derivation (PBKDF2, HKDF, and ECDH)",
+            "tokenize": "Anonymize, mask, and noise utilities",
+            "hyperscalers": "Azure BYOK, AWS BYOK, and Google CSE",
+            "ssh": "OpenSSH CA, roles, and user certificates",
+            "splitKeys": "Shamir split and join key shares",
+            "generatePassword": "Cryptographically random password generator"
+        }
+    },
     "tour": {
         "welcomeTitle": "What's new in the interface",
-        "welcomeDescription": "We reorganized the header to make navigation faster and free up space on smaller screens. Here is a quick look at what moved and where to find it.",
+        "welcomeDescription": "Navigation is now organized around 5 task groups (Objects, Crypto, Integrations, Governance, and Operations), with unified Create / Import and Crypto Studio workspaces.",
         "notNow": "Close",
         "previous": "Previous",
         "next": "Next",
         "finish": "Finish",
+        "sidebarTitle": "Grouped sidebar",
+        "sidebarDescription": "Common tasks sit under Objects, Crypto, Integrations, Governance, and Operations. Click a row in Locate to inspect keys and run operations side by side.",
         "quickJumpTitle": "Quick jump ({{shortcut}})",
-        "quickJumpDescription": "Jump to any page or cryptographic tool from the keyboard without browsing the sidebar.",
+        "quickJumpDescription": "Jump to any page or CLI tool (including Archive, Recover, and specialized actions) from the keyboard.",
         "utilitiesTitle": "Download CLI, Preferences, and Help",
-        "utilitiesDescription": "Download the CLI, switch theme or language in Preferences, and open documentation or this tour from Help.",
+        "utilitiesDescription": "Download the CLI, customize sidebar modules, switch theme or language, or return to the legacy UI from Preferences, and open documentation or this tour from Help.",
         "userMenuTitle": "User menu and permissions",
         "userMenuDescription": "Open this menu to view your identity, authentication method, Crypto Officer status, and creation rights, or to log out.",
         "hsmTitle": "HSM status moved to the footer",

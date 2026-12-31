@@ -18,9 +18,11 @@ If the KMS is running behind a reverse proxy, set [`kms_public_url`](server_conf
 
 The UI bundle is served from the path configured by [`ui_index_html_folder`](server_configuration_file.md#manual-configuration) (defaults to the built-in bundle shipped with the server).
 
-### Optional sections
+### Sidebar groups and optional modules
 
-The Web UI shows **Secrets (KV)** when the KV store is enabled, **HSM Status** and HSM key creation on the CSR form when an HSM is configured, and **Google CSE** when the KMS serves that integration. The **Crypto Officer** page is visible to configured Crypto Officers, including candidates who have not yet activated their role. **Rotation Policy** remains available without the auto-rotation scheduler because it also manages keysets for manual rotation.
+The sidebar organizes pages into five groups: **Objects**, **Crypto**, **Integrations**, **Governance**, and **Operations**. Users can show or hide optional modules (such as **SSH**, **MAC**, **Derive Key**, **Attributes**, **Split Keys**, or **Generate Password**) and switch back to the classic per-family menu (**Go back to legacy UI**) from **Preferences** (`⚙`) in the header. Every permitted page remains reachable via **Quick jump** (`Ctrl+K` / `⌘K`).
+
+The Web UI shows **Secrets (KV)** when the KV store is enabled, **HSM Status** and HSM key creation on the CSR form when an HSM is configured, and **Google CSE** when the KMS serves that integration. The **Crypto Officer** page is visible to configured Crypto Officers, including candidates who have not yet activated their role. **Rotation Policy** remains available in the **Locate** detail panel and via **Quick jump** without the auto-rotation scheduler because it also manages keysets for manual rotation.
 
 The UI reads these settings after login. If the endpoint is unavailable, such as with an older KMS, the UI keeps the previous menu behavior. Visibility does not change permissions. KMS instances serving the same UI through a load balancer should use matching feature settings.
 

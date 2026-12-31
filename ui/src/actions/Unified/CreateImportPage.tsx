@@ -108,7 +108,7 @@ const CreateImportPage: React.FC = () => {
     };
 
     return (
-        <div className="p-6" data-testid="create-import-page">
+        <div className="p-2 sm:p-6 [&_.ant-card-body]:max-sm:p-3!" data-testid="create-import-page">
             <h1 className="text-2xl font-bold mb-2">{t("createImport.title")}</h1>
             <p className="text-gray-600 dark:text-gray-400 mb-6 max-w-[72ch]">{t("createImport.subtitle")}</p>
 

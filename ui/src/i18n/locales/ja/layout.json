@@ -29,7 +29,10 @@
         "coActive": "暗号責任者 (Crypto Officer)",
         "coCeremonyActive": "暗号責任者（有効）",
         "coCeremonyInactive": "暗号責任者（セレモニー未実施）",
-        "coNotAssigned": "暗号責任者ではない"
+        "coNotAssigned": "暗号責任者ではない",
+        "customizeSidebar": "サイドバーをカスタマイズ…",
+        "goBackToLegacyUi": "従来の UI に戻す",
+        "switchToNewUi": "新しい UI に切り替え"
     },
     "main": {
         "devUnrestricted": "DEV 無制限モードで実行中",
@@ -82,17 +85,37 @@
         "truncated": "最初の {{count}} 件を表示しています。さらに表示するには検索を絞り込んでください。",
         "hint": "↑ ↓ で移動 · Enter で開く · Esc で閉じる"
     },
+    "sidebarModules": {
+        "title": "サイドバーモジュール",
+        "subtitle": "任意のモジュールを各グループに表示・非表示したり、モジュール名をクリックして直接開けます。共通鍵、RSA、EC、PQC、OpenPGP、FPE は「作成 / インポート」と「暗号スタジオ」に統合されています。",
+        "resetDefaults": "既定に戻す",
+        "desc": {
+            "sd": "KMIP シークレットデータ（シードとパスワード）",
+            "opaqueObject": "ベンダー固有および不透明な KMIP オブジェクト",
+            "attributes": "KMIP 属性の取得・設定・変更・削除フォーム",
+            "cc": "Covercrypt 属性ベース暗号（ABE）",
+            "mac": "HMAC 計算・検証の個別フォーム",
+            "deriveKey": "鍵導出（PBKDF2、HKDF、ECDH）",
+            "tokenize": "匿名化・マスク・ノイズ付与ツール",
+            "hyperscalers": "Azure BYOK、AWS BYOK、Google CSE",
+            "ssh": "OpenSSH CA・ロール・ユーザー証明書",
+            "splitKeys": "Shamir 秘密分散による鍵の分割と結合",
+            "generatePassword": "暗号論的に安全な乱数パスワード生成"
+        }
+    },
     "tour": {
         "welcomeTitle": "KMS インターフェースが刷新されました",
-        "welcomeDescription": "ヘッダーを整理し、操作をより速く、小さめの画面でも見やすくしました。主な変更点を短いツアーでご案内します。",
+        "welcomeDescription": "ナビゲーションは「オブジェクト、暗号操作、連携、ガバナンス、運用」の 5 グループに整理され、「作成 / インポート」と「暗号スタジオ」に統合されました。",
         "notNow": "閉じる",
         "previous": "前へ",
         "next": "次へ",
         "finish": "完了",
+        "sidebarTitle": "目的別サイドバー",
+        "sidebarDescription": "主な機能は 5 つのグループに整理されています。「検索」で行をクリックすると、詳細パネルを開いたまま操作を実行できます。",
         "quickJumpTitle": "クイックジャンプ ({{shortcut}})",
-        "quickJumpDescription": "サイドバーをたどらずに、キーボードから任意のページや暗号ツールへすばやく移動できます。",
+        "quickJumpDescription": "キーボードから任意のページや CLI ツール（アーカイブ、リカバー、各種専門ツールを含む）へすばやく移動できます。",
         "utilitiesTitle": "CLI ダウンロード・設定・ヘルプ",
-        "utilitiesDescription": "ここから CLI をダウンロードできるほか、「設定」でテーマや言語を切り替え、「ヘルプ」からドキュメントやこのツアーを開けます。",
+        "utilitiesDescription": "CLI のダウンロードのほか、「設定」からサイドバーモジュールのカスタマイズ、テーマ・言語の切り替え、従来の UI への切り替えが行えます。「ヘルプ」からドキュメントやこのツアーを開けます。",
         "userMenuTitle": "ユーザーメニューと権限",
         "userMenuDescription": "このメニューでは、ユーザー ID、認証方式、暗号責任者の状態、作成権限の確認やログアウトができます。",
         "hsmTitle": "HSM ステータスがフッターに移動しました",

@@ -226,11 +226,11 @@ First, Sign in to the AWS Management Console and open the AWS Key Management Ser
 
 The next step is to [download the wrapping public key and import token](https://docs.aws.amazon.com/kms/latest/developerguide/importing-keys-get-public-key-and-token.html#importing-keys-get-public-key-and-token-console). **Be mindful that an RSA_AES_KEY_WRAP_SHA wrapping algorithm is required for wrapping RSA private key material (except in China Regions).** Choosing `RSAES_OAEP_SHA_256` will work for this example.
 
-Once this is done, create your key on the Eviden KMS like follow, we call it `rsa_key_material` :
+Once this is done, open **Create / Import** → **RSA** in the Eviden KMS UI and create a 2048-bit key pair named `rsa_key_material`:
 
 ![Create an RSA key in Eviden KMS](create_rsa.png)
 
-Then, navigate to the **AWS** - **Import Kek** section and fill with the adequate data. In this example, we paste the kek in the base64 format for convenience, and call it `aws_kek_2`.
+Then, navigate to **Hyperscalers** → **AWS** → **Import KEK** under **Integrations** and fill in the wrapping key details. In this example, we paste the KEK in Base64 format and name it `aws_kek_2`:
 
 ![Import the AWS KEK into Eviden KMS](import_kek.png)
 

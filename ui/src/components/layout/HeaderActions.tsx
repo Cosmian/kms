@@ -1,11 +1,13 @@
 import {
     ApiOutlined,
+    AppstoreOutlined,
     BookOutlined,
     CheckCircleOutlined,
     ClockCircleOutlined,
     CompassOutlined,
     DownloadOutlined,
     DownOutlined,
+    HistoryOutlined,
     LogoutOutlined,
     MinusCircleOutlined,
     MoonOutlined,
@@ -41,6 +43,9 @@ export interface HeaderActionsProps {
     currentUser: string | null;
     serverUrl?: string;
     hasCreateAccess?: boolean;
+    legacyUi?: boolean;
+    onToggleLegacyUi?: () => void;
+    onOpenSidebarModules?: (triggerEl: HTMLElement | null) => void;
     onLogout: () => Promise<void> | void;
     onCertLogout?: () => void;
     onStartTour: () => void;
@@ -58,6 +63,9 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
     currentUser,
     serverUrl,
     hasCreateAccess = true,
+    legacyUi = false,
+    onToggleLegacyUi,
+    onOpenSidebarModules,
     onLogout,
     onCertLogout,
     onStartTour,
@@ -69,6 +77,7 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
     const [userMenuOpen, setUserMenuOpen] = useState(false);
     const [coState, setCoState] = useState<{ key: string; status: CryptoOfficerStatus | null } | null>(null);
     const prefsTriggerRef = useRef<HTMLButtonElement>(null);
+    const overflowTriggerRef = useRef<HTMLButtonElement>(null);
     const prefsContentRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -147,7 +156,7 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
     const preferencesContent = (
         <div
             ref={prefsContentRef}
-            className="w-60 space-y-3"
+            className="w-64 max-w-[calc(100vw-32px)] space-y-3"
             data-testid="preferences-popover"
             onKeyDown={(event) => {
                 if (event.key === "Escape" && !event.defaultPrevented) {
@@ -174,6 +183,39 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                 <div className="mb-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">{t("header.language")}</div>
                 <LanguageSwitcher />
             </div>
+            {(onOpenSidebarModules || onToggleLegacyUi) && (
+                <div className="space-y-1.5 border-t border-slate-200 pt-2.5 dark:border-slate-700">
+                    {!legacyUi && onOpenSidebarModules && (
+                        <Button
+                            block
+                            size="small"
+                            icon={<AppstoreOutlined />}
+                            onClick={() => {
+                                setPrefsOpen(false);
+                                onOpenSidebarModules(prefsTriggerRef.current);
+                            }}
+                            data-testid="preferences-sidebar-modules-btn"
+                        >
+                            {t("header.customizeSidebar")}
+                        </Button>
+                    )}
+                    {onToggleLegacyUi && (
+                        <Button
+                            block
+                            size="small"
+                            type={legacyUi ? "primary" : "default"}
+                            icon={<HistoryOutlined />}
+                            onClick={() => {
+                                setPrefsOpen(false);
+                                onToggleLegacyUi();
+                            }}
+                            data-testid="legacy-ui-toggle-btn"
+                        >
+                            {legacyUi ? t("header.switchToNewUi") : t("header.goBackToLegacyUi")}
+                        </Button>
+                    )}
+                </div>
+            )}
         </div>
     );
 
@@ -337,6 +379,30 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                 },
             })),
         },
+        ...(!legacyUi && onOpenSidebarModules
+            ? [
+                  {
+                      key: "sidebar-modules",
+                      icon: <AppstoreOutlined />,
+                      label: <span data-testid="overflow-sidebar-modules">{t("header.customizeSidebar")}</span>,
+                      onClick: () => onOpenSidebarModules(overflowTriggerRef.current),
+                  },
+              ]
+            : []),
+        ...(onToggleLegacyUi
+            ? [
+                  {
+                      key: "legacy-ui-toggle",
+                      icon: <HistoryOutlined />,
+                      label: (
+                          <span data-testid="overflow-legacy-ui-toggle">
+                              {legacyUi ? t("header.switchToNewUi") : t("header.goBackToLegacyUi")}
+                          </span>
+                      ),
+                      onClick: () => onToggleLegacyUi(),
+                  },
+              ]
+            : []),
         { type: "divider" },
         ...helpItems,
     ];
@@ -411,6 +477,7 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
             <div className="flex items-center md:hidden">
                 <Dropdown menu={{ items: overflowItems }} trigger={["click"]} placement="bottomRight">
                     <Button
+                        ref={overflowTriggerRef}
                         type="text"
                         icon={<MoreOutlined />}
                         aria-label={t("header.moreActions")}

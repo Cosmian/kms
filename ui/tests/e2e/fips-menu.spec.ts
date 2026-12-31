@@ -25,13 +25,29 @@ async function forceFipsMode(page: Page, fipsMode: boolean): Promise<void> {
 const topMenu = (page: Page, key: string) => page.locator(`[data-menu-id$="-${key}"]`);
 
 test.describe("FIPS mode UI gating", () => {
-    test("non-FIPS menus are hidden in the sidebar when the server is in FIPS mode", async ({ page }) => {
+    test("non-FIPS menus are hidden in the sidebar and sidebar modules drawer when the server is in FIPS mode", async ({ page }) => {
         await forceFipsMode(page, true);
         await gotoAndWait(page, "/ui/locate");
-        // Wait for the menu to be rendered before asserting absences.
-        await expect(topMenu(page, "sym")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+        // Wait for the semantic menu to render before asserting absences.
+        await expect(topMenu(page, "create-import")).toBeVisible({ timeout: UI_READY_TIMEOUT });
         for (const key of NON_FIPS_MENUS) {
             await expect(topMenu(page, key), `menu "${key}" must be hidden in FIPS mode`).toHaveCount(0);
+        }
+
+        // Non-FIPS optional modules must also be absent from Customize sidebar.
+        await page.getByTestId("preferences-menu-trigger").click();
+        await page.getByTestId("preferences-sidebar-modules-btn").click();
+        await expect(page.getByTestId("sidebar-modules-drawer")).toBeVisible();
+        await expect(page.getByTestId("sidebar-module-row-cc")).toHaveCount(0);
+        await expect(page.getByTestId("sidebar-module-row-tokenize")).toHaveCount(0);
+        await page.keyboard.press("Escape");
+
+        // Switching to Legacy UI in FIPS mode keeps non-FIPS menus hidden too.
+        await page.getByTestId("preferences-menu-trigger").click();
+        await page.getByTestId("legacy-ui-toggle-btn").click();
+        await expect(topMenu(page, "sym")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+        for (const key of NON_FIPS_MENUS) {
+            await expect(topMenu(page, key), `legacy menu "${key}" must be hidden in FIPS mode`).toHaveCount(0);
         }
     });
 
@@ -45,25 +61,37 @@ test.describe("FIPS mode UI gating", () => {
 
     test("PQC pages available in FIPS mode", async ({ page }) => {
         await forceFipsMode(page, true);
-        await gotoAndWait(page, "/ui/locate");
-        await expect(topMenu(page, "pqc")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+        await gotoAndWait(page, "/ui/create-import");
+        await expect(page.getByTestId("create-family-pqc")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+        await expect(page.getByTestId("create-family-pgp")).toHaveCount(0);
+        await expect(page.getByTestId("create-family-fpe")).toHaveCount(0);
         await gotoAndWait(page, "/ui/pqc/keys/create");
         await expect(page).toHaveURL(/\/ui\/pqc\/keys\/create$/);
     });
 
     test("MAC pages stay available when the server is in FIPS mode", async ({ page }) => {
         await forceFipsMode(page, true);
-        await gotoAndWait(page, "/ui/locate");
+        await gotoAndWait(page, "/ui/crypto-studio");
+        await expect(page.getByTestId("studio-verb-mac")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+
+        // MAC optional module can also be turned on in the semantic sidebar in FIPS mode.
+        await page.getByTestId("preferences-menu-trigger").click();
+        await page.getByTestId("preferences-sidebar-modules-btn").click();
+        await page.getByTestId("toggle-module-mac").click();
+        await page.keyboard.press("Escape");
         await expect(topMenu(page, "mac")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+
         await gotoAndWait(page, "/ui/mac/compute");
         await expect(page).toHaveURL(/\/ui\/mac\/compute$/);
         await expect(page.locator('textarea[placeholder="e.g. 0011223344556677"]')).toBeVisible({ timeout: UI_READY_TIMEOUT });
     });
 
-    test("OpenPGP menu is shown when the server is not in FIPS mode", async ({ page }) => {
+    test("Covercrypt and OpenPGP are shown when the server is not in FIPS mode", async ({ page }) => {
         await forceFipsMode(page, false);
         await gotoAndWait(page, "/ui/locate");
-        await expect(topMenu(page, "pgp")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+        await expect(topMenu(page, "cc")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+        await gotoAndWait(page, "/ui/create-import");
+        await expect(page.getByTestId("create-family-pgp")).toBeVisible({ timeout: UI_READY_TIMEOUT });
         await gotoAndWait(page, "/ui/pgp/encrypt");
         await expect(page).toHaveURL(/\/ui\/pgp\/encrypt$/);
         await expect(page.locator('[data-testid="submit-btn"]')).toBeVisible({ timeout: UI_READY_TIMEOUT });

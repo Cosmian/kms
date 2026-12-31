@@ -1302,7 +1302,7 @@ const LocateForm: React.FC = () => {
     }, []);
 
     return (
-        <div className="p-6">
+        <div className="p-2 sm:p-6 [&_.ant-card-body]:max-sm:p-3!">
             <h1 className="text-2xl font-bold mb-6">{t("title")}</h1>
 
             <div className="mb-8 space-y-2">
@@ -1425,9 +1425,9 @@ const LocateForm: React.FC = () => {
                                 </div>
 
                                 {(objects?.length ?? 0) > 0 && (
-                                    <div className="flex flex-wrap items-center gap-2">
+                                    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                                         {enrichProgress && (
-                                            <Space size={6} data-testid="locate-enrich-progress">
+                                            <Space wrap size={6} data-testid="locate-enrich-progress">
                                                 <span className="text-xs text-gray-500 dark:text-gray-400">
                                                     {t("workspace.loadingDetailsProgress", enrichProgress)}
                                                 </span>
@@ -1449,7 +1449,7 @@ const LocateForm: React.FC = () => {
                                         {!enrichProgress &&
                                             (quickFilter.trim() !== "" || hasColumnFilters || hasAttributeSort) &&
                                             Boolean(objects?.some((r) => r.meta === undefined)) && (
-                                                <Space size={6} data-testid="locate-incomplete-filter-warning">
+                                                <Space wrap size={6} data-testid="locate-incomplete-filter-warning">
                                                     <span className="text-xs text-amber-600 dark:text-amber-400">
                                                         {t("workspace.incompleteFilterWarning")}
                                                     </span>
@@ -1467,7 +1467,7 @@ const LocateForm: React.FC = () => {
                                         <Input.Search
                                             allowClear
                                             size="small"
-                                            className="w-64 max-w-full"
+                                            className="w-full sm:w-64 max-w-full"
                                             aria-label={t("workspace.quickFilterPlaceholder")}
                                             value={quickFilter}
                                             onChange={(e) => {
@@ -1584,7 +1584,12 @@ const LocateForm: React.FC = () => {
                                 </Splitter>
 
                                 {!canFitSplit && (
-                                    <Drawer open={selectedRow !== null} onClose={handleCloseDetailPanel} closable={false} width={490}>
+                                    <Drawer
+                                        open={selectedRow !== null}
+                                        onClose={handleCloseDetailPanel}
+                                        closable={false}
+                                        width="min(490px, 100vw)"
+                                    >
                                         {selectedRow && (
                                             <LocateDetailPanel
                                                 key={selectedRow.object_id}

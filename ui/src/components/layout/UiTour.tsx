@@ -3,11 +3,12 @@ import React, { useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { isApplePlatform, isQuickJumpHotkey } from "../../utils/quickJump";
 
-export type TourStepId = "welcome" | "quick-jump" | "utilities" | "user-menu" | "hsm";
+export type TourStepId = "welcome" | "sidebar" | "quick-jump" | "utilities" | "user-menu" | "hsm";
 
 interface UiTourProps {
     open: boolean;
     stepId: TourStepId;
+    hasSidebar?: boolean;
     hasHsm: boolean;
     hasUserMenu: boolean;
     onStepChange: (stepId: TourStepId) => void;
@@ -33,7 +34,7 @@ function findVisibleTarget(...selectors: string[]): HTMLElement | null {
  * Optional, user-launched guided tour introducing the updated masthead and footer HSM position.
  * Starts on a centered welcome card where the user can decline immediately or step through the UI.
  */
-const UiTour: React.FC<UiTourProps> = ({ open, stepId, hasHsm, hasUserMenu, onStepChange, onClose }) => {
+const UiTour: React.FC<UiTourProps> = ({ open, stepId, hasSidebar = false, hasHsm, hasUserMenu, onStepChange, onClose }) => {
     const { t } = useTranslation("layout");
     const apple = useMemo(isApplePlatform, []);
     const shortcut = apple ? "⌘K" : "Ctrl+K";
@@ -102,6 +103,19 @@ const UiTour: React.FC<UiTourProps> = ({ open, stepId, hasHsm, hasUserMenu, onSt
                 target: null,
                 placement: "center",
             },
+        ];
+
+        if (hasSidebar) {
+            list.push({
+                id: "sidebar",
+                title: <span data-testid="tour-step-sidebar">{t("tour.sidebarTitle")}</span>,
+                description: t("tour.sidebarDescription"),
+                target: () => document.querySelector<HTMLElement>('[data-testid="main-sidebar"]') as HTMLElement,
+                placement: "right",
+            });
+        }
+
+        list.push(
             {
                 id: "quick-jump",
                 title: <span data-testid="tour-step-quick-jump">{t("tour.quickJumpTitle", { shortcut })}</span>,
@@ -117,7 +131,7 @@ const UiTour: React.FC<UiTourProps> = ({ open, stepId, hasHsm, hasUserMenu, onSt
                     findVisibleTarget('[data-testid="header-utilities"]', '[data-testid="header-overflow-trigger"]') as HTMLElement,
                 placement: "bottomRight",
             },
-        ];
+        );
 
         if (hasUserMenu) {
             list.push({
@@ -141,7 +155,7 @@ const UiTour: React.FC<UiTourProps> = ({ open, stepId, hasHsm, hasUserMenu, onSt
         });
 
         return list;
-    }, [hasHsm, hasUserMenu, shortcut, t]);
+    }, [hasHsm, hasSidebar, hasUserMenu, shortcut, t]);
 
     const currentIndex = Math.max(
         0,

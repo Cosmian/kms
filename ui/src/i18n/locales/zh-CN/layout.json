@@ -29,7 +29,10 @@
         "coActive": "密码官 (Crypto Officer)",
         "coCeremonyActive": "密码官（已激活）",
         "coCeremonyInactive": "密码官（仪式未激活）",
-        "coNotAssigned": "非密码官"
+        "coNotAssigned": "非密码官",
+        "customizeSidebar": "自定义侧边栏…",
+        "goBackToLegacyUi": "返回旧版界面",
+        "switchToNewUi": "切换到新版界面"
     },
     "main": {
         "devUnrestricted": "正在运行 DEV 无限制模式",
@@ -82,17 +85,37 @@
         "truncated": "仅显示前 {{count}} 个结果，请缩小搜索范围以查看更多。",
         "hint": "↑ ↓ 选择 · Enter 打开 · Esc 关闭"
     },
+    "sidebarModules": {
+        "title": "侧边栏模块",
+        "subtitle": "在所属分组中显示或隐藏可选模块，或点击模块名称直接打开。对称加密、RSA、EC、PQC、OpenPGP 与 FPE 已整合至「创建 / 导入」与「密码操作工作台」。",
+        "resetDefaults": "恢复默认",
+        "desc": {
+            "sd": "KMIP 秘密数据（种子与密码）",
+            "opaqueObject": "原始厂商与不透明 KMIP 对象",
+            "attributes": "独立的 KMIP 属性获取、设置、修改与删除表单",
+            "cc": "Covercrypt 基于属性的加密（ABE）",
+            "mac": "独立的 HMAC 计算与验证表单",
+            "deriveKey": "密钥派生（PBKDF2、HKDF 与 ECDH）",
+            "tokenize": "匿名化、掩码与加噪工具",
+            "hyperscalers": "Azure BYOK、AWS BYOK 与 Google CSE",
+            "ssh": "OpenSSH CA、角色与用户证书",
+            "splitKeys": "Shamir 密钥分片拆分与合并",
+            "generatePassword": "密码学安全随机密码生成器"
+        }
+    },
     "tour": {
         "welcomeTitle": "KMS 界面布局已更新",
-        "welcomeDescription": "我们优化了顶部栏布局，让导航更快捷，并在小屏幕上留出更多操作空间。点击「下一步」快速了解主要变动。",
+        "welcomeDescription": "导航栏现已按「对象、密码运算、集成、治理、运维」5 大分组组织，并提供统一的「创建 / 导入」与「密码操作工作台」。",
         "notNow": "关闭",
         "previous": "上一步",
         "next": "下一步",
         "finish": "完成",
+        "sidebarTitle": "语义化侧边栏分组",
+        "sidebarDescription": "常用功能集中在「对象、密码运算、集成、治理、运维」五大分组中；在「查找对象」中点击任意行即可在右侧面板查看详情并执行操作。",
         "quickJumpTitle": "快速跳转（{{shortcut}}）",
-        "quickJumpDescription": "无需浏览左侧菜单，通过键盘即可快速打开任意页面或密码学工具。",
+        "quickJumpDescription": "通过键盘即可快速打开任意页面或 CLI 工具（包括归档、恢复与专用操作）。",
         "utilitiesTitle": "下载 CLI、偏好设置与帮助",
-        "utilitiesDescription": "在此可下载 CLI，在「偏好设置」中切换主题或语言，或通过「帮助」查看文档及重新打开本导览。",
+        "utilitiesDescription": "在此可下载 CLI，在「偏好设置」中自定义侧边栏模块、切换主题或语言、或返回旧版界面，并通过「帮助」查看文档及本导览。",
         "userMenuTitle": "用户菜单与权限",
         "userMenuDescription": "打开此菜单可查看您的身份信息、身份认证方式、密码官状态和对象创建权限，或点击「退出登录」。",
         "hsmTitle": "HSM 状态已移至页脚",

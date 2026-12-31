@@ -185,5 +185,11 @@
     "cc/encrypt": "Encrypt",
     "cc/decrypt": "Decrypt",
     "cc/access-structure": "Access Structure",
-    "events": "Events"
+    "events": "Events",
+    "split-keys": "Split Keys",
+    "group-objects": "Objects",
+    "group-crypto": "Crypto",
+    "group-integrations": "Integrations",
+    "group-governance": "Governance",
+    "group-operations": "Operations"
 }

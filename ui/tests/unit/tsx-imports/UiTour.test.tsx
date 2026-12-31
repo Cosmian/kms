@@ -154,4 +154,41 @@ describe("UiTour", () => {
         expect(onClose).toHaveBeenCalledTimes(1);
         await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("help-menu-trigger")));
     });
+
+    it("includes the grouped sidebar step right after welcome when hasSidebar is true", async () => {
+        const WithSidebar: React.FC = () => {
+            const [open, setOpen] = useState(true);
+            const [stepId, setStepId] = useState<TourStepId>("welcome");
+            return (
+                <>
+                    <aside data-testid="main-sidebar">Sidebar</aside>
+                    <button data-testid="quick-jump-trigger" type="button">
+                        Search
+                    </button>
+                    <div data-testid="header-utilities">
+                        <button data-testid="help-menu-trigger" type="button">
+                            Help
+                        </button>
+                    </div>
+                    <span data-testid="footer-hsm-preview">HSM example</span>
+                    <UiTour
+                        open={open}
+                        stepId={stepId}
+                        hasSidebar={true}
+                        hasHsm={false}
+                        hasUserMenu={false}
+                        onStepChange={setStepId}
+                        onClose={() => setOpen(false)}
+                    />
+                </>
+            );
+        };
+
+        smokeRender(<WithSidebar />);
+        expect(await screen.findByTestId("tour-step-welcome")).toBeInTheDocument();
+        fireEvent.click(screen.getByTestId("tour-next-btn"));
+        expect(await screen.findByTestId("tour-step-sidebar")).toHaveTextContent("Grouped sidebar");
+        fireEvent.click(screen.getByTestId("tour-next-btn"));
+        expect(await screen.findByTestId("tour-step-quick-jump")).toBeInTheDocument();
+    });
 });
