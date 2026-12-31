@@ -122,7 +122,7 @@ const EventSubscriptions: React.FC = () => {
                         rowKey="id"
                         loading={isLoading}
                         size="small"
-                        scroll={{ x: "max-content" }}
+                        scroll={{ x: 400 }}
                         pagination={{ responsive: true }}
                         columns={[
                             { title: t("events.colId"), dataIndex: "id" },
@@ -155,7 +155,7 @@ const EventSubscriptions: React.FC = () => {
                         rowKey="id"
                         loading={isLoading}
                         size="small"
-                        scroll={{ x: "max-content" }}
+                        scroll={{ x: 400 }}
                         pagination={{ responsive: true }}
                         columns={[
                             { title: t("events.colFailedAt"), dataIndex: "failed_at", render: formatTime },

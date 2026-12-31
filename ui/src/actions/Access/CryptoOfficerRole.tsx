@@ -348,12 +348,12 @@ const CryptoOfficerRole: React.FC = () => {
                                 />
                             </p>
                             <Space direction="vertical" style={{ display: "flex", marginBottom: 16 }}>
-                                <Space align="baseline" wrap>
+                                <div className="flex flex-wrap items-center gap-2">
                                     <Input
                                         placeholder={t("cryptoOfficer.ceremonyKeyPlaceholder")}
                                         value={splitKeyId}
                                         onChange={(e) => setSplitKeyId(e.target.value)}
-                                        style={{ width: 320 }}
+                                        className="min-w-0 flex-1 basis-40 sm:max-w-[320px]"
                                         allowClear
                                         data-testid="split-key-id-input"
                                     />
@@ -365,7 +365,7 @@ const CryptoOfficerRole: React.FC = () => {
                                     >
                                         {t("cryptoOfficer.createSplitKey", { count: status.custodians_count })}
                                     </Button>
-                                </Space>
+                                </div>
                                 {splitKeyId.trim() && (
                                     <Text type="secondary" style={{ fontSize: 12 }}>
                                         {t("cryptoOfficer.shareIdsWillBe")}{" "}

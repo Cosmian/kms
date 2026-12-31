@@ -6,7 +6,7 @@ import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { UI_READY_TIMEOUT, gotoAndWait, selectOption } from "./helpers";
+import { UI_READY_TIMEOUT, addTag, gotoAndWait, selectOption } from "./helpers";
 
 const localesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "i18n", "locales");
 const menuBundle = (locale: string): Record<string, string> => JSON.parse(readFileSync(path.join(localesDir, locale, "menu.json"), "utf8"));
@@ -383,7 +383,9 @@ test.describe("Semantic OOUX sidebar, module customization, and Legacy UI bridge
         await expect(page.getByTestId("create-import-page")).toBeVisible({ timeout: UI_READY_TIMEOUT });
         await expect(page.locator(".ant-select-selection-item").first()).toContainText("AES");
 
-        // Ensure at least one owned key exists and grant access to an e-mail address before checking /owned and /list at 320 px (W6, Y1).
+        // Ensure at least one owned key exists (with a unique tag for fast Locate lookup) and grant access to an e-mail address (W6, Y1, Z1).
+        const uniqueTag = `z1-reflow-${Date.now()}`;
+        await addTag(page, "#tags", uniqueTag);
         await page.getByTestId("submit-btn").click();
         await expect(page.getByTestId("response-output")).toBeVisible({ timeout: UI_READY_TIMEOUT });
         const createdText = await page.getByTestId("response-output").innerText();
@@ -469,5 +471,65 @@ test.describe("Semantic OOUX sidebar, module customization, and Legacy UI bridge
                 )
                 .toEqual({ docOverflow: false, mainOverflow: false });
         }
+
+        // Z1: At 1440x900 desktop, opening Locate details > Access tab on an object with many granted operations
+        // keeps the side panel <= 520 px wide and keeps the close button inside the viewport without page overflow.
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await gotoAndWait(page, "/ui/access-rights/grant");
+        await page.locator("#user_id").fill("many-ops.auditor@corp.example.com");
+        const opsInput = page.getByTestId("operation-types-select").locator("input");
+        await page.getByTestId("operation-types-select").click();
+        for (const op of [
+            "Get",
+            "GetAttributes",
+            "AddAttribute",
+            "ModifyAttribute",
+            "DeleteAttribute",
+            "Activate",
+            "Revoke",
+            "Destroy",
+            "Archive",
+            "Recover",
+            "Encrypt",
+            "Decrypt",
+            "Sign",
+            "SignatureVerify",
+            "MAC",
+            "MACVerify",
+        ]) {
+            await opsInput.fill(op);
+            await page.keyboard.press("Enter");
+        }
+        await page.keyboard.press("Escape");
+        await page.locator("#unique_identifier").fill(createdUid);
+        await page.getByTestId("submit-btn").click();
+        await expect(page.getByTestId("response-output")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+
+        await gotoAndWait(page, "/ui/locate");
+        await addTag(page, "#tags", uniqueTag);
+        await page.getByTestId("submit-btn").click();
+        await expect(page.getByTestId("response-output")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+        await page.locator(`.ant-table-tbody tr[data-row-key="${createdUid}"]`).click();
+        await expect(page.getByTestId("locate-detail-panel")).toBeVisible();
+        await page.getByTestId("locate-tab-access").click();
+        await expect(page.getByTestId("locate-detail-panel")).toContainText("many-ops.auditor@corp.example.com", {
+            timeout: UI_READY_TIMEOUT,
+        });
+
+        const desktopPanelMetrics = await page.evaluate(() => {
+            const panel = document.querySelector('[data-testid="locate-detail-panel"]')?.closest(".kms-locate-detail-side");
+            const closeBtn = document.querySelector('[data-testid="locate-panel-close"]');
+            const pr = panel?.getBoundingClientRect();
+            const cr = closeBtn?.getBoundingClientRect();
+            return {
+                panelWidth: pr ? Math.round(pr.width) : -1,
+                closeInViewport: Boolean(cr && cr.width > 0 && cr.left >= 0 && cr.right <= window.innerWidth),
+                docOverflow: document.documentElement.scrollWidth > window.innerWidth,
+            };
+        });
+        expect(desktopPanelMetrics.panelWidth).toBeGreaterThan(300);
+        expect(desktopPanelMetrics.panelWidth).toBeLessThanOrEqual(520);
+        expect(desktopPanelMetrics.closeInViewport).toBe(true);
+        expect(desktopPanelMetrics.docOverflow).toBe(false);
     });
 });

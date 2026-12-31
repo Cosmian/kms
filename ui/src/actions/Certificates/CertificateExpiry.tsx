@@ -94,7 +94,7 @@ const CertificateExpiryForm: React.FC = () => {
                     rowKey="uid"
                     loading={isLoading}
                     size="small"
-                    scroll={{ x: "max-content" }}
+                    scroll={{ x: 400 }}
                     pagination={{
                         total: page.total,
                         current,

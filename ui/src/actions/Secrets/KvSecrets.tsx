@@ -322,7 +322,7 @@ const KvSecrets: React.FC = () => {
                     <Table
                         size="small"
                         pagination={false}
-                        scroll={{ x: "max-content" }}
+                        scroll={{ x: 400 }}
                         rowKey="key"
                         dataSource={Object.entries(secret.data).map(([key, value]) => ({ key, value }))}
                         columns={[

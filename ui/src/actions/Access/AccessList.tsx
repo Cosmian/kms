@@ -85,13 +85,7 @@ const AccessListForm: React.FC = () => {
             {accessRights.length > 0 && (
                 <div className="mt-8" ref={responseRef} data-testid="response-output">
                     <Card title={t("accessList.accessRightsTitle")}>
-                        <Table
-                            dataSource={accessRights}
-                            columns={columns}
-                            rowKey="user_id"
-                            pagination={false}
-                            scroll={{ x: "max-content" }}
-                        />
+                        <Table dataSource={accessRights} columns={columns} rowKey="user_id" pagination={false} scroll={{ x: 400 }} />
                     </Card>
                 </div>
             )}

@@ -121,7 +121,7 @@ const AccessObtainedList: React.FC = () => {
                         columns={columns}
                         rowKey="objectUid"
                         loading={isLoading}
-                        scroll={{ x: "max-content" }}
+                        scroll={{ x: 400 }}
                         pagination={{
                             defaultPageSize: 50,
                             showSizeChanger: true,
