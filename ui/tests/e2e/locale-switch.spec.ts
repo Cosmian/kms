@@ -103,72 +103,40 @@ test.describe("ja-JP browser", () => {
     });
 });
 
-test.describe("de-DE browser and German switcher", () => {
-    test.use({ locale: "de-DE" });
+for (const { browserLocale, lang, locateLabel, noneLocated, emptyPattern } of [
+    { browserLocale: "de-DE", lang: "de", locateLabel: LOCATE_DE, noneLocated: NONE_LOCATED_DE, emptyPattern: /^Keine Daten$/ },
+    { browserLocale: "es-ES", lang: "es", locateLabel: LOCATE_ES, noneLocated: NONE_LOCATED_ES, emptyPattern: /^No hay datos$/ },
+]) {
+    test.describe(`${browserLocale} browser`, () => {
+        test.use({ locale: browserLocale });
 
-    test("opens in German on first paint and translates Ant Design empty states", async ({ page }) => {
-        await page.addInitScript(() => {
-            const win = window as Window & { __firstMountLang?: string };
-            const observer = new MutationObserver(() => {
-                const root = document.getElementById("root");
-                if (root && root.childElementCount > 0 && win.__firstMountLang === undefined) {
-                    win.__firstMountLang = document.documentElement.lang;
-                    observer.disconnect();
-                }
+        test(`opens in ${lang} on first paint and translates Ant Design empty states`, async ({ page }) => {
+            await page.addInitScript(() => {
+                const win = window as Window & { __firstMountLang?: string; __firstLocateLabel?: string };
+                const observer = new MutationObserver(() => {
+                    const menuLocate = document.querySelector('[data-testid="menu-locate"]');
+                    const text = menuLocate?.textContent?.trim();
+                    if (text && win.__firstLocateLabel === undefined) {
+                        win.__firstMountLang = document.documentElement.lang;
+                        win.__firstLocateLabel = text;
+                        observer.disconnect();
+                    }
+                });
+                observer.observe(document, { childList: true, subtree: true });
             });
-            observer.observe(document, { childList: true, subtree: true });
-        });
-        await gotoAndWait(page, "/ui/locate");
-        await expect(page.getByTestId("menu-locate")).toHaveText(LOCATE_DE, { timeout: UI_READY_TIMEOUT });
-        await expect(page.locator("html")).toHaveAttribute("lang", "de");
-        expect(await page.evaluate(() => (window as Window & { __firstMountLang?: string }).__firstMountLang)).toBe("de");
-
-        await addTag(page, "#tags", `no-such-tag-${randomUUID()}`);
-        await submitAndWaitForResponse(page);
-        await expect(page.getByTestId("response-output")).toContainText(NONE_LOCATED_DE);
-        await expect(
-            page
-                .getByTestId("response-output")
-                .getByText(/^Keine Daten$/)
-                .filter({ visible: true }),
-        ).toBeVisible();
-    });
-});
-
-test.describe("es-ES browser and Spanish switcher", () => {
-    test.use({ locale: "es-ES" });
-
-    test("opens in Spanish on first paint and translates Ant Design empty states", async ({ page }) => {
-        await page.addInitScript(() => {
-            const win = window as Window & { __firstMountLang?: string; __firstLocateLabel?: string };
-            const observer = new MutationObserver(() => {
-                const menuLocate = document.querySelector('[data-testid="menu-locate"]');
-                const text = menuLocate?.textContent?.trim();
-                if (text && win.__firstLocateLabel === undefined) {
-                    win.__firstMountLang = document.documentElement.lang;
-                    win.__firstLocateLabel = text;
-                    observer.disconnect();
-                }
+            await gotoAndWait(page, "/ui/locate");
+            await expect(page.getByTestId("menu-locate")).toHaveText(locateLabel, { timeout: UI_READY_TIMEOUT });
+            await expect(page.locator("html")).toHaveAttribute("lang", lang);
+            const firstPaint = await page.evaluate(() => {
+                const win = window as Window & { __firstMountLang?: string; __firstLocateLabel?: string };
+                return { lang: win.__firstMountLang, label: win.__firstLocateLabel };
             });
-            observer.observe(document, { childList: true, subtree: true });
-        });
-        await gotoAndWait(page, "/ui/locate");
-        await expect(page.getByTestId("menu-locate")).toHaveText(LOCATE_ES, { timeout: UI_READY_TIMEOUT });
-        await expect(page.locator("html")).toHaveAttribute("lang", "es");
-        const firstPaint = await page.evaluate(() => {
-            const win = window as Window & { __firstMountLang?: string; __firstLocateLabel?: string };
-            return { lang: win.__firstMountLang, label: win.__firstLocateLabel };
-        });
-        expect(firstPaint).toEqual({ lang: "es", label: LOCATE_ES });
+            expect(firstPaint).toEqual({ lang, label: locateLabel });
 
-        await addTag(page, "#tags", `no-such-tag-${randomUUID()}`);
-        await submitAndWaitForResponse(page);
-        await expect(page.getByTestId("response-output")).toContainText(NONE_LOCATED_ES);
-        await expect(
-            page
-                .getByTestId("response-output")
-                .getByText(/^No hay datos$/)
-                .filter({ visible: true }),
-        ).toBeVisible();
+            await addTag(page, "#tags", `no-such-tag-${randomUUID()}`);
+            await submitAndWaitForResponse(page);
+            await expect(page.getByTestId("response-output")).toContainText(noneLocated);
+            await expect(page.getByTestId("response-output").getByText(emptyPattern).filter({ visible: true })).toBeVisible();
+        });
     });
-});
+}

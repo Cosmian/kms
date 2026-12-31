@@ -23,9 +23,12 @@ for (const locale of SUPPORTED_LOCALES) {
 
 const isSupportedLocale = (lng: string): lng is SupportedLocale => SUPPORTED_LOCALES.includes(lng as SupportedLocale);
 
+/** Maps a tag to its matching shipped locale, or undefined when none matches. */
+export const matchSupportedLocale = (lng: string): SupportedLocale | undefined =>
+    SUPPORTED_LOCALES.find((locale) => LOCALE_REGISTRY[locale].matches(lng));
+
 /** Resolves any detected/browser language tag to one of our supported locales, defaulting to "en". */
-export const resolveSupportedLocale = (lng: string): SupportedLocale =>
-    SUPPORTED_LOCALES.find((locale) => locale !== "en" && LOCALE_REGISTRY[locale].matches(lng)) ?? "en";
+export const resolveSupportedLocale = (lng: string): SupportedLocale => matchSupportedLocale(lng) ?? "en";
 
 export const isLocaleLoaded = (locale: SupportedLocale): boolean => loadedBundles.has(locale);
 
@@ -142,8 +145,9 @@ i18n.use(LanguageDetector)
             order: ["localStorage", "navigator"],
             caches: [],
             lookupLocalStorage: LOCALE_STORAGE_KEY,
-            // Normalise every detected locale to one of the supported bundles.
-            convertDetectedLanguage: resolveSupportedLocale,
+            // Normalise matching tags to our bundle keys while leaving unsupported tags untouched
+            // so multi-language browsers (e.g. ["ca-ES", "es-ES"]) continue to the next entry.
+            convertDetectedLanguage: (lng: string) => matchSupportedLocale(lng) ?? lng,
         },
         interpolation: {
             // React already escapes values; i18next must not double-escape.

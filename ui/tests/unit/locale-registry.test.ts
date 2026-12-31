@@ -1,7 +1,15 @@
 import i18n from "i18next";
+import LanguageDetector from "i18next-browser-languagedetector";
 import { describe, expect, test, vi } from "vitest";
 
-import { changeAppLocale, ensureLocaleLoaded, getActiveLocale, isLocaleLoaded, resolveSupportedLocale } from "../../src/i18n";
+import {
+    changeAppLocale,
+    ensureLocaleLoaded,
+    getActiveLocale,
+    isLocaleLoaded,
+    matchSupportedLocale,
+    resolveSupportedLocale,
+} from "../../src/i18n";
 import { LOCALE_REGISTRY, SUPPORTED_LOCALES, type LocaleBundle } from "../../src/i18n/localeRegistry";
 
 type Bundle = { [key: string]: string | Bundle };
@@ -114,34 +122,41 @@ describe("resolveSupportedLocale", () => {
     ])("%j resolves to %s", (tag, expected) => {
         expect(resolveSupportedLocale(tag)).toBe(expected);
     });
+    test("falls through unsupported regional tags in navigator.languages to reach Spanish", async () => {
+        const navSpy = vi.spyOn(window.navigator, "languages", "get").mockReturnValue(["ca-ES", "es-ES", "en-US"]);
+        const getSpy = vi.spyOn(window.localStorage, "getItem").mockReturnValue(null);
+
+        const probe = i18n.createInstance();
+        await probe.use(LanguageDetector).init({
+            resources: { en: { common: {} }, es: { common: {} } },
+            fallbackLng: "en",
+            supportedLngs: [...SUPPORTED_LOCALES],
+            load: "all",
+            detection: {
+                order: ["localStorage", "navigator"],
+                caches: [],
+                convertDetectedLanguage: (lng: string) => matchSupportedLocale(lng) ?? lng,
+            },
+        });
+        expect(probe.language).toBe("es");
+
+        navSpy.mockRestore();
+        getSpy.mockRestore();
+    });
 });
 
-describe("ja, de, and es registry entries", () => {
-    test("binds the Japanese label, antd and dayjs locales on demand", async () => {
-        expect(SUPPORTED_LOCALES).toContain("ja");
-        expect(LOCALE_REGISTRY.ja.label).toBe("🇯🇵 日本語");
-        expect(LOCALE_REGISTRY.ja.eager).toBe(false);
-        const bundle = await ensureLocaleLoaded("ja");
-        expect(bundle.antdLocale.locale).toBe("ja");
-        expect(bundle.dayjsLocale).toBe("ja");
-    });
-
-    test("binds the German label, antd and dayjs locales on demand", async () => {
-        expect(SUPPORTED_LOCALES).toContain("de");
-        expect(LOCALE_REGISTRY.de.label).toBe("🇩🇪 Deutsch");
-        expect(LOCALE_REGISTRY.de.eager).toBe(false);
-        const bundle = await ensureLocaleLoaded("de");
-        expect(bundle.antdLocale.locale).toBe("de");
-        expect(bundle.dayjsLocale).toBe("de");
-    });
-
-    test("binds the Spanish label, antd and dayjs locales on demand", async () => {
-        expect(SUPPORTED_LOCALES).toContain("es");
-        expect(LOCALE_REGISTRY.es.label).toBe("🇪🇸 Español");
-        expect(LOCALE_REGISTRY.es.eager).toBe(false);
-        const bundle = await ensureLocaleLoaded("es");
-        expect(bundle.antdLocale.locale).toBe("es");
-        expect(bundle.dayjsLocale).toBe("es");
+describe("lazy locale registry entries", () => {
+    test.each([
+        ["ja", "🇯🇵 日本語", "ja", "ja"],
+        ["de", "🇩🇪 Deutsch", "de", "de"],
+        ["es", "🇪🇸 Español", "es", "es"],
+    ] as const)("%s binds %s plus antd and dayjs locales on demand", async (locale, label, antdCode, dayjsCode) => {
+        expect(SUPPORTED_LOCALES).toContain(locale);
+        expect(LOCALE_REGISTRY[locale].label).toBe(label);
+        expect(LOCALE_REGISTRY[locale].eager).toBe(false);
+        const bundle = await ensureLocaleLoaded(locale);
+        expect(bundle.antdLocale.locale).toBe(antdCode);
+        expect(bundle.dayjsLocale).toBe(dayjsCode);
     });
 });
 
@@ -163,35 +178,23 @@ describe("locale bundles", () => {
         }
     });
 
-    test("de keeps the en {{variables}}, translates every English phrase, and preserves plural forms", async () => {
-        const [en, de] = await Promise.all([flatResources("en"), flatResources("de")]);
-        const untranslated = "actions.certificateGenerateCsr.hsmKeyIdPlaceholder";
-        const variables = (text: string) => [...new Set(text.match(/\{\{[^}]+\}\}/g) ?? [])].sort();
-        for (const [key, value] of de) {
-            const source = en.get(key) ?? "";
-            expect(variables(value), key).toEqual(variables(source));
-            if (key !== untranslated && /[a-z]{3,} [a-z]{3,}/.test(source)) {
-                expect(value, key).not.toBe(source);
+    test.each(["de", "es"] as const)(
+        "%s keeps the en {{variables}}, translates every English phrase, and preserves plural forms",
+        async (locale) => {
+            const [en, target] = await Promise.all([flatResources("en"), flatResources(locale)]);
+            const untranslated = "actions.certificateGenerateCsr.hsmKeyIdPlaceholder";
+            const variables = (text: string) => [...new Set(text.match(/\{\{[^}]+\}\}/g) ?? [])].sort();
+            for (const [key, value] of target) {
+                const source = en.get(key) ?? "";
+                expect(variables(value), key).toEqual(variables(source));
+                if (key !== untranslated && /[a-z]{3,} [a-z]{3,}/.test(source)) {
+                    expect(value, key).not.toBe(source);
+                }
             }
-        }
-        expect(de.get("locate.objectsLocated_one")).toMatch(/\{\{count\}\}/);
-        expect(de.get("locate.objectsLocated_other")).toMatch(/\{\{count\}\}/);
-    });
-
-    test("es keeps the en {{variables}}, translates every English phrase, and preserves plural forms", async () => {
-        const [en, es] = await Promise.all([flatResources("en"), flatResources("es")]);
-        const untranslated = "actions.certificateGenerateCsr.hsmKeyIdPlaceholder";
-        const variables = (text: string) => [...new Set(text.match(/\{\{[^}]+\}\}/g) ?? [])].sort();
-        for (const [key, value] of es) {
-            const source = en.get(key) ?? "";
-            expect(variables(value), key).toEqual(variables(source));
-            if (key !== untranslated && /[a-z]{3,} [a-z]{3,}/.test(source)) {
-                expect(value, key).not.toBe(source);
-            }
-        }
-        expect(es.get("locate.objectsLocated_one")).toMatch(/\{\{count\}\}/);
-        expect(es.get("locate.objectsLocated_other")).toMatch(/\{\{count\}\}/);
-    });
+            expect(target.get("locate.objectsLocated_one")).toMatch(/\{\{count\}\}/);
+            expect(target.get("locate.objectsLocated_other")).toMatch(/\{\{count\}\}/);
+        },
+    );
 
     test("ja keeps both plural forms of objectsLocated", async () => {
         const ja = await flatResources("ja");
