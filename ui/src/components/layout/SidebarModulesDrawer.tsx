@@ -1,6 +1,6 @@
 import { AppstoreOutlined, ReloadOutlined } from "@ant-design/icons";
 import { Button, Drawer, Switch } from "antd";
-import React, { useMemo } from "react";
+import React, { useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { useBranding } from "../../contexts/useBranding";
@@ -41,6 +41,7 @@ const SidebarModulesDrawer: React.FC<SidebarModulesDrawerProps> = ({
     const { t: tMenu } = useTranslation("menu");
     const branding = useBranding();
     const navigate = useNavigate();
+    const drawerBodyRef = useRef<HTMLDivElement>(null);
 
     const processedMenu = useMemo(() => {
         const raw = getMenuItems({
@@ -68,6 +69,20 @@ const SidebarModulesDrawer: React.FC<SidebarModulesDrawerProps> = ({
         return defaultActive.length === currentActive.length && defaultActive.every((k) => currentActive.includes(k));
     }, [availableModules, visibleModules]);
 
+    // Add window Escape listener while Drawer is open so Escape always closes it even after Reset defaults disables itself (V4).
+    React.useEffect(() => {
+        if (!open) return;
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === "Escape" && !event.defaultPrevented) {
+                event.preventDefault();
+                event.stopPropagation();
+                onClose();
+            }
+        };
+        window.addEventListener("keydown", onKeyDown, true);
+        return () => window.removeEventListener("keydown", onKeyDown, true);
+    }, [onClose, open]);
+
     const displayLabel = (item: MenuItem): string => (item.rawLabel ? item.label : tMenu(item.key, { defaultValue: item.label }));
 
     return (
@@ -91,14 +106,23 @@ const SidebarModulesDrawer: React.FC<SidebarModulesDrawerProps> = ({
                     size="small"
                     icon={<ReloadOutlined />}
                     disabled={isDefaultSelection}
-                    onClick={onResetModules}
+                    onClick={() => {
+                        onResetModules();
+                        requestAnimationFrame(() => {
+                            const content = drawerBodyRef.current?.closest(".ant-drawer-content");
+                            const fallback =
+                                drawerBodyRef.current?.querySelector<HTMLElement>('button[role="switch"]:not([disabled])') ??
+                                content?.querySelector<HTMLElement>(".ant-drawer-close");
+                            fallback?.focus();
+                        });
+                    }}
                     data-testid="reset-sidebar-modules-btn"
                 >
                     {t("sidebarModules.resetDefaults")}
                 </Button>
             }
         >
-            <div className="space-y-4" data-testid="sidebar-modules-drawer">
+            <div ref={drawerBodyRef} className="flex flex-col gap-4" data-testid="sidebar-modules-drawer">
                 <p className="m-0 text-xs text-slate-600 dark:text-slate-300">{t("sidebarModules.subtitle")}</p>
 
                 {SIDEBAR_GROUP_ORDER.map((groupId) => {
@@ -107,11 +131,11 @@ const SidebarModulesDrawer: React.FC<SidebarModulesDrawerProps> = ({
                     const groupTitle = tMenu(SIDEBAR_GROUP_I18N_KEYS[groupId]);
 
                     return (
-                        <section key={groupId} className="space-y-2" data-testid={`sidebar-modules-group-${groupId}`}>
+                        <section key={groupId} className="flex flex-col gap-2" data-testid={`sidebar-modules-group-${groupId}`}>
                             <h3 className="m-0 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                                 {groupTitle}
                             </h3>
-                            <div className="space-y-2">
+                            <div className="flex flex-col gap-2">
                                 {groupEntries.map(({ def, item }) => {
                                     const label = displayLabel(item);
                                     const checked = visibleSet.has(def.key);

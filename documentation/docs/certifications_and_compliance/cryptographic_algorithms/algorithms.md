@@ -350,7 +350,7 @@ Key generation, encapsulation and decapsulation are exposed via the KMS CLI unde
 
 ### PQC KEM-DEM file encryption (`ckms pqc encrypt`)
 
-`ckms pqc encrypt` / `ckms pqc decrypt` and the Web UI pages **PQC → Encrypt / Decrypt** encrypt data under any KEM key above (ML-KEM, `X25519MLKEM768`; `X448MLKEM1024` and ConfigurableKEM in non-FIPS builds only). The KMS performs the KEM encapsulation (FIPS 203 for ML-KEM) or decapsulation; the client then:
+`ckms pqc encrypt` / `ckms pqc decrypt` and **Crypto Studio** (**Encrypt** / **Decrypt**) in the Web UI encrypt data under any KEM key above (ML-KEM, `X25519MLKEM768`; `X448MLKEM1024` and ConfigurableKEM in non-FIPS builds only). The KMS performs the KEM encapsulation (FIPS 203 for ML-KEM) or decapsulation; the client then:
 
 - derives a 256-bit key with HKDF-SHA256 ([RFC 5869](https://www.rfc-editor.org/rfc/rfc5869), [NIST SP 800-56C Rev. 2](https://csrc.nist.gov/pubs/sp/800/56/c/r2/final) two-step derivation) from the shared secret, without salt, with info `Cosmian KMS PQC KEM-DEM v1`;
 - encrypts with AES-256-GCM ([NIST SP 800-38D](https://csrc.nist.gov/pubs/sp/800/38/d/final)), 96-bit nonce, 128-bit tag, the header below as additional authenticated data.

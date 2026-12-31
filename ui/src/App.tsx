@@ -613,6 +613,10 @@ function App() {
                 triggerBg: "#fafafa",
                 triggerColor: "#595959",
             },
+            Menu: {
+                groupTitleColor: "#595959" /* >= 6.7:1 on #fafafa / #ffffff (WCAG 1.4.3 AA) */,
+                darkGroupTitleColor: "#c8c9db",
+            },
             Card: {
                 colorBgContainer: "#ffffff",
                 borderRadiusLG: 8,

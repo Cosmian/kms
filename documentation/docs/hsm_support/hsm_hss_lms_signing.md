@@ -65,7 +65,7 @@ ckms pqc keys create -a hss-lms \
 ```
 
 The private key is always sensitive, non-extractable and non-copyable (`CKA_SENSITIVE`, `CKA_EXTRACTABLE = false`,
-`CKA_COPYABLE = false`), whatever the request says. In the Web UI, use **PQC > Keys > Create**, choose
+`CKA_COPYABLE = false`), whatever the request says. In the Web UI, open **Create / Import** → **PQC**, choose
 `HSS/LMS (HSM only)`, and fill in **HSM private key ID** and **HSS parameter set**.
 
 ## Sign and verify

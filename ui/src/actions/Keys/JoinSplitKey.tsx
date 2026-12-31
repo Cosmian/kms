@@ -120,7 +120,7 @@ const JoinSplitKeyForm: React.FC = () => {
                                     <label className="block font-medium mb-2">{t("joinSplitKey.shareIdsLabel")}</label>
                                     {fields.map((field, index) => (
                                         <Form.Item key={field.key} required>
-                                            <Space align="baseline" className="w-full">
+                                            <div className="flex flex-wrap items-center gap-2">
                                                 <Form.Item
                                                     {...field}
                                                     name={[field.name, "value"]}
@@ -129,7 +129,7 @@ const JoinSplitKeyForm: React.FC = () => {
                                                 >
                                                     <Input
                                                         placeholder={t("joinSplitKey.sharePlaceholder", { n: index + 1 })}
-                                                        style={{ width: 400 }}
+                                                        className="min-w-0 flex-1 basis-40 sm:max-w-[400px]"
                                                         data-testid={`join-share-id-${index}`}
                                                     />
                                                 </Form.Item>
@@ -137,7 +137,7 @@ const JoinSplitKeyForm: React.FC = () => {
                                                     objectType="SplitKey"
                                                     onSelect={(uid: string) => onLocateSelect(index, uid)}
                                                 />
-                                            </Space>
+                                            </div>
                                         </Form.Item>
                                     ))}
                                 </>

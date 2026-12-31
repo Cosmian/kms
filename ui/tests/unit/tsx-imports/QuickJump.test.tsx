@@ -215,4 +215,21 @@ describe("QuickJump", () => {
         await screen.findByTestId("quick-jump-option-pqc/encapsulate");
         expect(matches("pqc/encapsulate")).toEqual([]);
     });
+
+    test("ranks unified workspaces first for encrypt, create, import, key, aes, and rsa", async () => {
+        renderQuickJump();
+        const input = await openWithShortcut();
+        const firstOptionKey = async (query: string) => {
+            type(input, query);
+            const options = await screen.findAllByRole("option");
+            return options[0].getAttribute("data-testid")?.replace("quick-jump-option-", "");
+        };
+
+        expect(await firstOptionKey("encrypt")).toBe("crypto-studio");
+        expect(await firstOptionKey("create")).toBe("create-import");
+        expect(await firstOptionKey("import")).toBe("create-import");
+        expect(await firstOptionKey("key")).toBe("create-import");
+        expect(await firstOptionKey("aes")).toBe("create-import");
+        expect(await firstOptionKey("rsa")).toBe("create-import");
+    });
 });

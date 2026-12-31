@@ -208,6 +208,9 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                             onClick={() => {
                                 setPrefsOpen(false);
                                 onToggleLegacyUi();
+                                setTimeout(() => {
+                                    prefsTriggerRef.current?.focus();
+                                }, 30);
                             }}
                             data-testid="legacy-ui-toggle-btn"
                         >
@@ -399,7 +402,12 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                               {legacyUi ? t("header.switchToNewUi") : t("header.goBackToLegacyUi")}
                           </span>
                       ),
-                      onClick: () => onToggleLegacyUi(),
+                      onClick: () => {
+                          onToggleLegacyUi();
+                          setTimeout(() => {
+                              overflowTriggerRef.current?.focus();
+                          }, 30);
+                      },
                   },
               ]
             : []),

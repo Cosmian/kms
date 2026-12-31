@@ -191,4 +191,45 @@ describe("UiTour", () => {
         fireEvent.click(screen.getByTestId("tour-next-btn"));
         expect(await screen.findByTestId("tour-step-quick-jump")).toBeInTheDocument();
     });
+
+    it("uses legacy tour descriptions when legacyUi is true", async () => {
+        const LegacyTourHarness: React.FC = () => {
+            const [open, setOpen] = useState(true);
+            const [stepId, setStepId] = useState<TourStepId>("welcome");
+            return (
+                <>
+                    <button data-testid="quick-jump-trigger" type="button">
+                        Search
+                    </button>
+                    <div data-testid="header-utilities">
+                        <button data-testid="help-menu-trigger" type="button">
+                            Help
+                        </button>
+                    </div>
+                    <span data-testid="footer-hsm-preview">HSM example</span>
+                    <UiTour
+                        open={open}
+                        stepId={stepId}
+                        hasSidebar={false}
+                        legacyUi={true}
+                        hasHsm={false}
+                        hasUserMenu={false}
+                        onStepChange={setStepId}
+                        onClose={() => setOpen(false)}
+                    />
+                </>
+            );
+        };
+
+        smokeRender(<LegacyTourHarness />);
+        expect(await screen.findByTestId("tour-step-welcome")).toBeInTheDocument();
+        expect(screen.getByText(/currently viewing the classic CLI menu/i)).toBeInTheDocument();
+        expect(screen.queryByText(/5 task groups/i)).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByTestId("tour-next-btn")); // quick-jump
+        fireEvent.click(screen.getByTestId("tour-next-btn")); // utilities
+        expect(await screen.findByTestId("tour-step-utilities")).toBeInTheDocument();
+        expect(screen.getByText(/switch to the new UI in Preferences/i)).toBeInTheDocument();
+        expect(screen.queryByText(/customize sidebar modules/i)).not.toBeInTheDocument();
+    });
 });

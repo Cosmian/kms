@@ -106,6 +106,7 @@
     "tour": {
         "welcomeTitle": "L'interface du KMS évolue",
         "welcomeDescription": "La navigation est désormais organisée en 5 groupes métier (Objets, Cryptographie, Intégrations, Gouvernance et Exploitation), avec les espaces unifiés Créer / Importer et Atelier crypto.",
+        "welcomeDescriptionLegacy": "Nous avons réorganisé l'en-tête pour accélérer la navigation et libérer de la place sur les petits écrans. Vous utilisez actuellement le menu CLI classique.",
         "notNow": "Fermer",
         "previous": "Précédent",
         "next": "Suivant",
@@ -116,6 +117,7 @@
         "quickJumpDescription": "Accédez à n'importe quelle page ou commande CLI (dont Archiver, Restaurer et les outils spécialisés) directement au clavier.",
         "utilitiesTitle": "CLI, préférences et aide",
         "utilitiesDescription": "Téléchargez le CLI, personnalisez les modules de la barre latérale, changez de thème ou de langue, ou revenez à l'interface classique dans Préférences, et ouvrez la documentation ou cette visite depuis Aide.",
+        "utilitiesDescriptionLegacy": "Téléchargez le CLI, changez de thème ou de langue, ou passez à la nouvelle interface dans Préférences, et ouvrez la documentation ou cette visite depuis Aide.",
         "userMenuTitle": "Menu utilisateur et permissions",
         "userMenuDescription": "Ouvrez ce menu pour consulter votre identité, votre méthode d'authentification, votre statut Crypto Officer et vos droits de création, ou pour vous déconnecter.",
         "hsmTitle": "L'état du HSM passe en pied de page",

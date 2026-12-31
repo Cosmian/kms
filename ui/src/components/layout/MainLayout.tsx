@@ -279,7 +279,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                     externalOpenKeys={legacyOpenKeys}
                 />
                 <Layout id="main-center" className="flex min-w-0 flex-col overflow-hidden">
-                    <Layout.Content id="main-content" className="min-w-0 flex-grow overflow-x-hidden overflow-y-auto p-2 sm:p-4">
+                    <Layout.Content id="main-content" className="min-w-0 flex-grow overflow-auto p-2 sm:p-4">
                         {import.meta.env.VITE_DEV_MODE === "true" && (
                             // antd resets the Alert margin, so the spacing lives on a wrapper.
                             <div className="mb-4" data-testid="dev-mode-banner">
@@ -359,6 +359,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                 open={tourOpen}
                 stepId={tourStepId}
                 hasSidebar={!legacyUi}
+                legacyUi={legacyUi}
                 hasHsm={hasHsm}
                 hasUserMenu={hasUserMenu}
                 onStepChange={setTourStepId}

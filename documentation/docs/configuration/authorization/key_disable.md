@@ -49,8 +49,8 @@ ckms sym keys enable  --key-id <KEY_ID>
 ```
 
 The same `disable` and `enable` subcommands exist under `rsa keys`, `ec keys`, `pqc keys`
-and, in non-FIPS builds, `cc keys`. In the Web UI, use **Disable** and **Enable** in the
-`Keys` menu of the key family. The REST API is `POST /keys/disable` and `POST /keys/enable`
+and, in non-FIPS builds, `cc keys`. In the Web UI, select the object in **Locate** and use
+**Disable** or **Enable** in the **Lifecycle** tab (or from the row right-click menu). The REST API is `POST /keys/disable` and `POST /keys/enable`
 with `{"unique_identifier": "..."}` or `{"tags": ["..."]}` (see the OpenAPI specification).
 
 Disabled objects carry the `_disabled` system tag, so they can be listed with

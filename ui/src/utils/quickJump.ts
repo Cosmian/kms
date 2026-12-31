@@ -8,8 +8,9 @@ export const QUICK_JUMP_MAX_RESULTS = 50;
  * They are matched but never displayed, and they are inherited by every entry of the section.
  */
 const SECTION_ALIASES: Readonly<Record<string, string>> = {
-    "create-import": "create import key keypair generate new",
-    "crypto-studio": "encrypt decrypt sign verify encapsulate decapsulate mac hash kem",
+    "create-import": "create import key keypair generate new aes chacha20 rsa ec ecdsa ed25519 pqc ml-kem ml-dsa slh-dsa x509 certificate",
+    "crypto-studio":
+        "encrypt decrypt sign verify encapsulate decapsulate mac hash hmac sha256 kem key aes gcm rsa oaep pss ec ecdsa pqc ml-kem ml-dsa",
     archive: "archive cold storage",
     recover: "recover restore archive",
     events: "webhook notification subscription",
@@ -174,7 +175,11 @@ export function searchQuickJump(entries: readonly QuickJumpEntry[], query: strin
             }
             score += tokenScore;
         }
-        if (score > 0) ranked.push({ entry, score });
+        if (score > 0) {
+            // Rank the primary unified workspaces ahead of individual per-family pages when both match.
+            const unifiedBoost = entry.key === "create-import" || entry.key === "crypto-studio" ? 75 : 0;
+            ranked.push({ entry, score: score + unifiedBoost });
+        }
     }
     // Array.prototype.sort is stable, so equal scores keep the menu order.
     ranked.sort((a, b) => b.score - a.score);

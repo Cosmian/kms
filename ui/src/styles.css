@@ -96,3 +96,36 @@ html.dark .kms-locate-selected-row > td.ant-table-cell {
     max-height: calc(100dvh - 7rem);
     overflow: auto;
 }
+
+/* WCAG 1.4.10 reflow at narrow viewports (< 640 CSS px, including 1280 px at 400% zoom) */
+@media (max-width: 639px) {
+    #main-content > .p-6 {
+        padding: 0.5rem;
+    }
+
+    #main-content .ant-card-body {
+        padding: 0.75rem;
+    }
+
+    #main-content .ant-card-head {
+        padding-inline: 0.75rem;
+    }
+
+    #main-content .ant-card-head-wrapper {
+        flex-wrap: wrap;
+        gap: 0.5rem;
+    }
+
+    #main-content .ant-btn:not(.ant-btn-icon-only) {
+        max-width: 100%;
+        height: auto;
+        min-height: 32px;
+        white-space: normal;
+        text-align: center;
+    }
+
+    #main-content pre {
+        overflow-x: auto;
+        max-width: 100%;
+    }
+}

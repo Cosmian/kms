@@ -83,9 +83,9 @@ const CryptographicInventory: React.FC = () => {
 
     return (
         <div className="p-6">
-            <div className="flex justify-between items-center mb-6">
+            <div className="flex flex-wrap justify-between items-center gap-2 mb-6">
                 <h1 className="text-2xl font-bold">{t("inventory.title")}</h1>
-                <Space>
+                <Space wrap>
                     <Button
                         onClick={() => document && downloadFile(JSON.stringify(document, null, 2), "cbom.cdx.json", "application/json")}
                         disabled={!document}
@@ -103,20 +103,20 @@ const CryptographicInventory: React.FC = () => {
             </div>
             <Space direction="vertical" size="middle" style={{ display: "flex" }}>
                 <Card>
-                    <Space wrap>
+                    <div className="flex flex-wrap items-center gap-2">
                         <Input
                             data-testid="inventory-owner"
                             placeholder={t("inventory.filterOwner")}
                             value={owner}
                             onChange={(e) => setOwner(e.target.value)}
-                            style={{ width: 240 }}
+                            className="w-full sm:w-60 max-w-full"
                         />
                         <Input
                             data-testid="inventory-tags"
                             placeholder={t("inventory.filterTags")}
                             value={tags}
                             onChange={(e) => setTags(e.target.value)}
-                            style={{ width: 240 }}
+                            className="w-full sm:w-60 max-w-full"
                         />
                         <Select
                             allowClear
@@ -125,18 +125,18 @@ const CryptographicInventory: React.FC = () => {
                             value={state}
                             onChange={setState}
                             options={STATES.map((s) => ({ value: s, label: s }))}
-                            style={{ width: 200 }}
+                            className="w-full sm:w-52 max-w-full"
                         />
-                    </Space>
+                    </div>
                 </Card>
                 {error && <Alert type="error" showIcon message={error} data-testid="inventory-error" />}
                 {counts && (
-                    <Row gutter={16}>
-                        <Col span={6} data-testid="inventory-count-total">
+                    <Row gutter={[12, 12]}>
+                        <Col xs={12} sm={8} md={6} data-testid="inventory-count-total">
                             <Statistic title={t("inventory.countTotal")} value={assets.length} />
                         </Col>
                         {(["vulnerable", "at-risk", "safe", "unknown"] as const).map((safety) => (
-                            <Col span={4} key={safety} data-testid={`inventory-count-${safety}`}>
+                            <Col xs={12} sm={8} md={4} key={safety} data-testid={`inventory-count-${safety}`}>
                                 <Statistic title={t(`inventory.safety.${safety}`)} value={counts[safety]} />
                             </Col>
                         ))}
@@ -148,7 +148,13 @@ const CryptographicInventory: React.FC = () => {
                         columns={columns}
                         rowKey="bom-ref"
                         loading={isLoading}
-                        pagination={{ defaultPageSize: 50, showSizeChanger: true, pageSizeOptions: [50, 100, 500, 1000] }}
+                        scroll={{ x: "max-content" }}
+                        pagination={{
+                            defaultPageSize: 50,
+                            showSizeChanger: true,
+                            responsive: true,
+                            pageSizeOptions: [50, 100, 500, 1000],
+                        }}
                         className="border rounded"
                     />
                 </Card>

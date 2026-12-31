@@ -68,9 +68,9 @@ const KeyIdInput: React.FC<KeyIdInputProps> = ({
 
     return (
         <Form.Item label={label} help={help}>
-            <div className="flex gap-2 items-center">
+            <div className="flex flex-wrap items-center gap-2">
                 <Form.Item noStyle name={fieldName} rules={rules}>
-                    <Input placeholder={placeholder ?? t("enterKeyId")} style={{ flex: 1 }} data-testid={dataTestId} />
+                    <Input placeholder={placeholder ?? t("enterKeyId")} className="min-w-0 flex-1 basis-40" data-testid={dataTestId} />
                 </Form.Item>
                 <LocateButton objectType={objectType} onSelect={(uid) => form.setFieldValue(fieldName, uid)} />
             </div>

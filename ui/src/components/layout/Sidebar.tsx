@@ -39,7 +39,7 @@ const Sidebar: React.FC<SidebarProps> = ({
 }) => {
     const [viewportWidth, setViewportWidth] = useState<number>(() => (typeof window !== "undefined" ? window.innerWidth : 1024));
     const [collapsed, setCollapsed] = useState<boolean>(() => typeof window !== "undefined" && window.innerWidth < NARROW_COLLAPSE_WIDTH);
-    const userToggledRef = useRef(false);
+    const wasNarrowRef = useRef<boolean>(typeof window !== "undefined" && window.innerWidth < NARROW_COLLAPSE_WIDTH);
     const navigate = useNavigate();
     const location = useLocation();
     const [stateOpenKeys, setStateOpenKeys] = useState<string[]>([]);
@@ -47,22 +47,55 @@ const Sidebar: React.FC<SidebarProps> = ({
     const { t } = useTranslation("menu");
 
     useEffect(() => {
-        const onResize = () => {
+        const syncViewport = () => {
             const w = window.innerWidth;
             setViewportWidth(w);
-            if (!userToggledRef.current) {
-                setCollapsed(w < NARROW_COLLAPSE_WIDTH);
+            const nowNarrow = w < NARROW_COLLAPSE_WIDTH;
+            if (nowNarrow !== wasNarrowRef.current) {
+                wasNarrowRef.current = nowNarrow;
+                setCollapsed(nowNarrow);
             }
         };
-        window.addEventListener("resize", onResize);
-        return () => window.removeEventListener("resize", onResize);
+        window.addEventListener("resize", syncViewport);
+        const ro = new ResizeObserver(syncViewport);
+        ro.observe(document.documentElement);
+        return () => {
+            window.removeEventListener("resize", syncViewport);
+            ro.disconnect();
+        };
     }, []);
 
+    const selectedKey = location.pathname.replace(/^\/+/, "") || "locate";
+
     useEffect(() => {
-        if (externalOpenKeys && externalOpenKeys.length > 0) {
-            setStateOpenKeys([...externalOpenKeys]);
-        }
-    }, [externalOpenKeys]);
+        if (!externalOpenKeys || externalOpenKeys.length === 0) return;
+        setStateOpenKeys([...externalOpenKeys]);
+        let cancelled = false;
+        let attempts = 0;
+        const tryScroll = () => {
+            if (cancelled) return;
+            const siderEl = document.querySelector<HTMLElement>('[data-testid="main-sidebar"]');
+            const target = siderEl?.querySelector<HTMLElement>(`[data-testid="menu-${CSS.escape(selectedKey)}"]`);
+            if (target && target.getBoundingClientRect().height > 0) {
+                // Wait one more short beat if submenu expand transition is still growing
+                if (attempts < 8) {
+                    attempts += 1;
+                    setTimeout(tryScroll, 45);
+                    return;
+                }
+                target.scrollIntoView({ block: "center" });
+                return;
+            }
+            if (++attempts < 15) {
+                setTimeout(tryScroll, 45);
+            }
+        };
+        const timer = setTimeout(tryScroll, 60);
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [externalOpenKeys, selectedKey]);
 
     const menuItems = useMemo(
         () => getMenuItems({ enableCovercrypt: branding.enableCovercrypt, pqcLabel: branding.pqcLabel, isFips, features }),
@@ -137,9 +170,6 @@ const Sidebar: React.FC<SidebarProps> = ({
 
     // Calculate sidebar width based on longest label in the current language.
     const siderWidth = useMemo(() => {
-        if (collapsed) {
-            return undefined;
-        }
         const allLabels: string[] = [];
         const traverse = (menuItem: MenuItem) => {
             allLabels.push(displayLabel(menuItem));
@@ -152,7 +182,7 @@ const Sidebar: React.FC<SidebarProps> = ({
             return Math.min(computed, Math.max(180, viewportWidth - 72));
         }
         return computed;
-    }, [activeTreeForSizingAndLevels, collapsed, displayLabel, viewportWidth]);
+    }, [activeTreeForSizingAndLevels, displayLabel, viewportWidth]);
 
     // Strip custom MenuItem fields (rawLabel, feature, collapsedlabel) so React never warns on DOM props.
     const decorateMenuItems = useCallback(
@@ -187,35 +217,61 @@ const Sidebar: React.FC<SidebarProps> = ({
         return result;
     }, [collapsed, decorateMenuItems, legacyUi, processedMenuItems, semanticGroups, t]);
 
-    const selectedKey = location.pathname.replace(/^\/+/, "") || "locate";
-    const collapsedWidth = viewportWidth < COMPACT_SIDER_WIDTH ? 48 : 80;
+    const isCompactViewport = viewportWidth < COMPACT_SIDER_WIDTH;
+    const collapsedWidth = isCompactViewport ? 48 : 80;
+    const isCompactOverlayOpen = isCompactViewport && !collapsed;
 
     return (
-        <Sider
-            collapsible
-            collapsed={collapsed}
-            onCollapse={(val) => {
-                userToggledRef.current = true;
-                setCollapsed(val);
-            }}
-            width={siderWidth}
-            collapsedWidth={collapsedWidth}
-            data-testid="main-sidebar"
-            className="h-full shrink-0"
-            style={{ position: "sticky", top: 0, overflow: "auto", background: "var(--cosmian-sidebar-bg)" }}
-        >
-            <Menu
-                mode="inline"
-                theme={isDarkMode ? "dark" : (branding.menuTheme ?? "light")}
-                selectedKeys={[selectedKey]}
-                openKeys={collapsed ? undefined : stateOpenKeys}
-                onOpenChange={onOpenChange}
-                items={modifiedMenuItems}
-                onClick={({ key }: { key: string }) => navigate(key)}
-                className="h-full border-r-0"
-                style={{ fontWeight: "500", overflow: "auto", background: "var(--cosmian-sidebar-bg)" }}
-            />
-        </Sider>
+        <>
+            {/* Keep the 48 px rail space reserved so opening the compact menu overlays the page instead of crushing it */}
+            {isCompactOverlayOpen && (
+                <>
+                    <div className="h-full w-12 shrink-0" aria-hidden="true" />
+                    <div
+                        className="fixed inset-x-0 bottom-0 top-16 z-20 bg-black/30"
+                        data-testid="sidebar-compact-backdrop"
+                        onClick={() => setCollapsed(true)}
+                        aria-hidden="true"
+                    />
+                </>
+            )}
+            <Sider
+                collapsible
+                collapsed={collapsed}
+                onCollapse={(val) => {
+                    setCollapsed(val);
+                }}
+                width={siderWidth}
+                collapsedWidth={collapsedWidth}
+                data-testid="main-sidebar"
+                className={
+                    isCompactOverlayOpen ? "fixed! bottom-0! left-0! top-16! z-30 h-[calc(100vh-64px)] shadow-xl" : "h-full shrink-0"
+                }
+                style={{
+                    position: isCompactOverlayOpen ? "fixed" : "sticky",
+                    top: isCompactOverlayOpen ? 64 : 0,
+                    overflow: "auto",
+                    background: "var(--cosmian-sidebar-bg)",
+                }}
+            >
+                <Menu
+                    mode="inline"
+                    theme={isDarkMode ? "dark" : (branding.menuTheme ?? "light")}
+                    selectedKeys={[selectedKey]}
+                    openKeys={collapsed ? undefined : stateOpenKeys}
+                    onOpenChange={onOpenChange}
+                    items={modifiedMenuItems}
+                    onClick={({ key }: { key: string }) => {
+                        void navigate(key);
+                        if (isCompactViewport) {
+                            setCollapsed(true);
+                        }
+                    }}
+                    className="h-full border-r-0"
+                    style={{ fontWeight: "500", overflow: "auto", background: "var(--cosmian-sidebar-bg)" }}
+                />
+            </Sider>
+        </>
     );
 };
 

@@ -110,7 +110,7 @@ const SshCa: React.FC = () => {
                     <Form.Item name="sensitive" valuePropName="checked" help={t("ecKeysCreate.sensitiveHelp")}>
                         <Checkbox data-testid="ssh-ca-sensitive">{t("ecKeysCreate.sensitive")}</Checkbox>
                     </Form.Item>
-                    <Space>
+                    <Space wrap>
                         <Button type="primary" htmlType="submit" loading={ca.isLoading} data-testid="submit-ssh-ca">
                             {t("sshCa.configureCa")}
                         </Button>

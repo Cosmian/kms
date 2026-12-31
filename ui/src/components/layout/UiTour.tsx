@@ -9,6 +9,7 @@ interface UiTourProps {
     open: boolean;
     stepId: TourStepId;
     hasSidebar?: boolean;
+    legacyUi?: boolean;
     hasHsm: boolean;
     hasUserMenu: boolean;
     onStepChange: (stepId: TourStepId) => void;
@@ -34,7 +35,16 @@ function findVisibleTarget(...selectors: string[]): HTMLElement | null {
  * Optional, user-launched guided tour introducing the updated masthead and footer HSM position.
  * Starts on a centered welcome card where the user can decline immediately or step through the UI.
  */
-const UiTour: React.FC<UiTourProps> = ({ open, stepId, hasSidebar = false, hasHsm, hasUserMenu, onStepChange, onClose }) => {
+const UiTour: React.FC<UiTourProps> = ({
+    open,
+    stepId,
+    hasSidebar = false,
+    legacyUi = false,
+    hasHsm,
+    hasUserMenu,
+    onStepChange,
+    onClose,
+}) => {
     const { t } = useTranslation("layout");
     const apple = useMemo(isApplePlatform, []);
     const shortcut = apple ? "⌘K" : "Ctrl+K";
@@ -99,7 +109,7 @@ const UiTour: React.FC<UiTourProps> = ({ open, stepId, hasSidebar = false, hasHs
             {
                 id: "welcome",
                 title: <span data-testid="tour-step-welcome">{t("tour.welcomeTitle")}</span>,
-                description: t("tour.welcomeDescription"),
+                description: legacyUi ? t("tour.welcomeDescriptionLegacy") : t("tour.welcomeDescription"),
                 target: null,
                 placement: "center",
             },
@@ -126,7 +136,7 @@ const UiTour: React.FC<UiTourProps> = ({ open, stepId, hasSidebar = false, hasHs
             {
                 id: "utilities",
                 title: <span data-testid="tour-step-utilities">{t("tour.utilitiesTitle")}</span>,
-                description: t("tour.utilitiesDescription"),
+                description: legacyUi ? t("tour.utilitiesDescriptionLegacy") : t("tour.utilitiesDescription"),
                 target: () =>
                     findVisibleTarget('[data-testid="header-utilities"]', '[data-testid="header-overflow-trigger"]') as HTMLElement,
                 placement: "bottomRight",
@@ -155,7 +165,7 @@ const UiTour: React.FC<UiTourProps> = ({ open, stepId, hasSidebar = false, hasHs
         });
 
         return list;
-    }, [hasHsm, hasSidebar, hasUserMenu, shortcut, t]);
+    }, [hasHsm, hasSidebar, hasUserMenu, legacyUi, shortcut, t]);
 
     const currentIndex = Math.max(
         0,

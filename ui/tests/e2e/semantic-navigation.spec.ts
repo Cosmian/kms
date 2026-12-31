@@ -10,13 +10,23 @@ import { UI_READY_TIMEOUT, gotoAndWait, selectOption } from "./helpers";
 
 const localesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "i18n", "locales");
 const menuBundle = (locale: string): Record<string, string> => JSON.parse(readFileSync(path.join(localesDir, locale, "menu.json"), "utf8"));
+const isNonFipsEnv = process.env.PLAYWRIGHT_FIPS_MODE !== "true";
 
 test.describe("Semantic OOUX sidebar, module customization, and Legacy UI bridge", () => {
-    test("renders the 5 semantic groups and translates group headings across all 4 locales", async ({ page }) => {
+    test("renders the 5 semantic groups with AA light-theme contrast and translates group headings across all 4 locales", async ({
+        page,
+    }) => {
         await gotoAndWait(page, "/ui/locate");
         for (const group of ["objects", "crypto", "integrations", "governance", "operations"]) {
             await expect(page.getByTestId(`menu-group-${group}`)).toBeVisible({ timeout: UI_READY_TIMEOUT });
         }
+
+        // Light-theme group title color must meet >= 4.5:1 contrast (#595959 = rgb(89, 89, 89), 6.70:1 on #fafafa).
+        const groupTitleColor = await page.evaluate(() => {
+            const titleEl = document.querySelector('[data-testid="menu-group-objects"]')?.closest(".ant-menu-item-group-title");
+            return titleEl ? window.getComputedStyle(titleEl).color : "";
+        });
+        expect(groupTitleColor).toBe("rgb(89, 89, 89)");
 
         // Core and default-visible items are reachable in their semantic categories (no Pinned section).
         await expect(page.getByTestId("menu-locate")).toBeVisible();
@@ -44,13 +54,28 @@ test.describe("Semantic OOUX sidebar, module customization, and Legacy UI bridge
         }
     });
 
-    test("customizes optional sidebar modules, auto-hides empty groups, opens modules directly, and resets defaults", async ({ page }) => {
+    test("customizes optional sidebar modules, keeps drawer spacing and Escape focus after Reset defaults", async ({ page }) => {
         await gotoAndWait(page, "/ui/locate");
         await expect(page.getByTestId("menu-group-integrations")).toBeVisible({ timeout: UI_READY_TIMEOUT });
 
         await page.getByTestId("preferences-menu-trigger").click();
         await page.getByTestId("preferences-sidebar-modules-btn").click();
         await expect(page.getByTestId("sidebar-modules-drawer")).toBeVisible();
+
+        // Check vertical spacing between intro paragraph, group heading, and first module card.
+        const drawerGaps = await page.evaluate(() => {
+            const p = document.querySelector('[data-testid="sidebar-modules-drawer"] > p');
+            const sec = document.querySelector('[data-testid="sidebar-modules-group-objects"]');
+            const h3 = sec?.querySelector("h3");
+            const row = sec?.querySelector('[data-testid^="sidebar-module-row-"]');
+            if (!p || !sec || !h3 || !row) return { introToGroup: -1, titleToCard: -1 };
+            return {
+                introToGroup: Math.round(sec.getBoundingClientRect().top - p.getBoundingClientRect().bottom),
+                titleToCard: Math.round(row.getBoundingClientRect().top - h3.getBoundingClientRect().bottom),
+            };
+        });
+        expect(drawerGaps.introToGroup).toBeGreaterThanOrEqual(12);
+        expect(drawerGaps.titleToCard).toBeGreaterThanOrEqual(6);
 
         // Turning off Hyperscalers leaves Integrations empty, so the Integrations group disappears completely.
         await page.getByTestId("toggle-module-hyperscalers").click();
@@ -69,39 +94,76 @@ test.describe("Semantic OOUX sidebar, module customization, and Legacy UI bridge
         await expect(page.getByTestId("menu-ssh")).toBeVisible({ timeout: UI_READY_TIMEOUT });
         await expect(page.getByTestId("menu-hyperscalers")).toHaveCount(0);
 
-        // Reset defaults restores Hyperscalers and removes SSH.
+        // Reset defaults restores Hyperscalers, keeps focus inside the drawer, and Escape closes the drawer back to Preferences.
         await page.getByTestId("preferences-menu-trigger").click();
         await page.getByTestId("preferences-sidebar-modules-btn").click();
+        await expect(page.locator(".ant-drawer-open")).toBeVisible();
         await page.getByTestId("reset-sidebar-modules-btn").click();
         await expect(page.getByTestId("menu-hyperscalers")).toBeVisible();
         await expect(page.getByTestId("menu-ssh")).toHaveCount(0);
+
+        await page.keyboard.press("Escape");
+        await expect(page.locator(".ant-drawer-open")).toHaveCount(0);
+        await expect(page.getByTestId("preferences-menu-trigger")).toBeFocused();
     });
 
-    test("Go back to legacy UI maps unified routes to the matching legacy submenu and Switch to new UI maps back", async ({ page }) => {
-        await gotoAndWait(page, "/ui/create-import?tab=create&family=rsa");
+    test("Go back to legacy UI restores focus, scrolls deep submenu items into view, adapts tour copy, and maps back", async ({ page }) => {
+        await page.setViewportSize({ width: 1280, height: 720 });
+        await gotoAndWait(page, "/ui/create-import?tab=import&family=certificate");
         await expect(page.getByTestId("create-import-page")).toBeVisible({ timeout: UI_READY_TIMEOUT });
 
-        // Switch to Legacy UI -> redirects to /ui/rsa/keys/create with RSA > Keys expanded!
+        // Switch to Legacy UI -> redirects to /ui/certificates/certs/import, restores focus to Preferences, and scrolls item into view!
         await page.getByTestId("preferences-menu-trigger").click();
         await expect(page.getByTestId("preferences-popover")).toBeVisible();
         await page.getByTestId("legacy-ui-toggle-btn").click();
         await expect(page.getByTestId("preferences-popover")).toBeHidden();
 
-        await expect(page).toHaveURL(/\/ui\/rsa\/keys\/create$/);
-        await expect(page.getByTestId("menu-rsa/keys/create")).toBeVisible();
-        await expect(page.getByTestId("menu-create-import")).toHaveCount(0);
+        await expect(page).toHaveURL(/\/ui\/certificates\/certs\/import$/);
+        await expect(page.getByTestId("preferences-menu-trigger")).toBeFocused();
+        await expect(page.getByTestId("menu-certificates/certs/import")).toBeVisible();
 
-        // Switch back to New UI -> returns to /ui/create-import?tab=create&family=rsa!
+        await expect
+            .poll(() =>
+                page.evaluate(() => {
+                    const item = document.querySelector('[data-testid="menu-certificates/certs/import"]');
+                    const sider = document.querySelector('[data-testid="main-sidebar"]');
+                    if (!item || !sider) return false;
+                    const ir = item.getBoundingClientRect();
+                    const sr = sider.getBoundingClientRect();
+                    return ir.height > 0 && ir.top >= sr.top && ir.bottom <= sr.bottom;
+                }),
+            )
+            .toBe(true);
+
+        // Tour in legacy mode uses legacy descriptions without claiming 5 groups or sidebar module customization.
+        await page.getByTestId("help-menu-trigger").click();
+        await page.getByTestId("help-guided-tour").click();
+        await expect(page.getByTestId("tour-step-welcome")).toBeVisible();
+        await expect(page.locator(".ant-tour")).toContainText(/classic CLI menu/i);
+        await page.getByTestId("tour-next-btn").click(); // quick-jump
+        await page.getByTestId("tour-next-btn").click(); // utilities
+        await expect(page.getByTestId("tour-step-utilities")).toBeVisible();
+        await expect(page.locator(".ant-tour")).toContainText(/switch to the new UI/i);
+        await page.keyboard.press("Escape");
+
+        // Switch back to New UI -> returns to /ui/create-import?tab=import&family=certificate and focuses Preferences!
         await page.getByTestId("preferences-menu-trigger").click();
         await expect(page.getByTestId("preferences-popover")).toBeVisible();
         await page.getByTestId("legacy-ui-toggle-btn").click();
-        await expect(page).toHaveURL(/\/ui\/create-import\?tab=create&family=rsa$/);
+        await expect(page).toHaveURL(/\/ui\/create-import\?tab=import&family=certificate$/);
+        await expect(page.getByTestId("preferences-menu-trigger")).toBeFocused();
         await expect(page.getByTestId("menu-group-objects")).toBeVisible();
     });
 
-    test("Quick Jump (Ctrl+K) still reaches Archive, Recover, and Split Key from the semantic UI", async ({ page }) => {
+    test("Quick Jump (Ctrl+K) ranks unified workspaces first and reaches Archive and Split Key", async ({ page }) => {
         await gotoAndWait(page, "/ui/locate");
         await page.getByTestId("quick-jump-trigger").click();
+        await page.getByTestId("quick-jump-input").fill("encrypt");
+        await expect(page.locator('[data-testid^="quick-jump-option-"]').first()).toHaveAttribute(
+            "data-testid",
+            "quick-jump-option-crypto-studio",
+        );
+
         await page.getByTestId("quick-jump-input").fill("archive");
         await page.getByTestId("quick-jump-option-archive").click();
         await expect(page).toHaveURL(/\/ui\/archive$/);
@@ -112,35 +174,77 @@ test.describe("Semantic OOUX sidebar, module customization, and Legacy UI bridge
         await expect(page).toHaveURL(/\/ui\/sym\/keys\/split$/);
     });
 
-    test("320 CSS px viewport (400% zoom) collapses sidebar and avoids horizontal page overflow across core surfaces", async ({ page }) => {
-        await page.setViewportSize({ width: 320, height: 800 });
+    test("320 CSS px viewport (400% zoom) overlays open sidebar, resets manual toggle across breakpoint, and reflows all 17 target routes without clipping", async ({
+        page,
+    }) => {
+        // Manual desktop toggle is forgotten when narrowing to 320x256 (1280x1024 at 400% zoom).
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await gotoAndWait(page, "/ui/locate");
+        await expect(page.getByTestId("menu-group-objects")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+        await page.locator(".ant-layout-sider-trigger").click();
+        await expect(page.locator(".ant-layout-sider-collapsed")).toBeVisible();
+        await page.locator(".ant-layout-sider-trigger").click();
+        await expect(page.getByTestId("menu-group-objects")).toBeVisible();
 
-        for (const [path, readyTestId] of [
-            ["/ui/locate", "submit-btn"],
-            ["/ui/create-import", "create-import-page"],
-            ["/ui/crypto-studio", "crypto-studio-page"],
-        ] as const) {
+        await page.setViewportSize({ width: 320, height: 256 });
+        await expect(page.locator(".ant-layout-sider-collapsed")).toBeVisible();
+
+        // Opening the sidebar at 320x800 overlays the page instead of shrinking #main-content, and closes on navigation.
+        await page.setViewportSize({ width: 320, height: 800 });
+        await page.locator(".ant-layout-sider-trigger").click();
+        await expect(page.getByTestId("sidebar-compact-backdrop")).toBeVisible();
+        const mainWidthDuringOverlay = await page.evaluate(
+            () => document.getElementById("main-content")?.getBoundingClientRect().width ?? 0,
+        );
+        expect(mainWidthDuringOverlay).toBeGreaterThanOrEqual(240);
+        await page.getByTestId("menu-create-import").click();
+        await expect(page.locator(".ant-layout-sider-collapsed")).toBeVisible();
+
+        const routesToCheck = [
+            "/ui/locate",
+            "/ui/create-import",
+            "/ui/crypto-studio",
+            "/ui/sym/keys/join",
+            "/ui/inventory",
+            "/ui/server-health",
+            "/ui/events",
+            "/ui/azure/import-kek",
+            "/ui/access-rights/obtained",
+            "/ui/certificates/certs/expiry",
+            "/ui/secret-data/create",
+            "/ui/opaque-object/create",
+            "/ui/opaque-object/import",
+            "/ui/ssh/ca",
+            "/ui/ssh/certificate",
+            ...(isNonFipsEnv ? ["/ui/cc/keys/create-master-key-pair", "/ui/cc/keys/create-user-key"] : []),
+        ];
+
+        for (const path of routesToCheck) {
             await gotoAndWait(page, path);
-            await expect(page.getByTestId(readyTestId)).toBeVisible({ timeout: UI_READY_TIMEOUT });
+            await expect(page.locator("#main-content h1, #main-content .ant-card").first()).toBeVisible({
+                timeout: UI_READY_TIMEOUT,
+            });
             if (path === "/ui/locate") {
                 await page.getByTestId("submit-btn").click();
                 await expect(page.getByTestId("response-output")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+            } else if (path === "/ui/inventory") {
+                await page.getByTestId("submit-btn").click();
+                await expect(page.getByTestId("inventory-count-total")).toBeVisible({ timeout: UI_READY_TIMEOUT });
             }
 
-            const metrics = await page.evaluate(() => {
-                const main = document.getElementById("main-content");
-                const sider = document.querySelector(".ant-layout-sider");
-                return {
-                    docOverflow: document.documentElement.scrollWidth > window.innerWidth,
-                    mainOverflow: main ? main.scrollWidth > main.clientWidth : false,
-                    siderCollapsed: sider?.classList.contains("ant-layout-sider-collapsed") ?? false,
-                };
-            });
-            expect(metrics, `320 px reflow failed on ${path}`).toEqual({
-                docOverflow: false,
-                mainOverflow: false,
-                siderCollapsed: true,
-            });
+            await expect
+                .poll(
+                    () =>
+                        page.evaluate(() => {
+                            const main = document.getElementById("main-content");
+                            return {
+                                docOverflow: document.documentElement.scrollWidth > window.innerWidth,
+                                mainOverflow: main ? main.scrollWidth > main.clientWidth : false,
+                            };
+                        }),
+                    { message: `320 px reflow failed on ${path}` },
+                )
+                .toEqual({ docOverflow: false, mainOverflow: false });
         }
 
         // Narrow overflow menu exposes both Customize sidebar and Legacy UI toggle at 320 px.

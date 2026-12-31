@@ -46,8 +46,8 @@ ckms pqc encrypt data.txt --key-id <public_key_id>
 ckms pqc decrypt data.enc --key-id <private_key_id>
 ```
 
-`-o` sets another output path, and `--tag` replaces `--key-id`. The Web UI pages **PQC → Encrypt** and
-**PQC → Decrypt** read and write the same file format, so a file encrypted in one can be decrypted in the
+`-o` sets another output path, and `--tag` replaces `--key-id`. **Crypto Studio** (**Encrypt** and
+**Decrypt**) in the Web UI reads and writes the same file format, so a file encrypted in one can be decrypted in the
 other. The construction and the file layout are described in
 [Algorithms](../certifications_and_compliance/cryptographic_algorithms/algorithms.md#pqc-kem-dem-file-encryption-ckms-pqc-encrypt).
 

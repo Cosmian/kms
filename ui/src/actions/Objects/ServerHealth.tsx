@@ -136,10 +136,10 @@ const ServerHealth: React.FC = () => {
 
     return (
         <div className="p-6">
-            <div className="flex justify-between items-center mb-6">
+            <div className="flex flex-wrap justify-between items-center gap-2 mb-6">
                 <h1 className="text-2xl font-bold">{t("serverHealth.title")}</h1>
-                <Space size="middle">
-                    <label className="flex items-center gap-2">
+                <Space wrap size="middle">
+                    <label className="flex flex-wrap items-center gap-2">
                         {t("serverHealth.autoRefresh")}
                         <Select
                             value={refreshSeconds}
@@ -148,7 +148,7 @@ const ServerHealth: React.FC = () => {
                                 storeRefreshSeconds(seconds);
                             }}
                             options={REFRESH_CHOICES.map((seconds) => ({ value: seconds, label: refreshLabel(seconds) }))}
-                            className="w-40"
+                            className="w-40 max-w-full"
                             data-testid="auto-refresh"
                         />
                     </label>
@@ -192,6 +192,7 @@ const ServerHealth: React.FC = () => {
                             rowKey="key"
                             pagination={false}
                             size="small"
+                            scroll={{ x: "max-content" }}
                             columns={[
                                 {
                                     title: t("serverHealth.colDependency"),
@@ -248,6 +249,7 @@ const ServerHealth: React.FC = () => {
                                         rowKey="node_id"
                                         pagination={false}
                                         size="small"
+                                        scroll={{ x: "max-content" }}
                                         locale={{ emptyText: t("serverHealth.noNodes") }}
                                         columns={[
                                             {

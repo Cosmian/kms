@@ -98,7 +98,9 @@ const ImportAzureKekForm: React.FC = () => {
                                 <span>
                                     {t("azureImportKek.azureKeyIdHelp")}
                                     <br />
-                                    https://mypremiumkeyvault.vault.azure.net/keys/KEK-BYOK/664f5aa2797a4075b8e36ca4500636d8
+                                    <span className="break-all">
+                                        https://mypremiumkeyvault.vault.azure.net/keys/KEK-BYOK/664f5aa2797a4075b8e36ca4500636d8
+                                    </span>
                                 </span>
                             }
                         >
