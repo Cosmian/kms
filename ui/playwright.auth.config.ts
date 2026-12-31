@@ -17,7 +17,7 @@ const env = (globalThis as GlobalWithProcess).process?.env ?? {};
  *
  *   - The regular E2E suite (`playwright.config.ts`) runs against a UI built
  *     with `VITE_DEV_MODE=true`, which makes the app treat every visitor as
- *     already authenticated (`fetchAuthMethod()` short-circuits to "None") —
+ *     already authenticated (`fetchAuthMethods()` short-circuits to no method) —
  *     the login form never renders.
  *   - This suite requires a UI built WITHOUT `VITE_DEV_MODE`/`VITE_KMS_URL` so
  *     `authMethod` is fetched from the real `GET /ui/auth_method` endpoint and

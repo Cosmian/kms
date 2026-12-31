@@ -9,9 +9,11 @@ import Header from "./Header";
 import HeaderActions from "./HeaderActions";
 import QuickJump from "./QuickJump";
 import Sidebar from "./Sidebar";
+import UiTour, { type TourStepId } from "./UiTour";
 import type { LayoutOutletContext } from "./NonFipsRoute";
 import { fetchUiConfig, type UiFeatures } from "../../utils/uiConfig";
 import { AuthMethod, getNoTTLVRequest } from "../../utils/utils";
+import { SESSION_AUTH_METHODS } from "../../utils/userMenu";
 import { fetchHealth, healthMarker } from "../../utils/health";
 
 interface ServerInfo {
@@ -40,8 +42,10 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
     const { t } = useTranslation("layout");
     const [downloadTarget, setDownloadTarget] = useState<string>();
     const [currentUser, setCurrentUser] = useState<string | null>(null);
-    const [quickJumpOpen, setQuickJumpOpen] = useState(false);
-    const hasCreateAccess = useCreateAccess(serverUrl);
+    const [tourOpen, setTourOpen] = useState(false);
+    const [tourStepId, setTourStepId] = useState<TourStepId>("welcome");
+    const [accessRefreshKey, setAccessRefreshKey] = useState(0);
+    const hasCreateAccess = useCreateAccess(serverUrl, authMethod, accessRefreshKey);
     const [uiConfig, setUiConfig] = useState<{ serverUrl: string; userId: typeof userId; features?: UiFeatures }>();
     const features = uiConfig && uiConfig.serverUrl === serverUrl && uiConfig.userId === userId ? uiConfig.features : null;
 
@@ -144,6 +148,24 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
         await logout();
     };
 
+    const startTour = useCallback(() => {
+        setTourStepId("welcome");
+        setTourOpen(true);
+    }, []);
+
+    const closeTour = useCallback(() => {
+        setTourOpen(false);
+        setTourStepId("welcome");
+    }, []);
+
+    const refreshAccess = useCallback(() => {
+        setAccessRefreshKey((n) => n + 1);
+    }, []);
+
+    const hasUserMenu = SESSION_AUTH_METHODS.has(authMethod) || Boolean(currentUser) || Boolean(onCertLogout);
+    const hasHsm = (serverInfo?.hsm_instances?.length ?? 0) > 0;
+    const showTourHsmPreview = tourOpen && !hasHsm && tourStepId === "hsm";
+
     return (
         <Layout>
             <Layout.Header className="fixed w-full z-10 h-16 px-3! sm:px-6! lg:px-[50px]! border-b flex items-center justify-between border-gray-300 dark:border-gray-700">
@@ -154,13 +176,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                         <Header isDarkMode={isDarkMode} />
                     </div>
                     <div className="mx-2 flex shrink-0 items-center lg:mx-3 lg:min-w-0 lg:shrink">
-                        <QuickJump
-                            isFips={isFips}
-                            features={features}
-                            hasCreateAccess={hasCreateAccess}
-                            open={quickJumpOpen}
-                            onOpenChange={setQuickJumpOpen}
-                        />
+                        <QuickJump isFips={isFips} features={features} hasCreateAccess={hasCreateAccess} />
                     </div>
                     <div className="flex shrink-0 items-center justify-end h-full lg:min-w-max lg:flex-1 lg:basis-0">
                         <HeaderActions
@@ -170,9 +186,12 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                             authMethod={authMethod}
                             userId={userId}
                             currentUser={currentUser}
+                            serverUrl={serverUrl}
+                            hasCreateAccess={hasCreateAccess}
                             onLogout={handleLogout}
                             onCertLogout={onCertLogout}
-                            onOpenQuickJump={() => setQuickJumpOpen(true)}
+                            onStartTour={startTour}
+                            onRefreshAccess={refreshAccess}
                         />
                     </div>
                 </div>
@@ -242,9 +261,18 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                             ) : undefined
                         }
                         hsmInstances={serverInfo?.hsm_instances}
+                        showTourHsmPreview={showTourHsmPreview}
                     />
                 </Layout>
             </Layout>
+            <UiTour
+                open={tourOpen}
+                stepId={tourStepId}
+                hasHsm={hasHsm}
+                hasUserMenu={hasUserMenu}
+                onStepChange={setTourStepId}
+                onClose={closeTour}
+            />
         </Layout>
     );
 };

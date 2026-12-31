@@ -21,8 +21,6 @@ type QuickJumpProps = {
     isFips: boolean;
     features?: UiFeatures | null;
     hasCreateAccess: boolean;
-    open?: boolean;
-    onOpenChange?: (open: boolean) => void;
 };
 
 type PanelProps = QuickJumpProps & {
@@ -204,34 +202,23 @@ const QuickJumpPanel: React.FC<PanelProps> = ({ isFips, features, hasCreateAcces
  * The shortcut toggles the dialog from anywhere in the application; the visible button remains the
  * always-available alternative for browsers that reserve Ctrl+K.
  */
-const QuickJump: React.FC<QuickJumpProps> = ({ open: openProp, onOpenChange, ...panelProps }) => {
+const QuickJump: React.FC<QuickJumpProps> = (props) => {
     const { t } = useTranslation("layout");
-    const [internalOpen, setInternalOpen] = useState(false);
-    const isControlled = openProp !== undefined;
-    const open = isControlled ? openProp : internalOpen;
-    const openRef = useRef(open);
-    openRef.current = open;
+    const [open, setOpen] = useState(false);
     const inputRef = useRef<InputRef>(null);
     const apple = useMemo(isApplePlatform, []);
-    const setOpen = useCallback(
-        (next: boolean) => {
-            if (!isControlled) setInternalOpen(next);
-            onOpenChange?.(next);
-        },
-        [isControlled, onOpenChange],
-    );
-    const close = useCallback(() => setOpen(false), [setOpen]);
+    const close = useCallback(() => setOpen(false), []);
 
     useEffect(() => {
         const onKeyDown = (event: KeyboardEvent) => {
             if (!isQuickJumpHotkey(event, apple)) return;
             // Overrides the browser's own Ctrl+K (search bar focus) while the application has focus.
             event.preventDefault();
-            setOpen(!openRef.current);
+            setOpen((wasOpen) => !wasOpen);
         };
         window.addEventListener("keydown", onKeyDown);
         return () => window.removeEventListener("keydown", onKeyDown);
-    }, [apple, setOpen]);
+    }, [apple]);
 
     return (
         <>
@@ -242,7 +229,7 @@ const QuickJump: React.FC<QuickJumpProps> = ({ open: openProp, onOpenChange, ...
                 aria-haspopup="dialog"
                 aria-keyshortcuts={apple ? "Meta+K" : "Control+K"}
                 title={t("quickJump.triggerLabel")}
-                className="flex h-9 w-9 min-w-9 shrink cursor-pointer items-center justify-center gap-2.5 rounded-lg border border-slate-200 bg-slate-100 px-0 text-sm text-slate-600 transition-colors hover:bg-slate-200 lg:w-[clamp(240px,32vw,480px)] lg:justify-between lg:px-3.5 dark:border-[#3f4659] dark:bg-[#242938] dark:text-slate-300 dark:hover:bg-[#2d3347]"
+                className="@container flex h-9 w-9 min-w-9 shrink cursor-pointer items-center justify-center gap-2.5 rounded-lg border border-slate-200 bg-slate-100 px-0 text-sm text-slate-600 transition-colors hover:bg-slate-200 lg:w-[clamp(240px,32vw,480px)] lg:justify-between lg:px-3.5 dark:border-[#3f4659] dark:bg-[#242938] dark:text-slate-300 dark:hover:bg-[#2d3347]"
                 data-testid="quick-jump-trigger"
             >
                 <span className="flex min-w-0 items-center gap-2.5">
@@ -251,7 +238,12 @@ const QuickJump: React.FC<QuickJumpProps> = ({ open: openProp, onOpenChange, ...
                         {t("quickJump.triggerLabel")}
                     </span>
                 </span>
-                <span className="ml-3 hidden shrink-0 items-center gap-1 lg:flex" aria-hidden="true" data-testid="quick-jump-shortcut">
+                {/* Sized on the button itself: a squeezed search field (long white-label brand, small browser font) drops the hint instead of spilling it over the actions. */}
+                <span
+                    className="ml-3 hidden shrink-0 items-center gap-1 @min-[7rem]:flex"
+                    aria-hidden="true"
+                    data-testid="quick-jump-shortcut"
+                >
                     <kbd className={KBD_CLASS}>{apple ? "⌘" : "Ctrl"}</kbd>
                     <kbd className={KBD_CLASS}>K</kbd>
                 </span>
@@ -272,7 +264,7 @@ const QuickJump: React.FC<QuickJumpProps> = ({ open: openProp, onOpenChange, ...
                 destroyOnHidden
                 width={640}
             >
-                <QuickJumpPanel {...panelProps} inputRef={inputRef} onClose={close} />
+                <QuickJumpPanel {...props} inputRef={inputRef} onClose={close} />
             </Modal>
         </>
     );

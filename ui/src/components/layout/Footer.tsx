@@ -19,9 +19,11 @@ interface FooterProps {
     version: string;
     health?: React.ReactNode;
     hsmInstances?: HsmInstanceStatus[];
+    /** Show a visibly fictitious HSM indicator while the guided tour explains where HSMs live on deployments without one. */
+    showTourHsmPreview?: boolean;
 }
 
-const Footer: React.FC<FooterProps> = ({ version, health, hsmInstances }) => {
+const Footer: React.FC<FooterProps> = ({ version, health, hsmInstances, showTourHsmPreview = false }) => {
     const { t } = useTranslation("layout");
     const instances = hsmInstances ?? [];
     const totalSlots = instances.reduce((sum, inst) => sum + inst.slots.length, 0);
@@ -57,12 +59,24 @@ const Footer: React.FC<FooterProps> = ({ version, health, hsmInstances }) => {
                 {instances.length > 0 && (
                     <>
                         <span className="mx-2">|</span>
-                        <Tooltip title={hsmTooltip}>
+                        <Tooltip title={hsmTooltip} styles={{ root: { maxWidth: "calc(100vw - 24px)" } }}>
                             <Link to="/hsm-status" data-testid="footer-hsm" className="inline-flex items-center gap-1">
                                 <DatabaseOutlined aria-hidden="true" />
                                 <span>{hsmLabel}</span>
                             </Link>
                         </Tooltip>
+                    </>
+                )}
+                {instances.length === 0 && showTourHsmPreview && (
+                    <>
+                        <span className="mx-2">|</span>
+                        <span
+                            data-testid="footer-hsm-preview"
+                            className="inline-flex items-center gap-1 rounded border border-dashed border-slate-400 px-1.5 py-0.5 text-xs italic text-slate-500 dark:border-slate-500 dark:text-slate-400"
+                        >
+                            <DatabaseOutlined aria-hidden="true" />
+                            <span>{t("footer.hsmPreview")}</span>
+                        </span>
                     </>
                 )}
             </p>

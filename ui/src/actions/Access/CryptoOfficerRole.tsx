@@ -6,19 +6,9 @@ import { docsUrl, getNoTTLVRequest, postNoTTLVRequest, sendKmipRequest } from ".
 import LocateButton from "../../components/common/LocateButton";
 import * as wasm from "../../wasm/pkg";
 import { buildCreateSplitKeyRequest } from "../../utils/splitKeyUtils";
+import type { CryptoOfficerStatus } from "../../utils/userMenu";
 
 const { Text } = Typography;
-
-interface CryptoOfficerStatus {
-    enabled: boolean;
-    users: string[];
-    /** Subset of `users` that currently hold an active ceremony activation. */
-    active_co_users: string[];
-    custodians_count: number;
-    require_ceremony: boolean;
-    ceremony_activated: boolean;
-    is_crypto_officer: boolean;
-}
 
 interface CeremonyActivateFormData {
     shareIds: { value: string }[];
