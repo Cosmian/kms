@@ -148,7 +148,7 @@ test.describe("es-ES browser and Spanish switcher", () => {
                     observer.disconnect();
                 }
             });
-            observer.observe(document.documentElement, { childList: true, subtree: true });
+            observer.observe(document, { childList: true, subtree: true });
         });
         await gotoAndWait(page, "/ui/locate");
         await expect(page.getByTestId("menu-locate")).toHaveText(LOCATE_ES, { timeout: UI_READY_TIMEOUT });
