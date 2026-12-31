@@ -1,0 +1,21 @@
+{
+  "_comment": "Verify a JWS whose protected header says alg=ML-DSA-44 with an Ed25519 public key must return 400 (#1886)",
+  "type": "expect_error",
+  "endpoint": "/v1/crypto/verify",
+  "setup_key": {
+    "kty": "OKP",
+    "crv": "Ed25519",
+    "alg": "EdDSA"
+  },
+  "protected_json": {
+    "alg": "ML-DSA-44",
+    "kid": "$KID_PUBLIC"
+  },
+  "body": {
+    "protected": "$PROTECTED",
+    "data": "dGVzdA",
+    "signature": "dGVzdA"
+  },
+  "expected_status": 400,
+  "expected_error": "bad_request"
+}

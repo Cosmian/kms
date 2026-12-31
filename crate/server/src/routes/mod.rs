@@ -7,13 +7,22 @@ use actix_web::{
         StatusCode,
         header::{self, ContentDisposition, DispositionParam, DispositionType},
     },
+    post,
     web::{Data, Json},
 };
 use clap::crate_version;
 use cosmian_logger::{error, info, warn};
 use serde::Serialize;
 
-use crate::{config::ServerParams, core::KMS, error::KmsError, result::KResult};
+use crate::{
+    config::HsmInstanceParams,
+    core::{
+        KMS,
+        kms::hsm_reload::{HsmConfigDiff, ReloadTrigger},
+    },
+    error::KmsError,
+    result::KResult,
+};
 
 const CLI_ARCHIVE_FOLDER: &str = "./resources";
 const CLI_ARCHIVE_FILE_NAME: &str = "cli.zip";
@@ -21,6 +30,7 @@ const CLI_ARCHIVE_FILE_NAME: &str = "cli.zip";
 pub mod access;
 pub mod aws_xks;
 pub(crate) mod azure_ekm;
+pub(crate) mod certificates;
 pub(crate) mod cluster;
 pub(crate) mod cmc;
 pub(crate) mod cms;
@@ -29,6 +39,7 @@ pub(crate) mod csr;
 pub(crate) mod enrollment;
 pub(crate) mod enrollment_guard;
 pub(crate) mod est;
+pub(crate) mod events;
 pub mod google_cse;
 pub mod health;
 pub(crate) mod inventory;
@@ -123,6 +134,15 @@ impl actix_web::error::ResponseError for KmsError {
     }
 }
 
+/// Build flavour reported by `/version` and `/server-info`.
+#[cfg(feature = "non-fips")]
+const FLAVOUR: &str = "non-FIPS";
+/// Build flavour reported by `/version` and `/server-info`.
+#[cfg(not(feature = "non-fips"))]
+const FLAVOUR: &str = "FIPS";
+/// Whether this build runs in FIPS mode.
+const FIPS_MODE: bool = cfg!(not(feature = "non-fips"));
+
 /// Get the KMS version. The route is public: it reports the FIPS flavour (a documented property)
 /// but not the OpenSSL build string.
 ///
@@ -130,15 +150,7 @@ impl actix_web::error::ResponseError for KmsError {
 /// when it is served from another origin.
 pub(crate) async fn get_version(req: HttpRequest, kms: Data<KMS>) -> KResult<Json<String>> {
     info!("GET /version {}", kms.get_user(&req));
-    Ok(Json(format!(
-        "{} ({})",
-        crate_version!().to_owned(),
-        if cfg!(feature = "non-fips") {
-            "non-FIPS"
-        } else {
-            "FIPS"
-        }
-    )))
+    Ok(Json(format!("{} ({FLAVOUR})", crate_version!())))
 }
 
 #[derive(Serialize)]
@@ -176,24 +188,40 @@ pub(crate) async fn get_hsm_status(
     kms: Data<KMS>,
 ) -> KResult<Json<Vec<HsmInstanceStatus>>> {
     info!("GET /hsm/status {}", kms.get_user(&req));
-    let instances: Vec<HsmInstanceStatus> = kms
-        .params
-        .hsm_instances
-        .iter()
-        .map(|inst| HsmInstanceStatus {
-            prefix: inst.prefix.clone(),
-            model: inst.model.clone(),
-            slots: inst
-                .slot_passwords
-                .iter()
-                .map(|(&slot_id, pw)| HsmSlotStatus {
-                    slot_id,
-                    accessible: pw.is_some(),
-                })
-                .collect(),
-        })
-        .collect();
-    Ok(Json(instances))
+    Ok(Json(hsm_instance_statuses(&kms.hsm_runtime().instances)))
+}
+
+/// POST /hsm/reload — reload the HSM configuration (`[hsm]` keys and `[[hsm_instances]]`) from
+/// the configuration sources of the server, as `SIGHUP` does; every other setting keeps its
+/// startup value. Only an active Crypto Officer may call it.
+///
+/// Answers what changed. A refused reload leaves the previous HSM configuration in force.
+/// Shared by `ckms server hsm-reload` and the Web UI HSM status page.
+///
+/// The JSON body (`{}`) is required: a browser form cannot send `application/json` across
+/// origins without a CORS preflight, so a session cookie alone cannot trigger a reload (CSRF).
+#[post("/hsm/reload")]
+pub(crate) async fn reload_hsm_config(
+    req: HttpRequest,
+    _body: Json<serde::de::IgnoredAny>,
+    kms: Data<KMS>,
+) -> KResult<Json<HsmConfigDiff>> {
+    let user = kms.get_user(&req);
+    info!("POST /hsm/reload {user}");
+    // Fail closed: `is_crypto_officer` is false when no Crypto Officer is configured.
+    if !kms.is_crypto_officer(&user).await? {
+        return Err(KmsError::Unauthorized(
+            "an active Crypto Officer is required to reload the HSM configuration".to_owned(),
+        ));
+    }
+    // Spawned: a client that disconnects drops this handler, and must not cancel a reload half-way.
+    let kms = kms.into_inner();
+    let changes = actix_web::rt::spawn(async move {
+        Box::pin(kms.reload_hsm_config_from_source(ReloadTrigger::Api(&user))).await
+    })
+    .await
+    .map_err(|e| KmsError::ServerError(format!("HSM configuration reload task: {e}")))??;
+    Ok(Json(changes))
 }
 
 /// Get high-level server information: version, FIPS mode, and HSM status.
@@ -201,29 +229,22 @@ pub(crate) async fn get_hsm_status(
 #[get("/server-info")]
 pub(crate) async fn get_server_info(req: HttpRequest, kms: Data<KMS>) -> KResult<Json<ServerInfo>> {
     info!("GET /server-info {}", kms.get_user(&req));
-    let fips_mode = !cfg!(feature = "non-fips");
-    let hsm_instances = hsm_instance_statuses(&kms.params);
+    let hsm_instances = hsm_instance_statuses(&kms.hsm_runtime().instances);
     Ok(Json(ServerInfo {
         version: format!(
-            "{} ({}-{})",
-            crate_version!().to_owned(),
+            "{} ({}-{FLAVOUR})",
+            crate_version!(),
             openssl::version::version(),
-            if cfg!(feature = "non-fips") {
-                "non-FIPS"
-            } else {
-                "FIPS"
-            }
         ),
-        fips_mode,
+        fips_mode: FIPS_MODE,
         hsm_instances,
         default_username: kms.params.default_username.clone(),
     }))
 }
 
-/// All configured HSM instances with their slots sorted by id.
-pub(crate) fn hsm_instance_statuses(params: &ServerParams) -> Vec<HsmInstanceStatus> {
-    params
-        .hsm_instances
+/// The HSM instances with their slots sorted by id.
+pub(crate) fn hsm_instance_statuses(instances: &[HsmInstanceParams]) -> Vec<HsmInstanceStatus> {
+    instances
         .iter()
         .map(|inst| {
             let mut slots: Vec<HsmSlotStatus> = inst

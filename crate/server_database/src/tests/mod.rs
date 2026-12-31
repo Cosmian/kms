@@ -35,10 +35,10 @@ use crate::{
         database_tests::{
             atomic, block_cipher_mode_migration_after_json_deserialization, compare_and_swap_test,
             count_non_destroyed_keys_test, create_duplicate_uid_test, derivation_reservations_test,
-            find_all_uses_stored_tags_test, find_due_for_rotation_test, find_with_options_test,
-            gcm_invocations_orphan_purge_test, gcm_invocations_test, key_inventory_test,
-            lifecycle_state_contract_test, ui_session_revocation_test, update_if_version_test,
-            wrapping_key_link_test,
+            event_notifications_test, find_all_uses_stored_tags_test, find_due_for_rotation_test,
+            find_with_options_test, gcm_invocations_orphan_purge_test, gcm_invocations_test,
+            key_inventory_test, lifecycle_state_contract_test, ui_session_revocation_test,
+            update_if_version_test, wrapping_key_link_test,
         },
         list_uids_for_tags_test::list_uids_for_tags_test,
     },
@@ -160,11 +160,13 @@ pub(crate) async fn test_db_redis_with_findex() -> DbResult<()> {
     block_cipher_mode_migration_after_json_deserialization(&get_redis_with_findex().await?).await?;
     find_due_for_rotation_test(&get_redis_with_findex().await?).await?;
     key_inventory_test(&get_redis_with_findex().await?).await?;
+    find_with_options_test(&get_redis_with_findex().await?).await?;
     find_all_uses_stored_tags_test(&get_redis_with_findex().await?).await?;
     Box::pin(wrapping_key_link_test(&get_redis_with_findex().await?)).await?;
     Box::pin(update_if_version_test(&get_redis_with_findex().await?)).await?;
     gcm_invocations_test(&get_redis_with_findex().await?).await?;
     ui_session_revocation_test(&get_redis_with_findex().await?).await?;
+    event_notifications_test(&get_redis_with_findex().await?).await?;
     gcm_invocations_orphan_purge_test(&get_redis_fixed_key(true).await?, || {
         get_redis_fixed_key(false)
     })
@@ -190,6 +192,8 @@ pub(crate) async fn test_db_redis_with_findex() -> DbResult<()> {
     .await?;
     crate::stores::redis::redis_with_findex::tests::test_db_redis_revoked_ceremony_record_is_tombstoned()
         .await?;
+    crate::stores::redis::redis_with_findex::tests::test_db_redis_event_values_are_sealed().await?;
+    crate::stores::redis::redis_with_findex::tests::test_db_redis_stale_expiry_warning_claimed_once().await?;
     redis_kdf_salt_tests::test_redis_fresh_db_uses_random_salt().await?;
     redis_kdf_salt_tests::test_redis_legacy_db_keeps_legacy_salt().await?;
     redis_kdf_salt_tests::test_redis_clear_keeps_salt().await?;
@@ -243,6 +247,7 @@ pub(crate) async fn test_db_sqlite() -> DbResult<()> {
     Box::pin(update_if_version_test(&get_sqlite(&db_file).await?)).await?;
     gcm_invocations_test(&get_sqlite(&db_file).await?).await?;
     ui_session_revocation_test(&get_sqlite(&db_file).await?).await?;
+    event_notifications_test(&get_sqlite(&db_file).await?).await?;
     gcm_invocations_orphan_purge_test(&get_sqlite(&db_file).await?, || {
         SqlitePool::instantiate(&db_file, false, None)
     })
@@ -335,6 +340,7 @@ pub(crate) async fn test_db_postgresql() -> DbResult<()> {
     Box::pin(update_if_version_test(&get_pgsql().await?)).await?;
     gcm_invocations_test(&get_pgsql().await?).await?;
     ui_session_revocation_test(&get_pgsql().await?).await?;
+    event_notifications_test(&get_pgsql().await?).await?;
     lifecycle_state_contract_test(&get_pgsql().await?).await?;
     gcm_invocations_orphan_purge_test(&get_pgsql().await?, || async {
         PgPool::instantiate(
@@ -1221,6 +1227,94 @@ async fn objects_row(pg: &PgPool, uid: &str) -> DbResult<Option<String>> {
         .map(|row| row.get(0)))
 }
 
+/// Fail unless both nodes hold one identical `objects` row for `uid` (#1761 invariant): a
+/// cross-region checksum of `objects` must not report a row that the merge left different.
+/// The row holds key material, so the error names only the columns that differ.
+async fn expect_identical_objects_row(
+    label: &str,
+    pg1: &PgPool,
+    pg2: &PgPool,
+    uid: &str,
+) -> DbResult<()> {
+    let (Some(row1), Some(row2)) = (objects_row(pg1, uid).await?, objects_row(pg2, uid).await?)
+    else {
+        return Err(DbError::ServerError(format!(
+            "{label}: objects row of {uid} is missing on a node"
+        )));
+    };
+    let (row1, row2): (serde_json::Value, serde_json::Value) =
+        (serde_json::from_str(&row1)?, serde_json::from_str(&row2)?);
+    let (Some(cols1), Some(cols2)) = (row1.as_object(), row2.as_object()) else {
+        return Err(DbError::ServerError(format!(
+            "{label}: objects row of {uid} is not a JSON object"
+        )));
+    };
+    let differing: Vec<&str> = cols1
+        .keys()
+        .chain(cols2.keys().filter(|column| !cols1.contains_key(*column)))
+        .filter(|column| cols1.get(*column) != cols2.get(*column))
+        .map(String::as_str)
+        .collect();
+    if differing.is_empty() {
+        Ok(())
+    } else {
+        Err(DbError::ServerError(format!(
+            "{label}: objects row of {uid} differs between pg1 and pg2 in column(s) {}",
+            differing.join(", ")
+        )))
+    }
+}
+
+/// The `object_attributes` rows of `uid` as sorted `(name, inst, value)` triples.
+async fn object_attribute_rows(pg: &PgPool, uid: &str) -> DbResult<Vec<(String, i32, String)>> {
+    Ok(pg
+        .raw_pool()
+        .get()
+        .await
+        .map_err(DbError::from)?
+        .query(
+            "SELECT name, inst, value FROM object_attributes WHERE id = $1 \
+             ORDER BY name, inst, value;",
+            &[&uid],
+        )
+        .await
+        .map_err(DbError::from)?
+        .iter()
+        .map(|row| (row.get(0), row.get(1), row.get(2)))
+        .collect())
+}
+
+/// Fail unless both nodes hold the same `object_attributes` rows for `uid`: an object rewrite
+/// deletes and reinserts them, so two concurrent rewrites could leave the union of both sets.
+/// The error names only the attributes that differ, not their values.
+async fn expect_identical_object_attributes(
+    label: &str,
+    pg1: &PgPool,
+    pg2: &PgPool,
+    uid: &str,
+) -> DbResult<()> {
+    let (rows1, rows2) = (
+        object_attribute_rows(pg1, uid).await?,
+        object_attribute_rows(pg2, uid).await?,
+    );
+    let mut differing: Vec<&str> = rows1
+        .iter()
+        .filter(|row| !rows2.contains(row))
+        .chain(rows2.iter().filter(|row| !rows1.contains(row)))
+        .map(|(name, _, _)| name.as_str())
+        .collect();
+    differing.sort_unstable();
+    differing.dedup();
+    if differing.is_empty() {
+        Ok(())
+    } else {
+        Err(DbError::ServerError(format!(
+            "{label}: object_attributes of {uid} differ between pg1 and pg2 for {}",
+            differing.join(", ")
+        )))
+    }
+}
+
 /// How many rows of `uid` every table that keys rows by an object identifier holds.
 async fn uid_rows(pg: &PgPool, uid: &str) -> DbResult<i64> {
     pg.raw_pool()
@@ -1268,13 +1362,17 @@ pub(crate) async fn test_db_pgedge_active_active() -> DbResult<()> {
     use std::collections::HashSet;
 
     use cosmian_kmip::{
-        kmip_0::kmip_types::State,
+        kmip_0::kmip_types::{RevocationReason, RevocationReasonCode, State},
         kmip_2_1::{
             KmipOperation, extra::tagging::VENDOR_ID_COSMIAN, kmip_attributes::Attributes,
-            kmip_types::CryptographicAlgorithm, requests::create_symmetric_key_kmip_object,
+            kmip_data_structures::KeyValue, kmip_types::CryptographicAlgorithm,
+            requests::create_symmetric_key_kmip_object,
         },
     };
-    use cosmian_kms_interfaces::{AtomicOperation, ObjectsStore, PermissionsStore, UserId};
+    use cosmian_kms_interfaces::{
+        AtomicOperation, EventDeadLetterRow, EventSubscriptionRow, ObjectsStore, PermissionsStore,
+        UserId,
+    };
     use uuid::Uuid;
 
     log_init(option_env!("RUST_LOG"));
@@ -1459,6 +1557,7 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
     sync_both(&pg1, &pg2).await?;
     expect("S1 pg1", state_on(&pg1, &uid).await?, State::Destroyed)?;
     expect("S1 pg2", state_on(&pg2, &uid).await?, State::Destroyed)?;
+    expect_identical_objects_row("S1", &pg1, &pg2, &uid).await?;
 
     // S2: pg2 Destroyed vs pg1 Deactivated (the later commit is the lower state).
     let uid = new_object(false).await?;
@@ -1479,6 +1578,7 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
     sync_both(&pg1, &pg2).await?;
     expect("S2 pg1", state_on(&pg1, &uid).await?, State::Destroyed)?;
     expect("S2 pg2", state_on(&pg2, &uid).await?, State::Destroyed)?;
+    expect_identical_objects_row("S2", &pg1, &pg2, &uid).await?;
 
     // S3: Compromised on one node, Destroyed on the other.
     let uid = new_object(false).await?;
@@ -1507,6 +1607,123 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
         state_on(&pg2, &uid).await?,
         State::Destroyed_Compromised,
     )?;
+    expect_identical_objects_row("S3", &pg1, &pg2, &uid).await?;
+
+    // S17: the same conflicts as S1–S3, with the payloads the server's Destroy and Revoke write
+    // (#1908): one transaction that rewrites the object, its embedded attributes and its stored
+    // attributes (state, dates, revocation reason), then the state. Each region writes different
+    // attributes; after the merge the whole `objects` row and the `object_attributes` rows must
+    // be identical in both regions, not only the state. The objects start `Active`, the state a
+    // Revoke moves to Deactivated; the Destroy payload is written directly (the server would
+    // revoke first), since only the payload matters to the merge.
+    let now = time::OffsetDateTime::now_utc();
+    let lifecycle_write = |state: State, offset_secs: i64| -> DbResult<_> {
+        let at = now + time::Duration::seconds(offset_secs);
+        // destroy.rs: the destroyed attributes start from the embedded ones and are embedded
+        // in the zeroized object; revoke.rs: the same update applies to the embedded and the
+        // stored attributes.
+        let mut attributes = key_obj
+            .attributes()
+            .map_err(|e| DbError::DatabaseError(e.to_string()))?
+            .clone();
+        attributes.state = Some(state);
+        match state {
+            State::Destroyed => attributes.destroy_date = Some(at),
+            State::Compromised => attributes.compromise_date = Some(at),
+            _ => attributes.deactivation_date = Some(at),
+        }
+        if state != State::Destroyed {
+            attributes.revocation_reason = Some(RevocationReason {
+                revocation_reason_code: if state == State::Compromised {
+                    RevocationReasonCode::KeyCompromise
+                } else {
+                    RevocationReasonCode::CessationOfOperation
+                },
+                revocation_message: None,
+            });
+        }
+        let mut object = if state == State::Destroyed {
+            zeroized_object.clone()
+        } else {
+            key_obj.clone()
+        };
+        let key_block = object
+            .key_block_mut()
+            .map_err(|e| DbError::DatabaseError(e.to_string()))?;
+        if let Some(KeyValue::Structure {
+            attributes: embedded,
+            ..
+        }) = key_block.key_value.as_mut()
+        {
+            *embedded = Some(Box::new(attributes.clone()));
+        }
+        Ok((object, attributes))
+    };
+    for (label, (node_a, state_a), (node_b, state_b), merged) in [
+        (
+            "S17a",
+            (&pg1, State::Destroyed),
+            (&pg2, State::Deactivated),
+            State::Destroyed,
+        ),
+        (
+            "S17b",
+            (&pg2, State::Destroyed),
+            (&pg1, State::Deactivated),
+            State::Destroyed,
+        ),
+        (
+            "S17c",
+            (&pg1, State::Compromised),
+            (&pg2, State::Destroyed),
+            State::Destroyed_Compromised,
+        ),
+        (
+            "S17d",
+            (&pg1, State::Destroyed),
+            (&pg2, State::Compromised),
+            State::Destroyed_Compromised,
+        ),
+    ] {
+        let uid = new_object(true).await?;
+        set_replication(&pg1, &pg2, false).await?;
+        for (offset_secs, (node, state)) in [(0, (node_a, state_a)), (1, (node_b, state_b))] {
+            let (object, attributes) = lifecycle_write(state, offset_secs)?;
+            node.atomic(
+                &owner,
+                &[
+                    AtomicOperation::UpdateObject((uid.clone(), object, attributes, None)),
+                    AtomicOperation::UpdateState((uid.clone(), state)),
+                ],
+            )
+            .await?;
+        }
+        // While partitioned the rows differ: proves the comparison detects a difference and
+        // names the attributes column.
+        match expect_identical_objects_row(label, &pg1, &pg2, &uid).await {
+            Err(DbError::ServerError(message)) if message.contains("attributes") => {}
+            other => {
+                return Err(DbError::ServerError(format!(
+                    "{label}: partitioned rows must differ in `attributes`, got {other:?}"
+                )));
+            }
+        }
+        // The dates are indexed, so the `object_attributes` rows differ as well.
+        if expect_identical_object_attributes(label, &pg1, &pg2, &uid)
+            .await
+            .is_ok()
+        {
+            return Err(DbError::ServerError(format!(
+                "{label}: partitioned object_attributes rows must differ"
+            )));
+        }
+        set_replication(&pg1, &pg2, true).await?;
+        sync_both(&pg1, &pg2).await?;
+        expect(label, state_on(&pg1, &uid).await?, merged)?;
+        expect(label, state_on(&pg2, &uid).await?, merged)?;
+        expect_identical_objects_row(label, &pg1, &pg2, &uid).await?;
+        expect_identical_object_attributes(label, &pg1, &pg2, &uid).await?;
+    }
 
     // S4: a concurrent payload write must not bring key material back on a Destroyed row.
     let uid = new_object(false).await?;
@@ -1974,6 +2191,73 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
         }
     }
 
+    // S13: the event tables replicate: a subscription made in one region applies in the other,
+    // a dead letter is listed and deleted from either region, and a rotation warning claimed in
+    // one region is not sent again by the other once replicated. While partitioned, both regions
+    // can claim the same warning (the lag window); the identical rows then converge.
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let id = Uuid::new_v4().to_string();
+    let subscription = EventSubscriptionRow {
+        id: id.clone(),
+        owner: "alice".to_owned(),
+        definition: r#"{"url":"https://example.com/hook"}"#.to_owned(),
+        created_at: now,
+    };
+    pg1.insert_event_subscription(&subscription).await?;
+    let letter = EventDeadLetterRow {
+        id: id.clone(),
+        subscription_id: id.clone(),
+        event: r#"{"id":"1"}"#.to_owned(),
+        attempts: 1,
+        last_error: "HTTP 503".to_owned(),
+        failed_at: now,
+    };
+    pg2.insert_event_dead_letter(&letter, 0).await?;
+    if !pg1.claim_expiry_warning(&id, 30, now, 0).await? {
+        return Err(DbError::ServerError(
+            "S13 pg1: a fresh expiry warning was refused".to_owned(),
+        ));
+    }
+    sync_both(&pg1, &pg2).await?;
+    if !pg2
+        .list_event_subscriptions()
+        .await?
+        .contains(&subscription)
+    {
+        return Err(DbError::ServerError(
+            "S13: event_subscriptions was not replicated".to_owned(),
+        ));
+    }
+    if !pg1.delete_event_dead_letter(&id).await? {
+        return Err(DbError::ServerError(
+            "S13: event_dead_letters was not replicated".to_owned(),
+        ));
+    }
+    if pg2.claim_expiry_warning(&id, 30, now, 0).await? {
+        return Err(DbError::ServerError(
+            "S13: event_expiry_warnings was not replicated".to_owned(),
+        ));
+    }
+    set_replication(&pg1, &pg2, false).await?;
+    pg1.claim_expiry_warning(&id, 7, now, 0).await?;
+    pg2.claim_expiry_warning(&id, 7, now, 0).await?;
+    set_replication(&pg1, &pg2, true).await?;
+    sync_both(&pg1, &pg2).await?;
+    for (name, pg) in [("pg1", &pg1), ("pg2", &pg2)] {
+        if !pg
+            .list_event_dead_letters(i64::MAX)
+            .await?
+            .iter()
+            .all(|l| l.id != id)
+            || pg.claim_expiry_warning(&id, 7, now, 0).await?
+        {
+            return Err(DbError::ServerError(format!(
+                "S13 {name}: event tables did not converge"
+            )));
+        }
+    }
+    pg1.delete_event_subscription(&id).await?;
+
     // Grants: whole-row last-update-wins is the accepted contract; the nodes must agree and
     // the row is either gone or holds both operations.
     let uid = new_object(false).await?;
@@ -2038,6 +2322,7 @@ pub(crate) async fn test_db_mysql() -> DbResult<()> {
     Box::pin(update_if_version_test(&get_mysql().await?)).await?;
     gcm_invocations_test(&get_mysql().await?).await?;
     ui_session_revocation_test(&get_mysql().await?).await?;
+    event_notifications_test(&get_mysql().await?).await?;
     lifecycle_state_contract_test(&get_mysql().await?).await?;
     gcm_invocations_orphan_purge_test(&get_mysql().await?, || async {
         MySqlPool::instantiate(
@@ -2097,7 +2382,10 @@ pub(crate) async fn test_db_galera_active_active() -> DbResult<()> {
             kmip_types::CryptographicAlgorithm, requests::create_symmetric_key_kmip_object,
         },
     };
-    use cosmian_kms_interfaces::{AtomicOperation, ObjectsStore, PermissionsStore, UserId};
+    use cosmian_kms_interfaces::{
+        AtomicOperation, EventDeadLetterRow, EventSubscriptionRow, ObjectsStore, PermissionsStore,
+        UserId,
+    };
     use uuid::Uuid;
 
     use crate::core::MainDbParams;
@@ -2371,6 +2659,58 @@ pub(crate) async fn test_db_galera_active_active() -> DbResult<()> {
             "G11: a lower CRL Number must not replace the stored CRL".to_owned(),
         ));
     }
+
+    // G12: the event tables replicate synchronously: a subscription made on node 1 is listed on
+    // node 2, a dead letter written on node 2 is deleted from node 1, and a rotation warning is
+    // claimed by exactly one node, also when both claim it at once (certification).
+    let id = Uuid::new_v4().to_string();
+    let subscription = EventSubscriptionRow {
+        id: id.clone(),
+        owner: "alice".to_owned(),
+        definition: r#"{"url":"https://example.com/hook"}"#.to_owned(),
+        created_at: now,
+    };
+    my1.insert_event_subscription(&subscription).await?;
+    if !my2
+        .list_event_subscriptions()
+        .await?
+        .contains(&subscription)
+    {
+        return Err(DbError::ServerError(
+            "G12: event_subscriptions was not replicated".to_owned(),
+        ));
+    }
+    let letter = EventDeadLetterRow {
+        id: id.clone(),
+        subscription_id: id.clone(),
+        event: r#"{"id":"1"}"#.to_owned(),
+        attempts: 1,
+        last_error: "HTTP 503".to_owned(),
+        failed_at: now,
+    };
+    my2.insert_event_dead_letter(&letter, 0).await?;
+    if !my1.delete_event_dead_letter(&id).await? {
+        return Err(DbError::ServerError(
+            "G12: event_dead_letters was not replicated".to_owned(),
+        ));
+    }
+    if !my1.claim_expiry_warning(&id, 30, now, 0).await?
+        || my2.claim_expiry_warning(&id, 30, now, 0).await?
+    {
+        return Err(DbError::ServerError(
+            "G12: event_expiry_warnings was not replicated".to_owned(),
+        ));
+    }
+    let (r1, r2) = tokio::join!(
+        my1.claim_expiry_warning(&id, 7, now, 0),
+        my2.claim_expiry_warning(&id, 7, now, 0)
+    );
+    if !(r1? ^ r2?) {
+        return Err(DbError::ServerError(
+            "G12: a concurrent expiry warning was not claimed by exactly one node".to_owned(),
+        ));
+    }
+    my1.delete_event_subscription(&id).await?;
 
     // G9: scheduled jobs are mutually exclusive across the two Galera nodes.
     let params = |url: &str| MainDbParams::Mysql(url.parse().expect("valid Galera URL"), None);

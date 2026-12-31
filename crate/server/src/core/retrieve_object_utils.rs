@@ -242,7 +242,7 @@ const fn state_allows(state: State, operation: KmipOperation) -> bool {
                 // ("cannot be activated") rather than Object_Not_Found; allow retrieval
                 // so activate.rs can emit the correct lifecycle error.
                 | KmipOperation::Activate
-                // Validate reports a revoked certificate as Invalid (KMIP 2.1 §6.1.58)
+                // Validate reports a revoked certificate as Invalid (KMIP 2.1 §6.1.57)
                 | KmipOperation::Validate
         ),
         // KMIP profiles expect Get on a destroyed object to return OperationFailed / ObjectDestroyed
@@ -513,7 +513,7 @@ pub(crate) async fn user_has_permission(
     operation_type: &KmipOperation,
     kms: &KMS,
 ) -> KResult<bool> {
-    // ── OPA evaluation (Phase 8, Step 20) ───────────────────────────────────
+    // ── OPA evaluation ───────────────────────────────────
     if let Some(opa_client) = &kms.opa_client {
         let mode = kms.opa_mode();
         match mode {
@@ -546,15 +546,16 @@ pub(crate) async fn user_has_permission(
                 //
                 // HSM keys are excluded: their access model is separate and requires
                 // explicit HSM-admin grants.
-                let object_id = owm.map_or("*", ObjectWithMetadata::id);
-                let is_native_co = !ObjectHandle::from(object_id).is_hsm()
-                    && (kms.is_crypto_officer(user).await?
-                        || kms
-                            .params
-                            .crypto_officer
-                            .users
-                            .iter()
-                            .any(|u| u == user.as_str()));
+                // An activated CO is always listed in `crypto_officer.users`, so the list
+                // covers both groups.
+                let is_hsm = owm.is_some_and(|o| ObjectHandle::from(o.id()).is_hsm());
+                let is_native_co = !is_hsm
+                    && kms
+                        .params
+                        .crypto_officer
+                        .users
+                        .iter()
+                        .any(|u| u == user.as_str());
                 if !is_native_co {
                     // ── OPA ────────────────────────────────────────────────────
                     if !opa_decision(opa_client, mode, user, owm, *operation_type).await {
@@ -570,7 +571,6 @@ pub(crate) async fn user_has_permission(
                     // HSM-backed keys still fall through to the HSM-admin / per-HSM-grant
                     // check because their access model is independent of the KMIP
                     // object-grant model and OPA does not evaluate HSM admin status.
-                    let is_hsm = owm.is_some_and(|o| ObjectHandle::from(o.id()).is_hsm());
                     if !is_hsm {
                         return Ok(true);
                     }
@@ -599,7 +599,7 @@ pub(crate) async fn user_has_permission(
 
     // HSM keys: admins have full access to all keys of their own HSM instance(s) only.
     if let Some(prefix) = ObjectHandle::from(id).hsm_prefix()
-        && is_hsm_admin_of(&kms.params.hsm_instances, prefix, user)
+        && is_hsm_admin_of(&kms.hsm_runtime().instances, prefix, user)
     {
         return Ok(true);
     }

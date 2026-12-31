@@ -22,7 +22,7 @@
 #USAGE flag "--server-version <sv>" env="BENCH_SERVER_VERSION"                          help="Download KMS version from package.cosmian.com (e.g. 5.24.0) (mutually exclusive with --server-url)"
 #USAGE flag "--criterion"           env="BENCH_CRITERION"                               help="Also run Criterion micro-benchmarks before the load sweep"
 #USAGE flag "--speed <speed>"       env="BENCH_SPEED"         default="quick"           help="Criterion speed preset (with --criterion)" { choices "quick" "normal" "sanity" }
-#USAGE flag "--max-group-time <t>"  env="BENCH_MAX_GROUP_TIME"                          help="Max wall-clock seconds per Criterion benchmark group (with --criterion; empty = no cap)"
+#USAGE flag "--max-group-time <t>"  env="BENCH_MAX_GROUP_TIME"                          help="Max wall-clock seconds per Criterion benchmark group; its remaining benchmarks are skipped silently (with --criterion; empty = ckms default, 30 s)"
 set -euo pipefail
 source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
 source "${MISE_CONFIG_ROOT}/.mise/lib/bench_helpers.sh"

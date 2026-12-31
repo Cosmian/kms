@@ -5,6 +5,8 @@ import {
     extractSignatureBytes,
     getNoTTLVRequest,
     loginAuthVerifier,
+    numericFieldRule,
+    parseNumericInput,
     postNoTTLVRequest,
     sendKmipRequest,
 } from "../../src/utils/utils";
@@ -133,4 +135,31 @@ test("loginAuthVerifier handles 200 HTML, missing next_step, JSON errors, and va
 
     vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ next_step: "Authenticated" }), { status: 200 })));
     await expect(loginAuthVerifier("https://kms.example.test", "u", "p")).resolves.toBe("Authenticated");
+});
+
+test("parseNumericInput accepts valid numbers and rejects empty, trailing junk, hex, or unsafe integers", () => {
+    expect(parseNumericInput("1234", "integer")).toBe(1234);
+    expect(parseNumericInput(" -42 ", "integer")).toBe(-42);
+    expect(parseNumericInput("150.0", "float")).toBe(150);
+    expect(parseNumericInput("-3.14e2", "float")).toBe(-314);
+
+    expect(parseNumericInput("", "integer")).toBeNull();
+    expect(parseNumericInput("   ", "float")).toBeNull();
+    expect(parseNumericInput("abc", "float")).toBeNull();
+    expect(parseNumericInput("12abc", "integer")).toBeNull();
+    expect(parseNumericInput("12abc", "float")).toBeNull();
+    expect(parseNumericInput("3.14", "integer")).toBeNull();
+    expect(parseNumericInput("0x10", "float")).toBeNull();
+    expect(parseNumericInput("Infinity", "float")).toBeNull();
+    expect(parseNumericInput("9007199254740992", "integer")).toBeNull();
+});
+
+test("numericFieldRule validates integer/float inputs and ignores date/blank fields", async () => {
+    const forType = (dt: string) => numericFieldRule("bad number")({ getFieldValue: () => dt });
+    await expect(forType("integer").validator(null, "42")).resolves.toBeUndefined();
+    await expect(forType("integer").validator(null, "12abc")).rejects.toThrow("bad number");
+    await expect(forType("integer").validator(null, "3.14")).rejects.toThrow("bad number");
+    await expect(forType("float").validator(null, "3.14")).resolves.toBeUndefined();
+    await expect(forType("date").validator(null, "2023-04-07T12:00:00Z")).resolves.toBeUndefined();
+    await expect(forType("integer").validator(null, "   ")).resolves.toBeUndefined();
 });

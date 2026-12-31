@@ -120,6 +120,17 @@ pub struct LocateObjectsAction {
         verbatim_doc_comment
     )]
     pub(crate) date_ranges: Vec<LocateDateRange>,
+
+    /// Return at most this many identifiers (KMIP `MaximumItems`).
+    /// The server returns at most 1000 identifiers per request, whatever the value.
+    /// When more objects may match, a hint with the next `--offset-items` is printed on stderr.
+    #[clap(long = "maximum-items", value_name = "N", value_parser = clap::value_parser!(i32).range(1..), verbatim_doc_comment)]
+    pub(crate) maximum_items: Option<i32>,
+
+    /// Skip this many matching objects before the first returned one (KMIP `OffsetItems`).
+    /// Use it with `--maximum-items` to page through the results.
+    #[clap(long = "offset-items", value_name = "N", value_parser = clap::value_parser!(i32).range(0..), verbatim_doc_comment)]
+    pub(crate) offset_items: Option<i32>,
 }
 
 impl LocateObjectsAction {
@@ -139,6 +150,8 @@ impl LocateObjectsAction {
                 object_type: self.object_type,
                 vendor_attributes: self.vendor_attributes.clone(),
                 date_ranges: self.date_ranges.clone(),
+                maximum_items: self.maximum_items,
+                offset_items: self.offset_items,
             },
             &ObjectLinkIds {
                 certificate_id: self.certificate_id.clone(),
@@ -148,19 +161,25 @@ impl LocateObjectsAction {
         )?;
 
         let response = kms_rest_client.locate(request).await?;
-        if let Some(ids) = response.unique_identifier {
-            if ids.is_empty() {
-                console::Stdout::new("No object found.").write()?;
-            } else {
-                let mut stdout = console::Stdout::new("List of unique identifiers:");
-                stdout.set_unique_identifiers(&ids);
-                stdout.write()?;
-            }
+        let ids = response.unique_identifier.unwrap_or_default();
+        if ids.is_empty() {
+            console::Stdout::new("No object found.").write()?;
             return Ok(ids);
         }
-
-        console::Stdout::new("No object found.").write()?;
-        Ok(vec![])
+        let mut stdout = console::Stdout::new("List of unique identifiers:");
+        stdout.set_unique_identifiers(&ids);
+        stdout.write()?;
+        // The server omits `LocatedItems` when a store hit the page limit, and always after an
+        // offset: there, only a full page hints at more. stderr keeps stdout parseable.
+        let offset = usize::try_from(self.offset_items.unwrap_or(0)).unwrap_or(0);
+        let page_is_full = self
+            .maximum_items
+            .is_none_or(|max| usize::try_from(max).is_ok_and(|max| ids.len() >= max));
+        if response.located_items.is_none() && (offset == 0 || page_is_full) {
+            let next_offset = offset.saturating_add(ids.len());
+            eprintln!("More objects may match: run again with --offset-items {next_offset}");
+        }
+        Ok(ids)
     }
 }
 

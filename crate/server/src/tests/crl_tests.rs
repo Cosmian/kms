@@ -372,6 +372,60 @@ async fn test_refresh_job_publishes_revocation_missing_from_stored_crl() -> KRes
     Ok(())
 }
 
+/// The revocation-only check of the scheduler (`crl_revocation_check_minutes`) republishes a CRL
+/// that misses a revocation, and leaves alone a CRL whose revoked set is current, even one near
+/// its nextUpdate: expiry is the full check's job.
+#[tokio::test]
+async fn test_revocation_check_republishes_only_changed_revoked_sets() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::new("crl_owner");
+
+    let (ca_id, ca_sk_id) =
+        certify(&kms, &owner, "Revocation check CA", None, None, CA_EXT).await?;
+    let (leaf_id, _) = certify(
+        &kms,
+        &owner,
+        "Revocation check Leaf",
+        Some(&ca_id),
+        Some(&ca_sk_id),
+        LEAF_EXT,
+    )
+    .await?;
+    let leaf_serial = cert_serial(&get_cert_der(&kms, &owner, &leaf_id).await);
+    let crl_before = generate_crl_der(&kms, &owner, &ca_id).await;
+
+    // Up-to-date CRL: the revocation check does nothing, even though the CRL expires within the
+    // 7-day validity that a full check with a large overlap would treat as near expiry.
+    crate::cron::refresh_crls_with_changed_revocations(&kms).await;
+    let (unchanged, _) = kms.database.get_crl(&ca_id).await?.expect("CRL stored");
+    assert_eq!(
+        unchanged, crl_before,
+        "a current CRL must not be regenerated"
+    );
+    crate::cron::refresh_expiring_crls(&kms, 24 * 365).await;
+    let (expiry_refreshed, _) = kms.database.get_crl(&ca_id).await?.expect("CRL stored");
+    assert_ne!(
+        expiry_refreshed, crl_before,
+        "the full check regenerates a CRL within the overlap window"
+    );
+
+    // Revocation that did not regenerate the CRL (no kms_public_url): published by the check.
+    revoke_cert(&kms, &owner, &leaf_id, RevocationReasonCode::KeyCompromise).await?;
+    crate::cron::refresh_crls_with_changed_revocations(&kms).await;
+    let (stored, _) = kms.database.get_crl(&ca_id).await?.expect("CRL stored");
+    assert_ne!(
+        stored, expiry_refreshed,
+        "the check must regenerate the CRL"
+    );
+    assert!(revoked_serials(&stored).contains(&leaf_serial));
+    assert!(crl_number(&stored) > crl_number(&expiry_refreshed));
+
+    crate::cron::refresh_crls_with_changed_revocations(&kms).await;
+    let (again, _) = kms.database.get_crl(&ca_id).await?.expect("CRL stored");
+    assert_eq!(again, stored, "an up-to-date CRL must not be regenerated");
+    Ok(())
+}
+
 /// CRL Number must strictly increase across successive `generate_crl` calls.
 /// This tests RFC 5280 §5.2.3 within a single server instance.
 #[tokio::test]

@@ -73,8 +73,10 @@ async fn serve(
     dotenvy::dotenv().ok();
     let clap_config = ClapConfig::load_configuration()?;
     let _logging_guards = crate::startup::init_logging_and_crypto(&clap_config)?;
-    let server_params = Arc::new(ServerParams::try_from(clap_config)?);
-    crate::start_kms_server::start_kms_server(server_params, Some(handle_tx), None, None).await
+    let mut server_params = ServerParams::try_from(clap_config)?;
+    server_params.config_loader = Some(Arc::new(ClapConfig::load_configuration));
+    crate::start_kms_server::start_kms_server(Arc::new(server_params), Some(handle_tx), None, None)
+        .await
 }
 
 async fn run_service_async() -> crate::result::KResult<()> {

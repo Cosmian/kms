@@ -3,7 +3,6 @@ use actix_web::{
     web::{Data, Json},
 };
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
-    KmipOperation,
     kmip_operations::{Operation, Sign as KmipSign},
     kmip_types::{LinkType, UniqueIdentifier},
 };
@@ -11,12 +10,10 @@ use cosmian_logger::trace;
 
 use super::{
     CryptoApiError, CryptoResult, SignRequest, SignResponse as CryptoSignResponse, b64_decode,
-    b64_encode, ecdsa_coord_size, ecdsa_der_to_p1363, jose_to_kmip_params, jws_signing_input,
+    b64_encode, ecdsa_coord_size, ecdsa_der_to_p1363, ensure_jws_alg_matches_key,
+    jose_to_kmip_params, jws_signing_input, stored_key,
 };
-use crate::core::{
-    KMS, ObjectHandle, operations::algorithm_policy::enforce_kmip_algorithm_policy_for_request,
-    retrieve_object_utils::retrieve_object_for_operation,
-};
+use crate::core::{KMS, operations::algorithm_policy::enforce_kmip_algorithm_policy_for_request};
 
 /// `POST /v1/crypto/sign` — Detached JWS signature over arbitrary payload.
 ///
@@ -44,14 +41,10 @@ pub(crate) async fn sign(
     // Look up the private key's linked public key; fall back to body.kid for
     // symmetric keys and standalone keys that have no PublicKeyLink.
     let signing_kid = {
-        let owm = Box::pin(retrieve_object_for_operation(
-            ObjectHandle::from(&body.kid),
-            KmipOperation::GetAttributes,
-            &kms,
-            &user,
-        ))
-        .await
-        .map_err(CryptoApiError::from)?;
+        let owm = stored_key(&kms, &user, &body.kid).await?;
+        // The KMIP layer signs with the key's own scheme: an `alg` naming another one would
+        // mislabel the signature (#1886).
+        ensure_jws_alg_matches_key(body.alg, &owm)?;
         owm.attributes()
             .get_link(LinkType::PublicKeyLink)
             .map_or_else(|| body.kid.clone(), |l| l.to_string())

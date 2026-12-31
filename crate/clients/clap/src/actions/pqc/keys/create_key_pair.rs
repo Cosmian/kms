@@ -1,5 +1,9 @@
 use clap::{Parser, ValueEnum};
 #[cfg(feature = "non-fips")]
+use cosmian_kms_client::kmip_2_1::{
+    extra::hss::HssParameters, requests::create_hss_lms_key_pair_request,
+};
+#[cfg(feature = "non-fips")]
 use cosmian_kms_client::reexport::cosmian_kms_client_utils::configurable_kem_utils::{
     KemAlgorithm, build_create_configurable_kem_keypair_request,
 };
@@ -97,6 +101,10 @@ pub(crate) enum PqcAlgorithm {
     #[cfg(feature = "non-fips")]
     #[value(name = "ml-kem-768-curve25519")]
     MlKem768Curve25519,
+    /// HSS/LMS (stateful hash-based signature; the key pair is created on an HSM)
+    #[cfg(feature = "non-fips")]
+    #[value(name = "hss-lms")]
+    HssLms,
 }
 
 impl PqcAlgorithm {
@@ -129,6 +137,8 @@ impl PqcAlgorithm {
             | Self::MlKem768P256
             | Self::MlKem512Curve25519
             | Self::MlKem768Curve25519 => CryptographicAlgorithm::ConfigurableKEM,
+            #[cfg(feature = "non-fips")]
+            Self::HssLms => CryptographicAlgorithm::HSS_LMS,
         }
     }
 
@@ -146,7 +156,7 @@ impl PqcAlgorithm {
     }
 }
 
-/// Create a new post-quantum key pair (ML-KEM or ML-DSA).
+/// Create a new post-quantum key pair (ML-KEM, ML-DSA, SLH-DSA, or HSS/LMS on an HSM).
 #[derive(Parser)]
 #[clap(verbatim_doc_comment)]
 pub struct CreatePqcKeyPairAction {
@@ -162,6 +172,19 @@ pub struct CreatePqcKeyPairAction {
     /// Sensitive: if set, the private key will not be exportable
     #[clap(long = "sensitive", default_value = "false")]
     pub(crate) sensitive: bool,
+
+    /// HSS/LMS parameter set, required with `hss-lms`: the levels from top to bottom,
+    /// comma-separated, each `<LMS type>/<LM-OTS type>` (IANA names), e.g.
+    /// `LMS_SHA256_M32_H10/LMOTS_SHA256_N32_W4,LMS_SHA256_M32_H5/LMOTS_SHA256_N32_W8`
+    #[cfg(feature = "non-fips")]
+    #[clap(long = "hss-parameters", value_name = "LEVELS", value_parser = clap::value_parser!(HssParameters))]
+    pub(crate) hss_parameters: Option<HssParameters>,
+
+    /// The HSM private key id `hsm::[<model>::]<slot>::<key id>`, required with `hss-lms`
+    /// (HSS/LMS keys are only created on an HSM).
+    #[cfg(feature = "non-fips")]
+    #[clap(required = false)]
+    pub(crate) private_key_id: Option<String>,
 
     /// Optional rotation policy to apply immediately after key pair creation.
     #[clap(flatten)]
@@ -180,25 +203,40 @@ impl CreatePqcKeyPairAction {
     /// Build the request; `ConfigurableKEM` algorithms exist only in non-FIPS builds.
     #[cfg(feature = "non-fips")]
     fn build_request(&self, vendor_id: &str) -> KmsCliResult<CreateKeyPair> {
-        Ok(
-            if let Some(kem_algorithm) = self.algorithm.to_kem_algorithm() {
-                build_create_configurable_kem_keypair_request(
-                    vendor_id,
-                    None,
-                    &self.tags,
-                    kem_algorithm,
-                    self.sensitive,
-                    None,
-                )?
-            } else {
-                create_pqc_key_pair_request(
-                    vendor_id,
-                    &self.tags,
-                    self.algorithm.to_cryptographic_algorithm(),
-                    self.sensitive,
-                )?
-            },
-        )
+        Ok(if matches!(self.algorithm, PqcAlgorithm::HssLms) {
+            let (Some(parameters), Some(private_key_id)) =
+                (&self.hss_parameters, &self.private_key_id)
+            else {
+                crate::cli_bail!(
+                    "hss-lms requires --hss-parameters and the HSM private key id \
+                         (hsm::[<model>::]<slot>::<key id>)"
+                );
+            };
+            create_hss_lms_key_pair_request(
+                vendor_id,
+                UniqueIdentifier::TextString(private_key_id.clone()),
+                &self.tags,
+                parameters,
+            )?
+        } else if self.hss_parameters.is_some() || self.private_key_id.is_some() {
+            crate::cli_bail!("--hss-parameters and the private key id apply only to hss-lms");
+        } else if let Some(kem_algorithm) = self.algorithm.to_kem_algorithm() {
+            build_create_configurable_kem_keypair_request(
+                vendor_id,
+                None,
+                &self.tags,
+                kem_algorithm,
+                self.sensitive,
+                None,
+            )?
+        } else {
+            create_pqc_key_pair_request(
+                vendor_id,
+                &self.tags,
+                self.algorithm.to_cryptographic_algorithm(),
+                self.sensitive,
+            )?
+        })
     }
 
     /// Build the request (FIPS build: standard PQC algorithms only).

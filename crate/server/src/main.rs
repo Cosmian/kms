@@ -136,7 +136,10 @@ async fn run() -> KResult<()> {
     }
 
     // Parse the Server Config from the command line arguments
-    let server_params = Arc::new(ServerParams::try_from(clap_config)?);
+    let mut server_params = ServerParams::try_from(clap_config)?;
+    // an HSM configuration reload (SIGHUP, POST /hsm/reload) reads the same sources again
+    server_params.config_loader = Some(Arc::new(ClapConfig::load_configuration));
+    let server_params = Arc::new(server_params);
 
     #[cfg(test)]
     info!("Feature Test enabled");
@@ -420,6 +423,17 @@ max_backlog = 0
 [audit.checkpoint]
 every_events = 1000
 every_seconds = 300
+
+[events]
+enabled = false
+webhook_urls = []
+allow_insecure_targets = false
+max_attempts = 5
+retry_initial_delay_ms = 1000
+request_timeout_seconds = 10
+dead_letter_retention_days = 30
+certificate_expiry_warning_days = [30, 7, 1]
+certificate_expiry_scan_hours = 24
 
 [crl]
 crl_default_validity_days = 7

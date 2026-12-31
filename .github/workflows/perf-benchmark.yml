@@ -58,6 +58,7 @@ on:
           - pkcs11-hsm-delegated
           - jose-cache
           - jose-cek-switch
+          - ab
       server_version:
         description: KMS server version to benchmark (e.g. 5.24.0; software benchmark only); omit to build from the selected branch
         required: false
@@ -87,6 +88,12 @@ on:
         required: false
         default: ci
         type: string
+      ab_base:
+        description: Baseline git ref of benchmark=ab (e.g. 5.31.0), built from source next to the selected branch; a released X.Y.Z also has its published
+          package measured
+        required: false
+        default: ''
+        type: string
 
   # Nightly on the default branch (develop; schedules only run there): benchmark develop (software
   # benchmark only) and compare it against the last released version.
@@ -100,7 +107,7 @@ jobs:
     # Benchmarks require a stable, dedicated machine to produce comparable results.
     # See https://github.com/Cosmian/kms/issues/776
     # Forks have no self-hosted benchmark runner: do not queue the nightly there.
-    if: github.event_name != 'schedule' || github.repository == 'Cosmian/kms'
+    if: (github.event_name != 'schedule' || github.repository == 'Cosmian/kms') && inputs.benchmark != 'ab'
     runs-on: [self-hosted, benchmark]
     timeout-minutes: 600
     permissions:
@@ -116,8 +123,12 @@ jobs:
       WF_VARIANT: ${{ inputs.variant || 'non-fips' }}
       WF_MODE: ${{ inputs.bench_mode || 'all' }}
       WF_LABEL: ${{ inputs.bench_label || 'ci' }}
+      # ckms caps each Criterion group at 30 s and silently drops the rest: on a slow day that removed
+      # rows from the baseline, so the compared set depended on runner speed. No practical cap in CI.
+      BENCH_MAX_GROUP_TIME: 3600
     outputs:
       run_software: ${{ steps.select.outputs.run_software }}
+      base_version: ${{ steps.base.outputs.version }}
 
     steps:
       # Single place deciding what runs; every later step only tests its `run_*` output.
@@ -183,6 +194,8 @@ jobs:
             echo "pkcs11_mode=${pkcs11_mode}"
             echo "report_dirs=${report_dirs[*]}"
             echo "from_source=$([[ -z "${WF_SERVER_VERSION}" ]] && echo true || echo false)"
+            # Same condition as the compare job: the last release is then measured in this job too.
+            echo "same_session=$([[ -z "${WF_SERVER_VERSION}" && "${WF_VARIANT}" == non-fips && ("${bench}" == all || "${bench}" == software) ]] && echo true || echo false)"
           } | tee -a "${GITHUB_OUTPUT}"
 
       - name: Clean workspace (fix self-hosted runner permission issues)
@@ -233,11 +246,40 @@ jobs:
             brew install jq bc openssl pkg-config python3 gnuplot softhsm
           fi
 
+      # Highest released X.Y.Z listed on package.cosmian.com that has a published ckms_bench report.
+      - name: Find last released version
+        id: base
+        if: steps.select.outputs.same_session == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL=https://package.cosmian.com/kms
+          for v in $(curl -fsSL "${URL}/" | grep -oE 'href="[0-9]+\.[0-9]+\.[0-9]+/"' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | sort -rV); do
+            if curl -fsSI -o /dev/null "${URL}/${v}/benchmarks/ckms_bench/env.json"; then
+              echo "Last released version with benchmarks: ${v}"
+              echo "version=${v}" >> "${GITHUB_OUTPUT}"
+              exit 0
+            fi
+          done
+          echo "::error::No released version with a published ckms_bench report"
+          exit 1
+
       - name: Run software baseline benchmark (bench:load)
         if: steps.select.outputs.run_software == 'true'
+        env:
+          SAME_SESSION: ${{ steps.select.outputs.same_session }}
+          BASE_VERSION: ${{ steps.base.outputs.version }}
         run: |
           ARGS=(--variant "${WF_VARIANT}" --mode "${WF_MODE}" --criterion)
-          if [[ -n "${WF_SERVER_VERSION}" ]]; then
+          if [[ "${SAME_SESSION}" == true ]]; then
+            # Measure the last release package and this checkout in one session: a baseline measured on another
+            # day carries that day's runner speed into every row. --interleave alternates the two every
+            # (mode, protocol) chunk, so runner drift within the session hits both; the first arm alternates by day.
+            REVERSE=()
+            if ((10#$(date -u +%j) % 2 == 0)); then REVERSE=(--reverse); fi
+            mise run bench:ab "${BASE_VERSION}" --deb "${BASE_VERSION}" --arms deb,head --rounds 1 --interleave \
+              --variant "${WF_VARIANT}" --mode "${WF_MODE}" --criterion --dir "${HOME}/.cache/kms-bench-ab" ${REVERSE[@]+"${REVERSE[@]}"}
+          elif [[ -n "${WF_SERVER_VERSION}" ]]; then
             mise run bench:load "${ARGS[@]}" --server-version "${WF_SERVER_VERSION}"
           else
             # Outside nix-shell, crate/crypto/build.rs silently falls back to the runner's system OpenSSL 3.0.13
@@ -245,6 +287,23 @@ jobs:
             nix-shell shell.nix --argstr variant "${WF_VARIANT}" \
               --run "mise run bench:load ${ARGS[*]@Q}"
           fi
+
+      - name: Stage same-session release baseline
+        if: steps.select.outputs.same_session == 'true'
+        env:
+          BASE_VERSION: ${{ steps.base.outputs.version }}
+        run: |
+          rm -rf "${RUNNER_TEMP}/session-baseline" && mkdir -p "${RUNNER_TEMP}/session-baseline"
+          cp -r "${HOME}/.cache/kms-bench-ab/www/kms/deb-${BASE_VERSION}-r1/benchmarks/ckms_bench/." "${RUNNER_TEMP}/session-baseline/"
+
+      - name: Upload same-session release baseline
+        if: steps.select.outputs.same_session == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: benchmark-session-baseline
+          path: ${{ runner.temp }}/session-baseline
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Run HSM-backed KEK benchmark (bench:hsm)
         if: steps.select.outputs.run_hsm_kek == 'true'
@@ -319,6 +378,77 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # ── Job 1b: same-runner A/B (manual only; publishes and compares nothing) ──
+  # Separates the code, the build pipeline (published package vs cargo build) and runner drift:
+  # every arm is measured on this runner in one session, in alternating order.
+  ab:
+    name: A/B ${{ inputs.ab_base }} vs ${{ github.ref_name }} (${{ inputs.variant || 'non-fips' }}, ${{ inputs.bench_mode || 'all' }})
+    if: inputs.benchmark == 'ab'
+    runs-on: [self-hosted, benchmark]
+    timeout-minutes: 600
+    permissions:
+      contents: read
+    concurrency:
+      # Per base and variant; a re-dispatch queues instead of discarding a multi-hour run.
+      group: benchmark-ab-${{ github.ref_name }}-${{ inputs.ab_base }}-${{ inputs.variant || 'non-fips' }}
+      cancel-in-progress: false
+    env:
+      AB_BASE: ${{ inputs.ab_base }}
+      WF_VARIANT: ${{ inputs.variant || 'non-fips' }}
+      WF_MODE: ${{ inputs.bench_mode || 'all' }}
+      BENCH_MAX_GROUP_TIME: 3600 # same as the benchmark job: no Criterion row dropped
+    steps:
+      - name: Clean workspace (fix self-hosted runner permission issues)
+        run: sudo chown -R "$USER:$USER" "$GITHUB_WORKSPACE" || true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: recursive
+          clean: false
+
+      - uses: ./.github/actions/setup/install-rust
+
+      - uses: ./.github/actions/setup/install-mise
+
+      - name: Detect Nix
+        id: nix
+        run: |
+          NIX_BIN=/nix/var/nix/profiles/default/bin
+          if [[ -x "$NIX_BIN/nix-shell" ]]; then
+            echo "$NIX_BIN" >> "$GITHUB_PATH"
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: ./.github/actions/setup/setup-nix
+        if: steps.nix.outputs.present != 'true'
+
+      - uses: ./.github/actions/setup/apt-install
+        with:
+          packages: jq bc curl pkg-config libssl-dev python3 python3-matplotlib gnuplot
+
+      - name: Run A/B benchmark (bench:ab)
+        run: |
+          [[ -n "${AB_BASE}" ]] || { echo "::error::benchmark=ab needs ab_base"; exit 1; }
+          ARGS=("${AB_BASE}" --variant "${WF_VARIANT}" --mode "${WF_MODE}" --criterion --dir "${HOME}/.cache/kms-bench-ab")
+          [[ "${AB_BASE}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && ARGS+=(--deb "${AB_BASE}")
+          mise run bench:ab "${ARGS[@]}"
+
+      - name: Publish the A/B summary to the job summary
+        if: always()
+        run: '[[ -f "${HOME}/.cache/kms-bench-ab/report/summary.md" ]] && cat "${HOME}/.cache/kms-bench-ab/report/summary.md" >> "${GITHUB_STEP_SUMMARY}"
+          || true'
+
+      - name: Upload A/B reports and raw data
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: benchmark-ab-${{ inputs.variant || 'non-fips' }}
+          path: |
+            ~/.cache/kms-bench-ab/report
+            ~/.cache/kms-bench-ab/www
+          if-no-files-found: error
+          retention-days: 30
+
   # ── Job 2: publish benchmark report to package.cosmian.com ────────────────
   publish:
     name: Publish to package.cosmian.com
@@ -360,7 +490,7 @@ jobs:
             echo "  https://package.cosmian.com/kms/${VERSION_DIR}/benchmarks/$(basename "${d}")/report.md"
           done
 
-  # ── Job 3: compare the published report against the last released version ──
+  # ── Job 3: compare the report against the last release measured in the same job ──
   # Runs for every build-from-source run that benchmarked the software baseline (nightly develop,
   # manual branch runs); skipped when a released version is itself being benchmarked (nothing to
   # compare it against here) or when the selected benchmark does not produce ckms_bench.
@@ -384,34 +514,37 @@ jobs:
 
       - uses: ./.github/actions/setup/install-mise
 
-      # Highest released X.Y.Z listed on package.cosmian.com that has a published ckms_bench report.
-      - name: Find last released version
-        id: base
-        shell: bash
-        run: |
-          set -euo pipefail
-          URL=https://package.cosmian.com/kms
-          for v in $(curl -fsSL "${URL}/" | grep -oE 'href="[0-9]+\.[0-9]+\.[0-9]+/"' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | sort -rV); do
-            if curl -fsSI -o /dev/null "${URL}/${v}/benchmarks/ckms_bench/env.json"; then
-              echo "Last released version with benchmarks: ${v}"
-              echo "version=${v}" >> "${GITHUB_OUTPUT}"
-              exit 0
-            fi
-          done
-          echo "::error::No released version with a published ckms_bench report"
-          exit 1
+      # The self-hosted workspace persists: never compare files left by an earlier run.
+      - name: Clear session reports
+        run: rm -rf "${RUNNER_TEMP}/session"
+
+      - name: Download this run's report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: benchmark-report-${{ inputs.server_version || 'src' }}-${{ inputs.variant || 'non-fips' }}-${{ inputs.benchmark || 'software' }}
+          path: ${{ runner.temp }}/session/kms/${{ github.ref_name }}/benchmarks
+
+      - name: Download the same-session release baseline
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: benchmark-session-baseline
+          path: ${{ runner.temp }}/session/kms/${{ needs.benchmark.outputs.base_version }}/benchmarks/ckms_bench
 
       - name: Compare benchmark reports
         env:
-          BASE_VERSION: ${{ steps.base.outputs.version }}
+          BASE_VERSION: ${{ needs.benchmark.outputs.base_version }}
         run: |
           # 5% is a project decision: never raise or split it to turn this job green.
           mise run bench:compare "${BASE_VERSION}" "${GITHUB_REF_NAME}" 5 --fail \
-            --output target/bench_compare/report.md
+            --root "${RUNNER_TEMP}/session" --output target/bench_compare/report.md
 
       - name: Publish comparison to the job summary
         if: always()
-        run: '[[ -f target/bench_compare/report.md ]] && cat target/bench_compare/report.md >> "${GITHUB_STEP_SUMMARY}" || true'
+        env:
+          BASE_VERSION: ${{ needs.benchmark.outputs.base_version }}
+        run: |
+          echo "Baseline: ${BASE_VERSION} package measured in this run (same runner, same session)." >> "${GITHUB_STEP_SUMMARY}"
+          [[ -f target/bench_compare/report.md ]] && cat target/bench_compare/report.md >> "${GITHUB_STEP_SUMMARY}" || true
 
       - name: Upload comparison report
         if: always()

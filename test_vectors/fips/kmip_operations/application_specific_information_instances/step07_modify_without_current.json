@@ -1,0 +1,30 @@
+{
+  "tag": "ModifyAttribute",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{key_id}}"
+    },
+    {
+      "tag": "NewAttribute",
+      "value": [
+        {
+          "tag": "ApplicationSpecificInformation",
+          "value": [
+            {
+              "tag": "ApplicationNamespace",
+              "type": "TextString",
+              "value": "vec-1858-x"
+            },
+            {
+              "tag": "ApplicationData",
+              "type": "TextString",
+              "value": "data-x"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

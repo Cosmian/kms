@@ -37,7 +37,7 @@ async function createSelfSignedCert(
 
     // Certify the public key
     await gotoAndWait(page, "/ui/certificates/certs/certify");
-    await page.getByText("2. Public Key ID to Certify").click();
+    await page.getByTestId("certify-method-public-key").click();
     await page.fill('input[placeholder="Enter public key ID"]', pubKeyId);
     await page.fill('input[placeholder="CN=John Doe,OU=Org Unit,O=Org Name,L=City,ST=State,C=US"]', subjectName);
 

@@ -35,6 +35,7 @@
 
 ## Documentation
 
+- Document the OPA domain downgrade gap: objects created by an older KMS have no domain, and on Redis-with-Findex an older KMS that rewrites an object drops its domain; re-create or re-import such objects as a user of the domain
 - Restructure `documentation/docs/configuration/authorization/` into 4 pages:
     - `index.md`: overview, mode table, architecture diagram, role model, domain model, JWT claims, OPA input document, ceremony note, config reference
     - `mode1.md`: native KMS permissions (ownership, grants, HSM, privileged users) with sequence and flowchart diagrams

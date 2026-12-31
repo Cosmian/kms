@@ -1,0 +1,13 @@
+{
+  "_comment": "Verify with 'ml-dsa-44' — JOSE alg names are case-sensitive (RFC 7515 §4.1.1), only 'ML-DSA-44' is registered (RFC 9964)",
+  "_detail": "base64url of {\"alg\":\"ml-dsa-44\",\"kid\":\"00000000-0000-0000-0000-000000000000\"}",
+  "type": "expect_error",
+  "endpoint": "/v1/crypto/verify",
+  "body": {
+    "protected": "eyJhbGciOiJtbC1kc2EtNDQiLCJraWQiOiIwMDAwMDAwMC0wMDAwLTAwMDAtMDAwMC0wMDAwMDAwMDAwMDAifQ",
+    "data": "dGVzdA",
+    "signature": "dGVzdA"
+  },
+  "expected_status": 422,
+  "expected_error": "unsupported_algorithm"
+}

@@ -277,13 +277,11 @@ Using `exec` is cleaner than `bash … && exit $?` and preserves the exit code.
 Third-party images are defined only in the root `docker-compose.yml` (see `docker.instructions.md` § Third-party
 image catalog). In a task or script:
 
-- Prefer a profile in the root `docker-compose.yml` (`monitoring-test`, `siem-rsyslog`, `audit-opensearch`,
-  `audit-splunk`, `secret-vault`, …) over hand-written `docker run` whenever the container only talks to sibling
-  containers or exposes ports to the host. Isolate parallel runs with `COMPOSE_PROJECT_NAME=kms-<test>-$$`,
-  ephemeral `127.0.0.1::<port>` bindings (`docker compose port <svc> <port>`), `up -d --wait <service...>`
-  (naming the services so unprofiled DB services are not started), `logs` on failure, and
-  `down -v --remove-orphans` in the EXIT trap. Keep `docker run` only for one-shot tools and
-  containers that must call back into a host-bound loopback KMS (or Filebeat targeting host Elasticsearch).
+- Prefer a profile in the root `docker-compose.yml` over hand-written `docker run` whenever the container only
+  talks to sibling containers or exposes ports to the host; `docker.instructions.md` owns the profile list and
+  the isolation recipe (`COMPOSE_PROJECT_NAME`, ephemeral ports, `up -d --wait <service...>`, EXIT-trap
+  `down -v --remove-orphans`). Keep `docker run` only for one-shot tools and containers that must call back
+  into a host-bound loopback KMS (or Filebeat targeting host Elasticsearch).
 - For `docker run` or heredoc consumers, look the image up with `compose_image <service>` and assign it to a
   variable **before** use: `IMAGE="$(compose_image openbao)"`, then `docker run … "${IMAGE}"` or
   `image: ${IMAGE}` in a heredoc. A plain assignment stops the script under `set -e` if the lookup fails;

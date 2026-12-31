@@ -26,7 +26,7 @@ use super::policy::{
     apply_kmip_tag_edit, chacha20_iv_length_pin, check_chacha20_iv_length_unchanged, check_grant,
     check_read_only, check_tag_edit_permission, check_vendor_attribute,
     is_protected_attribute_edit, is_server_vendor_attribute, is_tag_vendor_attribute,
-    parse_kmip_user_tags, read_only_error,
+    parse_kmip_user_tags, read_only_error, remove_instances,
 };
 use crate::{
     core::{KMS, retrieve_object_utils::retrieve_object_for_operation, uid_utils::from_request},
@@ -238,13 +238,9 @@ pub(crate) async fn delete_attribute(
                         }
                     }
                 }
-                Attribute::Name(name) => {
-                    if let Some(names) = &mut attributes.name {
-                        names.retain(|n| n != &name);
-                        if names.is_empty() {
-                            attributes.name = None;
-                        }
-                    }
+                Attribute::Name(name) => remove_instances(&mut attributes.name, &name),
+                Attribute::ApplicationSpecificInformation(asi) => {
+                    remove_instances(&mut attributes.application_specific_information, &asi);
                 }
                 Attribute::VendorAttribute(vendor_attribute) => {
                     attributes.remove_vendor_attribute(

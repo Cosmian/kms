@@ -9,7 +9,7 @@ The Redis-with-Findex backend does not use relational tables; see [Redis with Fi
 
 ## Overview
 
-The KMS object-store schema has ten tables shared by all SQL backends, plus `object_state_events` and `object_state_event_tombstones` on PostgreSQL, and `kms_migration_lock`, `kms_cron_locks` and `kms_cron_leases` on MySQL, MariaDB, and Percona XtraDB Cluster. The optional [PostgreSQL audit backend](#postgresql-audit-database) adds `kms_audit_events` and `kms_audit_control` in its own separate database.
+The KMS object-store schema has fourteen tables shared by all SQL backends, plus `object_state_events` and `object_state_event_tombstones` on PostgreSQL, and `kms_migration_lock`, `kms_cron_locks` and `kms_cron_leases` on MySQL, MariaDB, and Percona XtraDB Cluster. The optional [PostgreSQL audit backend](#postgresql-audit-database) adds `kms_audit_events` and `kms_audit_control` in its own separate database.
 
 | Table | Purpose |
 | ----- | ------- |
@@ -21,6 +21,8 @@ The KMS object-store schema has ten tables shared by all SQL backends, plus `obj
 | `crypto_officer_activations` | Records of the Crypto Officer activation ceremony |
 | `crls` | Most recently signed CRL per issuer CA (RFC 5280 §5), for CDP serving after restart |
 | `ui_session_revocations` | Web UI sessions revoked by logout, shared by every KMS instance on the database |
+| `event_subscriptions`, `event_dead_letters` | Webhook subscriptions to key lifecycle events, and the events that could not be delivered |
+| `event_expiry_warnings` | Last rotation warning (`expiring` event) sent for each key, so that every instance and region sends it once |
 | `gcm_invocations` | Number of AES-GCM invocations with a random IV made with each key (NIST SP 800-38D §8.3) |
 | `derivation_reservations` | Every NIST800-108-C key derivation ever made from an HSM master key, so that none is made twice |
 | `cluster_nodes` | Recent node heartbeats, KMS version, and elected leader |
@@ -50,7 +52,9 @@ The central table. One row per KMIP object.
 | `version` | `BIGINT NOT NULL DEFAULT 0` (PG/MySQL) / `INTEGER NOT NULL DEFAULT 0` (SQLite) | Optimistic-lock counter, incremented on every write; key rotation commits only if the version it read is still current. |
 | `written_at` | `TIMESTAMPTZ` (PG only, nullable) | Time of the last local write of the row, set by the lifecycle derive trigger and replicated with the row. See **Replication (`written_at`)** below. |
 
-**Downgrade (OPA domain).** The additive column is ignored by older KMS versions and existing object data remains intact. However, older versions do not enforce OPA domain policies; disable OPA and verify that standard access rights provide the required authorization before downgrading.
+**Replication (OPA domain).** All backends. In a cluster the instances share the column. Under Spock the column replicates with the `objects` row (whole-row last-update-wins), so every node must have it before any region starts this release: run the pre-start `ALTER TABLE` of [Multi-region active-active deployment](./multi_region.md) on every node.
+
+**Downgrade (OPA domain).** DEGRADED. The additive column is ignored by older KMS versions, which do not enforce OPA domain policies; disable OPA and verify that standard access rights provide the required authorization before downgrading. On Redis-with-Findex, an older KMS that rewrites an object drops its domain. On every backend, objects created by an older KMS (before the upgrade, or by a node of a previous release in a rolling upgrade) have no domain and are reachable only by their owner and `SuperAdmin` under OPA. To give such an object a domain, re-create or re-import it as a user of that domain.
 
 The following secondary indexes are created on `objects`:
 
@@ -86,6 +90,8 @@ After upgrading again, the Total the earlier release decremented caps the remain
 **Downgrade (MySQL).** SAFE. No storage change: an older node writes the state and the payload without the lifecycle join and the Destroyed guard, as before.
 
 **Downgrade (Certificate Subject/Issuer attributes).** DEGRADED. The `attributes` column of a certificate registered, imported or certified by this release holds the 24 KMIP `Certificate Subject *` / `Certificate Issuer *` items (`CertificateSubjectCN` … `CertificateIssuerDNQualifier`), set from the certificate unless the client supplied them. Releases before 5.32.0 ignore these keys when reading and drop them when they rewrite the row (any attribute update). Get Attributes of this release derives the same items from the certificate when they are absent, so only a client-supplied value that differs from the certificate is lost; but Locate by these items no longer finds a certificate whose row an older release rewrote, until it is re-registered. The X.509 Certificate Issuer/Subject Structures are computed on read and never stored.
+
+**Downgrade (Application Specific Information).** DEGRADED. KMIP 2.1 §4.4 permits several `ApplicationSpecificInformation` instances on an object. An object with zero or one instance is stored exactly as before: one instance is a JSON object in the `attributes` column, in the key block attributes of the `object` column and in the Redis-findex attributes. An object with two or more instances stores them as a JSON array there, and as repeated TTLV elements inside a key block wrapped by the server KEK. Releases up to 5.31.0 cannot read such an object: Get, Get Attributes, Export, Locate results that load it and cryptographic operations on it fail for that object, also while releases are mixed during a rolling upgrade. Only this release can create such objects. Before downgrading, list them (SQLite `SELECT id FROM objects WHERE json_type(attributes, '$.ApplicationSpecificInformation') = 'array'`, PostgreSQL `SELECT id FROM objects WHERE jsonb_typeof(attributes -> 'ApplicationSpecificInformation') = 'array'`, MySQL `SELECT id FROM objects WHERE JSON_TYPE(JSON_EXTRACT(attributes, '$.ApplicationSpecificInformation')) = 'ARRAY'`, Redis-findex: Locate by each namespace) and reduce each to one instance with `DeleteAttribute` (Current Attribute) on this release. No schema change: the column values replicate as they are in clusters and multi-region deployments.
 
 **Row binding.** When the server `key_encryption_key` (KEK) is configured, the wrapped plaintext of every
 object it protects carries the vendor attribute `x-cosmian-stored-uid` (vendor `cosmian`), the UID of the
@@ -247,6 +253,7 @@ Known parameters:
 | `certificate_serial_tag_backfilled` | One-time marker recording that the `_serial=<HEX>` tag backfill for existing certificates completed. |
 | `stored_state_synced` | One-time marker recording that the `StoredStateSync` startup step (lifecycle `State` written into the stored attributes and key-block attributes) completed. |
 | `kv_metadata_uid_key` | Hex-encoded 32-byte key initialized by the leader region at startup; followers only read it after replication. It derives internal identifiers for the [KV secret store](../secret_backends.md#internal-record-identifiers) and SSH CA/role records. On Redis-Findex it is stored AES-256-GCM encrypted under `kms::parameter::kv_metadata_uid_key`. |
+| `certificate_expiry_last_scan` | RFC 3339 time of the last [certificate expiry scan](../event-notifications.md#certificate-expiry-warnings), written by the node that ran it (leader region only). It makes each warning threshold fire once per certificate across restarts and cluster nodes. Older servers ignore it (downgrade safe); deleting it repeats, at the next scan, the warnings of the certificates already inside a window. |
 
 **Downgrade (`min_compatible_version`, `upgrading_to`).** After a completed upgrade, a rollback inside the compatibility window leaves `db_version` and the schema untouched. While `db_state = "upgrading"`, an older binary that reads `upgrading_to` refuses startup if the recorded target is newer than the binary, even before `db_version` advances. The original 5.30.0 release does not read this marker. After an interrupted upgrade, resume with the same or a newer release, or restore the cold pre-upgrade backup before starting an older binary (see [Interrupted upgrades](../../installation/upgrading/database_migrations.md#interrupted-upgrades)).
 
@@ -339,7 +346,7 @@ Applying a lifecycle event or a tombstone locally also advances `objects.version
 
 **Downgrade.** DEGRADED. Release 5.29.0 predates the migration runner's newer-version check: it starts on this database. A binary with that check refuses startup only when the recorded database version exceeds its own version.
 
-Releases 5.30.0 and 5.31.0 reinstall their own apply triggers at startup and leave the two `_rederive` triggers in place, which then only re-derive the state in replication apply sessions. A region running such a release can again keep two different objects created concurrently with the same UID in two regions: upgrade every region before relying on convergence.
+Releases 5.30.0 and 5.31.0 have the newer-writer check: they skip their schema setup on this database and leave this release's triggers and functions in place, so `objects.written_at` keeps being maintained. Their own apply triggers are reinstalled only by the deliberate-downgrade procedure, or by a binary without the check (5.29.0); the two `_rederive` triggers then stay in place and only re-derive the state in replication apply sessions, and a region running such a binary can again keep two different objects created concurrently with the same UID in two regions: upgrade every region before relying on convergence.
 
 With the lifecycle triggers installed, older nodes' direct state writes are replaced by the event-derived state. Activate, Revoke and Destroy therefore cannot change the state of objects with events. Destroy can still zeroize their payload.
 
@@ -442,6 +449,88 @@ is replicated like the other ones:
 interchangeable (the session key derivation changed), so a revoked session cannot be replayed on an
 older node.
 
+## `event_subscriptions` and `event_dead_letters`
+
+Created at startup with `CREATE TABLE IF NOT EXISTS`, whether or not event notifications are
+enabled (see [Event notifications](../event-notifications.md)).
+
+`event_subscriptions` holds the webhook subscriptions created by Crypto Officers:
+
+| Column | Type | Description |
+| ------ | ---- | ----------- |
+| `id` | `VARCHAR(64)` | Primary key. Random UUID. |
+| `owner` | `VARCHAR(255)` | The Crypto Officer that created the subscription. |
+| `definition` | `TEXT` | JSON document: webhook URL and the event type, object type and tag filters. |
+| `created_at` | `BIGINT` | Creation time (Unix seconds). |
+
+`event_dead_letters` holds the events that could not be delivered after all the retries:
+
+| Column | Type | Description |
+| ------ | ---- | ----------- |
+| `id` | `VARCHAR(64)` | Primary key. Random UUID. |
+| `subscription_id` | `VARCHAR(64)` | The subscription, or `config:<n>` for a webhook of `kms.toml`. Logical link, deleting a subscription deletes its dead letters. |
+| `payload` | `TEXT` | The CloudEvent that was not delivered. Holds object identifiers and metadata, no key material. |
+| `attempts` | `BIGINT` | Delivery attempts made. |
+| `last_error` | `TEXT` | Last delivery error, without the URL. |
+| `failed_at` | `BIGINT` | Time of the last failure (Unix seconds). Older rows are purged when a new dead letter is stored. |
+
+The Redis-with-Findex backend stores the same documents in the hashes `events:subscriptions` and
+`events:dead_letters` (field = `id`, value = JSON sealed with AES-256-GCM under the database key, like
+the objects), so webhook URLs and event bodies are encrypted at rest.
+
+**Replication.** Both tables are ordinary `public` tables with a primary key:
+
+- PostgreSQL with Spock (multi-region): both tables are in the replication set created by
+  `spock.repset_add_all_tables('default', ARRAY['public'])`, so a subscription made in one region applies
+  to the events of every region. On a deployment set up before these tables existed, add them on every
+  node after upgrading: `SELECT spock.repset_add_table('default', 'event_subscriptions');` and the same
+  for `event_dead_letters`. Rows have random primary keys, so concurrent inserts never conflict.
+- MySQL with Galera: both tables replicate synchronously like the others; no setup is needed.
+- Redis-with-Findex: not a multi-region backend; in a cluster the instances share the same Redis.
+- Cluster: both tables are in the shared database. The subscriptions are shared; the queue and the delivery of an event stay in the memory of the instance that handled the operation (at most once on a crash). A change made through another instance, or replicated from another region, is seen within 30 seconds. See [Several instances and regions](../event-notifications.md#several-instances-and-regions).
+
+**Downgrade.** SAFE. An older KMS ignores these tables (and Redis hashes) and delivers no event; no
+existing table or column changes.
+
+## `event_expiry_warnings`
+
+Created at startup with `CREATE TABLE IF NOT EXISTS`, like the other event tables. The scheduled
+rotation job claims a row before publishing an `expiring` event for a key, so a warning threshold (30,
+7 or 1 days) is sent once, whichever instance runs the job.
+
+| Column | Type | Description |
+| ------ | ---- | ----------- |
+| `uid` | `VARCHAR(128)` | Primary key. The key's `objects.id`. |
+| `threshold_days` | `BIGINT` | The last warning threshold sent, in days. |
+| `warned_at` | `BIGINT` | When that warning was sent (Unix seconds). Older rows are purged at every claim. |
+
+A claim inserts the row, or replaces it only when the threshold differs; the warning is sent only
+when a row was inserted or changed. On SQLite and PostgreSQL this is one upsert; on MySQL an
+`INSERT IGNORE` followed by an `UPDATE` restricted to a different threshold.
+
+The Redis-with-Findex backend uses the hash `events:expiry_warnings` (field = object UID, value = sealed
+JSON `threshold_days` and `warned_at`); a claim is a compare-and-swap on that field (Lua script), so two
+instances never both send the same warning.
+
+**Replication.**
+
+- Cluster: the table is in the shared database, so an instance never re-sends a warning another
+  instance already sent. Two instances claiming the same key at once get one `true` (row lock).
+- PostgreSQL with Spock (multi-region): in the replication set created by
+  `spock.repset_add_all_tables('default', ARRAY['public'])`. On a deployment set up before this table
+  existed, run `SELECT spock.repset_add_table('default', 'event_expiry_warnings');` on every node after
+  upgrading, otherwise every region sends its own warnings. Conflict class: last-update-wins on one
+  row per key; both sides write the same threshold, so losing one side is harmless. Replication is
+  asynchronous: two regions that run the job within the replication lag can both send the same
+  warning once.
+- MySQL with Galera: replicated synchronously; two nodes claiming the same row at once are serialized
+  by certification (the loser retries and sees the row).
+- Redis-with-Findex: not a multi-region backend; in a cluster the instances share the same Redis.
+
+**Downgrade.** SAFE. An older KMS ignores this table (and Redis hash) and sends no `expiring` event.
+Rows of deleted keys, or left by a downgrade, are purged by age at the next claim, so a re-upgrade
+needs no reconciliation.
+
 ## `gcm_invocations`
 
 NIST SP 800-38D §8.3 allows at most 2^32 AES-GCM invocations with a random IV under one key.
@@ -519,7 +608,7 @@ the cluster. The rows are insert-only, keyed by the tuple:
 - PostgreSQL with Spock (multi-region): part of the replication set created by
   `spock.repset_add_all_tables('default', ARRAY['public'])`. On a deployment set up before this table
   existed, add it on every node after upgrading:
-  `SELECT spock.repset_add_table('default', 'derivation_reservations');`. Replication is asynchronous:
+  `SELECT spock.repset_add_table('default', 'derivation_reservations', synchronize_data := true);`, before serving traffic. Replication is asynchronous:
   during the replication lag two regions can both reserve the same tuple and derive the same key twice
   (a duplicate of the same key, never a disclosure); the two identical rows then converge.
 - Redis-with-Findex: not a multi-region backend; in a cluster the instances share the same Redis.
@@ -550,6 +639,8 @@ In a multi-region active-active deployment each region keeps its own rows: remov
 - `objects.wrapping_key_id` points to `objects.id`: a wrapping key is itself an object, and many objects can be wrapped by the same key.
 - `crls.issuer_id` logically references `objects.id` (the CA certificate): one CA has at most one current CRL row.
 - `gcm_invocations.object_id` logically references `objects.id` (an AES key): one key has at most one counter row.
+- `event_expiry_warnings.uid` logically references `objects.id` (a key): one key has at most one warning row, purged by age rather than on delete.
+- `event_dead_letters.subscription_id` logically references `event_subscriptions.id` (or a `config:<n>` webhook of `kms.toml`).
 - `objects.owner` and `read_access.userid` hold user identifiers.
   Users are authenticated identities and are **not** stored in a dedicated table.
 - `parameters`, `crypto_officer_activations` and `derivation_reservations` are standalone and do not reference `objects`.

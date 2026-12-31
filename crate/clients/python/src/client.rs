@@ -37,6 +37,7 @@ use pyo3::{
     prelude::*,
     types::{PyAny, PyBytes},
 };
+use strum::IntoEnumIterator;
 
 use crate::object::{KmsEncryptResponse, KmsObject};
 
@@ -96,14 +97,15 @@ impl KeyRef {
         if let Ok(uid) = object.extract::<String>() {
             return Ok(Self::Uid(uid));
         }
-        object
-            .extract::<Vec<String>>()
-            .map(Self::Tags)
-            .map_err(|_e| {
-                PyValueError::new_err(
-                    "KMS objects can only be referenced with an UID (str) or tags (List[str])",
-                )
-            })
+        let tags = object.extract::<Vec<String>>().map_err(|_e| {
+            PyValueError::new_err(
+                "KMS objects can only be referenced with an UID (str) or tags (List[str])",
+            )
+        })?;
+        if tags.is_empty() {
+            return Err(PyValueError::new_err("the tag list must not be empty"));
+        }
+        Ok(Self::Tags(tags))
     }
 
     /// The identifier sent to the server.
@@ -143,25 +145,6 @@ impl KeyRef {
     }
 }
 
-/// The KMIP key usage names, as accepted by `ckms --key-usage` (kebab-case, e.g. `mac-generate`)
-/// or spelled as in KMIP (`MACGenerate`).
-const KEY_USAGES: [&str; 14] = [
-    "Sign",
-    "Verify",
-    "Encrypt",
-    "Decrypt",
-    "WrapKey",
-    "UnwrapKey",
-    "MACGenerate",
-    "MACVerify",
-    "DeriveKey",
-    "KeyAgreement",
-    "CertificateSign",
-    "CRLSign",
-    "Authenticate",
-    "Unrestricted",
-];
-
 /// Parse the key usages given by the caller; an empty list is rejected rather than sent as a
 /// zero mask.
 fn parse_key_usage(names: Option<Vec<String>>) -> PyResult<Option<Vec<KeyUsage>>> {
@@ -175,11 +158,10 @@ fn parse_key_usage(names: Option<Vec<String>>) -> PyResult<Option<Vec<KeyUsage>>
         .iter()
         .map(|name| {
             let squashed = name.replace('-', "");
-            let kmip_name = KEY_USAGES
-                .iter()
-                .find(|candidate| candidate.eq_ignore_ascii_case(&squashed))
-                .ok_or_else(|| PyValueError::new_err(format!("unknown key usage: {name}")))?;
-            parse_enum::<KeyUsage>(kmip_name, "key usage")
+            // accepts the `ckms --key-usage` kebab-case names (`mac-generate`) and the KMIP names (`MACGenerate`)
+            KeyUsage::iter()
+                .find(|usage| format!("{usage:?}").eq_ignore_ascii_case(&squashed))
+                .ok_or_else(|| PyValueError::new_err(format!("unknown key usage: {name}")))
         })
         .collect::<PyResult<Vec<_>>>()
         .map(Some)
@@ -401,7 +383,7 @@ impl KmsClient {
     /// Args:
     ///     `key_len_in_bits` (int): length of the key in bits
     ///     `algorithm` (str): KMIP algorithm name: `AES`, `HMACSHA256`, ..., `ChaCha20`
-    ///         (not FIPS-approved: a FIPS server creates the key but refuses every use of it)
+    ///         (not FIPS-approved: a FIPS server refuses to create it)
     ///     `sensitive` (bool): make the key non-extractable
     ///     `tags` (Optional[List[str]]): tags to attach to the key
     ///     `wrapping_key_id` (Optional[str]): key wrapping the new key at rest
@@ -628,7 +610,8 @@ impl KmsClient {
     ///
     /// Returns:
     ///     Awaitable[Union[str, List[str]]]: the UID of the revoked key, or, when referenced by
-    ///     tags, the UIDs of all the keys carrying them (`ValueError` when none does)
+    ///     tags, the UIDs of the keys carrying them (`ValueError` when none does); the list stops
+    ///     at the server Locate cap (1000 UIDs) although every matching key is affected
     fn revoke_key<'py>(
         &self,
         py: Python<'py>,
@@ -657,7 +640,8 @@ impl KmsClient {
     ///
     /// Returns:
     ///     Awaitable[Union[str, List[str]]]: the UID of the destroyed key, or, when referenced by
-    ///     tags, the UIDs of all the keys carrying them (`ValueError` when none does)
+    ///     tags, the UIDs of the keys carrying them (`ValueError` when none does); the list stops
+    ///     at the server Locate cap (1000 UIDs) although every matching key is affected
     fn destroy_key<'py>(
         &self,
         py: Python<'py>,
@@ -684,12 +668,13 @@ impl KmsClient {
     ///     `data` (bytes): plaintext
     ///     `key_identifier` (Union[str, List[str]]): key UID or tags
     ///     `iv_counter_nonce` (Optional[bytes]): nonce to use; omit it to let the server generate
-    ///         it. A caller nonce must never repeat under one key; a FIPS server refuses it
+    ///         it. A caller nonce must never repeat under one key; a FIPS server refuses a
+    ///         caller nonce for AES-GCM (the module generates it)
     ///     `authentication_data` (Optional[bytes]): additional authenticated data (AEAD ciphers)
     ///
     /// Returns:
     ///     Awaitable[`KmsEncryptResponse`]
-    #[pyo3(signature = (data, key_identifier, iv_counter_nonce = None, authentication_data = None))]
+    #[pyo3(signature = (data, key_identifier, *, iv_counter_nonce = None, authentication_data = None))]
     fn encrypt<'py>(
         &self,
         py: Python<'py>,
@@ -724,7 +709,7 @@ impl KmsClient {
     ///
     /// Returns:
     ///     Awaitable[bytes]: plaintext
-    #[pyo3(signature = (encrypted_data, key_identifier, iv_counter_nonce = None, authentication_encryption_tag = None, authentication_data = None))]
+    #[pyo3(signature = (encrypted_data, key_identifier, *, iv_counter_nonce = None, authentication_encryption_tag = None, authentication_data = None))]
     fn decrypt<'py>(
         &self,
         py: Python<'py>,
@@ -745,7 +730,9 @@ impl KmsClient {
         let client = Arc::clone(&self.0);
         run(py, async move {
             // copied straight into Python: the Rust plaintext stays in its zeroized buffer
-            let plaintext = client.decrypt(request).await?.data.unwrap_or_default();
+            let plaintext = client.decrypt(request).await?.data.ok_or_else(|| {
+                KmsClientError::Default("the server returned no plaintext".to_owned())
+            })?;
             Ok(Python::attach(|py| {
                 PyBytes::new(py, AsRef::<[u8]>::as_ref(&plaintext)).unbind()
             }))
@@ -786,11 +773,9 @@ impl KmsClient {
         };
         let client = Arc::clone(&self.0);
         run(py, async move {
-            Ok(client
-                .sign(request)
-                .await?
-                .signature_data
-                .unwrap_or_default())
+            client.sign(request).await?.signature_data.ok_or_else(|| {
+                KmsClientError::Default("the server returned no signature".to_owned())
+            })
         })
     }
 
@@ -867,7 +852,11 @@ impl KmsClient {
         };
         let client = Arc::clone(&self.0);
         run(py, async move {
-            Ok(client.mac(request).await?.mac_data.unwrap_or_default())
+            client
+                .mac(request)
+                .await?
+                .mac_data
+                .ok_or_else(|| KmsClientError::Default("the server returned no MAC".to_owned()))
         })
     }
 

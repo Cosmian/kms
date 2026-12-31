@@ -145,6 +145,86 @@ tests:
               summary: Spock replication spk_kms_n1_sub_n2_n1 is 45s behind
               description: The convergence window between regions has exceeded 30 seconds for 5 minutes.
 
+  # Synthetic time starts at 0: the timestamps below are seconds from the start of the test.
+  - name: a new apply error is reported for one hour, an empty or old exception log is not
+    interval: 1m
+    input_series:
+      # Node 1: empty log (0), then an apply error logged at t=10m (600 s).
+      - series: pg_spock_exception_log_last_error_timestamp_seconds{job="postgres-exporter", pg_node="1"}
+        values: 0x9 600x120
+      # Node 2: always empty.
+      - series: pg_spock_exception_log_last_error_timestamp_seconds{job="postgres-exporter", pg_node="2"}
+        values: 0x130
+      # Node 3: an apply error at t=10m, then the log is purged at t=30m (back to 0).
+      - series: pg_spock_exception_log_last_error_timestamp_seconds{job="postgres-exporter", pg_node="3"}
+        values: 0x9 600x20 0x100
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SpockApplyError
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: SpockApplyError
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: postgres-exporter
+              pg_node: '1'
+            exp_annotations:
+              summary: Spock dropped a replicated transaction on node 1
+              description: 'spock.exception_log of node 1 recorded an apply error in the last hour: changes written in the other region may be missing on
+                this node. Read the new rows of spock.exception_log, fix the cause, then copy the missing rows (see "Operating Spock" in multi_region.md).'
+          - exp_labels:
+              severity: critical
+              job: postgres-exporter
+              pg_node: '3'
+            exp_annotations:
+              summary: Spock dropped a replicated transaction on node 3
+              description: 'spock.exception_log of node 3 recorded an apply error in the last hour: changes written in the other region may be missing on
+                this node. Read the new rows of spock.exception_log, fix the cause, then copy the missing rows (see "Operating Spock" in multi_region.md).'
+      # Just under one hour after the error (69m): still firing on node 1; node 3 was purged at 30m.
+      - eval_time: 69m
+        alertname: SpockApplyError
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: postgres-exporter
+              pg_node: '1'
+            exp_annotations:
+              summary: Spock dropped a replicated transaction on node 1
+              description: 'spock.exception_log of node 1 recorded an apply error in the last hour: changes written in the other region may be missing on
+                this node. Read the new rows of spock.exception_log, fix the cause, then copy the missing rows (see "Operating Spock" in multi_region.md).'
+      # Just over one hour after the last error (71m): resolved, although the row is still in the log.
+      - eval_time: 71m
+        alertname: SpockApplyError
+        exp_alerts: []
+      - eval_time: 75m
+        alertname: SpockApplyError
+        exp_alerts: []
+
+  - name: a table missing from the replication set for 5 minutes is reported, a complete set is not
+    interval: 1m
+    input_series:
+      - series: pg_spock_replication_set_missing_tables{job="postgres-exporter", pg_node="1"}
+        values: 0x4 2x20
+      - series: pg_spock_replication_set_missing_tables{job="postgres-exporter", pg_node="2"}
+        values: 0x25
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: SpockReplicationSetIncomplete
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: SpockReplicationSetIncomplete
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: postgres-exporter
+              pg_node: '1'
+            exp_annotations:
+              summary: Node 1 does not replicate 2 table(s)
+              description: "2 table(s) of schema public on node 1 are in no Spock replication set for 5 minutes: their writes are not sent to the other\
+                \ region. List them on the node with the pg_spock_replication_set query of monitoring/postgres-exporter-queries.yaml (with tablename instead\
+                \ of count(*)), then run SELECT spock.repset_add_table('default', '<table>') for each."
+
   # ── MySQL Galera ───────────────────────────────────────────────────────────
   - name: a Galera node that does not answer, or refuses queries, is reported after 1 minute
     interval: 15s
@@ -232,3 +312,38 @@ tests:
             exp_annotations:
               summary: Galera node 1 is paused by flow control 20% of the time
               description: "The node's apply queue is too long: flow control pauses replication of the whole cluster."
+
+  - name: a failing exporter query for 10 minutes is reported, a healthy or unreachable node is not
+    interval: 1m
+    input_series:
+      # Node 1: Spock grants missing from t=2m.
+      - series: pg_exporter_last_scrape_error{job="postgres-exporter", pg_node="1"}
+        values: 0x1 1x30
+      - series: pg_up{job="postgres-exporter", pg_node="1"}
+        values: 1x32
+      # Node 2: healthy.
+      - series: pg_exporter_last_scrape_error{job="postgres-exporter", pg_node="2"}
+        values: 0x32
+      - series: pg_up{job="postgres-exporter", pg_node="2"}
+        values: 1x32
+      # Node 3: database unreachable (PostgresNodeDown covers it).
+      - series: pg_exporter_last_scrape_error{job="postgres-exporter", pg_node="3"}
+        values: 1x32
+      - series: pg_up{job="postgres-exporter", pg_node="3"}
+        values: 0x32
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: PostgresExporterScrapeError
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: PostgresExporterScrapeError
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: postgres-exporter
+              pg_node: '1'
+            exp_annotations:
+              summary: postgres_exporter of node 1 fails a query
+              description: 'A query of postgres_exporter on node 1 has failed for 10 minutes: some replication metrics are missing, and the Spock alerts
+                may not fire. Check the exporter log; for a permission error on schema spock, grant the exporter role USAGE on schema spock and SELECT on
+                spock.exception_log and spock.replication_set_table (see monitoring/README.md).'

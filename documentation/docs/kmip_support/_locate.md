@@ -120,6 +120,30 @@ Get Attributes but are not found by them until they are re-registered.
 The X.509 Certificate Issuer / Subject Structures (§4.62, §4.63) are response-only: a Locate that
 filters on one returns `Feature_Not_Supported`. Their Text String form is accepted as before.
 
+### Paging through results
+
+A request returns at most 1000 identifiers, whatever its `Maximum Items`, and `Offset Items` is accepted up to
+1 000 000. More objects may match when a response holds a full page and no `Located Items`: send the same request
+again with `Offset Items` increased by the number of identifiers received.
+
+With `ckms`, `--maximum-items N` sets `Maximum Items` and `--offset-items M` sets `Offset Items`. The identifiers stay
+on stdout, one per line; when more objects may match, `ckms` prints the next offset on stderr. For three keys tagged
+`my-tag`:
+
+```sh
+ckms locate --tag my-tag --maximum-items 2
+# stdout: 2 identifiers
+# stderr: More objects may match: run again with --offset-items 2
+ckms locate --tag my-tag --maximum-items 2 --offset-items 2
+# stdout: the third identifier, no hint
+```
+
+A page that holds exactly the last matching objects also prints the hint; the next run then prints
+`No object found.`.
+
+The Web UI Locate page requests 1000 identifiers at a time. When more objects may match, it shows a **Load more**
+button that appends the next 1000 to the results table, so the column sorters and filters apply to every loaded row.
+
 ## Example - Symmetric Keys using the `_kk` tag
 
 All symmetric keys are tagged with the system tag `_kk`.

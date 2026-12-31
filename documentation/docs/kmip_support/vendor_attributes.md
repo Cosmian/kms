@@ -36,8 +36,8 @@ Most attributes use the server's configured vendor identification: `cosmian` by 
 `vendor_identification` configuration field (see [Server CLI](../configuration/server_cli.md)).
 
 !!! note "Attributes with a fixed vendor identification"
-    `x-cosmian-crypto-officer-ceremony`, `x-cosmian-split-key-source`, `x-cosmian-share-wrapping-key`
-    and `x-cosmian-stored-uid` always use the vendor identification `cosmian`, whatever the
+    `x-cosmian-crypto-officer-ceremony`, `x-cosmian-split-key-source`, `x-cosmian-share-wrapping-key`,
+    `x-cosmian-stored-uid` and `x-cosmian-disabled` always use the vendor identification `cosmian`, whatever the
     configuration.
 
 KMIP 2.1 §4.60 reserves the vendor identifications `x` and `y` for KMIP 1.x custom attributes. The
@@ -85,6 +85,7 @@ Columns:
 | Attribute name | Value | Set by | Stored on the object | Client may set | Build | Why a vendor attribute | Details |
 |---|---|---|---|---|---|---|---|
 | `hsm-label` | TextString, PKCS#11 `CKA_LABEL` | server, from the HSM key metadata | no, built each time an HSM key is read | no effect (not stored) | all | KMIP 2.1 has no attribute for a PKCS#11 label. | [KMIP operations on HSM keys](../hsm_support/hsm_kmip_operations.md) |
+| `hss-parameters` | TextString, HSS levels top to bottom, comma separated, each `<LMS type>/<LM-OTS type>` (e.g. `LMS_SHA256_M32_H5/LMOTS_SHA256_N32_W8`), 1 to 8 levels | client, in CreateKeyPair `HSS_LMS` on an `hsm::` private key id | no, consumed by CreateKeyPair (the HSM keeps the parameter set) | yes | non-FIPS | KMIP 2.1 has no attribute for an HSS/LMS parameter set. | [HSS/LMS](../certifications_and_compliance/cryptographic_algorithms/algorithms.md#hsslms--stateful-hash-based-signature-verification) |
 
 ### HSM key distribution
 
@@ -109,7 +110,7 @@ identification `cosmian`.
 
 | Attribute name | Value | Set by | Stored on the object | Client may set | Build | Why a vendor attribute | Details |
 |---|---|---|---|---|---|---|---|
-| `x-cosmian-disabled` (vendor `cosmian`) | Boolean `true` | server only: `POST /keys/disable` (`ckms keys disable`) sets it, `POST /keys/enable` removes it | yes; the server also adds the `_disabled` system tag so Locate by tag finds disabled keys | no | all | The block must be reversible, and the KMIP 2.1 states it could reuse (Deactivated, Compromised) are not. | [Disabling a key](../configuration/authorization/key_disable.md) |
+| `x-cosmian-disabled` (vendor `cosmian`) | Boolean `true` | server only: `POST /keys/disable` (`ckms sym keys disable`, likewise under `rsa`, `ec`, `pqc` and `cc`) sets it, `POST /keys/enable` (`ckms sym keys enable`) removes it | yes; the server also adds the `_disabled` system tag so Locate by tag finds disabled keys | no | all | The block must be reversible, and the KMIP 2.1 states it could reuse (Deactivated, Compromised) are not. | [Disabling a key](../configuration/authorization/key_disable.md) |
 
 ### Covercrypt
 

@@ -5,6 +5,8 @@
   - [Severity Rating](#severity-rating)
   - [Known Vulnerabilities](#known-vulnerabilities)
     - [2026](#2026)
+      - [COSMIAN-2026-094 — A failed signature or certificate verification left errors on the OpenSSL error queue](#cosmian-2026-094--a-failed-signature-or-certificate-verification-left-errors-on-the-openssl-error-queue)
+      - [COSMIAN-2026-093 — JOSE `MLDSA44` keys were Ed25519 keys and `alg` was not bound to the signing key](#cosmian-2026-093--jose-mldsa44-keys-were-ed25519-keys-and-alg-was-not-bound-to-the-signing-key)
       - [COSMIAN-2026-092 — `ckms` wrote outputs in place: symbolic links followed, partial plaintext left by a failed decryption](#cosmian-2026-092--ckms-wrote-outputs-in-place-symbolic-links-followed-partial-plaintext-left-by-a-failed-decryption)
       - [COSMIAN-2026-090 — Same UID created concurrently in two PostgreSQL multi-region regions kept different key material](#cosmian-2026-090--same-uid-created-concurrently-in-two-postgresql-multi-region-regions-kept-different-key-material)
       - [COSMIAN-2026-089 — CRL Number could decrease when several nodes or regions generated CRLs](#cosmian-2026-089--crl-number-could-decrease-when-several-nodes-or-regions-generated-crls)
@@ -152,6 +154,40 @@ We take the security of Cosmian KMS seriously. If you discover a security vulner
 
 ### 2026
 
+#### COSMIAN-2026-094 — A failed signature or certificate verification left errors on the OpenSSL error queue
+
+| Field      | Value |
+| ---------- | ----- |
+| Severity   | Low |
+| Published  | Pending |
+| Affected   | from 4.17.0 before 5.32.0 |
+| Fixed in   | 5.32.0 |
+| Found by   | Code review, December 2026 |
+| References | [#1888](https://github.com/Cosmian/kms/issues/1888), [Branch changelog](CHANGELOG/fix_drain-openssl-error-queue-after-1888.md) |
+
+**Summary:** When a certificate, CSR, CRL or prehashed ECDSA signature did not verify, the KMS answered correctly (`Invalid`, or a refused request) but left the errors OpenSSL raised on the error queue of the worker thread: rust-openssl reports these failures as `Ok(false)` without reading the queue. Affected: KMIP Validate (chain, self-signature and CRL signature checks), SignatureVerify with an EC key on digested data, Certify with a PKCS#10 request, PKI mount, EST and ACME CSR checks, enrollment and certificate lookup by issuer, CMC proof of possession, and the KMS's own checks of CSRs and HSM-signed certificates and CRLs.
+
+**Impact:** Errors left on the queue could make a later, unrelated OpenSSL operation on the same thread that inspects the queue fail or report a misleading error, for example a TLS operation of another client served by that worker. Any authenticated user able to call Validate, SignatureVerify or Certify with a bad signature could repeat it (CWE-459, availability only). No key material or verification result was affected.
+
+**Mitigation:** Upgrade to 5.32.0: the error queue is cleared right after each of these verifications. Until then, restricting who may call Validate, SignatureVerify and Certify limits who can trigger it.
+
+#### COSMIAN-2026-093 — JOSE `MLDSA44` keys were Ed25519 keys and `alg` was not bound to the signing key
+
+| Field      | Value |
+| ---------- | ----- |
+| Severity   | Low |
+| Published  | Pending |
+| Affected   | from 5.23.0 before 5.32.0 |
+| Fixed in   | 5.32.0 |
+| Found by   | Yi Liu (Griffith University, [@liuyi-academic](https://github.com/liuyi-academic)) |
+| References | [GHSA-h38w-xmr3-6vpw](https://github.com/Cosmian/kms/security/advisories/GHSA-h38w-xmr3-6vpw), [#1886](https://github.com/Cosmian/kms/issues/1886), [Branch changelog](CHANGELOG/fix_jose-mldsa44-okp-keys-created-1886.md) |
+
+**Summary:** `POST /v1/crypto/keys` with `{"kty": "OKP", "alg": "MLDSA44"}` created an Ed25519 key pair and returned it labelled `MLDSA44`. `POST /v1/crypto/sign` did not check that `alg` matched the key: it wrote the requested `alg` in the JWS protected header and signed with whatever algorithm the key had, so these keys produced Ed25519 signatures labelled ML-DSA-44, and an `ES384` request on a P-256 key produced a P-256 signature labelled `ES384`. `/v1/crypto/verify` and `alg: dir` encrypt/decrypt had the same gap (an `enc` of another size than the AES key).
+
+**Impact:** A deployment that created ML-DSA-44 JOSE keys this way got no post-quantum protection: its signatures were classical Ed25519 signatures. Relying parties that trust the `alg` header could be misled about the algorithm and its strength (CWE-757). No key material leaks, and the signatures remain valid Ed25519 signatures.
+
+**Mitigation:** Upgrade to 5.32.0: `MLDSA44` is refused for key creation, ML-DSA-44 key pairs are created with `{"kty": "AKP", "alg": "ML-DSA-44"}`, and `alg`/`enc` that do not match the stored key return HTTP 400. Keys already created with `{"kty": "OKP", "alg": "MLDSA44"}` stay Ed25519 keys: destroy them, create an ML-DSA-44 key pair with `{"kty": "AKP", "alg": "ML-DSA-44"}` or `ckms pqc keys create -a ml-dsa-44`, and sign again whatever they signed.
+
 #### COSMIAN-2026-092 — `ckms` wrote outputs in place: symbolic links followed, partial plaintext left by a failed decryption
 
 | Field      | Value |
@@ -214,7 +250,7 @@ We take the security of Cosmian KMS seriously. If you discover a security vulner
 | Severity   | Low |
 | Published  | Pending |
 | Affected   | 5.28.0, 5.29.0, 5.30.0, 5.31.0 |
-| Fixed in   | Unreleased ([PR #1596](https://github.com/Cosmian/kms/pull/1596)) |
+| Fixed in   | 5.32.0 ([PR #1596](https://github.com/Cosmian/kms/pull/1596)) |
 | Found by   | Self-review of PR #1596, December 2026 |
 | References | [#1364](https://github.com/Cosmian/kms/issues/1364), [Branch changelog](CHANGELOG/feat_multiple-intermediate-cas-per-kms-1364.md) |
 
@@ -2147,10 +2183,12 @@ This is a separate code path from COSMIAN-2026-009 (Google CSE `original_kacls_u
 
 | ID                  | Severity | Affected                                                                | Fixed in | Title                                                                                               |
 | ------------------- | -------- | ----------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------- |
+| COSMIAN-2026-094    | Low | from 4.17.0 before 5.32.0 | 5.32.0 | A failed signature or certificate verification left errors on the OpenSSL error queue |
+| COSMIAN-2026-093    | Low | from 5.23.0 before 5.32.0 | 5.32.0 | JOSE `MLDSA44` keys were Ed25519 keys and `alg` was not bound to the signing key |
 | COSMIAN-2026-092    | Low | before 5.32.0 | 5.32.0 | `ckms` wrote outputs in place: symbolic links followed, partial plaintext left by a failed decryption |
 | COSMIAN-2026-090    | Moderate | from 5.30.0 before 5.32.0 | 5.32.0 | Same UID created concurrently in two PostgreSQL multi-region regions kept different key material |
 | COSMIAN-2026-089    | Moderate | from 5.27.0 before 5.32.0 | 5.32.0 | CRL Number could decrease when several nodes or regions generated CRLs |
-| COSMIAN-2026-088    | Low | 5.28.0, 5.29.0, 5.30.0, 5.31.0 | Unreleased (PR #1596) | Vault PKI `sign-intermediate` checked a different PEM block than the CSR it signed |
+| COSMIAN-2026-088    | Low | 5.28.0, 5.29.0, 5.30.0, 5.31.0 | 5.32.0 | Vault PKI `sign-intermediate` checked a different PEM block than the CSR it signed |
 | COSMIAN-2026-087    | Moderate | from 5.30.0 before 5.31.0 | 5.31.0 | Windows installer upgrade backup of the configuration and data was readable by local users |
 | COSMIAN-2026-086    | Moderate | before 5.31.0 | 5.31.0 | Object tags could be edited by users holding only a Get grant, and reserved system tags set through several operations |
 | COSMIAN-2026-085    | High | from 5.0.0 before 5.30.0 | 5.30.0 | Windows server installer ran a LocalSystem service from a user-writable directory |

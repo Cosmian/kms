@@ -24,7 +24,7 @@ pub enum AtomicOperation {
     /// `domain` is the OPA domain stamped on the new row (`""` = none), so domain-scoped
     /// authorization rules also match objects created in a batch.
     Create((String, UserId, Object, Attributes, HashSet<String>, String)),
-    /// Upsert (uid, object, attributes, tags, state, domain) - the state be updated.
+    /// Upsert (uid, object, attributes, tags, state, domain) - the state is updated.
     /// `domain` is stamped only when the upsert inserts a new row; an existing object keeps
     /// its stored domain, so an upsert can never move an object to another domain.
     Upsert(
@@ -131,7 +131,8 @@ pub struct FindOptions {
 
 impl FindOptions {
     /// Apply these options to rows already fetched, for stores that cannot push
-    /// them into their own query. `requested_state` overrides `destroyed`.
+    /// them into their own query. `requested_state` overrides `destroyed`. With a `limit`,
+    /// the newest rows (by Initial Date, then UID) are kept.
     pub fn apply(
         &self,
         requested_state: Option<State>,
@@ -149,6 +150,13 @@ impl FindOptions {
             }
         }
         if let Some(limit) = self.limit {
+            // Keep the newest rows, as the SQL stores do (KMIP 2.1 §6.1.28 Locate order): the
+            // fetched rows come in no particular order, and Locate pages on top of this limit.
+            rows.sort_by(|a, b| {
+                b.2.initial_date
+                    .cmp(&a.2.initial_date)
+                    .then_with(|| a.0.cmp(&b.0))
+            });
             rows.truncate(limit);
         }
     }
@@ -262,7 +270,8 @@ pub trait ObjectsStore {
     ///
     /// The default implementation applies `options` after [`Self::find`] has
     /// returned every match; SQL stores override it to filter and limit in the
-    /// query itself.
+    /// query itself. It cannot evaluate `options.date_ranges` and returns no row
+    /// when any is set.
     async fn find_with_options(
         &self,
         researched_attributes: Option<&Attributes>,
@@ -272,6 +281,10 @@ pub trait ObjectsStore {
         vendor_id: &str,
         options: &FindOptions,
     ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
+        // `apply()` cannot filter on dates: answering anyway would return rows outside the range
+        if !options.date_ranges.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut rows = self
             .find(
                 researched_attributes,
@@ -569,7 +582,8 @@ pub trait ObjectsStore {
     ///
     /// The default implementation applies `options` after [`Self::find_all`]
     /// has returned every match; SQL stores override it to filter and limit in
-    /// the query itself.
+    /// the query itself. It cannot evaluate `options.date_ranges` and returns no
+    /// row when any is set.
     async fn find_all_with_options(
         &self,
         researched_attributes: Option<&Attributes>,
@@ -577,6 +591,9 @@ pub trait ObjectsStore {
         vendor_id: &str,
         options: &FindOptions,
     ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
+        if !options.date_ranges.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut rows = self
             .find_all(researched_attributes, state, vendor_id)
             .await?;
@@ -680,4 +697,36 @@ pub fn extract_serial_hex_from_object(object: &Object) -> Option<String> {
     let serial = x509.serial_number();
     let bn = serial.to_bn().ok()?;
     Some(bn.to_hex_str().ok()?.to_ascii_uppercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use time::macros::datetime;
+
+    use super::*;
+
+    fn row(uid: &str, initial_date: OffsetDateTime) -> (String, State, Attributes) {
+        let attributes = Attributes {
+            initial_date: Some(initial_date),
+            ..Attributes::default()
+        };
+        (uid.to_owned(), State::Active, attributes)
+    }
+
+    #[test]
+    fn apply_limit_keeps_the_newest_rows() {
+        let options = FindOptions {
+            limit: Some(2),
+            ..FindOptions::default()
+        };
+        let mut rows = vec![
+            row("old", datetime!(2026-01-01 0:00 UTC)),
+            row("new-b", datetime!(2026-03-01 0:00 UTC)),
+            row("mid", datetime!(2026-02-01 0:00 UTC)),
+            row("new-a", datetime!(2026-03-01 0:00 UTC)),
+        ];
+        options.apply(None, &mut rows);
+        let uids: Vec<&str> = rows.iter().map(|(uid, ..)| uid.as_str()).collect();
+        assert_eq!(uids, ["new-a", "new-b"]);
+    }
 }

@@ -39,6 +39,15 @@ along with any relevant result data or error messages.
 - An unimplemented operation fails only its own item with `Operation_Not_Supported`.
 - A message-level error fails every item with that reason.
 - The ID Placeholder lives for one message. A failed Check empties it.
+- In KMIP 2.x, a `Data` field may reference the Data output of an earlier item instead of carrying bytes. A Data
+  Enumeration (`Decrypt`, `Encrypt`, `Hash`, `MAC`, `RNGRetrieve`, `Sign`, `SignatureVerify`) designates the most
+  recent output of that operation (MAC Data for `MAC`, Signature Data for `Sign`). An Integer designates the nth
+  output of the message, counted from 0; a negative value counts back from the current item.
+- Outputs of Ephemeral items count, although they are not returned. A Data reference that designates nothing, or one
+  on an operation without a `Data` field, fails its item with `Invalid_Field`. Outputs are kept only up to the last
+  item holding a reference, and they count against the 64 MiB multi-item response cap.
+- A Data reference on a bare operation (no Request Message) returns `Invalid_Field`. KMIP 1.x has no Data reference: an
+  Enumeration or Integer `Data` returns `Invalid_Message`.
 - The Client Correlation Value is echoed in the response header.
 
 ![Batch processing: validate the message, run the items in order, answer once](diagrams/messages_batch.svg)

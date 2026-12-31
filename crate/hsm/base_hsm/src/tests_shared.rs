@@ -1952,6 +1952,66 @@ pub fn eddsa_sign_all_curves(slot: &Arc<SlotManager>) -> HResult<()> {
     Ok(())
 }
 
+/// HSS/LMS key pair generated and kept in the HSM (`CKM_HSS_KEY_PAIR_GEN`, `CKM_HSS`, issue
+/// #1890): the private key is sensitive and cannot be exported, each signature verifies with the
+/// public key and consumes one of the `CKA_HSS_KEYS_REMAINING` one-time keys. Skipped on tokens
+/// without PKCS#11 3.1 HSS support.
+#[cfg(feature = "non-fips")]
+pub fn hss_sign_verify(slot: &Arc<SlotManager>) -> HResult<()> {
+    use cosmian_kms_interfaces::HssParameters;
+
+    log_init(None);
+    if !slot
+        .get_supported_mechanisms()?
+        .contains(&pkcs11_sys::CKM_HSS_KEY_PAIR_GEN)
+    {
+        warn!("CKM_HSS_KEY_PAIR_GEN not supported by the HSM, skipping HSS/LMS");
+        return Ok(());
+    }
+    let session = slot.open_session(true)?;
+    let parameters: HssParameters = "LMS_SHA256_M32_H5/LMOTS_SHA256_N32_W8"
+        .parse()
+        .map_err(|e| HError::Default(format!("{e}")))?;
+    let sk_id = test_object_id();
+    let pk_id = sk_id.clone() + "_pk";
+    let (sk, pk) =
+        session.generate_hss_key_pair(sk_id.as_bytes(), pk_id.as_bytes(), &parameters, None)?;
+
+    let remaining = |handle| -> HResult<Option<u64>> {
+        Ok(session
+            .get_key_metadata(handle)?
+            .and_then(|meta| meta.hss)
+            .and_then(|state| state.keys_remaining))
+    };
+    let meta = session
+        .get_key_metadata(sk)?
+        .expect("HSS private key metadata");
+    assert_eq!(meta.key_type, KeyType::HssPrivateKey);
+    assert!(meta.sensitive, "an HSS private key must be sensitive");
+    assert_eq!(meta.hss.map(|state| state.parameters), Some(parameters));
+    let before = remaining(sk)?;
+    assert!(matches!(session.export_key(sk), Err(HError::Sensitive(_))));
+    let exported = session.export_key(pk)?.expect("HSS public key");
+    match exported.key_material() {
+        KeyMaterial::HssPublicKey(value) => assert_eq!(value.len(), 28 + 32),
+        other => panic!("expected an HSS public key, got {other:?}"),
+    }
+
+    let data = b"test data for HSS/LMS signing";
+    let signature = session.sign(sk, HsmSigningAlgorithm::Hss, data)?;
+    assert!(session.verify(pk, HsmSigningAlgorithm::Hss, data, &signature)?);
+    assert!(!session.verify(pk, HsmSigningAlgorithm::Hss, b"tampered", &signature)?);
+    if let Some(before) = before {
+        assert_eq!(
+            remaining(sk)?,
+            Some(before - 1),
+            "a signature consumes one key"
+        );
+    }
+    info!("Successfully signed and verified HSS/LMS");
+    Ok(())
+}
+
 /// Verify a raw `EdDSA` signature (no digest, no DER wrapping) against `data` using the given
 /// OpenSSL Ed25519/Ed448 public key.
 fn verify_eddsa_signature(

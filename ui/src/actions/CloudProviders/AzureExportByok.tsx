@@ -68,7 +68,7 @@ const ExportAzureBYOKForm: React.FC = () => {
             const keyAttrsStr = await sendKmipRequest(get_attributes_ttlv_request_with_options(values.wrappedKeyId, false), serverUrl);
             const keyState = (await parse_get_attributes_ttlv_response(keyAttrsStr, ["state"])).get("state");
             if (keyState !== "Active") {
-                return t("azureExportByok.keyNotActive", { id: values.wrappedKeyId, state: keyState ?? "unknown" });
+                return t("azureExportByok.keyNotActive", { id: values.wrappedKeyId, state: keyState ?? t("common:unknown") });
             }
 
             // Step 2: Export the wrapped key using the KEK

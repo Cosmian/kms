@@ -8,6 +8,7 @@ set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 source "${SCRIPT_DIR}/../../common.sh"
+source "${SCRIPT_DIR}/../../../lib/kms_build.sh"
 REPO_ROOT=$(get_repo_root "$SCRIPT_DIR")
 
 init_build_env "$@"
@@ -22,16 +23,13 @@ for candidate in python3 python3.13 python3.12 python3.11 python3.10; do
     break
   fi
 done
-[ -n "$PYTHON" ] || {
-  print_error "Python >= 3.10 is required (set WITH_PYTHON=1 for nix-shell)."
-  exit 1
-}
+[ -n "$PYTHON" ] || print_error "Python >= 3.10 is required (set WITH_PYTHON=1 for nix-shell)."
 
-WORK_DIR=$(mktemp -d /tmp/python-client-XXXXXX)
-trap 'rm -rf "${WORK_DIR}"' EXIT
+WORK_DIR=$(mktemp -d -t python-client-XXXXXX)
+trap 'rm -rf -- "${WORK_DIR:?}"' EXIT
 
 print_status "Building the KMS server (${VARIANT})…"
-(cd "${REPO_ROOT}" && cargo build --bin cosmian_kms "${FEATURES_FLAG[@]+"${FEATURES_FLAG[@]}"}")
+(cd "${REPO_ROOT}" && kms_build_server)
 
 print_status "Installing maturin and pytest (hash-locked)…"
 "${PYTHON}" -m venv "${WORK_DIR}/venv"
@@ -52,7 +50,7 @@ KMS_WRAPPER="${WORK_DIR}/cosmian_kms"
   for var in LD_PRELOAD LD_LIBRARY_PATH OPENSSL_CONF OPENSSL_MODULES; do
     if [ -n "${!var:-}" ]; then printf 'export %s=%q\n' "$var" "${!var}"; fi
   done
-  printf 'exec %q "$@"\n' "${CARGO_TARGET_DIR:-${REPO_ROOT}/target}/debug/cosmian_kms"
+  printf 'exec %q "$@"\n' "$(cd "${REPO_ROOT}" && get_kms_bin)"
 } >"${KMS_WRAPPER}"
 chmod +x "${KMS_WRAPPER}"
 

@@ -28,6 +28,7 @@ nav:
               - Algorithms supported by each HSM model: hsm_support/algorithm_support.md
               - PKCS#11 v2.40 and v3.0 compatibility: hsm_support/hsm_pkcs11_compatibility.md
               - Connecting several HSMs: hsm_support/multi_hsm.md
+              - Reloading the HSM configuration without a restart: hsm_support/hsm_config_reload.md
           - Keys stored in the HSM:
               - Overview: hsm_support/hsm_operations.md
               - Who can manage and use HSM keys: hsm_support/hsm_authorization.md
@@ -36,6 +37,7 @@ nav:
               - AES-GCM IVs with HSM keys: hsm_support/hsm_aes_gcm_iv.md
               - Running HSM AES keys in the KMS: hsm_support/hsm_transport_key.md
               - Deriving and distributing keys between HSMs: hsm_support/hsm_key_derivation_distribution.md
+              - Signing with HSS/LMS keys kept in an HSM: hsm_support/hsm_hss_lms_signing.md
               - Rotating HSM keys:
                   - Overview: kmip_support/key_rotation/hsm.md
                   - How to rotate HSM keys: kmip_support/key_rotation/hsm_keysets_how_to.md
@@ -61,12 +63,12 @@ nav:
           - Operations:
               - Operations: kmip_support/operations.md
               - Activate: kmip_support/_activate.md
+              - Archive and Recover: kmip_support/_archive.md
               - Attributes:
                   - Get: kmip_support/attributes/_get_attributes.md
                   - Set: kmip_support/attributes/_set_attributes.md
                   - Modify: kmip_support/attributes/_modify_attribute.md
                   - Delete: kmip_support/attributes/_delete_attributes.md
-              - Archive and Recover: kmip_support/_archive.md
               - Certify: kmip_support/_certify.md
               - Create: kmip_support/_create.md
               - Create Key Pair: kmip_support/_create_key_pair.md
@@ -211,7 +213,7 @@ nav:
           - High availability and deployment profiles: installation/high_availability_mode.md
           - HAProxy and Keepalived: installation/haproxy_keepalived.md
           - Cluster coordination: installation/cluster_coordination.md
-          - Back up and restore: installation/backup_restore.md
+      - Back up and restore: installation/backup_restore.md
       - Upgrading:
           - Overview: installation/upgrading/index.md
           - Upgrading with cosmian_kms upgrade: installation/upgrading/automatic_upgrade.md
@@ -271,6 +273,7 @@ nav:
           - Audit events reference: configuration/audit-events.md
           - CEF export format: configuration/cef-export.md
           - SIEM integration: configuration/siems.md
+          - Event notifications: configuration/event-notifications.md
   - Troubleshooting & support:
       - Support bundle: troubleshooting/support_bundle.md
   - CLI & Web UI:
@@ -317,6 +320,7 @@ nav:
       - Trustway Crypt2Pay HSM:
           - Overview: benchmarks/crypt2pay_hsms.md
           - HSM-Delegated Crypto: benchmarks/ckms_bench_hsm_delegated_crypt2pay/report.md
+      - Same-machine A/B: benchmarks/ab_benchmark.md
       - CPU Scaling & Flamegraphs: benchmarks/cpu_scaling.md
       - Locate Custom Attributes Index: benchmarks/locate_attribute_index.md
       - p11perftest Commands: benchmarks/p11perftest.md

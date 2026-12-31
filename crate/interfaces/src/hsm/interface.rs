@@ -2,7 +2,7 @@
 //! This module defines the interface that an HSM must implement to be used as an object store and
 //! a crypto oracle.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
 use cosmian_kmip::kmip_2_1::{
@@ -44,6 +44,23 @@ pub enum HsmKeypairAlgorithm {
     /// X25519 (`CKM_EC_MONTGOMERY_KEY_PAIR_GEN`) for ECDH key agreement.
     #[cfg(feature = "non-fips")]
     X25519,
+    /// HSS/LMS (`CKM_HSS_KEY_PAIR_GEN`, PKCS#11 3.1) with this parameter set, for stateful
+    /// hash-based signing. The private key is always sensitive and never extractable.
+    #[cfg(feature = "non-fips")]
+    Hss(cosmian_kmip::kmip_2_1::extra::hss::HssParameters),
+}
+
+impl HsmKeypairAlgorithm {
+    /// Whether the private key is created sensitive whatever the request says: a stateful
+    /// HSS/LMS key must never leave the HSM (one-time keys could otherwise be reused).
+    #[must_use]
+    pub const fn is_always_sensitive(&self) -> bool {
+        match self {
+            #[cfg(feature = "non-fips")]
+            Self::Hss(_) => true,
+            _ => false,
+        }
+    }
 }
 
 /// Elliptic curves supported for HSM-delegated key generation and signing.
@@ -245,6 +262,9 @@ pub enum KeyMaterial {
     RsaPublicKey(RsaPublicKeyMaterial),
     EcPrivateKey(EcPrivateKeyMaterial),
     EcPublicKey(EcPublicKeyMaterial),
+    /// HSS/LMS public key, RFC 8554 §6.1 encoding (`CKA_VALUE`).
+    #[cfg(feature = "non-fips")]
+    HssPublicKey(Vec<u8>),
 }
 
 /// Prints the variant and sizes only: the `AesKey` bytes must never reach the logs.
@@ -259,6 +279,11 @@ impl std::fmt::Debug for KeyMaterial {
             Self::RsaPublicKey(key) => f.debug_tuple("RsaPublicKey").field(key).finish(),
             Self::EcPrivateKey(key) => f.debug_tuple("EcPrivateKey").field(key).finish(),
             Self::EcPublicKey(key) => f.debug_tuple("EcPublicKey").field(key).finish(),
+            #[cfg(feature = "non-fips")]
+            Self::HssPublicKey(key) => f
+                .debug_tuple("HssPublicKey")
+                .field(&format_args!("<{} bytes>", key.len()))
+                .finish(),
         }
     }
 }
@@ -307,6 +332,14 @@ pub struct HsmKeyPairIds<'a> {
     pub public: &'a [u8],
 }
 
+/// Outcome of a successful [`HSM::reconfigure_slots`].
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SlotReconfiguration {
+    /// Slots whose new PIN could not be checked: another session of the process kept the token
+    /// logged in (PKCS#11 login is application-wide), so the token did not verify it.
+    pub pin_not_verified: Vec<usize>,
+}
+
 /// HSM trait
 /// This trait defines the operations that can be performed on an HSM.
 /// The HSM is assumed to be a PKCS#11 compliant device.
@@ -317,6 +350,23 @@ pub trait HSM: Send + Sync {
     /// This function retrieves the identifiers of all slots that the HSM
     /// has been initialized with.
     async fn get_available_slot_list(&self) -> InterfaceResult<Vec<usize>>;
+
+    /// Replace the slots of this HSM instance at runtime, without reloading its PKCS#11 library.
+    ///
+    /// `slot_passwords` is the complete new slot → PIN map, as given at instantiation: slots
+    /// absent from it are removed, new ones added, and slots whose PIN changed are logged in
+    /// again. Running operations of the affected slots finish first. On error the slots keep
+    /// their previous configuration.
+    ///
+    /// The default implementation refuses: the backend cannot be reconfigured at runtime.
+    async fn reconfigure_slots(
+        &self,
+        _slot_passwords: &HashMap<usize, Option<String>>,
+    ) -> InterfaceResult<SlotReconfiguration> {
+        Err(InterfaceError::NotSupported(
+            "this HSM cannot be reconfigured at runtime: restart the server".to_owned(),
+        ))
+    }
 
     /// Check that the HSM answers for a given slot (no session is opened).
     ///

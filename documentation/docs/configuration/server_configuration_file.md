@@ -574,6 +574,10 @@ aws_xks_enable = false
 # provider) that post JSON to `/kmip` and cannot decode these names.
 # `/kmip/2_1` and binary TTLV responses are not affected.
 json_spec_names = true
+# UID of the CA certificate that signs a PKCS#10 request sent to Certify without issuer link.
+# The requester needs the `certify` right on it and on its private key. Unset (default):
+# such requests are refused.
+# certify_default_ca_uid = "default-ca"
 
 [kmip.allowlists]
 
@@ -699,7 +703,7 @@ crypto_officer_require_ceremony = false
 # Generate with: `openssl rand -hex 32`
 # ceremony_secret = ""
 
-# UID of a KMS symmetric key to use as the ceremony record sealing key (ADP-26).
+# UID of a KMS symmetric key to use as the ceremony record sealing key.
 #
 # When set, the key material is read once at startup from the KMS object store (a direct
 # database read that bypasses KMIP authorization) and used in place of `ceremony_secret`.
@@ -714,14 +718,14 @@ crypto_officer_require_ceremony = false
 # ```bash
 # # 1. Start server with require_ceremony = false
 # # 2. Create the sealing key:
-# ckms sym keys create --id ceremony-seal-2026 --number-of-bits 256
+# ckms sym keys create --number-of-bits 256 ceremony-seal-2026
 # # 3. Set ceremony_key_id = "ceremony-seal-2026" in kms.toml
 # # 4. Enable require_ceremony = true and restart
 # ```
 #
 # If both `ceremony_secret` and `ceremony_key_id` are set, `ceremony_key_id` takes precedence.
 #
-# **Status**: implemented. The key is loaded once at startup (the log line
+# The key is loaded once at startup (the log line
 # `ceremony sealing key loaded from object store` confirms it): restart the server after
 # changing the referenced key or the setting.
 # ceremony_key_id = ""
@@ -739,7 +743,7 @@ crypto_officer_require_ceremony = false
 #
 # Generate a suitable key before enabling ceremony mode:
 # ```bash
-# ckms sym keys create --id ceremony-wrap-2026 --number-of-bits 256
+# ckms sym keys create --number-of-bits 256 ceremony-wrap-2026
 # ```
 #
 # Rotate by creating a new key, updating this value, and re-running the ceremony
@@ -790,6 +794,31 @@ crl_refresh_check_hours = 1
 #
 # Default: 24 (regenerate 24 hours before expiry).
 crl_refresh_overlap_hours = 24
+
+# How often (in minutes) the background CRL scheduler checks, between two
+# `crl_refresh_check_hours` runs, that every stored CRL lists exactly the
+# certificates revoked in the database, and regenerates one that does not.
+#
+# This bounds how long a CRL can miss a revocation that reached this node by
+# replication: a revocation served by a follower region, or a CRL published by a
+# leader that restarted before its database caught up. Each check reads the
+# revoked certificates of every issuer that has a stored CRL.
+#
+# When non-zero, the scheduler also skips its run at startup: its first run
+# comes one check period later, so that a node does not regenerate CRLs from a
+# database that has not caught up with replication yet. A value above
+# `crl_refresh_check_hours` is capped at it.
+#
+# 0 disables both: the scheduler then runs at startup and every
+# `crl_refresh_check_hours` only.
+# Has no effect when the scheduler itself is disabled (see
+# `crl_refresh_check_hours`) or on a `follower` region.
+#
+# Valid range: 0–1440 when set via the CLI flag.
+# Default when unset: 5 in a multi-region deployment (`region_role = "follower"`
+# or `region_id` set), 0 otherwise, so a single-region server keeps its
+# startup run and hourly schedule.
+# crl_revocation_check_minutes = 5
 
 
 [ocsp]
@@ -1002,7 +1031,9 @@ max_backlog = 0
 [audit.file]
 
 [opa]
-# OPA evaluation mode: `"disabled"` (default; OPA is not consulted), `"exclusive"` (OPA only) or `"enforcing"` (OPA is authoritative: an OPA allow is sufficient, with no ownership or DB grant check, and an OPA denial, error or timeout is final). In `"enforcing"` mode the KMS permission logic still applies to native Crypto Officers (and the candidates listed in `crypto_officer.users`) on non-HSM objects, who skip OPA, and to HSM-backed objects, which must also pass it after OPA allows. `"exclusive"` and `"enforcing"` require `--opa-url`
+# OPA sidecar base URL (`http://` or `https://`). Requires `--opa-mode exclusive` or `--opa-mode enforcing`: a URL combined with the default `disabled` mode is refused at startup. The KMS has no OPA-specific authentication (no bearer token, no client certificate) and trusts the answers it gets, so keep OPA on the loopback interface or a trusted private network, or reach it through a TLS-terminating proxy that authenticates callers. Example: `http://localhost:8181`
+# opa_url = "http://localhost:8181"
+# OPA evaluation mode: `"disabled"` (default; OPA is not consulted), `"exclusive"` (OPA only) or `"enforcing"` (OPA is authoritative: an OPA allow is sufficient, with no ownership or DB grant check, and an OPA denial, error or timeout is final). In `"enforcing"` mode the KMS permission logic still applies to native Crypto Officers (and the candidates listed in `[roles] crypto_officer_users`) on non-HSM objects, who skip OPA, and to HSM-backed objects, which must also pass it after OPA allows. `"exclusive"` and `"enforcing"` require `--opa-url`
 opa_mode = "disabled"
 
 [audit.postgres]
@@ -1023,6 +1054,32 @@ every_events = 1000
 every_seconds = 300
 # RFC 3161 time-stamping authority (http:// or https://, no credentials in the URL).
 # tsa_url = "https://tsa.example.com/tsr"
+
+[events]
+# Push key lifecycle events (created, activated, rotated, revoked, destroyed, expiring) as
+# CloudEvents 1.0 JSON to HTTPS webhooks. Subscriptions are managed by Crypto Officers
+# (`ckms events ...`); `webhook_urls` below receive every event.
+enabled = false
+# Hex-encoded secret (at least 32 bytes) the per-webhook HMAC-SHA256 signing keys derive from.
+# Required when `enabled = true`; prefer the KMS_EVENTS_SIGNING_SECRET environment variable.
+# signing_secret = "<64+ hex characters>"
+# Webhooks that receive every event.
+webhook_urls = []
+# Allow http:// and private, loopback or link-local webhook targets (testing only).
+allow_insecure_targets = false
+# Delivery attempts per event and webhook; the delay doubles between attempts.
+max_attempts = 5
+# Delay before the first retry (milliseconds).
+retry_initial_delay_ms = 1000
+# Timeout of one delivery attempt (seconds).
+request_timeout_seconds = 10
+# Days a dead letter (event that could not be delivered) is kept.
+dead_letter_retention_days = 30
+# Warn this many days before an active certificate expires: one `expiring` event per
+# certificate and threshold (see `GET /certificates` to list them).
+certificate_expiry_warning_days = [30, 7, 1]
+# Hours between two certificate expiry scans; 0 disables the scan.
+certificate_expiry_scan_hours = 24
 ```
 
 ---

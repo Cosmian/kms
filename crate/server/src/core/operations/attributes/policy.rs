@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 
 use cosmian_kms_interfaces::{HSM_ACTIVATION_CLOCK_SKEW, ObjectWithMetadata};
+#[cfg(feature = "non-fips")]
+use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CryptographicAlgorithm;
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{ErrorReason, State},
     kmip_2_1::{
@@ -51,8 +53,7 @@ pub(crate) fn read_only_error(operation: KmipOperation) -> KmsError {
 pub(crate) fn key_material_algorithm(
     object: &Object,
     attributes: &Attributes,
-) -> Option<cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CryptographicAlgorithm>
-{
+) -> Option<CryptographicAlgorithm> {
     object
         .key_block()
         .ok()
@@ -66,8 +67,6 @@ pub(crate) fn chacha20_iv_length_pin(
     object: &Object,
     attributes: &Attributes,
 ) -> (bool, Option<i32>) {
-    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::CryptographicAlgorithm;
-
     (
         key_material_algorithm(object, attributes) == Some(CryptographicAlgorithm::ChaCha20),
         attributes
@@ -249,7 +248,42 @@ pub(crate) fn single_valued(message: &str) -> KmsError {
     KmsError::Kmip21Error(ErrorReason::Attribute_Single_Valued, message.to_owned())
 }
 
-/// Whether a custom attribute is server-owned: KMIP 1.x `y-` names (KMIP 2.1 §4.46), Vendor
+/// Set Attribute on a multi-instance attribute (KMIP 2.1 §6.1.51): creates the first instance or
+/// replaces the only one; several instances are `Multi_Valued_Attribute`.
+pub(crate) fn set_single_instance<T>(
+    instances: &mut Option<Vec<T>>,
+    value: T,
+    attribute: &str,
+) -> KResult<()> {
+    let instances = instances.get_or_insert_with(Vec::new);
+    match instances.as_mut_slice() {
+        [] => instances.push(value),
+        [only] => *only = value,
+        _ => {
+            return Err(KmsError::Kmip21Error(
+                ErrorReason::Multi_Valued_Attribute,
+                format!(
+                    "SetAttribute: {attribute} has several instances; use ModifyAttribute with a \
+                     Current Attribute or DeleteAttribute"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Delete Attribute with a Current Attribute on a multi-instance attribute (KMIP 2.1 §6.1.13):
+/// removes the matching instances; the attribute is absent once the last one goes.
+pub(crate) fn remove_instances<T: PartialEq>(instances: &mut Option<Vec<T>>, value: &T) {
+    if let Some(list) = instances {
+        list.retain(|v| v != value);
+        if list.is_empty() {
+            *instances = None;
+        }
+    }
+}
+
+/// Whether a custom attribute is server-owned: KMIP 1.x `y-` names (KMIP 1.4 §3.39), Vendor
 /// Identification `y` (KMIP 2.1 §4.60: server-created, never client-written), the Cosmian
 /// split-key bookkeeping that `JoinSplitKey` trusts, and the HSM key distribution markers (see
 /// [`is_hsm_distribution_attribute`]). The ceremony marker

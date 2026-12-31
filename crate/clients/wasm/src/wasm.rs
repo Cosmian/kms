@@ -48,7 +48,7 @@ use cosmian_kms_client_utils::{
         },
         kmip_2_1::{
             KmipOperation,
-            extra::tagging::VENDOR_ID_COSMIAN,
+            extra::{hss::HssParameters, tagging::VENDOR_ID_COSMIAN},
             kmip_attributes::{Attribute, Attributes},
             kmip_data_structures::{DerivationParameters, KeyMaterial, KeyValue},
             kmip_objects::{
@@ -74,12 +74,12 @@ use cosmian_kms_client_utils::{
             },
             requests::{
                 EcKeyUsage, PgpKeyCreateCommon, build_revoke_key_request,
-                create_ec_key_pair_request, create_pqc_key_pair_request,
-                create_rsa_key_pair_request, create_secret_data_kmip_object,
-                create_symmetric_key_kmip_object, decrypt_request, encrypt_request,
-                get_ec_private_key_request, get_ec_public_key_request, get_rsa_private_key_request,
-                get_rsa_public_key_request, import_object_request, pgp_key_create_request,
-                secret_data_create_request, symmetric_key_create_request,
+                create_ec_key_pair_request, create_hss_lms_key_pair_request,
+                create_pqc_key_pair_request, create_rsa_key_pair_request,
+                create_secret_data_kmip_object, create_symmetric_key_kmip_object, decrypt_request,
+                encrypt_request, get_ec_private_key_request, get_ec_public_key_request,
+                get_rsa_private_key_request, get_rsa_public_key_request, import_object_request,
+                pgp_key_create_request, secret_data_create_request, symmetric_key_create_request,
             },
         },
         ttlv::{TTLV, from_ttlv, to_ttlv},
@@ -779,6 +779,12 @@ pub struct LocateTtlvRequestOptions {
     /// Date ranges, as `NAME=START..END` with Unix seconds bounds.
     #[serde(default, deserialize_with = "undefined_as_default")]
     pub date_ranges: Vec<String>,
+    /// KMIP `MaximumItems`: largest number of identifiers to return.
+    #[serde(default, deserialize_with = "lenient_option_number")]
+    pub maximum_items: Option<i32>,
+    /// KMIP `OffsetItems`: number of matching objects to skip.
+    #[serde(default, deserialize_with = "lenient_option_number")]
+    pub offset_items: Option<i32>,
 }
 
 #[wasm_bindgen]
@@ -794,6 +800,8 @@ pub fn locate_ttlv_request(options: JsValue) -> Result<JsValue, JsValue> {
         certificate_id,
         vendor_attributes,
         date_ranges,
+        maximum_items,
+        offset_items,
     } = serde_wasm_bindgen::from_value(options)
         .map_err(|e| JsValue::from_str(&format!("Invalid options: {e}")))?;
     let vendor_attributes = vendor_attributes
@@ -843,6 +851,8 @@ pub fn locate_ttlv_request(options: JsValue) -> Result<JsValue, JsValue> {
             object_type,
             vendor_attributes,
             date_ranges,
+            maximum_items,
+            offset_items,
         },
         &ObjectLinkIds {
             certificate_id,
@@ -1160,6 +1170,45 @@ const NON_FIPS_PQC_HYBRID_KEMS: &[(&str, &str)] = &[
 #[cfg(not(feature = "non-fips"))]
 const NON_FIPS_PQC_HYBRID_KEMS: &[(&str, &str)] = &[];
 
+/// HSS/LMS key pairs are created on an HSM, in non-FIPS builds only.
+#[cfg(feature = "non-fips")]
+const NON_FIPS_PQC_HSS: &[(&str, &str)] = &[("hss-lms", "HSS/LMS (HSM only)")];
+
+#[cfg(not(feature = "non-fips"))]
+const NON_FIPS_PQC_HSS: &[(&str, &str)] = &[];
+
+/// Build a `CreateKeyPair` request for an HSS/LMS key pair generated on an HSM.
+/// `private_key_id` is the HSM id `hsm::[<model>::]<slot>::<key id>`; `hss_parameters` lists the
+/// levels, e.g. `LMS_SHA256_M32_H10/LMOTS_SHA256_N32_W4,LMS_SHA256_M32_H5/LMOTS_SHA256_N32_W8`.
+/// Exported by every build so the UI type-checks; FIPS servers refuse `HSS_LMS`.
+#[wasm_bindgen]
+pub fn create_hss_lms_key_pair_ttlv_request(
+    private_key_id: String,
+    hss_parameters: &str,
+    tags: Vec<String>,
+    options: JsValue,
+) -> Result<JsValue, JsValue> {
+    let CreateOptions {
+        activation_date,
+        deactivation_date,
+        wrap_key_id,
+        vendor_attributes,
+    } = parse_create_options(options)?;
+    reject_wrap_key_id(wrap_key_id.as_deref())?;
+    let parameters =
+        HssParameters::from_str(hss_parameters).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let mut request = create_hss_lms_key_pair_request(
+        &get_vendor_id(),
+        UniqueIdentifier::TextString(private_key_id),
+        tags,
+        &parameters,
+    )
+    .map_err(|e| JsValue::from_str(&format!("HSS/LMS key pair creation failed: {e}")))?;
+    apply_key_pair_validity_dates(&mut request, activation_date, deactivation_date)?;
+    apply_key_pair_vendor_attributes(&mut request, &vendor_attributes)?;
+    to_wasm_ttlv(&request)
+}
+
 /// Returns the list of PQC algorithms available.
 #[wasm_bindgen]
 pub fn get_pqc_algorithms() -> Result<JsValue, JsValue> {
@@ -1189,6 +1238,7 @@ pub fn get_pqc_algorithms() -> Result<JsValue, JsValue> {
             ("slh-dsa-shake-256f", "SLH-DSA-SHAKE-256f"),
         ],
         NON_FIPS_PQC_HYBRID_KEMS,
+        NON_FIPS_PQC_HSS,
     ]);
     serde_wasm_bindgen::to_value(&algorithms).map_err(|e| JsValue::from(e.to_string()))
 }
@@ -1698,9 +1748,7 @@ pub fn create_fpe_key_ttlv_request(
     if !all_tags.iter().any(|tag| tag == "fpe-ff1") {
         all_tags.push("fpe-ff1".to_owned());
     }
-    let key_id = key_id
-        .filter(|s| !s.is_empty())
-        .map(UniqueIdentifier::TextString);
+    let key_id = none_if_empty(key_id).map(UniqueIdentifier::TextString);
     let mut request = symmetric_key_create_request(
         vendor_id,
         key_id,

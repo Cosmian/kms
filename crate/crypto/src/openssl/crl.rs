@@ -16,7 +16,7 @@ use openssl::{
 };
 use time::OffsetDateTime;
 
-use super::{oid::asn1_object, x509_signing_digest};
+use super::{ffi::ffi_error, oid::asn1_object, x509_signing_digest};
 use crate::error::CryptoError;
 
 /// RFC 5280 §5.3.1 `CRLReason` values.
@@ -94,60 +94,46 @@ pub fn build_crl(
     unsafe {
         let crl = openssl_sys::X509_CRL_new();
         if crl.is_null() {
-            return Err(CryptoError::Default("X509_CRL_new failed".to_owned()));
+            return Err(ffi_error("X509_CRL_new failed"));
         }
         let crl_guard = CrlGuard(crl);
 
         // Set version to v2 (integer value 1)
         if openssl_sys::X509_CRL_set_version(crl, 1) != 1 {
-            return Err(CryptoError::Default(
-                "X509_CRL_set_version failed".to_owned(),
-            ));
+            return Err(ffi_error("X509_CRL_set_version failed"));
         }
 
         // Set issuer name from the CA certificate's subject
         let issuer_name = openssl_sys::X509_get_subject_name(issuer_cert.as_ptr());
         if issuer_name.is_null() {
-            return Err(CryptoError::Default(
-                "X509_get_subject_name returned null".to_owned(),
-            ));
+            return Err(ffi_error("X509_get_subject_name returned null"));
         }
         if openssl_sys::X509_CRL_set_issuer_name(crl, issuer_name) != 1 {
-            return Err(CryptoError::Default(
-                "X509_CRL_set_issuer_name failed".to_owned(),
-            ));
+            return Err(ffi_error("X509_CRL_set_issuer_name failed"));
         }
 
         // Set thisUpdate = now
         let now_epoch = OffsetDateTime::now_utc().unix_timestamp();
         let this_update = openssl_sys::ASN1_TIME_set(ptr::null_mut(), now_epoch);
         if this_update.is_null() {
-            return Err(CryptoError::Default(
-                "ASN1_TIME_set (thisUpdate) failed".to_owned(),
-            ));
+            return Err(ffi_error("ASN1_TIME_set (thisUpdate) failed"));
         }
         let rc = openssl_sys::X509_CRL_set1_lastUpdate(crl, this_update);
         openssl_sys::ASN1_TIME_free(this_update);
         if rc != 1 {
-            return Err(CryptoError::Default(
-                "X509_CRL_set1_lastUpdate failed".to_owned(),
-            ));
+            return Err(ffi_error("X509_CRL_set1_lastUpdate failed"));
         }
 
         // Set nextUpdate = now + validity_days
         let next_epoch = now_epoch + i64::from(validity_days) * 86400;
         let next_update = openssl_sys::ASN1_TIME_set(ptr::null_mut(), next_epoch);
         if next_update.is_null() {
-            return Err(CryptoError::Default(
-                "ASN1_TIME_set (nextUpdate) failed".to_owned(),
-            ));
+            return Err(ffi_error("ASN1_TIME_set (nextUpdate) failed"));
         }
         let rc = openssl_sys::X509_CRL_set1_nextUpdate(crl, next_update);
         openssl_sys::ASN1_TIME_free(next_update);
         if rc != 1 {
-            return Err(CryptoError::Default(
-                "X509_CRL_set1_nextUpdate failed".to_owned(),
-            ));
+            return Err(ffi_error("X509_CRL_set1_nextUpdate failed"));
         }
 
         // Add revoked entries
@@ -168,7 +154,7 @@ pub fn build_crl(
         // Sign the CRL (digest matching the issuer key: RFC 5480 §4 for ECDSA)
         let md = x509_signing_digest(issuer_key).as_ptr();
         if openssl_sys::X509_CRL_sign(crl, issuer_key.as_ptr(), md) <= 0 {
-            return Err(CryptoError::Default("X509_CRL_sign failed".to_owned()));
+            return Err(ffi_error("X509_CRL_sign failed"));
         }
 
         // Convert to the safe openssl crate type.
@@ -201,7 +187,7 @@ unsafe fn add_revoked_entry(
     unsafe {
         let revoked = openssl_sys::X509_REVOKED_new();
         if revoked.is_null() {
-            return Err(CryptoError::Default("X509_REVOKED_new failed".to_owned()));
+            return Err(ffi_error("X509_REVOKED_new failed"));
         }
 
         // Set serial number
@@ -211,21 +197,19 @@ unsafe fn add_revoked_entry(
         let bn = openssl_sys::BN_bin2bn(entry.serial_number.as_ptr(), serial_len, ptr::null_mut());
         if bn.is_null() {
             openssl_sys::X509_REVOKED_free(revoked);
-            return Err(CryptoError::Default("BN_bin2bn failed".to_owned()));
+            return Err(ffi_error("BN_bin2bn failed"));
         }
         let serial = openssl_sys::BN_to_ASN1_INTEGER(bn, ptr::null_mut());
         openssl_sys::BN_free(bn);
         if serial.is_null() {
             openssl_sys::X509_REVOKED_free(revoked);
-            return Err(CryptoError::Default("BN_to_ASN1_INTEGER failed".to_owned()));
+            return Err(ffi_error("BN_to_ASN1_INTEGER failed"));
         }
         let rc = openssl_sys::X509_REVOKED_set_serialNumber(revoked, serial);
         openssl_sys::ASN1_INTEGER_free(serial);
         if rc != 1 {
             openssl_sys::X509_REVOKED_free(revoked);
-            return Err(CryptoError::Default(
-                "X509_REVOKED_set_serialNumber failed".to_owned(),
-            ));
+            return Err(ffi_error("X509_REVOKED_set_serialNumber failed"));
         }
 
         // Set revocation date
@@ -233,18 +217,14 @@ unsafe fn add_revoked_entry(
         let rev_time = openssl_sys::ASN1_TIME_set(ptr::null_mut(), rev_epoch);
         if rev_time.is_null() {
             openssl_sys::X509_REVOKED_free(revoked);
-            return Err(CryptoError::Default(
-                "ASN1_TIME_set (revocationDate) failed".to_owned(),
-            ));
+            return Err(ffi_error("ASN1_TIME_set (revocationDate) failed"));
         }
         // X509_REVOKED_set_revocationDate copies the value — we still free rev_time.
         let rc = openssl_sys::X509_REVOKED_set_revocationDate(revoked, rev_time);
         openssl_sys::ASN1_TIME_free(rev_time);
         if rc != 1 {
             openssl_sys::X509_REVOKED_free(revoked);
-            return Err(CryptoError::Default(
-                "X509_REVOKED_set_revocationDate failed".to_owned(),
-            ));
+            return Err(ffi_error("X509_REVOKED_set_revocationDate failed"));
         }
 
         // Add reason code extension (RFC 5280 §5.3.1) — non-critical, SHOULD be present
@@ -263,9 +243,7 @@ unsafe fn add_revoked_entry(
         // X509_CRL_add0_revoked takes ownership of `revoked` on success
         if openssl_sys::X509_CRL_add0_revoked(crl, revoked) != 1 {
             openssl_sys::X509_REVOKED_free(revoked);
-            return Err(CryptoError::Default(
-                "X509_CRL_add0_revoked failed".to_owned(),
-            ));
+            return Err(ffi_error("X509_CRL_add0_revoked failed"));
         }
 
         Ok(())
@@ -286,20 +264,16 @@ unsafe fn add_reason_code_extension(
     unsafe {
         let bn = openssl_sys::BN_new();
         if bn.is_null() {
-            return Err(CryptoError::Default("BN_new (CRLReason) failed".to_owned()));
+            return Err(ffi_error("BN_new (CRLReason) failed"));
         }
         if openssl_sys::BN_set_word(bn, reason.as_bn_ulong()) != 1 {
             openssl_sys::BN_free(bn);
-            return Err(CryptoError::Default(
-                "BN_set_word (CRLReason) failed".to_owned(),
-            ));
+            return Err(ffi_error("BN_set_word (CRLReason) failed"));
         }
         let asn1_int = openssl_sys::BN_to_ASN1_INTEGER(bn, ptr::null_mut());
         openssl_sys::BN_free(bn);
         if asn1_int.is_null() {
-            return Err(CryptoError::Default(
-                "BN_to_ASN1_INTEGER (CRLReason) failed".to_owned(),
-            ));
+            return Err(ffi_error("BN_to_ASN1_INTEGER (CRLReason) failed"));
         }
         let rc = openssl_sys::X509_REVOKED_add1_ext_i2d(
             revoked,
@@ -310,9 +284,7 @@ unsafe fn add_reason_code_extension(
         );
         openssl_sys::ASN1_INTEGER_free(asn1_int);
         if rc != 1 {
-            return Err(CryptoError::Default(
-                "X509_REVOKED_add1_ext_i2d (CRLReason) failed".to_owned(),
-            ));
+            return Err(ffi_error("X509_REVOKED_add1_ext_i2d (CRLReason) failed"));
         }
         Ok(())
     }
@@ -348,15 +320,11 @@ unsafe fn add_invalidity_date_extension(
             .map_err(|e| CryptoError::Default(format!("invalidityDate CString: {e}")))?;
         let asn1_time = openssl_sys::ASN1_TIME_new();
         if asn1_time.is_null() {
-            return Err(CryptoError::Default(
-                "ASN1_TIME_new (invalidityDate) failed".to_owned(),
-            ));
+            return Err(ffi_error("ASN1_TIME_new (invalidityDate) failed"));
         }
         if openssl_sys::ASN1_TIME_set_string(asn1_time, c_str.as_ptr()) != 1 {
             openssl_sys::ASN1_TIME_free(asn1_time);
-            return Err(CryptoError::Default(
-                "ASN1_TIME_set_string (invalidityDate) failed".to_owned(),
-            ));
+            return Err(ffi_error("ASN1_TIME_set_string (invalidityDate) failed"));
         }
         let rc = openssl_sys::X509_REVOKED_add1_ext_i2d(
             revoked,
@@ -367,8 +335,8 @@ unsafe fn add_invalidity_date_extension(
         );
         openssl_sys::ASN1_TIME_free(asn1_time);
         if rc != 1 {
-            return Err(CryptoError::Default(
-                "X509_REVOKED_add1_ext_i2d (invalidityDate) failed".to_owned(),
+            return Err(ffi_error(
+                "X509_REVOKED_add1_ext_i2d (invalidityDate) failed",
             ));
         }
         Ok(())
@@ -438,9 +406,7 @@ fn add_aki_extension(
     // SAFETY: ext.as_ptr() is a valid non-null pointer for the duration of this call.
     let rc = unsafe { openssl_sys::X509_CRL_add_ext(crl, ext.as_ptr(), -1) };
     if rc != 1 {
-        return Err(CryptoError::Default(
-            "X509_CRL_add_ext (AKI) failed".to_owned(),
-        ));
+        return Err(ffi_error("X509_CRL_add_ext (AKI) failed"));
     }
     Ok(())
 }
@@ -478,9 +444,7 @@ fn add_crl_number_extension(
     // SAFETY: `crl` is a valid CRL owned by the caller; ext.as_ptr() is valid for this call.
     let rc = unsafe { openssl_sys::X509_CRL_add_ext(crl, ext.as_ptr(), -1) };
     if rc != 1 {
-        return Err(CryptoError::Default(
-            "X509_CRL_add_ext (CRL Number) failed".to_owned(),
-        ));
+        return Err(ffi_error("X509_CRL_add_ext (CRL Number) failed"));
     }
     Ok(())
 }

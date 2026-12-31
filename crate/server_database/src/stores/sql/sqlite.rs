@@ -15,8 +15,9 @@ use cosmian_kmip::{
     kmip_2_1::{KmipOperation, kmip_attributes::Attributes, kmip_objects::Object},
 };
 use cosmian_kms_interfaces::{
-    AtomicOperation, FindOptions, GCM_MAX_INVOCATIONS, InterfaceError, InterfaceResult,
-    KeyInventoryBucket, ObjectWithMetadata, ObjectsStore, PermissionsStore, UserId,
+    AtomicOperation, EventDeadLetterRow, EventSubscriptionRow, FindOptions, GCM_MAX_INVOCATIONS,
+    InterfaceError, InterfaceResult, KeyInventoryBucket, ObjectWithMetadata, ObjectsStore,
+    PermissionsStore, UserId,
 };
 use cosmian_logger::reexport::tracing;
 use rusqlite::{OptionalExtension, Row, params_from_iter};
@@ -501,6 +502,7 @@ impl SqlitePool {
             .await?;
         let mut last = String::new();
         let mut total = 0_usize;
+        let mut failed = 0_usize;
         loop {
             let after = last.clone();
             let batch: Vec<(String, String, i64)> = self
@@ -530,6 +532,7 @@ impl SqlitePool {
                         Ok(entries) => entries.into_iter().collect(),
                         Err(e) => {
                             tracing::warn!("attribute index: skipping object '{uid}': {e}");
+                            failed += 1;
                             continue;
                         }
                     };
@@ -552,15 +555,23 @@ impl SqlitePool {
                     .await;
                 if let Err(e) = outcome {
                     tracing::warn!("attribute index: object '{uid_for_log}' not indexed: {e}");
+                    failed += 1;
                 }
             }
             total += count;
-            tracing::info!("attribute index: {count} objects reindexed ({total} so far)");
+            tracing::info!("attribute index: {count} objects checked ({total} so far)");
         }
-        tracing::info!(
-            "attribute index: reconciled {total} objects in {:?}",
-            started.elapsed()
-        );
+        if failed > 0 {
+            tracing::warn!(
+                "attribute index: reconciled {total} objects in {:?}, {failed} not indexed (Locate misses them until the next start)",
+                started.elapsed()
+            );
+        } else {
+            tracing::info!(
+                "attribute index: reconciled {total} objects in {:?}",
+                started.elapsed()
+            );
+        }
         Ok(())
     }
 
@@ -587,6 +598,9 @@ impl SqlitePool {
             sqlite_query("create-table-derivation_reservations")?,
             sqlite_query("create-index-derivation_reservations-keyset")?,
             sqlite_query("create-table-cluster-nodes")?,
+            sqlite_query("create-table-event_subscriptions")?,
+            sqlite_query("create-table-event_dead_letters")?,
+            sqlite_query("create-table-event_expiry_warnings")?,
         ];
         let cleanup = [
             sqlite_query("clean-table-objects")?,
@@ -597,6 +611,9 @@ impl SqlitePool {
             sqlite_query("clean-table-ui_session_revocations")?,
             sqlite_query("clean-table-gcm_invocations")?,
             sqlite_query("clean-table-derivation_reservations")?,
+            sqlite_query("clean-table-event_subscriptions")?,
+            sqlite_query("clean-table-event_dead_letters")?,
+            sqlite_query("clean-table-event_expiry_warnings")?,
         ];
         let purge_gcm_invocations = sqlite_query("purge-orphan-gcm-invocations")?;
         let tombstone_revoked_co = sqlite_query("tombstone-revoked-crypto-officer-activations")?;
@@ -994,7 +1011,7 @@ fn sqlite_row_to_owm(row: &Row<'_>) -> Result<ObjectWithMetadata, DbError> {
     let attributes_json: String = row.get(2)?;
     let owner: String = row.get(3)?;
     let state_str: String = row.get(4)?;
-    let domain: String = row.get::<_, String>(5).unwrap_or_default();
+    let domain: String = row.get(5)?;
     let object: Object = serde_json::from_str(&object_json)?;
     let object = migrate_block_cipher_mode_if_needed(object);
     let attributes: Attributes = serde_json::from_str(&attributes_json)?;
@@ -2186,6 +2203,159 @@ impl PermissionsStore for SqlitePool {
             .await?;
         Ok(found.is_some())
     }
+
+    async fn insert_event_subscription(&self, row: &EventSubscriptionRow) -> InterfaceResult<()> {
+        let sql: &'static str = sqlite_query("insert-event-subscription")?;
+        let row = row.clone();
+        self.writer
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<(), rusqlite::Error> {
+                    c.execute(
+                        sql,
+                        rusqlite::params![row.id, row.owner, row.definition, row.created_at],
+                    )?;
+                    Ok(())
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn list_event_subscriptions(&self) -> InterfaceResult<Vec<EventSubscriptionRow>> {
+        let sql: &'static str = sqlite_query("list-event-subscriptions")?;
+        Ok(self
+            .reader()
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<Vec<EventSubscriptionRow>, rusqlite::Error> {
+                    let mut stmt = c.prepare_cached(sql)?;
+                    stmt.query_map([], |r| {
+                        Ok(EventSubscriptionRow {
+                            id: r.get(0)?,
+                            owner: r.get(1)?,
+                            definition: r.get(2)?,
+                            created_at: r.get(3)?,
+                        })
+                    })?
+                    .collect()
+                },
+            )
+            .await?)
+    }
+
+    async fn delete_event_subscription(&self, id: &str) -> InterfaceResult<bool> {
+        let delete_sql: &'static str = sqlite_query("delete-event-subscription")?;
+        let dead_letters_sql: &'static str =
+            sqlite_query("delete-event-dead-letters-of-subscription")?;
+        let id = id.to_owned();
+        Ok(self
+            .writer
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<bool, rusqlite::Error> {
+                    let tx = c.transaction()?;
+                    let deleted = tx.execute(delete_sql, rusqlite::params![id])?;
+                    tx.execute(dead_letters_sql, rusqlite::params![id])?;
+                    tx.commit()?;
+                    Ok(deleted > 0)
+                },
+            )
+            .await?)
+    }
+
+    async fn insert_event_dead_letter(
+        &self,
+        row: &EventDeadLetterRow,
+        purge_before: i64,
+    ) -> InterfaceResult<()> {
+        let insert_sql: &'static str = sqlite_query("insert-event-dead-letter")?;
+        let purge_sql: &'static str = sqlite_query("purge-event-dead-letters")?;
+        let row = row.clone();
+        self.writer
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<(), rusqlite::Error> {
+                    let tx = c.transaction()?;
+                    tx.execute(
+                        insert_sql,
+                        rusqlite::params![
+                            row.id,
+                            row.subscription_id,
+                            row.event,
+                            row.attempts,
+                            row.last_error,
+                            row.failed_at
+                        ],
+                    )?;
+                    tx.execute(purge_sql, rusqlite::params![purge_before])?;
+                    tx.commit()?;
+                    Ok(())
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn list_event_dead_letters(
+        &self,
+        limit: i64,
+    ) -> InterfaceResult<Vec<EventDeadLetterRow>> {
+        let sql: &'static str = sqlite_query("list-event-dead-letters")?;
+        Ok(self
+            .reader()
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<Vec<EventDeadLetterRow>, rusqlite::Error> {
+                    let mut stmt = c.prepare_cached(sql)?;
+                    stmt.query_map(rusqlite::params![limit], |r| {
+                        Ok(EventDeadLetterRow {
+                            id: r.get(0)?,
+                            subscription_id: r.get(1)?,
+                            event: r.get(2)?,
+                            attempts: r.get(3)?,
+                            last_error: r.get(4)?,
+                            failed_at: r.get(5)?,
+                        })
+                    })?
+                    .collect()
+                },
+            )
+            .await?)
+    }
+
+    async fn delete_event_dead_letter(&self, id: &str) -> InterfaceResult<bool> {
+        let sql: &'static str = sqlite_query("delete-event-dead-letter")?;
+        let id = id.to_owned();
+        Ok(self
+            .writer
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<bool, rusqlite::Error> {
+                    Ok(c.execute(sql, rusqlite::params![id])? > 0)
+                },
+            )
+            .await?)
+    }
+
+    async fn claim_expiry_warning(
+        &self,
+        uid: &str,
+        threshold_days: i64,
+        now: i64,
+        purge_before: i64,
+    ) -> InterfaceResult<bool> {
+        let purge_sql: &'static str = sqlite_query("purge-event-expiry-warnings")?;
+        let claim_sql: &'static str = sqlite_query("claim-event-expiry-warning")?;
+        let uid = uid.to_owned();
+        Ok(self
+            .writer
+            .call(
+                move |c: &mut rusqlite::Connection| -> Result<bool, rusqlite::Error> {
+                    let tx = c.transaction()?;
+                    tx.execute(purge_sql, rusqlite::params![purge_before])?;
+                    let claimed =
+                        tx.execute(claim_sql, rusqlite::params![uid, threshold_days, now])? > 0;
+                    tx.commit()?;
+                    Ok(claimed)
+                },
+            )
+            .await?)
+    }
 }
 
 impl SqlitePool {
@@ -2883,6 +3053,33 @@ mod tests {
                 )
             })
             .await
+    }
+
+    /// A write that ends the whole transaction (as SQLite does on I/O error or disk full)
+    /// fails every write of the group, including those already run: none of them persists.
+    /// The `tx.commit()` failure branch cannot be injected without a faulty VFS.
+    #[test]
+    fn test_group_commit_whole_rollback_fails_every_write() -> DbResult<()> {
+        let mut c = rusqlite::Connection::open_in_memory()?;
+        c.execute_batch("CREATE TABLE t (id TEXT PRIMARY KEY)")?;
+        let insert = |id: &'static str| -> super::GroupedWrite {
+            Box::new(move |c| {
+                c.execute("INSERT INTO t (id) VALUES (?1)", [id])?;
+                Ok(vec![id.to_owned()])
+            })
+        };
+        let rollback: super::GroupedWrite = Box::new(|c| {
+            c.execute_batch("ROLLBACK")?;
+            Err(DbError::DatabaseError("injected rollback".to_owned()))
+        });
+        let results = super::run_group(&mut c, vec![insert("a"), rollback, insert("b")]);
+        crate::db_ensure!(
+            results.len() == 3 && results.iter().all(Result::is_err),
+            "every write of a rolled-back group must fail: {results:?}"
+        );
+        let rows: i64 = c.query_row("SELECT count(*) FROM t", [], |r| r.get(0))?;
+        crate::db_ensure!(rows == 0, "a rolled-back group persisted {rows} rows");
+        Ok(())
     }
 
     /// A failing write inside a group commit rolls back alone, the statements it already ran

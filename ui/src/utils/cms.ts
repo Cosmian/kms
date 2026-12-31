@@ -19,5 +19,5 @@ export const fromBase64Url = (text: string): Uint8Array => {
 };
 
 /** POSTs `body` to `/v1/cms/<operation>` and returns the JSON answer; the keys stay in the KMS. */
-export const cmsRequest = <T>(operation: "sign" | "verify" | "envelope" | "open", body: object, serverUrl: string): Promise<T> =>
-    postNoTTLVRequest(`/v1/cms/${operation}`, body, serverUrl) as Promise<T>;
+export const cmsRequest = async <T>(operation: "sign" | "verify" | "envelope" | "open", body: object, serverUrl: string): Promise<T> =>
+    (await postNoTTLVRequest(`/v1/cms/${operation}`, body, serverUrl)) as T;

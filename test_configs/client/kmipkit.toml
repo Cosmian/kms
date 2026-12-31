@@ -6,7 +6,7 @@
 # PKI (verifications/cosmian/certs.sh) for a loopback server, hence accept_invalid_certs.
 
 [http_config]
-server_url = "https://127.0.0.1:12160"
+server_url = "https://127.0.0.1:12162"
 accept_invalid_certs = true
 tls_client_pem_cert_path = "/path/to/client.crt"
 tls_client_pem_key_path = "/path/to/client.key"

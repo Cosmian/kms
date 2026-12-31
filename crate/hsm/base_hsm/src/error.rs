@@ -24,6 +24,10 @@ pub enum HError {
     #[error("{0}")]
     Sensitive(String),
 
+    /// A stateful HSS/LMS key has no one-time signature left (`CKR_KEY_EXHAUSTED`).
+    #[error("{0}")]
+    KeyExhausted(String),
+
     /// No object of the slot has this `CKA_ID` or `CKA_LABEL`.
     #[error("Object not found: no HSM object with CKA_ID or CKA_LABEL '{0}'")]
     ObjectNotFound(String),
@@ -56,6 +60,7 @@ impl From<HError> for InterfaceError {
     fn from(e: HError) -> Self {
         match e {
             HError::Sensitive(message) => Self::Sensitive(message),
+            HError::KeyExhausted(message) => Self::KeyExhausted(message),
             not_found @ HError::ObjectNotFound(_) => Self::ItemNotFound(not_found.to_string()),
             other => Self::Default(other.to_string()),
         }

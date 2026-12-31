@@ -751,7 +751,7 @@ Options:
           [env: KMS_CEREMONY_SECRET=]
 
       --ceremony-key-id <CEREMONY_KEY_ID>
-          UID of a KMS symmetric key to use as the ceremony record sealing key (ADP-26).
+          UID of a KMS symmetric key to use as the ceremony record sealing key.
 
           When set, the key material is read once at startup from the KMS object store (a direct
           database read that bypasses KMIP authorization) and used in place of `ceremony_secret`.
@@ -766,14 +766,14 @@ Options:
           ```bash
           # 1. Start server with require_ceremony = false
           # 2. Create the sealing key:
-          ckms sym keys create --id ceremony-seal-2026 --number-of-bits 256
+          ckms sym keys create --number-of-bits 256 ceremony-seal-2026
           # 3. Set ceremony_key_id = "ceremony-seal-2026" in kms.toml
           # 4. Enable require_ceremony = true and restart
           ```
 
           If both `ceremony_secret` and `ceremony_key_id` are set, `ceremony_key_id` takes precedence.
 
-          **Status**: implemented. The key is loaded once at startup (the log line
+          The key is loaded once at startup (the log line
           `ceremony sealing key loaded from object store` confirms it): restart the server after
           changing the referenced key or the setting.
 
@@ -793,7 +793,7 @@ Options:
 
           Generate a suitable key before enabling ceremony mode:
           ```bash
-          ckms sym keys create --id ceremony-wrap-2026 --number-of-bits 256
+          ckms sym keys create --number-of-bits 256 ceremony-wrap-2026
           ```
 
           Rotate by creating a new key, updating this value, and re-running the ceremony
@@ -830,7 +830,7 @@ Options:
           [env: KMS_OPA_URL=]
 
       --opa-mode <OPA_MODE>
-          OPA evaluation mode: `"disabled"` (default; OPA is not consulted), `"exclusive"` (OPA only) or `"enforcing"` (OPA is authoritative: an OPA allow is sufficient, with no ownership or DB grant check, and an OPA denial, error or timeout is final). In `"enforcing"` mode the KMS permission logic still applies to native Crypto Officers (and the candidates listed in `crypto_officer.users`) on non-HSM objects, who skip OPA, and to HSM-backed objects, which must also pass it after OPA allows. `"exclusive"` and `"enforcing"` require `--opa-url`
+          OPA evaluation mode: `"disabled"` (default; OPA is not consulted), `"exclusive"` (OPA only) or `"enforcing"` (OPA is authoritative: an OPA allow is sufficient, with no ownership or DB grant check, and an OPA denial, error or timeout is final). In `"enforcing"` mode the KMS permission logic still applies to native Crypto Officers (and the candidates listed in `[roles] crypto_officer_users`) on non-HSM objects, who skip OPA, and to HSM-backed objects, which must also pass it after OPA allows. `"exclusive"` and `"enforcing"` require `--opa-url`
 
           [env: KMS_OPA_MODE=]
           [default: disabled]
@@ -1223,6 +1223,73 @@ Options:
 
           [env: KMS_AUDIT_TSA_URL=]
 
+      --events-enable
+          Publish key and certificate lifecycle events (created, activated, rotated, revoked,
+          destroyed, expiring) to webhooks. Requires `--events-signing-secret`.
+
+          [env: KMS_EVENTS_ENABLE=]
+
+      --events-signing-secret <EVENTS_SIGNING_SECRET>
+          Hex-encoded secret of at least 32 bytes that signs the webhook payloads
+          (HMAC-SHA256, `X-KMS-Signature` header). The signing key of an API subscription is
+          derived from it, so no signing key is stored in the database. Generate with
+          `openssl rand -hex 32`.
+
+          [env: KMS_EVENTS_SIGNING_SECRET=]
+
+      --events-webhook-url <EVENTS_WEBHOOK_URLS>
+          Webhook URLs that receive every event, in addition to the subscriptions created
+          through the API. The `n`-th URL (from 0) is signed with the key derived from the signing
+          secret by NIST SP 800-108r1 counter mode (HMAC-SHA256, label `cosmian-kms-events-v1`,
+          context `config:<n>`, 256 bits).
+
+          [env: KMS_EVENTS_WEBHOOK_URL=]
+
+      --events-allow-insecure-targets
+          Allow `http://` webhooks and webhooks on private, loopback or link-local addresses.
+          Off by default: a webhook is a server-side request and must not reach internal services.
+
+          [env: KMS_EVENTS_ALLOW_INSECURE_TARGETS=]
+
+      --events-max-attempts <EVENTS_MAX_ATTEMPTS>
+          Delivery attempts per event and webhook before the event is dead-lettered.
+
+          [env: KMS_EVENTS_MAX_ATTEMPTS=]
+          [default: 5]
+
+      --events-retry-initial-delay-ms <EVENTS_RETRY_INITIAL_DELAY_MS>
+          Delay before the first retry (milliseconds); it doubles on every retry, up to 5 minutes.
+
+          [env: KMS_EVENTS_RETRY_INITIAL_DELAY_MS=]
+          [default: 1000]
+
+      --events-request-timeout-seconds <EVENTS_REQUEST_TIMEOUT_SECONDS>
+          Timeout of one delivery attempt (seconds).
+
+          [env: KMS_EVENTS_REQUEST_TIMEOUT_SECONDS=]
+          [default: 10]
+
+      --events-dead-letter-retention-days <EVENTS_DEAD_LETTER_RETENTION_DAYS>
+          Days a dead letter is kept in the database.
+
+          [env: KMS_EVENTS_DEAD_LETTER_RETENTION_DAYS=]
+          [default: 30]
+
+      --events-certificate-expiry-warning-days <EVENTS_CERTIFICATE_EXPIRY_WARNING_DAYS>
+          Warn this many days (comma-separated, each a threshold) before an active certificate
+          expires: one `expiring` event per certificate and threshold, published by the
+          certificate expiry scan.
+
+          [env: KMS_EVENTS_CERTIFICATE_EXPIRY_WARNING_DAYS=]
+          [default: 30,7,1]
+
+      --events-certificate-expiry-scan-hours <EVENTS_CERTIFICATE_EXPIRY_SCAN_HOURS>
+          Hours between two certificate expiry scans; 0 disables the scan (the discovery
+          endpoint `GET /certificates` stays available).
+
+          [env: KMS_EVENTS_CERTIFICATE_EXPIRY_SCAN_HOURS=]
+          [default: 24]
+
       --crl-default-validity-days <CRL_DEFAULT_VALIDITY_DAYS>
           Default CRL validity period in days for CA certificates managed by this server.
 
@@ -1274,6 +1341,31 @@ Options:
           Default: 24 (regenerate 24 hours before expiry).
 
           [default: 24]
+
+      --crl-revocation-check-minutes <CRL_REVOCATION_CHECK_MINUTES>
+          How often (in minutes) the background CRL scheduler checks, between two
+          `crl_refresh_check_hours` runs, that every stored CRL lists exactly the
+          certificates revoked in the database, and regenerates one that does not.
+
+          This bounds how long a CRL can miss a revocation that reached this node by
+          replication: a revocation served by a follower region, or a CRL published by a
+          leader that restarted before its database caught up. Each check reads the
+          revoked certificates of every issuer that has a stored CRL.
+
+          When non-zero, the scheduler also skips its run at startup: its first run
+          comes one check period later, so that a node does not regenerate CRLs from a
+          database that has not caught up with replication yet. A value above
+          `crl_refresh_check_hours` is capped at it.
+
+          0 disables both: the scheduler then runs at startup and every
+          `crl_refresh_check_hours` only.
+          Has no effect when the scheduler itself is disabled (see
+          `crl_refresh_check_hours`) or on a `follower` region.
+
+          Valid range: 0–1440 when set via the CLI flag.
+          Default when unset: 5 in a multi-region deployment (`region_role = "follower"`
+          or `region_id` set), 0 otherwise, so a single-region server keeps its
+          startup run and hourly schedule.
 
       --ocsp-enabled
           Enable the OCSP responder endpoint at `GET /ocsp/{encoded_request}` and `POST /ocsp/`.

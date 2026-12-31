@@ -22,7 +22,7 @@ use super::{
     aes_key_wrap::{bool_attribute, ulong_attribute},
     serialize_tagged_label, utf8_label,
 };
-use crate::{HError, HResult, hsm_call, session::Session};
+use crate::{AesKeySize, HError, HResult, hsm_call, session::Session};
 
 /// A distribution KEK is AES-256.
 const DISTRIBUTION_KEK_LENGTH: CK_ULONG = 32;
@@ -86,6 +86,30 @@ impl Drop for SessionObject<'_> {
             warn!("Failed to destroy a temporary HSM session object: {e}");
         }
     }
+}
+
+/// The template shared by every token AES key the KMS creates (unwrapped or generated): a
+/// private, sensitive, non-extractable token key with `CKA_ID` = `id` and `CKA_LABEL` = `label`.
+/// The attributes point into `id` and `label`, which must outlive the PKCS#11 call.
+fn token_aes_key_template(id: &[u8], label: &[u8]) -> HResult<Vec<CK_ATTRIBUTE>> {
+    Ok(vec![
+        ulong_attribute(CKA_CLASS, &CKO_SECRET_KEY)?,
+        ulong_attribute(CKA_KEY_TYPE, &CKK_AES)?,
+        bool_attribute(CKA_TOKEN, &CK_TRUE)?,
+        bool_attribute(CKA_PRIVATE, &CK_TRUE)?,
+        bool_attribute(CKA_SENSITIVE, &CK_TRUE)?,
+        bool_attribute(CKA_EXTRACTABLE, &CK_FALSE)?,
+        CK_ATTRIBUTE {
+            type_: CKA_LABEL,
+            pValue: label.as_ptr().cast::<std::ffi::c_void>().cast_mut(),
+            ulValueLen: CK_ULONG::try_from(label.len())?,
+        },
+        CK_ATTRIBUTE {
+            type_: CKA_ID,
+            pValue: id.as_ptr().cast::<std::ffi::c_void>().cast_mut(),
+            ulValueLen: CK_ULONG::try_from(id.len())?,
+        },
+    ])
 }
 
 impl Session {
@@ -234,24 +258,7 @@ impl Session {
             pParameter: ptr::null_mut(),
             ulParameterLen: 0,
         };
-        let mut template = vec![
-            ulong_attribute(CKA_CLASS, &CKO_SECRET_KEY)?,
-            ulong_attribute(CKA_KEY_TYPE, &CKK_AES)?,
-            bool_attribute(CKA_TOKEN, &CK_TRUE)?,
-            bool_attribute(CKA_PRIVATE, &CK_TRUE)?,
-            bool_attribute(CKA_SENSITIVE, &CK_TRUE)?,
-            bool_attribute(CKA_EXTRACTABLE, &CK_FALSE)?,
-            CK_ATTRIBUTE {
-                type_: CKA_LABEL,
-                pValue: label.as_ptr().cast::<std::ffi::c_void>().cast_mut(),
-                ulValueLen: CK_ULONG::try_from(label.len())?,
-            },
-            CK_ATTRIBUTE {
-                type_: CKA_ID,
-                pValue: id.as_ptr().cast::<std::ffi::c_void>().cast_mut(),
-                ulValueLen: CK_ULONG::try_from(id.len())?,
-            },
-        ];
+        let mut template = token_aes_key_template(id, &label)?;
         let flags: Vec<(CK_ATTRIBUTE_TYPE, CK_BBOOL)> = USAGE_ATTRIBUTES
             .iter()
             .map(|(type_, flag)| (*type_, bbool(usage.contains(*flag))))
@@ -284,7 +291,7 @@ impl Session {
     pub(crate) fn generate_aes_key_with_usage(
         &self,
         id: &[u8],
-        key_length_in_bytes: usize,
+        size: AesKeySize,
         usage: KeyUsageFlags,
         tags: &HashSet<String>,
     ) -> HResult<CK_OBJECT_HANDLE> {
@@ -298,7 +305,10 @@ impl Session {
                 "a derive-only HSM key cannot have any other usage".to_owned(),
             ));
         }
-        let size = CK_ULONG::try_from(key_length_in_bytes)?;
+        let size: CK_ULONG = match size {
+            AesKeySize::Aes128 => 16,
+            AesKeySize::Aes256 => 32,
+        };
         let label =
             serialize_tagged_label(id, Some(tags), None, self.hsm_capabilities().max_label_len)?
                 .unwrap_or_else(|| utf8_label(id));
@@ -307,25 +317,8 @@ impl Session {
             pParameter: ptr::null_mut(),
             ulParameterLen: 0,
         };
-        let mut template = vec![
-            ulong_attribute(CKA_CLASS, &CKO_SECRET_KEY)?,
-            ulong_attribute(CKA_KEY_TYPE, &CKK_AES)?,
-            ulong_attribute(CKA_VALUE_LEN, &size)?,
-            bool_attribute(CKA_TOKEN, &CK_TRUE)?,
-            bool_attribute(CKA_PRIVATE, &CK_TRUE)?,
-            bool_attribute(CKA_SENSITIVE, &CK_TRUE)?,
-            bool_attribute(CKA_EXTRACTABLE, &CK_FALSE)?,
-            CK_ATTRIBUTE {
-                type_: CKA_LABEL,
-                pValue: label.as_ptr().cast::<std::ffi::c_void>().cast_mut(),
-                ulValueLen: CK_ULONG::try_from(label.len())?,
-            },
-            CK_ATTRIBUTE {
-                type_: CKA_ID,
-                pValue: id.as_ptr().cast::<std::ffi::c_void>().cast_mut(),
-                ulValueLen: CK_ULONG::try_from(id.len())?,
-            },
-        ];
+        let mut template = token_aes_key_template(id, &label)?;
+        template.push(ulong_attribute(CKA_VALUE_LEN, &size)?);
         let flags: Vec<(CK_ATTRIBUTE_TYPE, CK_BBOOL)> = USAGE_ATTRIBUTES
             .iter()
             .map(|(type_, flag)| (*type_, bbool(usage.contains(*flag))))
@@ -373,7 +366,7 @@ impl Session {
     }
 
     /// Read one boolean attribute; `None` when the token does not return it.
-    fn read_bool_attribute(
+    pub(super) fn read_bool_attribute(
         &self,
         handle: CK_OBJECT_HANDLE,
         type_: CK_ATTRIBUTE_TYPE,

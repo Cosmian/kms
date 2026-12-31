@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="820" height="768" viewBox="0 0 820 768" role="img" aria-labelledby="t d" class="d">
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="784" viewBox="0 0 820 784" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
   <title id="t">Database tables and the relations between them</title>
-  <desc id="d">The objects table is the parent of read_access, tags, crls and gcm_invocations, each linked by a column equal to objects.id, and of itself through wrapping_key_id. The parameters, crypto_officer_activations, cluster_nodes and ui_session_revocations tables have no relation to other tables.</desc>
+  <desc id="d">The objects table is the parent of read_access, tags, crls, gcm_invocations and object_attributes, each linked by a column equal to objects.id, and of itself through wrapping_key_id. The parameters, crypto_officer_activations, cluster_nodes and ui_session_revocations tables have no relation to other tables.</desc>
   <defs>
     <style>
       .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
@@ -53,6 +53,9 @@
     <clipPath id="c8">
       <rect x="552" y="576" width="252" height="160" rx="10"/>
     </clipPath>
+    <clipPath id="c9">
+      <rect x="290" y="560" width="240" height="160" rx="10"/>
+    </clipPath>
   </defs>
   <g id="zones">
   </g>
@@ -81,6 +84,11 @@
     <path class="mk" d="M65 240H79M65 246H79"/>
     <path class="mk" d="M132 246L125 232M132 246L139 232M132 246V232"/>
     <circle class="mk" cx="132" cy="254" r="4" fill="#fff"/>
+    <path class="edge" d="M248 184L250 184Q258 184 258 192L258 604Q258 612 266 612L290 612"/>
+    <path class="mk" d="M251 200H265"/>
+    <path class="mk" d="M251 206H265"/>
+    <path class="mk" d="M278 612L290 605M278 612L290 619M278 612H290"/>
+    <circle class="mk" cx="272" cy="612" r="4" fill="#fff"/>
   </g>
   <g id="nodes">
     <rect x="16" y="24" width="232" height="208" rx="10" fill="#fff" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
@@ -133,6 +141,16 @@
     <rect x="562" y="616" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
     <rect x="553" y="660" width="250" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c8)"/>
     <rect x="553" y="708" width="250" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c8)"/>
+    <rect x="290" y="560" width="240" height="160" rx="10" fill="#fff" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="290" y="560" width="240" height="36" fill="#2b8a94" clip-path="url(#c9)"/>
+    <rect x="291" y="596" width="238" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c9)"/>
+    <rect x="300" y="600" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="330" y="600" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="300" y="624" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="291" y="644" width="238" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c9)"/>
+    <rect x="300" y="648" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="300" y="672" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="291" y="692" width="238" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c9)"/>
   </g>
   <g id="labels">
     <text class="th" x="28" y="47">OBJECTS</text>
@@ -239,5 +257,24 @@
     <text class="lbl" x="132" y="293" text-anchor="middle">wraps</text>
     <text class="nt" x="132" y="309" text-anchor="middle">objects.wrapping_key_id</text>
     <text class="nt" x="132" y="325" text-anchor="middle">= objects.id</text>
+    <text class="th" x="302" y="583">OBJECT_ATTRIBUTES</text>
+    <text class="kp" x="313" y="612" text-anchor="middle">PK</text>
+    <text class="kp" x="343" y="612" text-anchor="middle">FK</text>
+    <text class="col" x="366" y="612">id</text>
+    <text class="ty" x="520" y="612" text-anchor="end">string</text>
+    <text class="kp" x="313" y="636" text-anchor="middle">PK</text>
+    <text class="col" x="366" y="636">name</text>
+    <text class="ty" x="520" y="636" text-anchor="end">string</text>
+    <text class="kp" x="313" y="660" text-anchor="middle">PK</text>
+    <text class="col" x="366" y="660">inst</text>
+    <text class="ty" x="520" y="660" text-anchor="end">int</text>
+    <text class="kp" x="313" y="684" text-anchor="middle">PK</text>
+    <text class="col" x="366" y="684">value</text>
+    <text class="ty" x="520" y="684" text-anchor="end">string</text>
+    <text class="col" x="366" y="708">num</text>
+    <text class="ty" x="520" y="708" text-anchor="end">number</text>
+    <rect class="pill" x="292" y="736" width="236" height="38" rx="9"/>
+    <text class="lbl" x="410" y="752" text-anchor="middle">indexed</text>
+    <text class="nt" x="410" y="768" text-anchor="middle">object_attributes.id = objects.id</text>
   </g>
 </svg>

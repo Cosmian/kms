@@ -21,8 +21,8 @@ use cosmian_kms_server_database::reexport::{
     cosmian_kms_crypto::{
         crypto::KmsRng,
         openssl::{
-            oid::asn1_object, openssl_certificate_to_kmip, openssl_x509_to_certificate_attributes,
-            x509_extensions, x509_signing_digest,
+            drain_error_queue, oid::asn1_object, openssl_certificate_to_kmip,
+            openssl_x509_to_certificate_attributes, x509_extensions, x509_signing_digest,
         },
     },
 };
@@ -104,7 +104,7 @@ pub(crate) async fn build_and_sign_certificate(
             )
         };
         let public_key = csr.public_key().map_err(|e| invalid_csr(&e))?;
-        if !csr.verify(&public_key).map_err(|e| invalid_csr(&e))? {
+        if !drain_error_queue(csr.verify(&public_key)).map_err(|e| invalid_csr(&e))? {
             return Err(invalid_csr(&"the signature does not verify"));
         }
         if profile.is_some() {
@@ -290,7 +290,7 @@ fn is_plain_self_signed_renewal(
     };
     Ok(same_key
         && certificate.issued(certificate) == X509VerifyResult::OK
-        && certificate.verify(&public_key)?)
+        && drain_error_queue(certificate.verify(&public_key))?)
 }
 
 /// Record the refusal of a certificate by the issuance profile of its issuer, in the audit store
@@ -581,7 +581,9 @@ pub(crate) fn generate_serial_number(rng: &KmsRng) -> KResult<Asn1Integer> {
 
 #[cfg(test)]
 mod characterization_tests {
-    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::UniqueIdentifier;
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+        extra::tagging::VENDOR_ID_COSMIAN, kmip_operations::Certify, kmip_types::UniqueIdentifier,
+    };
     use openssl::{
         ec::{EcGroup, EcKey},
         nid::Nid,
@@ -589,8 +591,16 @@ mod characterization_tests {
         x509::{X509, X509NameBuilder},
     };
 
-    use super::{crl_distribution_points_der, inject_server_crl_dp, server_crl_url};
-    use crate::core::operations::certify::issuer::{Issuer, IssuerKey};
+    use super::{
+        crl_distribution_points_der, inject_server_crl_dp, is_plain_self_signed_renewal,
+        server_crl_url,
+    };
+    use crate::{
+        core::operations::certify::issuer::{Issuer, IssuerKey},
+        tests::x509_fixtures::{
+            assert_error_queue_empty, certificate, clear_error_queue, rsa_key, with_bad_signature,
+        },
+    };
 
     #[test]
     fn characterization_crl_distribution_points_der_short_and_long_lengths() {
@@ -658,5 +668,32 @@ mod characterization_tests {
         assert!(
             !inject_server_crl_dp(&mut builder, &issuer, Some("https://kms.example.com")).unwrap()
         );
+    }
+
+    /// A self-signed certificate whose signature does not verify is not a plain renewal, and
+    /// the check leaves no error on the thread's OpenSSL error queue (#1888).
+    #[test]
+    fn plain_self_signed_renewal_check_drains_the_error_queue() {
+        let key = rsa_key();
+        let cert = certificate("self", &key, None, None);
+        let issuer = Issuer::PrivateKeyAndCertificate(
+            UniqueIdentifier::TextString("self".to_owned()),
+            IssuerKey::Local(key),
+            cert.clone(),
+            None,
+        );
+        let request = Certify::default();
+        clear_error_queue();
+        assert!(is_plain_self_signed_renewal(&cert, &issuer, &request, VENDOR_ID_COSMIAN).unwrap());
+        assert!(
+            !is_plain_self_signed_renewal(
+                &with_bad_signature(&cert),
+                &issuer,
+                &request,
+                VENDOR_ID_COSMIAN
+            )
+            .unwrap()
+        );
+        assert_error_queue_empty();
     }
 }

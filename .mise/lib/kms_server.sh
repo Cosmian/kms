@@ -49,9 +49,17 @@ _KMS_TMP_DIR=""
 # Pick a free TCP port on localhost. Uses Python to bind to port 0 and read
 # back the OS-assigned port — same strategy as Rust's allocate_dynamic_port().
 # Collision-free even when multiple KMS repos run tests concurrently.
+# The OS can hand back the same free port twice in a row, so ports already
+# returned to this shell ($$ is the script PID, also inside $(...)) are skipped.
 # Usage: port=$(kms_pick_free_port)
 kms_pick_free_port() {
-  python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()'
+  local picked="${TMPDIR:-/tmp}/kms-picked-ports-$$" port
+  while :; do
+    port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
+    grep -qx "${port}" "${picked}" 2>/dev/null || break
+  done
+  echo "${port}" >>"${picked}"
+  echo "${port}"
 }
 
 # Write a minimal KMS server TOML config for testing.
@@ -92,6 +100,23 @@ EOF
   for line in "$@"; do
     echo "$line" >>"${KMS_CONFIG_FILE}"
   done
+}
+
+# Copy a complete KMS server fixture and substitute its per-run port and SQLite directory.
+# Usage: kms_config_from_fixture <fixture.toml> <port> <sqlite_path>
+# Sets the same variables as kms_write_config; set other per-run keys with set_toml_value.
+kms_config_from_fixture() {
+  local fixture="$1"
+  KMS_PORT="$2"
+  KMS_URL="http://127.0.0.1:${KMS_PORT}"
+  _KMS_SQLITE_DIR="$3"
+  mkdir -p "$_KMS_SQLITE_DIR"
+  _KMS_TMP_DIR="${_KMS_TMP_DIR:-$(mktemp -d /tmp/kms-test-XXXXXX)}"
+  KMS_CONFIG_FILE="${_KMS_TMP_DIR}/kms.toml"
+  KMS_LOG_FILE="${_KMS_TMP_DIR}/kms.log"
+  cp "${fixture}" "${KMS_CONFIG_FILE}"
+  set_toml_value "${KMS_CONFIG_FILE}" port "${KMS_PORT}"
+  set_toml_value "${KMS_CONFIG_FILE}" sqlite_path "\"${_KMS_SQLITE_DIR}\""
 }
 
 # Start the KMS server in the background and wait for it to accept requests.
