@@ -105,9 +105,21 @@ test.describe("de-DE browser and German switcher", () => {
     test.use({ locale: "de-DE" });
 
     test("opens in German on first paint and translates Ant Design empty states", async ({ page }) => {
+        await page.addInitScript(() => {
+            const win = window as Window & { __firstMountLang?: string };
+            const observer = new MutationObserver(() => {
+                const root = document.getElementById("root");
+                if (root && root.childElementCount > 0 && win.__firstMountLang === undefined) {
+                    win.__firstMountLang = document.documentElement.lang;
+                    observer.disconnect();
+                }
+            });
+            observer.observe(document.documentElement, { childList: true, subtree: true });
+        });
         await gotoAndWait(page, "/ui/locate");
         await expect(page.getByTestId("menu-locate")).toHaveText(LOCATE_DE, { timeout: UI_READY_TIMEOUT });
         await expect(page.locator("html")).toHaveAttribute("lang", "de");
+        expect(await page.evaluate(() => (window as Window & { __firstMountLang?: string }).__firstMountLang)).toBe("de");
 
         await addTag(page, "#tags", `no-such-tag-${randomUUID()}`);
         await submitAndWaitForResponse(page);

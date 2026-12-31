@@ -103,7 +103,7 @@ export const LOCALE_REGISTRY = {
     de: {
         label: "🇩🇪 Deutsch",
         eager: false,
-        matches: (lng) => lng.toLowerCase().startsWith("de"),
+        matches: (lng) => matchesPrimarySubtag(lng, "de"),
         load: () => import("./locales/de/bundle").then((m) => m.localeBundle),
     },
 } as const satisfies Record<string, LocaleDefinition>;

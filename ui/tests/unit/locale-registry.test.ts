@@ -100,6 +100,7 @@ describe("resolveSupportedLocale", () => {
         ["fr-CA", "fr"],
         ["en-US", "en"],
         ["ko-KR", "en"],
+        ["del", "en"],
         ["d", "en"],
         ["j", "en"],
         ["", "en"],

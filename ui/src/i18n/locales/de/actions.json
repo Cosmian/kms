@@ -2345,7 +2345,7 @@
     "certificateGenerateCsr": {
         "title": "CSR erstellen",
         "alertMessage": "Die Zertifikatsignieranforderung (CSR) wird innerhalb des KMS mit dem privaten Schlüssel signiert; dieser wird niemals exportiert.",
-        "alertDescription": "Erstellen Sie eine PKCS#10-Zertifikatsignieranforderung (CSR) mit einem vorhandenen privaten KMS- oder HSM-Schlüssel (auch nicht extrahierbar); dafür benötigen Sie die Berechtigung Sign auf dem Schlüssel. Alternativ erzeugen Sie ein neues Schlüsselpaar im Browser und laden den privaten Schlüssel zusammen mit der CSR herunter.",
+        "alertDescription": "Nutzen Sie diese Funktion, um ein Zertifikat für einen Sub-CA-Schlüssel bei einer externen oder Offline-Root-CA zu beantragen. Signieren Sie die CSR mit einem vorhandenen Schlüssel dieses KMS oder seines HSM (auch nicht extrahierbar; erfordert die Berechtigung Sign auf dem Schlüssel), oder erzeugen Sie zuerst im KMS bzw. in dessen HSM ein neues Schlüsselpaar. Das Erstellen eines Schlüsselpaars erfordert die Berechtigung Create, im HSM zusätzlich HSM-Administratorrechte; ML-DSA- und SLH-DSA-Schlüssel können nicht in einem HSM erzeugt werden.",
         "privateKeyId": "ID des privaten Schlüssels",
         "privateKeyIdRequired": "Bitte die ID des privaten Schlüssels eingeben",
         "privateKeyIdPlaceholder": "Eindeutige Kennung (UID) des privaten Schlüssels eingeben",
@@ -2498,7 +2498,7 @@
     },
     "events": {
         "title": "Ereignisbenachrichtigungen",
-        "intro": "Ereignisse des Schlüssellebenszyklus (Erstellen, Rotieren, Widerrufen, Vernichten, Importieren) werden als signierte CloudEvents per Push an HTTPS-Webhooks gesendet – ein Abfragen (Polling) des Servers entfällt.",
+        "intro": "Ereignisse des Schlüssellebenszyklus (Erstellt, Aktiviert, Rotiert, Widerrufen, Vernichtet, Ablaufend) werden als signierte CloudEvents per Push an HTTPS-Webhooks gesendet – ein Abfragen (Polling) des Servers entfällt.",
         "crypto_officer_only": "Ereignisabonnements sind Crypto Officers vorbehalten. Auf dem Server müssen Ereignisbenachrichtigungen aktiviert sein.",
         "subscribe": "Abonnieren",
         "url": "Webhook-URL",
