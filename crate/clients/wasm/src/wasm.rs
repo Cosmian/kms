@@ -3633,3 +3633,216 @@ pub fn parse_rotation_policy_response(response: &str) -> Result<JsValue, JsValue
 
     Ok(serde_wasm_bindgen::to_value(&policy)?)
 }
+
+/// X.509 certificate metadata extracted from a KMIP `ExportResponse` so the Web UI
+/// can display subject, issuer, serial number and validity window without a separate parser.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct CertificateSummaryDto {
+    subject: String,
+    issuer: String,
+    serial_hex: String,
+    not_before_ms: i64,
+    not_after_ms: i64,
+}
+
+fn bytes_to_lower_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+fn extract_certificate_summary_from_export_response(
+    response: &str,
+) -> Result<CertificateSummaryDto, String> {
+    if response.trim().is_empty() {
+        return Err("Empty Export response".to_owned());
+    }
+    let ttlv: TTLV = serde_json::from_str(response).map_err(|e| e.to_string())?;
+    let parsed: ExportResponse = from_ttlv(&ttlv).map_err(|e| e.to_string())?;
+    let Object::Certificate(KmipCertificate {
+        certificate_value, ..
+    }) = parsed.object
+    else {
+        return Err(format!(
+            "The object is not a certificate but a {}",
+            parsed.object_type
+        ));
+    };
+
+    let cert = Certificate::from_der(&certificate_value).map_err(|e| e.to_string())?;
+    let tbs = cert.tbs_certificate;
+    let not_before_ms = i64::try_from(tbs.validity.not_before.to_unix_duration().as_millis())
+        .map_err(|e| e.to_string())?;
+    let not_after_ms = i64::try_from(tbs.validity.not_after.to_unix_duration().as_millis())
+        .map_err(|e| e.to_string())?;
+
+    Ok(CertificateSummaryDto {
+        subject: tbs.subject.to_string(),
+        issuer: tbs.issuer.to_string(),
+        serial_hex: bytes_to_lower_hex(tbs.serial_number.as_bytes()),
+        not_before_ms,
+        not_after_ms,
+    })
+}
+
+/// Parse a KMIP `ExportResponse` carrying an X.509 certificate and return its
+/// `subject`, `issuer`, lowercase `serial_hex`, `not_before_ms` and `not_after_ms`.
+#[wasm_bindgen]
+pub fn parse_certificate_summary_from_export_ttlv_response(
+    response: &str,
+) -> Result<JsValue, JsValue> {
+    let summary =
+        extract_certificate_summary_from_export_response(response).map_err(JsValue::from)?;
+    let serializer = serde_wasm_bindgen::Serializer::json_compatible();
+    summary
+        .serialize(&serializer)
+        .map_err(|e| JsValue::from(e.to_string()))
+}
+
+#[cfg(test)]
+mod certificate_summary_tests {
+    use std::str::FromStr;
+
+    use x509_cert::{
+        Certificate, TbsCertificate, Version,
+        der::{
+            Encode,
+            asn1::{BitString, OctetStringRef, UtcTime},
+        },
+        name::Name,
+        serial_number::SerialNumber,
+        spki::{AlgorithmIdentifierOwned, ObjectIdentifier, SubjectPublicKeyInfoOwned},
+        time::{Time, Validity},
+    };
+
+    use super::{
+        Attributes, CertificateType, ExportResponse, KmipCertificate, Object, ObjectType,
+        UniqueIdentifier, extract_certificate_summary_from_export_response, to_ttlv,
+    };
+
+    fn build_sample_cert_der() -> Result<Vec<u8>, String> {
+        let alg = AlgorithmIdentifierOwned {
+            oid: ObjectIdentifier::new_unwrap("1.2.840.10045.4.3.2"),
+            parameters: None,
+        };
+        let subject = Name::from_str("CN=kms-cert-summary-test").map_err(|e| e.to_string())?;
+        let issuer = Name::from_str("CN=kms-root-ca").map_err(|e| e.to_string())?;
+        let serial = SerialNumber::new(&[0x0a, 0xbc]).map_err(|e| e.to_string())?;
+        let not_before = Time::from(
+            UtcTime::from_unix_duration(std::time::Duration::from_secs(1_735_689_601))
+                .map_err(|e| e.to_string())?,
+        );
+        let not_after = Time::from(
+            UtcTime::from_unix_duration(std::time::Duration::from_secs(2_051_222_401))
+                .map_err(|e| e.to_string())?,
+        );
+        let spki = SubjectPublicKeyInfoOwned {
+            algorithm: AlgorithmIdentifierOwned {
+                oid: ObjectIdentifier::new_unwrap("1.2.840.10045.2.1"),
+                parameters: None,
+            },
+            subject_public_key: BitString::from_bytes(&[0x04, 0x01, 0x02])
+                .map_err(|e| e.to_string())?,
+        };
+        let tbs = TbsCertificate {
+            version: Version::V3,
+            serial_number: serial,
+            signature: alg.clone(),
+            issuer,
+            validity: Validity {
+                not_before,
+                not_after,
+            },
+            subject,
+            subject_public_key_info: spki,
+            issuer_unique_id: None,
+            subject_unique_id: None,
+            extensions: None,
+        };
+        let sig_bytes = OctetStringRef::new(&[0x30, 0x00]).map_err(|e| e.to_string())?;
+        let cert = Certificate {
+            tbs_certificate: tbs,
+            signature_algorithm: alg,
+            signature: BitString::from_bytes(sig_bytes.as_bytes()).map_err(|e| e.to_string())?,
+        };
+        cert.to_der().map_err(|e| e.to_string())
+    }
+
+    fn wrap_export_json(object_type: ObjectType, object: Object) -> Result<String, String> {
+        let resp = ExportResponse {
+            object_type,
+            unique_identifier: UniqueIdentifier::TextString("cert-1".to_owned()),
+            attributes: Attributes {
+                object_type: Some(object_type),
+                ..Default::default()
+            },
+            object,
+        };
+        let mut ttlv = to_ttlv(&resp).map_err(|e| e.to_string())?;
+        ttlv.tag = "ExportResponse".into();
+        serde_json::to_string(&ttlv).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn extracts_subject_issuer_serial_and_validity_dates_from_exported_certificate()
+    -> Result<(), String> {
+        let der = build_sample_cert_der()?;
+        if der.is_empty() {
+            return Err("DER should not be empty".to_owned());
+        }
+
+        let json = wrap_export_json(
+            ObjectType::Certificate,
+            Object::Certificate(KmipCertificate {
+                certificate_type: CertificateType::X509,
+                certificate_value: der,
+            }),
+        )?;
+
+        let s = extract_certificate_summary_from_export_response(&json)?;
+        if !s.subject.contains("CN=kms-cert-summary-test") {
+            return Err(format!("unexpected subject: {}", s.subject));
+        }
+        if !s.issuer.contains("CN=kms-root-ca") {
+            return Err(format!("unexpected issuer: {}", s.issuer));
+        }
+        if s.serial_hex != "0abc" {
+            return Err(format!("unexpected serial: {}", s.serial_hex));
+        }
+        if s.not_before_ms != 1_735_689_601_000 || s.not_after_ms != 2_051_222_401_000 {
+            return Err(format!(
+                "unexpected validity: {}..{}",
+                s.not_before_ms, s.not_after_ms
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_empty_malformed_and_non_certificate_responses() -> Result<(), String> {
+        let Err(_) = extract_certificate_summary_from_export_response("") else {
+            return Err("expected error for empty input".to_owned());
+        };
+        let Err(_) = extract_certificate_summary_from_export_response("   ") else {
+            return Err("expected error for whitespace input".to_owned());
+        };
+        let Err(_) = extract_certificate_summary_from_export_response("{not-json") else {
+            return Err("expected error for malformed JSON".to_owned());
+        };
+
+        let bad_der_json = wrap_export_json(
+            ObjectType::Certificate,
+            Object::Certificate(KmipCertificate {
+                certificate_type: CertificateType::X509,
+                certificate_value: vec![0x30, 0x03, 0x01, 0x02, 0x03],
+            }),
+        )?;
+        let Err(_) = extract_certificate_summary_from_export_response(&bad_der_json) else {
+            return Err("expected error for malformed DER".to_owned());
+        };
+        Ok(())
+    }
+}
