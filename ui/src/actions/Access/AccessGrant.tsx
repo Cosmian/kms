@@ -1,11 +1,10 @@
 import { Button, Card, Checkbox, Form, Input, Select, Space } from "antd";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation } from "react-router-dom";
 import { getNoTTLVRequest, postNoTTLVRequest } from "../../utils/utils";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
-import LocateButton from "../../components/common/LocateButton";
+import { KeyIdRow } from "../../components/common/KeyIdInput";
 import * as wasm from "../../wasm/pkg";
 
 interface AccessGrantFormData {
@@ -20,14 +19,6 @@ const AccessGrantForm: React.FC = () => {
     const { res, isLoading, responseRef, serverUrl, execute } = useActionState();
     const [isPrivilegedUser, setIsPrivilegedUser] = useState<boolean | undefined>(undefined);
     const { t } = useTranslation("actions");
-    const location = useLocation();
-    const stateUid = (location.state as { uid?: unknown } | null)?.uid;
-
-    useEffect(() => {
-        if (typeof stateUid === "string" && stateUid.trim() && !form.getFieldValue("unique_identifier")) {
-            form.setFieldValue("unique_identifier", stateUid);
-        }
-    }, [form, stateUid]);
 
     const kmipOperations = useMemo(() => {
         try {
@@ -113,25 +104,18 @@ const AccessGrantForm: React.FC = () => {
                                 const ops = getFieldValue("operation_types") || [];
                                 return (
                                     <div>
-                                        <div className="flex items-center gap-2">
-                                            <Form.Item
-                                                name="unique_identifier"
-                                                noStyle
-                                                rules={[
-                                                    {
-                                                        required: ops.length > 0,
-                                                        message: t("accessGrant.pleaseEnterObjectUid"),
-                                                    },
-                                                ]}
-                                            >
-                                                <Input
-                                                    placeholder={t("accessGrant.enterObjectUid")}
-                                                    disabled={ops.length === 0}
-                                                    style={{ flex: 1 }}
-                                                />
-                                            </Form.Item>
-                                            <LocateButton onSelect={(uid: string) => form.setFieldValue("unique_identifier", uid)} />
-                                        </div>
+                                        <KeyIdRow
+                                            form={form}
+                                            fieldName="unique_identifier"
+                                            placeholder={t("accessGrant.enterObjectUid")}
+                                            disabled={ops.length === 0}
+                                            rules={[
+                                                {
+                                                    required: ops.length > 0,
+                                                    message: t("accessGrant.pleaseEnterObjectUid"),
+                                                },
+                                            ]}
+                                        />
                                         <div className="text-gray-500 dark:text-gray-400 text-sm mt-1">
                                             {t("accessGrant.objectUidHelp")}
                                         </div>

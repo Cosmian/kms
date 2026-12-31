@@ -405,7 +405,7 @@ const CryptoOfficerRole: React.FC = () => {
                                         <>
                                             {fields.map((field, index) => (
                                                 <Form.Item key={field.key} required>
-                                                    <Space align="baseline" className="w-full">
+                                                    <div className="flex flex-wrap items-center gap-2">
                                                         <Form.Item
                                                             {...field}
                                                             name={[field.name, "value"]}
@@ -414,7 +414,7 @@ const CryptoOfficerRole: React.FC = () => {
                                                         >
                                                             <Input
                                                                 placeholder={t("cryptoOfficer.sharePlaceholder", { n: index + 1 })}
-                                                                style={{ width: 380 }}
+                                                                className="min-w-0 flex-1 basis-40 sm:max-w-[380px]"
                                                                 data-testid={`ceremony-share-id-${index}`}
                                                             />
                                                         </Form.Item>
@@ -422,7 +422,7 @@ const CryptoOfficerRole: React.FC = () => {
                                                             objectType="SplitKey"
                                                             onSelect={(uid: string) => onLocateSelect(index, uid)}
                                                         />
-                                                    </Space>
+                                                    </div>
                                                 </Form.Item>
                                             ))}
                                         </>

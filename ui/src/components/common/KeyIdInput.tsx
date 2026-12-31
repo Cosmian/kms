@@ -23,37 +23,42 @@ import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router-dom";
 import LocateButton from "./LocateButton";
 
-interface KeyIdInputProps {
+export interface KeyIdRowProps {
     /** The Ant Design form instance (from `Form.useForm()`). */
     form: FormInstance;
     /** The `name` of the form field that stores the UID. */
     fieldName: string;
-    /** Label displayed above the input. */
-    label: React.ReactNode;
-    /** Optional help/hint text shown below the input. */
-    help?: React.ReactNode;
     /** Input placeholder text. */
     placeholder?: string;
     /** KMIP ObjectType to pre-filter the Locate search (e.g. "SymmetricKey", "PublicKey"). Omit to show all types. */
     objectType?: string;
     /** AntD Form validation rules forwarded to the inner Form.Item. */
     rules?: React.ComponentProps<typeof Form.Item>["rules"];
+    /** Whether the text input is disabled. */
+    disabled?: boolean;
     /** HTML data-testid for the text input. */
     "data-testid"?: string;
 }
 
+interface KeyIdInputProps extends KeyIdRowProps {
+    /** Label displayed above the input. */
+    label: React.ReactNode;
+    /** Optional help/hint text shown below the input. */
+    help?: React.ReactNode;
+}
+
 /**
- * KeyIdInput renders an Input field and a "Search Objects" button side by side.
- * Selecting an object in the search modal writes its UID into the form field.
+ * Shared responsive Input + "Search Objects" LocateButton row used by KeyIdInput and
+ * conditional Form.Item render-prop fields so narrow viewports wrap cleanly instead of
+ * shrinking the ID input.
  */
-const KeyIdInput: React.FC<KeyIdInputProps> = ({
+export const KeyIdRow: React.FC<KeyIdRowProps> = ({
     form,
     fieldName,
-    label,
-    help,
     placeholder,
     objectType,
     rules,
+    disabled,
     "data-testid": dataTestId,
 }) => {
     const { t } = useTranslation("common");
@@ -67,15 +72,28 @@ const KeyIdInput: React.FC<KeyIdInputProps> = ({
     }, [fieldName, form, stateUid]);
 
     return (
-        <Form.Item label={label} help={help}>
-            <div className="flex flex-wrap items-center gap-2">
-                <Form.Item noStyle name={fieldName} rules={rules}>
-                    <Input placeholder={placeholder ?? t("enterKeyId")} className="min-w-0 flex-1 basis-40" data-testid={dataTestId} />
-                </Form.Item>
-                <LocateButton objectType={objectType} onSelect={(uid) => form.setFieldValue(fieldName, uid)} />
-            </div>
-        </Form.Item>
+        <div className="flex flex-wrap items-center gap-2">
+            <Form.Item noStyle name={fieldName} rules={rules}>
+                <Input
+                    placeholder={placeholder ?? t("enterKeyId")}
+                    disabled={disabled}
+                    className="min-w-0 flex-1 basis-40"
+                    data-testid={dataTestId}
+                />
+            </Form.Item>
+            <LocateButton objectType={objectType} onSelect={(uid) => form.setFieldValue(fieldName, uid)} />
+        </div>
     );
 };
+
+/**
+ * KeyIdInput renders an Input field and a "Search Objects" button side by side.
+ * Selecting an object in the search modal writes its UID into the form field.
+ */
+const KeyIdInput: React.FC<KeyIdInputProps> = ({ label, help, ...rowProps }) => (
+    <Form.Item label={label} help={help}>
+        <KeyIdRow {...rowProps} />
+    </Form.Item>
+);
 
 export default KeyIdInput;

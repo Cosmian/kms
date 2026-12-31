@@ -2,7 +2,7 @@ import { Button, Card, Checkbox, Form, Input, Select, Space } from "antd";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActionResponse } from "../../components/common/ActionResponse";
-import LocateButton from "../../components/common/LocateButton";
+import { KeyIdRow } from "../../components/common/KeyIdInput";
 import { useActionState } from "../../hooks/useActionState";
 import { getNoTTLVRequest, postNoTTLVRequest } from "../../utils/utils";
 import * as wasm from "../../wasm/pkg";
@@ -103,25 +103,18 @@ const AccessRevokeForm: React.FC = () => {
                                 const ops = getFieldValue("operation_types") || [];
                                 return (
                                     <div>
-                                        <div className="flex items-center gap-2">
-                                            <Form.Item
-                                                name="unique_identifier"
-                                                noStyle
-                                                rules={[
-                                                    {
-                                                        required: ops.length > 0,
-                                                        message: t("accessRevoke.pleaseEnterObjectUid"),
-                                                    },
-                                                ]}
-                                            >
-                                                <Input
-                                                    placeholder={t("accessRevoke.enterObjectUid")}
-                                                    disabled={ops.length === 0}
-                                                    style={{ flex: 1 }}
-                                                />
-                                            </Form.Item>
-                                            <LocateButton onSelect={(uid: string) => form.setFieldValue("unique_identifier", uid)} />
-                                        </div>
+                                        <KeyIdRow
+                                            form={form}
+                                            fieldName="unique_identifier"
+                                            placeholder={t("accessRevoke.enterObjectUid")}
+                                            disabled={ops.length === 0}
+                                            rules={[
+                                                {
+                                                    required: ops.length > 0,
+                                                    message: t("accessRevoke.pleaseEnterObjectUid"),
+                                                },
+                                            ]}
+                                        />
                                         <div className="text-gray-500 dark:text-gray-400 text-sm mt-1">
                                             {t("accessRevoke.objectUidHelp")}
                                         </div>

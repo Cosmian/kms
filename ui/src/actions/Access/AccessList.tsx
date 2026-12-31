@@ -1,10 +1,10 @@
-import { Button, Card, Form, Input, Space, Table } from "antd";
+import { Button, Card, Form, Space, Table } from "antd";
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getNoTTLVRequest } from "../../utils/utils";
 import { useActionState } from "../../hooks/useActionState";
 import { ActionResponse } from "../../components/common/ActionResponse";
-import LocateButton from "../../components/common/LocateButton";
+import KeyIdInput from "../../components/common/KeyIdInput";
 
 interface AccessListFormData {
     unique_identifier: string;
@@ -59,21 +59,13 @@ const AccessListForm: React.FC = () => {
             <Form form={form} onFinish={onFinish} layout="vertical">
                 <Space direction="vertical" size="middle" style={{ display: "flex" }}>
                     <Card>
-                        <Form.Item
+                        <KeyIdInput
+                            form={form}
+                            fieldName="unique_identifier"
                             label={t("accessList.objectUid")}
-                            rules={[{ required: true, message: t("accessList.pleaseEnterObjectUid") }]}
-                        >
-                            <div className="flex items-center gap-2">
-                                <Form.Item
-                                    name="unique_identifier"
-                                    noStyle
-                                    rules={[{ required: true, message: t("common:pleaseEnter", { value: t("accessList.objectUid") }) }]}
-                                >
-                                    <Input placeholder={t("accessList.enterObjectUid")} style={{ flex: 1 }} />
-                                </Form.Item>
-                                <LocateButton onSelect={(uid: string) => form.setFieldValue("unique_identifier", uid)} />
-                            </div>
-                        </Form.Item>
+                            placeholder={t("accessList.enterObjectUid")}
+                            rules={[{ required: true, message: t("common:pleaseEnter", { value: t("accessList.objectUid") }) }]}
+                        />
                     </Card>
                     <Form.Item>
                         <Button
@@ -93,7 +85,13 @@ const AccessListForm: React.FC = () => {
             {accessRights.length > 0 && (
                 <div className="mt-8" ref={responseRef} data-testid="response-output">
                     <Card title={t("accessList.accessRightsTitle")}>
-                        <Table dataSource={accessRights} columns={columns} rowKey="user_id" pagination={false} />
+                        <Table
+                            dataSource={accessRights}
+                            columns={columns}
+                            rowKey="user_id"
+                            pagination={false}
+                            scroll={{ x: "max-content" }}
+                        />
                     </Card>
                 </div>
             )}

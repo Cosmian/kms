@@ -1,11 +1,11 @@
 import { CheckCircleOutlined } from "@ant-design/icons";
-import { Button, Card, Form, Input, Select, Space } from "antd";
+import { Button, Card, Form, Select, Space } from "antd";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { getObjectLabel, ObjectType, sendKmipRequest } from "../../utils/utils";
 import { activate_ttlv_request, parse_activate_ttlv_response } from "../../wasm/pkg/cosmian_kms_client_wasm";
 import { useActionState } from "../../hooks/useActionState";
-import LocateButton from "../../components/common/LocateButton";
+import KeyIdInput from "../../components/common/KeyIdInput";
 
 interface ActivateFormData {
     objectId?: string;
@@ -79,18 +79,14 @@ const ActivateForm: React.FC<ActivateFormProps> = ({ objectType }) => {
                     <Card>
                         <h3 className="text-m font-bold mb-4">{t("objectsActivate.identification", { labelCap })}</h3>
 
-                        <Form.Item
+                        {/* No `required` rule: tags are the alternative identifier. */}
+                        <KeyIdInput
+                            form={form}
+                            fieldName="objectId"
                             label={t("objectsActivate.objectIdLabel", { labelCap })}
                             help={t("objectsActivate.objectIdHelp", { label })}
-                        >
-                            <div className="flex items-center gap-2">
-                                {/* No `required` rule: tags are the alternative identifier. */}
-                                <Form.Item noStyle name="objectId">
-                                    <Input placeholder={t("objectsActivate.enterObjectId", { label })} style={{ flex: 1 }} />
-                                </Form.Item>
-                                <LocateButton onSelect={(uid: string) => form.setFieldValue("objectId", uid)} />
-                            </div>
-                        </Form.Item>
+                            placeholder={t("objectsActivate.enterObjectId", { label })}
+                        />
 
                         <Form.Item name="tags" label={t("common:tags")} help={t("objectsActivate.tagsHelp", { labelCap, label })}>
                             <Select mode="tags" placeholder={t("common:enterTags")} open={false} />

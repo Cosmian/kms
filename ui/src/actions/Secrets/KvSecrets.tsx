@@ -322,6 +322,7 @@ const KvSecrets: React.FC = () => {
                     <Table
                         size="small"
                         pagination={false}
+                        scroll={{ x: "max-content" }}
                         rowKey="key"
                         dataSource={Object.entries(secret.data).map(([key, value]) => ({ key, value }))}
                         columns={[
@@ -333,7 +334,7 @@ const KvSecrets: React.FC = () => {
                             },
                         ]}
                     />
-                    <pre className="mt-2 text-xs">{JSON.stringify(secret.metadata, null, 2)}</pre>
+                    <pre className="mt-2 overflow-x-auto text-xs">{JSON.stringify(secret.metadata, null, 2)}</pre>
                 </Card>
             )}
         </Form>

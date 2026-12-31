@@ -110,9 +110,9 @@ const HsmStatus: React.FC = () => {
     return (
         <div className="p-6">
             {messageContextHolder}
-            <div className="flex justify-between items-center mb-6">
+            <div className="flex flex-wrap justify-between items-center gap-2 mb-6">
                 <h1 className="text-2xl font-bold">{t("hsmStatus.title")}</h1>
-                <Space>
+                <Space wrap>
                     {canReload && (
                         <Button onClick={reloadConfiguration} loading={isReloading} data-testid="hsm-reload-btn">
                             {t("hsmStatus.reload")}
@@ -166,6 +166,7 @@ const HsmStatus: React.FC = () => {
                             rowKey="slot_id"
                             pagination={false}
                             size="small"
+                            scroll={{ x: "max-content" }}
                             locale={{ emptyText: t("hsmStatus.noSlots") }}
                         />
                     </Card>

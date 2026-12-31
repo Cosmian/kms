@@ -1,10 +1,10 @@
 import { PauseCircleOutlined, PlayCircleOutlined } from "@ant-design/icons";
-import { Button, Card, Form, Input, Select, Space } from "antd";
+import { Button, Card, Form, Select, Space } from "antd";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { postNoTTLVRequest } from "../../utils/utils";
 import { useActionState } from "../../hooks/useActionState";
-import LocateButton from "../../components/common/LocateButton";
+import KeyIdInput from "../../components/common/KeyIdInput";
 
 interface DisableFormData {
     objectId?: string;
@@ -58,15 +58,14 @@ const DisableForm: React.FC<DisableFormProps> = ({ action }) => {
                     <Card>
                         <h3 className="text-m font-bold mb-4">{t("objectsDisable.identification")}</h3>
 
-                        <Form.Item label={t("objectsDisable.objectIdLabel")} help={t("objectsDisable.objectIdHelp")}>
-                            <div className="flex items-center gap-2">
-                                {/* No `required` rule: tags are the alternative identifier. */}
-                                <Form.Item noStyle name="objectId">
-                                    <Input placeholder={t("objectsDisable.enterObjectId")} style={{ flex: 1 }} />
-                                </Form.Item>
-                                <LocateButton onSelect={(uid: string) => form.setFieldValue("objectId", uid)} />
-                            </div>
-                        </Form.Item>
+                        {/* No `required` rule: tags are the alternative identifier. */}
+                        <KeyIdInput
+                            form={form}
+                            fieldName="objectId"
+                            label={t("objectsDisable.objectIdLabel")}
+                            help={t("objectsDisable.objectIdHelp")}
+                            placeholder={t("objectsDisable.enterObjectId")}
+                        />
 
                         <Form.Item name="tags" label={t("common:tags")} help={t("objectsDisable.tagsHelp")}>
                             <Select mode="tags" placeholder={t("common:enterTags")} open={false} />

@@ -345,12 +345,56 @@ test.describe("Semantic OOUX sidebar, module customization, and Legacy UI bridge
         await expect(page.getByTestId("overflow-legacy-ui-toggle")).toBeVisible();
     });
 
-    test("320 CSS px viewport (400% zoom) reflows all 18 target routes without horizontal clipping", async ({ page }) => {
+    test("320 CSS px viewport (400% zoom) reflows all 21 target routes, populated tables, and object ID rows without clipping", async ({
+        page,
+    }) => {
+        // Ensure /ui/hsm-status always renders at least one HSM instance and slot row even when no physical/SoftHSM is configured (Y1).
+        await page.route("**/ui/config", async (route) => {
+            const resp = await route.fetch().catch(() => null);
+            if (!resp || !resp.ok()) {
+                await route.continue();
+                return;
+            }
+            const json = (await resp.json()) as Record<string, unknown>;
+            await route.fulfill({ response: resp, json: { ...json, hsm: true } });
+        });
+        await page.route("**/hsm/status", async (route) => {
+            const resp = await route.fetch().catch(() => null);
+            const existing = resp && resp.ok() ? ((await resp.json()) as unknown[]) : [];
+            if (Array.isArray(existing) && existing.length > 0) {
+                await route.fulfill({ response: resp!, json: existing });
+                return;
+            }
+            await route.fulfill({
+                status: 200,
+                contentType: "application/json",
+                body: JSON.stringify([
+                    {
+                        prefix: "softhsm",
+                        model: "SoftHSMv2",
+                        slots: [{ slot_id: 123456789, accessible: true }],
+                    },
+                ]),
+            });
+        });
+
         await page.setViewportSize({ width: 320, height: 800 });
         await gotoAndWait(page, "/ui/create-import");
         await expect(page.getByTestId("create-import-page")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+        await expect(page.locator(".ant-select-selection-item").first()).toContainText("AES");
 
-        // Ensure at least one owned key exists before checking /ui/access-rights/owned at 320 px (W6).
+        // Ensure at least one owned key exists and grant access to an e-mail address before checking /owned and /list at 320 px (W6, Y1).
+        await page.getByTestId("submit-btn").click();
+        await expect(page.getByTestId("response-output")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+        const createdText = await page.getByTestId("response-output").innerText();
+        const createdUid = createdText.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0] ?? "";
+        expect(createdUid).toBeTruthy();
+
+        await gotoAndWait(page, "/ui/access-rights/grant");
+        await page.locator("#user_id").fill("alice.security-engineer@corp.example.com");
+        await selectOption(page, "operation-types-select", "Get");
+        await page.keyboard.press("Escape");
+        await page.locator("#unique_identifier").fill(createdUid);
         await page.getByTestId("submit-btn").click();
         await expect(page.getByTestId("response-output")).toBeVisible({ timeout: UI_READY_TIMEOUT });
 
@@ -358,6 +402,9 @@ test.describe("Semantic OOUX sidebar, module customization, and Legacy UI bridge
             "/ui/locate",
             "/ui/create-import",
             "/ui/crypto-studio",
+            "/ui/archive",
+            "/ui/hsm-status",
+            "/ui/access-rights/list",
             "/ui/sym/keys/join",
             "/ui/inventory",
             "/ui/server-health",
@@ -385,6 +432,21 @@ test.describe("Semantic OOUX sidebar, module customization, and Legacy UI bridge
             } else if (path === "/ui/inventory") {
                 await page.getByTestId("submit-btn").click();
                 await expect(page.getByTestId("inventory-count-total")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+            } else if (path === "/ui/hsm-status") {
+                await expect(page.locator(".ant-table-tbody tr.ant-table-row").first()).toBeVisible({
+                    timeout: UI_READY_TIMEOUT,
+                });
+            } else if (path === "/ui/access-rights/list") {
+                await page.locator("#unique_identifier").fill(createdUid);
+                await page.getByTestId("submit-btn").click();
+                await expect(page.locator(".ant-table-tbody tr.ant-table-row").first()).toContainText(
+                    "alice.security-engineer@corp.example.com",
+                    { timeout: UI_READY_TIMEOUT },
+                );
+            } else if (path === "/ui/archive") {
+                // Y2: Object ID input wraps cleanly instead of shrinking to 56 px next to Search Objects.
+                const idBox = await page.getByTestId("archive-object-id").boundingBox();
+                expect(idBox?.width ?? 0).toBeGreaterThanOrEqual(160);
             } else if (path === "/ui/access-rights/owned") {
                 await expect(page.locator(".ant-table-tbody tr.ant-table-row").first()).toBeVisible({
                     timeout: UI_READY_TIMEOUT,

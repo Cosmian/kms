@@ -1,5 +1,5 @@
 import { ContainerOutlined, RollbackOutlined } from "@ant-design/icons";
-import { Button, Card, Form, Input, Select, Space } from "antd";
+import { Button, Card, Form, Select, Space } from "antd";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { sendKmipRequest } from "../../utils/utils";
@@ -10,7 +10,7 @@ import {
     recover_ttlv_request,
 } from "../../wasm/pkg/cosmian_kms_client_wasm";
 import { useActionState } from "../../hooks/useActionState";
-import LocateButton from "../../components/common/LocateButton";
+import KeyIdInput from "../../components/common/KeyIdInput";
 
 interface ArchiveFormData {
     objectId?: string;
@@ -73,19 +73,15 @@ const ArchiveForm: React.FC<ArchiveFormProps> = ({ action }) => {
                     <Card>
                         <h3 className="text-m font-bold mb-4">{t("objectsArchive.identification")}</h3>
 
-                        <Form.Item label={t("objectsArchive.objectIdLabel")} help={t("objectsArchive.objectIdHelp")}>
-                            <div className="flex items-center gap-2">
-                                {/* No `required` rule: tags are the alternative identifier. */}
-                                <Form.Item noStyle name="objectId">
-                                    <Input
-                                        placeholder={t("objectsArchive.enterObjectId")}
-                                        style={{ flex: 1 }}
-                                        data-testid="archive-object-id"
-                                    />
-                                </Form.Item>
-                                <LocateButton onSelect={(uid: string) => form.setFieldValue("objectId", uid)} />
-                            </div>
-                        </Form.Item>
+                        {/* No `required` rule: tags are the alternative identifier. */}
+                        <KeyIdInput
+                            form={form}
+                            fieldName="objectId"
+                            label={t("objectsArchive.objectIdLabel")}
+                            help={t("objectsArchive.objectIdHelp")}
+                            placeholder={t("objectsArchive.enterObjectId")}
+                            data-testid="archive-object-id"
+                        />
 
                         <Form.Item name="tags" label={t("common:tags")} help={t("objectsArchive.tagsHelp")}>
                             <Select mode="tags" placeholder={t("common:enterTags")} open={false} data-testid="archive-tags" />

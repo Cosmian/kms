@@ -579,6 +579,7 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                                         columns={accessColumns}
                                         rowKey="user_id"
                                         pagination={false}
+                                        scroll={{ x: "max-content" }}
                                     />
                                 )}
                             </div>
