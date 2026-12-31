@@ -12,6 +12,8 @@ import HashMapDisplay from "../common/HashMapDisplay";
 import CryptoActionPanel from "../crypto/CryptoActionPanel";
 import {
     formatLocateUnixDate,
+    isPreActiveState,
+    normalizeLocateState,
     resolveExportPath,
     rowToObjectSummary,
     stateI18nKey,
@@ -72,6 +74,7 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
 }) => {
     const { t } = useTranslation("locate");
     const navigate = useNavigate();
+    const [messageApi, messageContextHolder] = message.useMessage();
 
     const objectSummary = useMemo(() => rowToObjectSummary(row), [row]);
     const isArchived = row.meta?.archive_date != null;
@@ -286,6 +289,7 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
 
     return (
         <div className="flex flex-col h-full pl-4" data-testid="locate-detail-panel">
+            {messageContextHolder}
             <div className="flex items-start justify-between gap-2 pb-3 border-b border-gray-200 dark:border-gray-700">
                 <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-center gap-1.5">
@@ -300,7 +304,7 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                             data-testid="locate-panel-copy-uid"
                             onClick={() => {
                                 void navigator.clipboard.writeText(row.object_id);
-                                void message.success(t("workspace.copiedUid"));
+                                void messageApi.success(t("workspace.copiedUid"));
                             }}
                         />
                     </div>
@@ -536,7 +540,7 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                                 )}
 
                                 <div className="flex flex-wrap gap-2">
-                                    {row.state === "Pre-Active" && (
+                                    {isPreActiveState(row.state) && (
                                         <Button
                                             type="primary"
                                             size="small"
@@ -552,10 +556,16 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                                         <Button
                                             size="small"
                                             loading={busyAction === "disable-enable"}
-                                            data-testid={row.state === "Active" ? "locate-action-disable" : "locate-action-enable"}
+                                            data-testid={
+                                                normalizeLocateState(row.state) === "Active"
+                                                    ? "locate-action-disable"
+                                                    : "locate-action-enable"
+                                            }
                                             onClick={() => void runLifecycleAction("disable-enable", () => lifecycle.onToggleDisable(row))}
                                         >
-                                            {row.state === "Active" ? t("workspace.lifecycle.disable") : t("workspace.lifecycle.enable")}
+                                            {normalizeLocateState(row.state) === "Active"
+                                                ? t("workspace.lifecycle.disable")
+                                                : t("workspace.lifecycle.enable")}
                                         </Button>
                                     )}
 
@@ -568,7 +578,7 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                                         {isArchived ? t("workspace.lifecycle.recover") : t("workspace.lifecycle.archive")}
                                     </Button>
 
-                                    {canRotateOrRekey && row.state === "Active" && (
+                                    {canRotateOrRekey && normalizeLocateState(row.state) === "Active" && (
                                         <Button
                                             size="small"
                                             loading={busyAction === "rekey"}
@@ -599,6 +609,7 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                                     <div className="flex flex-wrap gap-2">
                                         <Popconfirm
                                             title={t("revokeConfirm")}
+                                            okButtonProps={{ "data-testid": "locate-confirm-revoke" } as Record<string, unknown>}
                                             onConfirm={() => void runLifecycleAction("revoke", () => lifecycle.onRevoke(row.object_id))}
                                         >
                                             <Button size="small" loading={busyAction === "revoke"} data-testid="locate-action-revoke">
@@ -608,6 +619,9 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
 
                                         <Popconfirm
                                             title={t("destroyConfirm")}
+                                            okButtonProps={
+                                                { danger: true, "data-testid": "locate-confirm-destroy" } as Record<string, unknown>
+                                            }
                                             onConfirm={() => void runLifecycleAction("destroy", () => lifecycle.onDestroy(row.object_id))}
                                         >
                                             <Button

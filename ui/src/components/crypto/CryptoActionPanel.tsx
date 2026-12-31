@@ -1140,7 +1140,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
 
             {/* Algorithm & mode parameters */}
             {caps?.family === "sym" && (activeVerb === "encrypt" || activeVerb === "decrypt") && (
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className={compact ? "grid grid-cols-1 gap-3" : "grid grid-cols-1 md:grid-cols-3 gap-4"}>
                     <div>
                         <label className="block text-sm font-medium mb-1">{t("symmetricEncrypt.dataEncryptionAlgorithm")}</label>
                         <Select
@@ -1177,7 +1177,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
             )}
 
             {(caps?.family === "rsa" || caps?.family === "certificates") && (activeVerb === "encrypt" || activeVerb === "decrypt") && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className={compact ? "grid grid-cols-1 gap-3" : "grid grid-cols-1 md:grid-cols-2 gap-4"}>
                     <div>
                         <label className="block text-sm font-medium mb-1">{t("common:algorithm")}</label>
                         <Select
@@ -1204,7 +1204,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
             )}
 
             {isFpeFlow && (
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className={compact ? "grid grid-cols-1 gap-3" : "grid grid-cols-1 md:grid-cols-3 gap-4"}>
                     <div>
                         <label className="block text-sm font-medium mb-1">{t(`${fpePrefix}.dataType`)}</label>
                         <Select
@@ -1303,7 +1303,7 @@ const CryptoActionPanel: React.FC<CryptoActionPanelProps> = ({
                             />
                         )}
                     </div>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className={compact ? "grid grid-cols-1 gap-3" : "grid grid-cols-1 md:grid-cols-2 gap-4"}>
                         <div>
                             <label className="block text-sm font-medium mb-1">{t("macCompute.macType")}</label>
                             <Select

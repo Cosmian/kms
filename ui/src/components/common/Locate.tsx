@@ -23,7 +23,7 @@ import { getNoTTLVRequest, postNoTTLVRequest, sendKmipRequest } from "../../util
 import * as wasm from "../../wasm/pkg";
 import { LocateDetailPanel, type LocateLifecycleHandlers } from "../locate/LocateDetailPanel";
 import { LocateResultsTable } from "../locate/LocateResultsTable";
-import { type LocateObjectRow, type LocatePanelTab, rowToObjectSummary } from "../locate/locateTypes";
+import { type LocateObjectRow, type LocatePanelTab, normalizeLocateState, rowToObjectSummary } from "../locate/locateTypes";
 
 /** Structured outcome of a Locate run — rendered through i18n (avoids string-splicing display text). */
 type LocateResult = { kind: "located"; count: number } | { kind: "message"; text: string } | { kind: "error"; text: string };
@@ -809,10 +809,11 @@ const LocateForm: React.FC = () => {
                 return;
             }
             const caps = getKeyCapabilities(rowToObjectSummary(row), isFips);
-            if (caps.verbs.length > 0) {
+            const normState = normalizeLocateState(row.state);
+            if (!caps.disabledReason && caps.verbs.length > 0) {
                 setActiveTab("crypto");
                 setPanelVerb(caps.primaryVerb ?? caps.verbs[0]);
-            } else if (caps.family !== "other") {
+            } else if (caps.family !== "other" || normState === "Pre-Active" || normState === "Deactivated") {
                 setActiveTab("lifecycle");
             } else {
                 setActiveTab("attributes");
@@ -851,17 +852,15 @@ const LocateForm: React.FC = () => {
 
     const handleToggleLockColumn = useCallback(
         (key: LocateColumnKey) => {
-            setColumnPrefs((prev) => {
-                const { prefs, limitReached } = toggleLockedColumn(prev, key);
-                if (limitReached) {
-                    void message.warning(t("workspace.maxLockedReached", { max: MAX_LOCKED_COLUMNS }));
-                    return prev;
-                }
-                saveLocateColumnPrefs(prefs);
-                return prefs;
-            });
+            const { prefs, limitReached } = toggleLockedColumn(columnPrefs, key);
+            if (limitReached) {
+                void message.warning(t("workspace.maxLockedReached", { max: MAX_LOCKED_COLUMNS }));
+                return;
+            }
+            saveLocateColumnPrefs(prefs);
+            setColumnPrefs(prefs);
         },
-        [t],
+        [columnPrefs, t],
     );
 
     const handleReorderColumn = useCallback((sourceKey: LocateColumnKey | null, targetKey: LocateColumnKey) => {
@@ -1044,7 +1043,11 @@ const LocateForm: React.FC = () => {
                                 <Alert
                                     type="info"
                                     showIcon
-                                    message={t("workspace.customizeHint", { max: MAX_LOCKED_COLUMNS })}
+                                    message={
+                                        columnPrefs.locked.length >= MAX_LOCKED_COLUMNS
+                                            ? `${t("workspace.customizeHint", { max: MAX_LOCKED_COLUMNS })} ${t("workspace.maxLockedReached", { max: MAX_LOCKED_COLUMNS })}`
+                                            : t("workspace.customizeHint", { max: MAX_LOCKED_COLUMNS })
+                                    }
                                     data-testid="locate-customize-hint"
                                 />
                             )}
@@ -1061,44 +1064,46 @@ const LocateForm: React.FC = () => {
                             )}
 
                             {isDesktop && selectedRow ? (
-                                <Splitter data-testid="locate-splitter">
-                                    <Splitter.Panel min={360}>
-                                        <div className="pr-3">
-                                            <LocateResultsTable
-                                                rows={filteredRows}
-                                                selectedUid={selectedUid}
-                                                columnPrefs={columnPrefs}
-                                                customizingColumns={customizingColumns}
+                                <div data-testid="locate-splitter">
+                                    <Splitter>
+                                        <Splitter.Panel min={360}>
+                                            <div className="pr-3">
+                                                <LocateResultsTable
+                                                    rows={filteredRows}
+                                                    selectedUid={selectedUid}
+                                                    columnPrefs={columnPrefs}
+                                                    customizingColumns={customizingColumns}
+                                                    isFips={isFips}
+                                                    currentPage={currentPage}
+                                                    pageSize={pageSize}
+                                                    onPageChange={handlePageChange}
+                                                    onSelectRow={handleSelectRow}
+                                                    onToggleLockColumn={handleToggleLockColumn}
+                                                    onReorderColumn={handleReorderColumn}
+                                                    lifecycle={lifecycleHandlers}
+                                                    onFeedback={(msg) => setResult({ kind: "error", text: msg })}
+                                                />
+                                            </div>
+                                        </Splitter.Panel>
+                                        <Splitter.Panel defaultSize="42%" min={320} max={520}>
+                                            <LocateDetailPanel
+                                                row={selectedRow}
+                                                activeTab={activeTab}
+                                                onTabChange={setActiveTab}
+                                                onClose={() => setSelectedUid(null)}
+                                                serverUrl={serverUrl}
                                                 isFips={isFips}
-                                                currentPage={currentPage}
-                                                pageSize={pageSize}
-                                                onPageChange={handlePageChange}
-                                                onSelectRow={handleSelectRow}
-                                                onToggleLockColumn={handleToggleLockColumn}
-                                                onReorderColumn={handleReorderColumn}
+                                                panelVerb={panelVerb}
+                                                onVerbChange={setPanelVerb}
+                                                panelHandoff={panelHandoff}
+                                                onRoundTrip={handleRoundTrip}
+                                                onInspectUid={handleInspectUid}
                                                 lifecycle={lifecycleHandlers}
-                                                onFeedback={(msg) => setResult({ kind: "error", text: msg })}
+                                                refreshVersion={refreshVersion}
                                             />
-                                        </div>
-                                    </Splitter.Panel>
-                                    <Splitter.Panel defaultSize={490} min={250}>
-                                        <LocateDetailPanel
-                                            row={selectedRow}
-                                            activeTab={activeTab}
-                                            onTabChange={setActiveTab}
-                                            onClose={() => setSelectedUid(null)}
-                                            serverUrl={serverUrl}
-                                            isFips={isFips}
-                                            panelVerb={panelVerb}
-                                            onVerbChange={setPanelVerb}
-                                            panelHandoff={panelHandoff}
-                                            onRoundTrip={handleRoundTrip}
-                                            onInspectUid={handleInspectUid}
-                                            lifecycle={lifecycleHandlers}
-                                            refreshVersion={refreshVersion}
-                                        />
-                                    </Splitter.Panel>
-                                </Splitter>
+                                        </Splitter.Panel>
+                                    </Splitter>
+                                </div>
                             ) : (
                                 <>
                                     <LocateResultsTable

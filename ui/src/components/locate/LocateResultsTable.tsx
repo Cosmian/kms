@@ -4,10 +4,12 @@ import type { MenuProps, TableColumnsType, TablePaginationConfig } from "antd";
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getKeyCapabilities } from "../../utils/keyCapabilities";
-import type { LocateColumnKey, LocateColumnPrefs } from "../../utils/locateColumns";
+import { MAX_LOCKED_COLUMNS, type LocateColumnKey, type LocateColumnPrefs } from "../../utils/locateColumns";
 import type { LocateLifecycleHandlers } from "./LocateDetailPanel";
 import {
     formatLocateUnixDate,
+    isPreActiveState,
+    normalizeLocateState,
     rowToObjectSummary,
     stateI18nKey,
     stateTagColor,
@@ -132,6 +134,7 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
     onFeedback,
 }) => {
     const { t } = useTranslation(["locate", "common"]);
+    const [messageApi, messageContextHolder] = message.useMessage();
     const dragSourceRef = useRef<LocateColumnKey | null>(null);
     const contextAnchorRef = useRef<HTMLDivElement | null>(null);
     const [contextRow, setContextRow] = useState<LocateObjectRow | null>(null);
@@ -157,6 +160,7 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
         (key: LocateColumnKey, label: string) => {
             const isLocked = columnPrefs.locked.includes(key);
             const isUid = key === "object_id";
+            const maxReached = !isLocked && columnPrefs.locked.length >= MAX_LOCKED_COLUMNS;
             if (!customizingColumns) {
                 return (
                     <span className="inline-flex items-center gap-1">
@@ -165,6 +169,13 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                     </span>
                 );
             }
+            const lockTitle = isUid
+                ? t("workspace.uidAlwaysLocked")
+                : isLocked
+                  ? t("workspace.unlockColumn")
+                  : maxReached
+                    ? t("workspace.maxLockedReached", { max: MAX_LOCKED_COLUMNS })
+                    : t("workspace.lockColumn");
             return (
                 <span className="inline-flex items-center gap-1.5">
                     {!isLocked && <HolderOutlined className="text-gray-400" />}
@@ -172,11 +183,9 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                     <Button
                         type="text"
                         size="small"
-                        disabled={isUid}
-                        title={isUid ? t("workspace.uidAlwaysLocked") : isLocked ? t("workspace.unlockColumn") : t("workspace.lockColumn")}
-                        aria-label={
-                            isUid ? t("workspace.uidAlwaysLocked") : isLocked ? t("workspace.unlockColumn") : t("workspace.lockColumn")
-                        }
+                        disabled={isUid || maxReached}
+                        title={lockTitle}
+                        aria-label={lockTitle}
                         data-testid={`col-lock-${key}`}
                         icon={isLocked ? <LockFilled /> : <UnlockOutlined />}
                         onClick={(e) => {
@@ -342,7 +351,7 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
         const canDisable = supportsDisableEnable(contextRow);
         const items: MenuProps["items"] = [];
 
-        if (caps.verbs.length > 0) {
+        if (!caps.disabledReason && caps.verbs.length > 0) {
             items.push({
                 key: "crypto",
                 label: <span data-testid="locate-ctx-crypto">{t("workspace.context.useInCrypto")}</span>,
@@ -392,12 +401,12 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                 onClick: () => {
                     setContextOpen(false);
                     void navigator.clipboard.writeText(contextRow.object_id);
-                    void message.success(t("workspace.copiedUid"));
+                    void messageApi.success(t("workspace.copiedUid"));
                 },
             },
         );
 
-        if (contextRow.state === "Pre-Active") {
+        if (isPreActiveState(contextRow.state)) {
             items.push({
                 key: "activate",
                 label: <span data-testid="locate-ctx-activate">{t("workspace.lifecycle.activate")}</span>,
@@ -412,7 +421,10 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
         if (canDisable) {
             items.push({
                 key: "disable-enable",
-                label: contextRow.state === "Active" ? t("workspace.lifecycle.disable") : t("workspace.lifecycle.enable"),
+                label:
+                    normalizeLocateState(contextRow.state) === "Active"
+                        ? t("workspace.lifecycle.disable")
+                        : t("workspace.lifecycle.enable"),
                 onClick: () => {
                     setContextOpen(false);
                     void lifecycle.onToggleDisable(contextRow).catch((e: unknown) => {
@@ -464,7 +476,7 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
         );
 
         return items;
-    }, [contextRow, isFips, lifecycle, onFeedback, onSelectRow, t]);
+    }, [contextRow, isFips, lifecycle, messageApi, onFeedback, onSelectRow, t]);
 
     const paginationConfig: TablePaginationConfig = useMemo(
         () => ({
@@ -479,6 +491,7 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
 
     return (
         <>
+            {messageContextHolder}
             <Dropdown
                 menu={{ items: contextMenuItems }}
                 open={contextOpen}

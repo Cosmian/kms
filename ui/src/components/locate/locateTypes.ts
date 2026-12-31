@@ -53,8 +53,33 @@ export function rowToObjectSummary(row: LocateObjectRow): KmsObjectSummary {
     };
 }
 
+export function normalizeLocateState(raw: string | undefined): string {
+    if (!raw) return "Unknown";
+    const compact = raw.toLowerCase().replace(/[\s_-]/g, "");
+    switch (compact) {
+        case "preactive":
+            return "Pre-Active";
+        case "active":
+            return "Active";
+        case "deactivated":
+            return "Deactivated";
+        case "compromised":
+            return "Compromised";
+        case "destroyed":
+            return "Destroyed";
+        case "destroyedcompromised":
+            return "Destroyed Compromised";
+        default:
+            return raw;
+    }
+}
+
+export function isPreActiveState(raw: string | undefined): boolean {
+    return normalizeLocateState(raw) === "Pre-Active";
+}
+
 export function stateTagColor(state: string | undefined): string {
-    switch (state) {
+    switch (normalizeLocateState(state)) {
         case "Active":
             return "green";
         case "Pre-Active":
@@ -80,7 +105,7 @@ export type LocateStateI18nKey =
     | "state.unknown";
 
 export function stateI18nKey(state: string | undefined): LocateStateI18nKey {
-    switch (state) {
+    switch (normalizeLocateState(state)) {
         case "Pre-Active":
             return "state.preActive";
         case "Active":
@@ -123,9 +148,10 @@ export function resolveExportPath(row: LocateObjectRow, isFips: boolean): string
 
 export function supportsDisableEnable(row: LocateObjectRow): boolean {
     const ot = row.attributes?.ObjectType ?? row.meta?.object_type;
+    const st = normalizeLocateState(row.state);
     return (
         (ot === "SymmetricKey" || ot === "PrivateKey" || ot === "PublicKey" || ot === "SplitKey") &&
-        (row.state === "Active" || row.state === "Deactivated")
+        (st === "Active" || st === "Deactivated")
     );
 }
 

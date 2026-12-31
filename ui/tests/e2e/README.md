@@ -411,6 +411,22 @@ graph LR
 batch) and checks the appended count, the skip of an identifier already listed, and that a short batch or a real
 search with few matches offers no "Load more".
 
+### locate-workspace
+
+```mermaid
+graph LR
+    A[Locate results] --> B[Click row: Master-Detail Splitter]
+    B --> C[Crypto tab: RSA Encrypt -> counterpart Decrypt]
+    B --> D[Rotation tab: inline policy update]
+    B --> E[Lifecycle tab: Archive <-> Recover + Revoke + Destroy]
+    A --> F[Right-click menu + 3-column left pin + < 1024 px Drawer]
+```
+
+Covers the OOUX Master-Detail `Locate` workspace: closed-by-default `Splitter` (`>= 1024 px`) with `Escape` and
+header-button close, `< 1024 px` `Drawer` fallback, in-place `Crypto` tab round-trip across linked RSA key pairs,
+inline rotation policy updates, single contextual `Archive` ↔ `Recover` toggle updating the `Archived` badge live,
+shared right-click context menu, and left-pinned column customization (`localStorage` persistence + reset).
+
 ### locate-filters
 
 ```mermaid
