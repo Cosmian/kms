@@ -88,6 +88,11 @@ describe("lazy locale loading", () => {
 
 describe("resolveSupportedLocale", () => {
     test.each([
+        ["es-ES", "es"],
+        ["es-MX", "es"],
+        ["es-419", "es"],
+        ["es", "es"],
+        ["ES-es", "es"],
         ["de-DE", "de"],
         ["de-AT", "de"],
         ["de-CH", "de"],
@@ -100,7 +105,9 @@ describe("resolveSupportedLocale", () => {
         ["fr-CA", "fr"],
         ["en-US", "en"],
         ["ko-KR", "en"],
+        ["est", "en"],
         ["del", "en"],
+        ["e", "en"],
         ["d", "en"],
         ["j", "en"],
         ["", "en"],
@@ -109,7 +116,7 @@ describe("resolveSupportedLocale", () => {
     });
 });
 
-describe("ja and de registry entries", () => {
+describe("ja, de, and es registry entries", () => {
     test("binds the Japanese label, antd and dayjs locales on demand", async () => {
         expect(SUPPORTED_LOCALES).toContain("ja");
         expect(LOCALE_REGISTRY.ja.label).toBe("🇯🇵 日本語");
@@ -126,6 +133,15 @@ describe("ja and de registry entries", () => {
         const bundle = await ensureLocaleLoaded("de");
         expect(bundle.antdLocale.locale).toBe("de");
         expect(bundle.dayjsLocale).toBe("de");
+    });
+
+    test("binds the Spanish label, antd and dayjs locales on demand", async () => {
+        expect(SUPPORTED_LOCALES).toContain("es");
+        expect(LOCALE_REGISTRY.es.label).toBe("🇪🇸 Español");
+        expect(LOCALE_REGISTRY.es.eager).toBe(false);
+        const bundle = await ensureLocaleLoaded("es");
+        expect(bundle.antdLocale.locale).toBe("es");
+        expect(bundle.dayjsLocale).toBe("es");
     });
 });
 
@@ -160,6 +176,21 @@ describe("locale bundles", () => {
         }
         expect(de.get("locate.objectsLocated_one")).toMatch(/\{\{count\}\}/);
         expect(de.get("locate.objectsLocated_other")).toMatch(/\{\{count\}\}/);
+    });
+
+    test("es keeps the en {{variables}}, translates every English phrase, and preserves plural forms", async () => {
+        const [en, es] = await Promise.all([flatResources("en"), flatResources("es")]);
+        const untranslated = "actions.certificateGenerateCsr.hsmKeyIdPlaceholder";
+        const variables = (text: string) => [...new Set(text.match(/\{\{[^}]+\}\}/g) ?? [])].sort();
+        for (const [key, value] of es) {
+            const source = en.get(key) ?? "";
+            expect(variables(value), key).toEqual(variables(source));
+            if (key !== untranslated && /[a-z]{3,} [a-z]{3,}/.test(source)) {
+                expect(value, key).not.toBe(source);
+            }
+        }
+        expect(es.get("locate.objectsLocated_one")).toMatch(/\{\{count\}\}/);
+        expect(es.get("locate.objectsLocated_other")).toMatch(/\{\{count\}\}/);
     });
 
     test("ja keeps both plural forms of objectsLocated", async () => {

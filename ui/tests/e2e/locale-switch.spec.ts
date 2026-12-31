@@ -21,8 +21,10 @@ const bundle = (locale: string, namespace: string): Record<string, string> =>
 const LOCATE_EN = bundle("en", "menu").locate;
 const LOCATE_JA = bundle("ja", "menu").locate;
 const LOCATE_DE = bundle("de", "menu").locate;
+const LOCATE_ES = bundle("es", "menu").locate;
 const NONE_LOCATED_JA = bundle("ja", "locate").objectsLocated_other.replace("{{count}}", "0");
 const NONE_LOCATED_DE = bundle("de", "locate").objectsLocated_other.replace("{{count}}", "0");
+const NONE_LOCATED_ES = bundle("es", "locate").objectsLocated_other.replace("{{count}}", "0");
 
 test.describe("default en-US browser", () => {
     test("skips lazy locale chunks on English load, then loads Japanese in place without page reload", async ({ page }) => {
@@ -128,6 +130,38 @@ test.describe("de-DE browser and German switcher", () => {
             page
                 .getByTestId("response-output")
                 .getByText(/^Keine Daten$/)
+                .filter({ visible: true }),
+        ).toBeVisible();
+    });
+});
+
+test.describe("es-ES browser and Spanish switcher", () => {
+    test.use({ locale: "es-ES" });
+
+    test("opens in Spanish on first paint and translates Ant Design empty states", async ({ page }) => {
+        await page.addInitScript(() => {
+            const win = window as Window & { __firstMountLang?: string };
+            const observer = new MutationObserver(() => {
+                const root = document.getElementById("root");
+                if (root && root.childElementCount > 0 && win.__firstMountLang === undefined) {
+                    win.__firstMountLang = document.documentElement.lang;
+                    observer.disconnect();
+                }
+            });
+            observer.observe(document.documentElement, { childList: true, subtree: true });
+        });
+        await gotoAndWait(page, "/ui/locate");
+        await expect(page.getByTestId("menu-locate")).toHaveText(LOCATE_ES, { timeout: UI_READY_TIMEOUT });
+        await expect(page.locator("html")).toHaveAttribute("lang", "es");
+        expect(await page.evaluate(() => (window as Window & { __firstMountLang?: string }).__firstMountLang)).toBe("es");
+
+        await addTag(page, "#tags", `no-such-tag-${randomUUID()}`);
+        await submitAndWaitForResponse(page);
+        await expect(page.getByTestId("response-output")).toContainText(NONE_LOCATED_ES);
+        await expect(
+            page
+                .getByTestId("response-output")
+                .getByText(/^No hay datos$/)
                 .filter({ visible: true }),
         ).toBeVisible();
     });
