@@ -96,6 +96,7 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
     const [attributesData, setAttributesData] = useState<Map<string, unknown>>(new Map());
     const [attributesHsmLabel, setAttributesHsmLabel] = useState<string | undefined>(undefined);
     const [certSummary, setCertSummary] = useState<CertificateSummary | null>(null);
+    const [certExportDenied, setCertExportDenied] = useState(false);
     const [attributesReloadTick, setAttributesReloadTick] = useState(0);
 
     // Access tab state (cancelled via AbortController on selection change or unmount)
@@ -138,6 +139,7 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
         setAttributesData(new Map());
         setAttributesHsmLabel(undefined);
         setCertSummary(null);
+        setCertExportDenied(false);
 
         (async () => {
             try {
@@ -172,6 +174,12 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                         /* attributes still render even if HSM vendor tags cannot be read */
                     }
                 }
+                if (controller.signal.aborted) return;
+                // Show attributes immediately without waiting on certificate export (N2).
+                setAttributesHsmLabel(hsmLbl);
+                setAttributesData(hsmLbl === undefined ? m : withoutHsmLabel(m));
+                setAttributesLoading(false);
+
                 const objType = String(m.get("ObjectType") ?? row.attributes?.ObjectType ?? row.meta?.object_type ?? "");
                 if (objType === "Certificate" && !controller.signal.aborted) {
                     try {
@@ -186,13 +194,12 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                                 setCertSummary(summary);
                             }
                         }
-                    } catch {
-                        /* certificate export may be forbidden for non-exportable or RBAC-restricted objects */
+                    } catch (certErr) {
+                        if (!controller.signal.aborted && !(certErr instanceof DOMException && certErr.name === "AbortError")) {
+                            setCertExportDenied(true);
+                        }
                     }
                 }
-                if (controller.signal.aborted) return;
-                setAttributesHsmLabel(hsmLbl);
-                setAttributesData(hsmLbl === undefined ? m : withoutHsmLabel(m));
             } catch (e) {
                 if (controller.signal.aborted || (e instanceof DOMException && e.name === "AbortError")) return;
                 setAttributesError(e instanceof Error ? e.message : String(e));
@@ -429,10 +436,11 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                                                 <code>{attributesHsmLabel}</code>
                                             </div>
                                         )}
-                                        {attributesData.size > 0 || certSummary ? (
+                                        {attributesData.size > 0 || certSummary || certExportDenied ? (
                                             <LocateAttributesView
                                                 data={attributesData}
                                                 certSummary={certSummary}
+                                                certExportDenied={certExportDenied}
                                                 onInspectUid={onInspectUid}
                                             />
                                         ) : (

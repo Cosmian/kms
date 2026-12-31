@@ -1,7 +1,7 @@
 import { Alert, Button, Input, Modal, Select } from "antd";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { normalizeLocateState, pairedKeyUid, revokeModeForRow, type LocateObjectRow } from "./locateTypes";
+import { normalizeLocateState, objectNounKind, pairedKeyUid, revokeModeForRow, type LocateObjectRow } from "./locateTypes";
 
 export type LifecycleDialogKind = "rekey" | "revoke" | "destroy";
 
@@ -32,7 +32,13 @@ export const LocateLifecycleDialog: React.FC<LocateLifecycleDialogProps> = ({
     const { t } = useTranslation(["locate", "actions", "common"]);
     const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
 
-    const revokeMode = dialog?.kind === "revoke" ? revokeModeForRow(dialog.row) : null;
+    const lastDialogRef = useRef<PendingLifecycleDialog | null>(dialog);
+    if (dialog) {
+        lastDialogRef.current = dialog;
+    }
+    const activeDialog = dialog ?? lastDialogRef.current;
+
+    const revokeMode = activeDialog?.kind === "revoke" ? revokeModeForRow(activeDialog.row) : null;
     const defaultReason = revokeMode === "compromise-only" ? "key-compromise" : "unspecified";
 
     const [reasonCode, setReasonCode] = useState<string>(defaultReason);
@@ -65,9 +71,9 @@ export const LocateLifecycleDialog: React.FC<LocateLifecycleDialogProps> = ({
         ];
     }, [revokeMode, t]);
 
-    if (!dialog) return null;
-
-    const { kind, row } = dialog;
+    const kind = activeDialog?.kind ?? "revoke";
+    const row = activeDialog?.row ?? { object_id: "" };
+    const nounKind = objectNounKind(row);
     const pairedUid = pairedKeyUid(row);
     const isCompromiseReason = reasonCode === "key-compromise" || reasonCode === "ca-compromise";
     const revokeTargetState = isCompromiseReason ? t("state.compromised") : t("state.deactivated");
@@ -83,25 +89,34 @@ export const LocateLifecycleDialog: React.FC<LocateLifecycleDialogProps> = ({
     const confirmTestId =
         kind === "rekey" ? "locate-confirm-rekey" : kind === "revoke" ? "locate-confirm-revoke" : "locate-confirm-destroy";
 
-    const confirmLabel =
-        kind === "rekey"
-            ? t("workspace.lifecycle.rekey")
-            : kind === "revoke"
-              ? t("workspace.lifecycle.revokeKeyBtn")
-              : t("workspace.lifecycle.destroyKeyBtn");
+    const revokeBtnKey =
+        nounKind === "certificate"
+            ? "workspace.lifecycle.revokeCertBtn"
+            : nounKind === "key"
+              ? "workspace.lifecycle.revokeKeyBtn"
+              : "workspace.lifecycle.revokeObjectBtn";
+    const destroyBtnKey =
+        nounKind === "certificate"
+            ? "workspace.lifecycle.destroyCertBtn"
+            : nounKind === "key"
+              ? "workspace.lifecycle.destroyKeyBtn"
+              : "workspace.lifecycle.destroyObjectBtn";
+
+    const confirmLabel = kind === "rekey" ? t("workspace.lifecycle.rekey") : kind === "revoke" ? t(revokeBtnKey) : t(destroyBtnKey);
 
     const handleConfirm = async () => {
+        if (!dialog) return;
         setSubmitting(true);
         setErrorText(null);
         try {
-            if (kind === "rekey") {
-                const newUid = await onConfirmRekey(row);
-                onRekeyCompleted?.(row.object_id, newUid);
-            } else if (kind === "revoke") {
+            if (dialog.kind === "rekey") {
+                const newUid = await onConfirmRekey(dialog.row);
+                onRekeyCompleted?.(dialog.row.object_id, newUid);
+            } else if (dialog.kind === "revoke") {
                 const note = reasonMessage.trim() || "User-initiated revoke";
-                await onConfirmRevoke(row, reasonCode, note);
+                await onConfirmRevoke(dialog.row, reasonCode, note);
             } else {
-                await onConfirmDestroy(row);
+                await onConfirmDestroy(dialog.row);
             }
             onClose();
         } catch (e) {
@@ -115,7 +130,7 @@ export const LocateLifecycleDialog: React.FC<LocateLifecycleDialogProps> = ({
 
     return (
         <Modal
-            open
+            open={dialog !== null}
             title={<span className="font-semibold break-all">{title}</span>}
             onCancel={() => {
                 if (!submitting) onClose();
@@ -148,6 +163,14 @@ export const LocateLifecycleDialog: React.FC<LocateLifecycleDialogProps> = ({
                 {kind === "revoke" && (
                     <>
                         {pairedUid && <Alert type="warning" showIcon message={t("workspace.lifecycle.revokePairWarning", { pairedUid })} />}
+                        {nounKind === "certificate" && (
+                            <Alert
+                                type="info"
+                                showIcon
+                                data-testid="locate-revoke-cert-note"
+                                message={t("workspace.lifecycle.revokeCertKeysKept")}
+                            />
+                        )}
                         <div>
                             <label className="block text-xs font-medium mb-1">{t("workspace.lifecycle.revokeReasonLabel")}</label>
                             <Select

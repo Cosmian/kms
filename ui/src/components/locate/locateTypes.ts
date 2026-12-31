@@ -197,7 +197,21 @@ export function canDestroyRow(row: LocateObjectRow): boolean {
     }
 }
 
+export type ObjectNounKind = "key" | "certificate" | "object";
+
+export function objectNounKind(row: LocateObjectRow): ObjectNounKind {
+    const ot = row.attributes?.ObjectType ?? row.meta?.object_type;
+    if (ot === "Certificate") return "certificate";
+    if (ot === "SymmetricKey" || ot === "PrivateKey" || ot === "PublicKey" || ot === "SplitKey" || ot === "PGPKey") {
+        return "key";
+    }
+    return "object";
+}
+
+/** Return the linked key UID ONLY for asymmetric key pairs (server Revoke cascades across PrivateKey <-> PublicKey, never from Certificate). */
 export function pairedKeyUid(row: LocateObjectRow): string | undefined {
+    const ot = row.attributes?.ObjectType ?? row.meta?.object_type;
+    if (ot !== "PrivateKey" && ot !== "PublicKey") return undefined;
     const pub = row.meta?.public_key_id;
     if (typeof pub === "string" && pub.length > 0 && pub !== row.object_id) return pub;
     const priv = row.meta?.private_key_id;

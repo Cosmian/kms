@@ -160,25 +160,30 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
     const [messageApi, messageContextHolder] = message.useMessage();
     const dragSourceRef = useRef<LocateColumnKey | null>(null);
     const contextAnchorRef = useRef<HTMLDivElement | null>(null);
+    const contextTriggerElRef = useRef<HTMLElement | null>(null);
     const [contextRow, setContextRow] = useState<LocateObjectRow | null>(null);
     const [contextOpen, setContextOpen] = useState(false);
 
-    const openContextMenuAt = useCallback((x: number, y: number, record: LocateObjectRow, focusFirstItem = false) => {
-        if (contextAnchorRef.current) {
-            contextAnchorRef.current.style.setProperty("left", `${x}px`);
-            contextAnchorRef.current.style.setProperty("top", `${y}px`);
-        }
-        setContextRow(record);
-        setContextOpen(true);
-        if (focusFirstItem) {
-            setTimeout(() => {
-                const first = document.querySelector<HTMLElement>(
-                    ".ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-item:not(.ant-dropdown-menu-item-disabled)",
-                );
-                first?.focus();
-            }, 0);
-        }
-    }, []);
+    const openContextMenuAt = useCallback(
+        (x: number, y: number, record: LocateObjectRow, focusFirstItem = false, triggerEl?: HTMLElement | null) => {
+            contextTriggerElRef.current = triggerEl ?? null;
+            if (contextAnchorRef.current) {
+                contextAnchorRef.current.style.setProperty("left", `${x}px`);
+                contextAnchorRef.current.style.setProperty("top", `${y}px`);
+            }
+            setContextRow(record);
+            setContextOpen(true);
+            if (focusFirstItem) {
+                setTimeout(() => {
+                    const first = document.querySelector<HTMLElement>(
+                        ".ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-item:not(.ant-dropdown-menu-item-disabled)",
+                    );
+                    first?.focus();
+                }, 0);
+            }
+        },
+        [],
+    );
 
     const pickBestDate = useCallback(
         (m?: Record<string, unknown>): { ts?: number; label?: string; rotated?: boolean } => {
@@ -290,7 +295,7 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                                 e.preventDefault();
                                 e.stopPropagation();
                                 const rect = e.currentTarget.getBoundingClientRect();
-                                openContextMenuAt(rect.left + 12, rect.bottom + 4, r, true);
+                                openContextMenuAt(rect.left + 12, rect.bottom + 4, r, true, e.currentTarget);
                             }
                         }}
                     >
@@ -429,7 +434,7 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
         const widthOf = (colKey: LocateColumnKey) => (colKey === "object_id" && splitPanelOpen ? COMPACT_UID_WIDTH : COLUMN_WIDTHS[colKey]);
         const hasExtraLocked = columnPrefs.locked.length > 1;
         const lockedWidthSum = columnPrefs.locked.reduce((acc, k) => acc + widthOf(k), 0);
-        const releaseExtraPins = availableTableWidth > 0 && lockedWidthSum > availableTableWidth * 0.5;
+        const releaseExtraPins = splitPanelOpen && availableTableWidth > 0 && lockedWidthSum > availableTableWidth * 0.5;
 
         return displayOrder.map((colKey) => {
             const base = baseColumnDefs[colKey];
@@ -611,7 +616,17 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
             <Dropdown
                 menu={{ items: contextMenuItems }}
                 open={contextOpen}
-                onOpenChange={(open) => setContextOpen(open)}
+                onOpenChange={(open) => {
+                    setContextOpen(open);
+                    if (!open && contextTriggerElRef.current) {
+                        const target = contextTriggerElRef.current;
+                        setTimeout(() => {
+                            if (document.activeElement === document.body || !document.activeElement) {
+                                target.focus();
+                            }
+                        }, 0);
+                    }
+                }}
                 trigger={["click"]}
             >
                 <div ref={contextAnchorRef} className="kms-locate-context-anchor" aria-hidden="true" />
@@ -647,7 +662,8 @@ const LocateResultsTableInner: React.FC<LocateResultsTableProps> = ({
                     onClick: () => onSelectRow(record),
                     onContextMenu: (e) => {
                         e.preventDefault();
-                        openContextMenuAt(e.clientX, e.clientY, record, false);
+                        const uidBtn = (e.currentTarget as HTMLElement).querySelector<HTMLElement>('[data-testid="locate-uid-btn"]');
+                        openContextMenuAt(e.clientX, e.clientY, record, false, uidBtn);
                     },
                 })}
             />

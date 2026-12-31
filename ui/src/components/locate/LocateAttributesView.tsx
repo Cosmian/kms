@@ -1,4 +1,4 @@
-import { Descriptions, Switch, Tag } from "antd";
+import { Alert, Descriptions, Switch, Tag } from "antd";
 import React, { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import HashMapDisplay from "../common/HashMapDisplay";
@@ -227,10 +227,11 @@ function formatReadableValue(key: string, val: unknown, onInspectUid: (uid: stri
 interface LocateAttributesViewProps {
     data: Map<string, unknown>;
     certSummary?: CertificateSummary | null;
+    certExportDenied?: boolean;
     onInspectUid: (uid: string) => void;
 }
 
-export const LocateAttributesView: React.FC<LocateAttributesViewProps> = ({ data, certSummary, onInspectUid }) => {
+export const LocateAttributesView: React.FC<LocateAttributesViewProps> = ({ data, certSummary, certExportDenied, onInspectUid }) => {
     const { t } = useTranslation("locate");
     const [showRaw, setShowRaw] = useState(false);
 
@@ -271,6 +272,14 @@ export const LocateAttributesView: React.FC<LocateAttributesViewProps> = ({ data
 
     return (
         <div className="space-y-3">
+            {certExportDenied && !certSummary && (
+                <Alert
+                    type="info"
+                    showIcon
+                    data-testid="locate-cert-export-hint"
+                    message={t("workspace.attributesActions.certExportHint")}
+                />
+            )}
             {certSummary && (
                 <div data-testid="locate-cert-summary" className="space-y-1.5">
                     <div className="text-xs font-semibold">{t("workspace.attributesActions.certTitle")}</div>
