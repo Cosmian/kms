@@ -107,7 +107,19 @@
         "attributesActions": {
             "set": "设置属性",
             "modify": "修改属性",
-            "reload": "刷新"
+            "reload": "刷新",
+            "showRaw": "显示原始数据",
+            "groupIdentity": "标识信息",
+            "groupStateDates": "状态与日期",
+            "groupLinks": "关联对象",
+            "groupUsage": "允许用途与标签",
+            "certTitle": "证书有效期与身份",
+            "certSubject": "主题 (Subject)",
+            "certIssuer": "签发者 (Issuer)",
+            "certValidFrom": "生效时间",
+            "certExpires": "过期时间",
+            "certExpired": "已过期",
+            "certSerialHex": "序列号 (十六进制)"
         },
         "rotation": {
             "keysetName": "密钥集名称",

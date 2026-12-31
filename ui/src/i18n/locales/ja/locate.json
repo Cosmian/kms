@@ -107,7 +107,19 @@
         "attributesActions": {
             "set": "属性を設定",
             "modify": "属性を変更",
-            "reload": "再読み込み"
+            "reload": "再読み込み",
+            "showRaw": "生データを表示",
+            "groupIdentity": "識別情報",
+            "groupStateDates": "状態と日付",
+            "groupLinks": "リンクされたオブジェクト",
+            "groupUsage": "許可された用途とタグ",
+            "certTitle": "証明書の有効期間と識別情報",
+            "certSubject": "サブジェクト",
+            "certIssuer": "発行者",
+            "certValidFrom": "有効開始日時",
+            "certExpires": "有効期限",
+            "certExpired": "期限切れ",
+            "certSerialHex": "シリアル番号 (hex)"
         },
         "rotation": {
             "keysetName": "キーセット名",

@@ -107,7 +107,19 @@
         "attributesActions": {
             "set": "Set attribute",
             "modify": "Modify attribute",
-            "reload": "Reload"
+            "reload": "Reload",
+            "showRaw": "Show raw data",
+            "groupIdentity": "Identity",
+            "groupStateDates": "State and dates",
+            "groupLinks": "Linked objects",
+            "groupUsage": "Allowed usage and tags",
+            "certTitle": "Certificate validity and identity",
+            "certSubject": "Subject",
+            "certIssuer": "Issuer",
+            "certValidFrom": "Valid from",
+            "certExpires": "Expires",
+            "certExpired": "Expired",
+            "certSerialHex": "Serial number (hex)"
         },
         "rotation": {
             "keysetName": "Keyset name",

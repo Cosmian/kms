@@ -8,8 +8,8 @@ import { extractHsmLabel, withoutHsmLabel } from "../../utils/hsmLabel";
 import type { CryptoVerb, StudioHandoff } from "../../utils/keyCapabilities";
 import { getNoTTLVRequest, sendKmipRequest } from "../../utils/utils";
 import * as wasm from "../../wasm/pkg";
-import HashMapDisplay from "../common/HashMapDisplay";
 import CryptoActionPanel from "../crypto/CryptoActionPanel";
+import { LocateAttributesView, type CertificateSummary } from "./LocateAttributesView";
 import type { LifecycleDialogKind } from "./LocateLifecycleDialog";
 import {
     canDestroyRow,
@@ -95,6 +95,7 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
     const [attributesError, setAttributesError] = useState<string | null>(null);
     const [attributesData, setAttributesData] = useState<Map<string, unknown>>(new Map());
     const [attributesHsmLabel, setAttributesHsmLabel] = useState<string | undefined>(undefined);
+    const [certSummary, setCertSummary] = useState<CertificateSummary | null>(null);
     const [attributesReloadTick, setAttributesReloadTick] = useState(0);
 
     // Access tab state (cancelled via AbortController on selection change or unmount)
@@ -128,7 +129,7 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
         }
     }, [row.meta]);
 
-    // Load full attributes when Attributes tab is active
+    // Load full attributes (and X.509 certificate summary when applicable) when Attributes tab is active
     useEffect(() => {
         if (activeTab !== "attributes") return;
         const controller = new AbortController();
@@ -136,6 +137,7 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
         setAttributesError(null);
         setAttributesData(new Map());
         setAttributesHsmLabel(undefined);
+        setCertSummary(null);
 
         (async () => {
             try {
@@ -170,6 +172,24 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                         /* attributes still render even if HSM vendor tags cannot be read */
                     }
                 }
+                const objType = String(m.get("ObjectType") ?? row.attributes?.ObjectType ?? row.meta?.object_type ?? "");
+                if (objType === "Certificate" && !controller.signal.aborted) {
+                    try {
+                        const certReq = wasm.export_certificate_ttlv_request(row.object_id, "JsonTtlv", undefined);
+                        const certRespStr = await sendKmipRequest(certReq, serverUrl, {
+                            timeoutMs: DETAIL_TIMEOUT_MS,
+                            signal: controller.signal,
+                        });
+                        if (certRespStr && !controller.signal.aborted) {
+                            const summary = wasm.parse_certificate_summary_from_export_ttlv_response(certRespStr) as CertificateSummary;
+                            if (summary && typeof summary.not_after_ms === "number") {
+                                setCertSummary(summary);
+                            }
+                        }
+                    } catch {
+                        /* certificate export may be forbidden for non-exportable or RBAC-restricted objects */
+                    }
+                }
                 if (controller.signal.aborted) return;
                 setAttributesHsmLabel(hsmLbl);
                 setAttributesData(hsmLbl === undefined ? m : withoutHsmLabel(m));
@@ -184,7 +204,7 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
         })();
 
         return () => controller.abort();
-    }, [activeTab, row.object_id, serverUrl, refreshVersion, attributesReloadTick]);
+    }, [activeTab, row.attributes?.ObjectType, row.meta?.object_type, row.object_id, serverUrl, refreshVersion, attributesReloadTick]);
 
     // Load delegated access grants when Access tab is active
     useEffect(() => {
@@ -409,8 +429,12 @@ const LocateDetailPanelInner: React.FC<LocateDetailPanelProps> = ({
                                                 <code>{attributesHsmLabel}</code>
                                             </div>
                                         )}
-                                        {attributesData.size > 0 ? (
-                                            <HashMapDisplay data={attributesData} />
+                                        {attributesData.size > 0 || certSummary ? (
+                                            <LocateAttributesView
+                                                data={attributesData}
+                                                certSummary={certSummary}
+                                                onInspectUid={onInspectUid}
+                                            />
                                         ) : (
                                             <div className="text-xs text-gray-500 dark:text-gray-400">{t("noAttributesFound")}</div>
                                         )}

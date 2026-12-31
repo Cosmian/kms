@@ -107,7 +107,19 @@
         "attributesActions": {
             "set": "Définir un attribut",
             "modify": "Modifier un attribut",
-            "reload": "Actualiser"
+            "reload": "Actualiser",
+            "showRaw": "Afficher les données brutes",
+            "groupIdentity": "Identité",
+            "groupStateDates": "État et dates",
+            "groupLinks": "Objets liés",
+            "groupUsage": "Usages autorisés et tags",
+            "certTitle": "Validité et identité du certificat",
+            "certSubject": "Sujet",
+            "certIssuer": "Émetteur",
+            "certValidFrom": "Valide à partir du",
+            "certExpires": "Expire le",
+            "certExpired": "Expiré",
+            "certSerialHex": "Numéro de série (hex)"
         },
         "rotation": {
             "keysetName": "Nom du jeu de clés",
