@@ -161,19 +161,60 @@ test.describe("Semantic OOUX sidebar, module customization, and Legacy UI bridge
         await expect(page).toHaveURL(/\/ui\/create-import\?tab=create&family=sym$/);
         await expect(page.getByTestId("preferences-menu-trigger")).toBeFocused();
         await expect(page.getByTestId("menu-group-objects")).toBeVisible();
+        await expect(page.getByTestId("create-import-page")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+        await expect(page.locator(".ant-select-selection-item").first()).toContainText("AES");
 
-        // MAC Verify round-trips cleanly between New UI and Legacy UI in both directions (W4, W5).
+        // Create a symmetric key so we can also test "mode first, then key" in both directions (W4, X2).
+        await page.getByTestId("submit-btn").click();
+        await expect(page.getByTestId("response-output")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+        const createdResp = await page.getByTestId("response-output").innerText();
+        const hmacKeyId = createdResp.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0] ?? "";
+        expect(hmacKeyId).toBeTruthy();
+
+        // MAC Verify / Compute round-trips cleanly including "mode first, then key" in both directions (W4, X2).
         await gotoAndWait(page, "/ui/crypto-studio?verb=mac");
         await page.getByTestId("studio-mac-verify").click();
+        await page.getByTestId("studio-key-id-input").fill(hmacKeyId);
+        await page.getByTestId("studio-load-key-btn").click();
+        await expect(page.getByTestId("studio-key-metadata")).toBeVisible({ timeout: UI_READY_TIMEOUT });
         await page.getByTestId("preferences-menu-trigger").click();
         await page.getByTestId("legacy-ui-toggle-btn").click();
         await expect(page).toHaveURL(/\/ui\/mac\/verify$/);
+
+        // Reverse X2: /mac/verify -> New UI -> choose Compute first -> load key -> back to /mac/compute!
         await page.getByTestId("preferences-menu-trigger").click();
         await page.getByTestId("legacy-ui-toggle-btn").click();
         await expect(page).toHaveURL(/\/ui\/crypto-studio\?verb=mac&mode=verify$/);
+        await page.getByTestId("studio-mac-compute").click();
+        await page.getByTestId("studio-key-id-input").fill(hmacKeyId);
+        await page.getByTestId("studio-load-key-btn").click();
+        await expect(page.getByTestId("studio-key-metadata")).toBeVisible({ timeout: UI_READY_TIMEOUT });
         await page.getByTestId("preferences-menu-trigger").click();
         await page.getByTestId("legacy-ui-toggle-btn").click();
-        await expect(page).toHaveURL(/\/ui\/mac\/verify$/);
+        await expect(page).toHaveURL(/\/ui\/mac\/compute$/);
+
+        // X3: RSA Encrypt -> New UI -> Sign -> Encrypt -> Old UI stays /rsa/encrypt; EC Encrypt + unreadable key keeps EC!
+        await gotoAndWait(page, "/ui/rsa/encrypt");
+        await page.getByTestId("preferences-menu-trigger").click();
+        await page.getByTestId("legacy-ui-toggle-btn").click();
+        await expect(page).toHaveURL(/\/ui\/crypto-studio\?verb=encrypt&family=rsa$/);
+        await page.getByTestId("studio-verb-sign").click();
+        await page.getByTestId("studio-verb-encrypt").click();
+        await page.getByTestId("preferences-menu-trigger").click();
+        await page.getByTestId("legacy-ui-toggle-btn").click();
+        await expect(page).toHaveURL(/\/ui\/rsa\/encrypt$/);
+
+        await gotoAndWait(page, "/ui/ec/encrypt");
+        await page.getByTestId("preferences-menu-trigger").click();
+        await page.getByTestId("legacy-ui-toggle-btn").click();
+        await expect(page).toHaveURL(/\/ui\/crypto-studio\?verb=encrypt&family=ec$/);
+        await page.getByTestId("studio-key-id-input").fill("00000000-0000-0000-0000-000000000000");
+        await page.getByTestId("studio-load-key-btn").click();
+        await expect(page.getByTestId("studio-manual-family-select")).toContainText(/Elliptic Curve/i);
+        await page.getByTestId("preferences-menu-trigger").click();
+        await page.getByTestId("legacy-ui-toggle-btn").click();
+        await expect(page).toHaveURL(/\/ui\/ec\/encrypt$/);
+
         // Leave in New UI
         await page.getByTestId("preferences-menu-trigger").click();
         await page.getByTestId("legacy-ui-toggle-btn").click();
@@ -243,6 +284,49 @@ test.describe("Semantic OOUX sidebar, module customization, and Legacy UI bridge
         await expect(page.getByTestId("sidebar-compact-backdrop")).toHaveCount(0);
         await expect(triggerBtn).toBeFocused();
 
+        // X1: Opening Ctrl+K or the overflow menu / drawer while the compact menu is open closes the compact menu
+        // so Tab and Escape belong to the top layer.
+        await page.keyboard.press("Enter");
+        await expect(page.getByTestId("sidebar-compact-backdrop")).toBeVisible();
+        await page.keyboard.press("Control+k");
+        await expect(page.getByTestId("quick-jump-input")).toBeFocused();
+        await expect(page.getByTestId("sidebar-compact-backdrop")).toHaveCount(0);
+        await page.keyboard.press("Tab");
+        const stayedInQuickJump = await page.evaluate(() => {
+            const active = document.activeElement;
+            const sider = document.querySelector('[data-testid="main-sidebar"]');
+            return Boolean(active && (!sider || !sider.contains(active)));
+        });
+        expect(stayedInQuickJump).toBe(true);
+        await page.keyboard.press("Escape");
+        await expect(page.getByTestId("quick-jump-input")).toHaveCount(0);
+
+        // Overflow menu + Escape, and Overflow > Customize sidebar... + Tab + Escape at 320x800 (X1).
+        await triggerBtn.click();
+        await expect(page.getByTestId("sidebar-compact-backdrop")).toBeVisible();
+        await page.getByTestId("header-overflow-trigger").click();
+        await expect(page.getByTestId("sidebar-compact-backdrop")).toHaveCount(0);
+        await expect(page.getByTestId("overflow-sidebar-modules")).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(page.getByTestId("overflow-sidebar-modules")).toBeHidden();
+        await expect(page.getByTestId("header-overflow-trigger")).toBeFocused();
+
+        await triggerBtn.click();
+        await expect(page.getByTestId("sidebar-compact-backdrop")).toBeVisible();
+        await page.getByTestId("header-overflow-trigger").click();
+        await page.getByTestId("overflow-sidebar-modules").click();
+        await expect(page.locator(".ant-drawer-open")).toBeVisible();
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Tab");
+        const reachedDrawer = await page.evaluate(() => {
+            const active = document.activeElement;
+            const drawer = document.querySelector(".ant-drawer-content");
+            return Boolean(active && drawer && drawer.contains(active));
+        });
+        expect(reachedDrawer).toBe(true);
+        await page.keyboard.press("Escape");
+        await expect(page.locator(".ant-drawer-open")).toHaveCount(0);
+
         // Clicking a menu item in the compact overlay navigates and closes the overlay without shrinking #main-content.
         await triggerBtn.click();
         await expect(page.getByTestId("sidebar-compact-backdrop")).toBeVisible();
@@ -253,6 +337,17 @@ test.describe("Semantic OOUX sidebar, module customization, and Legacy UI bridge
         await page.getByTestId("menu-create-import").click();
         await expect(page.locator(".ant-layout-sider-collapsed")).toBeVisible();
         await expect(page.locator("#main-center")).not.toHaveAttribute("inert");
+        await expect(page.getByTestId("create-import-page")).toBeVisible({ timeout: UI_READY_TIMEOUT });
+
+        // Narrow overflow menu exposes both Customize sidebar and Legacy UI toggle at 320 px.
+        await page.getByTestId("header-overflow-trigger").click();
+        await expect(page.getByTestId("overflow-sidebar-modules")).toBeVisible();
+        await expect(page.getByTestId("overflow-legacy-ui-toggle")).toBeVisible();
+    });
+
+    test("320 CSS px viewport (400% zoom) reflows all 18 target routes without horizontal clipping", async ({ page }) => {
+        await page.setViewportSize({ width: 320, height: 800 });
+        await gotoAndWait(page, "/ui/create-import");
         await expect(page.getByTestId("create-import-page")).toBeVisible({ timeout: UI_READY_TIMEOUT });
 
         // Ensure at least one owned key exists before checking /ui/access-rights/owned at 320 px (W6).
@@ -312,10 +407,5 @@ test.describe("Semantic OOUX sidebar, module customization, and Legacy UI bridge
                 )
                 .toEqual({ docOverflow: false, mainOverflow: false });
         }
-
-        // Narrow overflow menu exposes both Customize sidebar and Legacy UI toggle at 320 px.
-        await page.getByTestId("header-overflow-trigger").click();
-        await expect(page.getByTestId("overflow-sidebar-modules")).toBeVisible();
-        await expect(page.getByTestId("overflow-legacy-ui-toggle")).toBeVisible();
     });
 });

@@ -46,6 +46,7 @@ export interface HeaderActionsProps {
     legacyUi?: boolean;
     onToggleLegacyUi?: () => void;
     onOpenSidebarModules?: (triggerEl: HTMLElement | null) => void;
+    onOverlayOpen?: () => void;
     onLogout: () => Promise<void> | void;
     onCertLogout?: () => void;
     onStartTour: () => void;
@@ -66,6 +67,7 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
     legacyUi = false,
     onToggleLegacyUi,
     onOpenSidebarModules,
+    onOverlayOpen,
     onLogout,
     onCertLogout,
     onStartTour,
@@ -75,10 +77,39 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
     const [prefsOpen, setPrefsOpen] = useState(false);
     const [helpOpen, setHelpOpen] = useState(false);
     const [userMenuOpen, setUserMenuOpen] = useState(false);
+    const [overflowOpen, setOverflowOpen] = useState(false);
     const [coState, setCoState] = useState<{ key: string; status: CryptoOfficerStatus | null } | null>(null);
     const prefsTriggerRef = useRef<HTMLButtonElement>(null);
+    const helpTriggerRef = useRef<HTMLButtonElement>(null);
+    const userTriggerRef = useRef<HTMLButtonElement>(null);
     const overflowTriggerRef = useRef<HTMLButtonElement>(null);
     const prefsContentRef = useRef<HTMLDivElement>(null);
+
+    const anyMenuOpen = prefsOpen || helpOpen || userMenuOpen || overflowOpen;
+    useEffect(() => {
+        if (anyMenuOpen) onOverlayOpen?.();
+    }, [anyMenuOpen, onOverlayOpen]);
+
+    useEffect(() => {
+        if (!overflowOpen && !helpOpen && !userMenuOpen) return;
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key !== "Escape" || event.defaultPrevented) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (overflowOpen) {
+                setOverflowOpen(false);
+                overflowTriggerRef.current?.focus({ preventScroll: true });
+            } else if (helpOpen) {
+                setHelpOpen(false);
+                helpTriggerRef.current?.focus({ preventScroll: true });
+            } else if (userMenuOpen) {
+                setUserMenuOpen(false);
+                userTriggerRef.current?.focus({ preventScroll: true });
+            }
+        };
+        window.addEventListener("keydown", onKeyDown, true);
+        return () => window.removeEventListener("keydown", onKeyDown, true);
+    }, [helpOpen, overflowOpen, userMenuOpen]);
 
     useEffect(() => {
         if (!prefsOpen) return;
@@ -365,7 +396,10 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
             key: "toggle-theme",
             icon: isDarkMode ? <SunOutlined /> : <MoonOutlined />,
             label: <span data-testid="overflow-toggle-theme">{isDarkMode ? t("header.switchToLight") : t("header.switchToDark")}</span>,
-            onClick: () => setIsDarkMode(!isDarkMode),
+            onClick: () => {
+                setOverflowOpen(false);
+                setIsDarkMode(!isDarkMode);
+            },
         },
         {
             key: "language",
@@ -378,6 +412,7 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                     </span>
                 ),
                 onClick: () => {
+                    setOverflowOpen(false);
                     void i18n.changeLanguage(locale);
                 },
             })),
@@ -388,7 +423,10 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                       key: "sidebar-modules",
                       icon: <AppstoreOutlined />,
                       label: <span data-testid="overflow-sidebar-modules">{t("header.customizeSidebar")}</span>,
-                      onClick: () => onOpenSidebarModules(overflowTriggerRef.current),
+                      onClick: () => {
+                          setOverflowOpen(false);
+                          onOpenSidebarModules(overflowTriggerRef.current);
+                      },
                   },
               ]
             : []),
@@ -403,6 +441,7 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                           </span>
                       ),
                       onClick: () => {
+                          setOverflowOpen(false);
                           onToggleLegacyUi();
                           setTimeout(() => {
                               overflowTriggerRef.current?.focus({ preventScroll: true });
@@ -470,8 +509,9 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                     open={helpOpen}
                     onOpenChange={setHelpOpen}
                 >
-                    <Tooltip title={helpOpen ? undefined : t("header.help")}>
+                    <Tooltip title={t("header.help")} open={helpOpen ? false : undefined}>
                         <Button
+                            ref={helpTriggerRef}
                             type="text"
                             icon={<QuestionCircleOutlined />}
                             aria-label={t("header.help")}
@@ -485,12 +525,19 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
 
             {/* Compact kebab overflow for narrow viewports (< md) */}
             <div className="flex items-center md:hidden">
-                <Dropdown menu={{ items: overflowItems }} trigger={["click"]} placement="bottomRight">
+                <Dropdown
+                    menu={{ items: overflowItems }}
+                    trigger={["click"]}
+                    placement="bottomRight"
+                    open={overflowOpen}
+                    onOpenChange={setOverflowOpen}
+                >
                     <Button
                         ref={overflowTriggerRef}
                         type="text"
                         icon={<MoreOutlined />}
                         aria-label={t("header.moreActions")}
+                        aria-expanded={overflowOpen}
                         data-testid="header-overflow-trigger"
                         className={ICON_BTN_CLASS}
                     />
@@ -511,6 +558,7 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                     }}
                 >
                     <Button
+                        ref={userTriggerRef}
                         type="text"
                         aria-label={displayUser ? `${t("header.userMenu")}: ${displayUser}` : t("header.userMenu")}
                         aria-expanded={userMenuOpen}

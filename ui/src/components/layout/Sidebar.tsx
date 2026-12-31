@@ -30,12 +30,33 @@ interface SidebarProps {
     legacyUi?: boolean;
     visibleModules?: readonly string[];
     externalOpenRequest?: SidebarOpenRequest | null;
+    externalCollapseSeq?: number;
     onCompactOverlayChange?: (open: boolean) => void;
 }
 
 const NARROW_COLLAPSE_WIDTH = 768;
 const COMPACT_SIDER_WIDTH = 640;
 const OVERLAY_TABBABLE_SELECTOR = 'button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const HIGHER_OVERLAY_SELECTORS = [
+    '[data-testid="quick-jump-panel"]',
+    ".ant-modal-wrap",
+    ".ant-drawer-open",
+    ".ant-dropdown:not(.ant-dropdown-hidden)",
+    ".ant-popover:not(.ant-popover-hidden)",
+    ".ant-tour:not(.ant-tour-hidden)",
+    ".ant-select-dropdown:not(.ant-select-dropdown-hidden)",
+] as const;
+
+function isHigherOverlayOpen(): boolean {
+    for (const sel of HIGHER_OVERLAY_SELECTORS) {
+        for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+            if (el.getClientRects().length > 0 && window.getComputedStyle(el).display !== "none") {
+                return true;
+            }
+        }
+    }
+    return false;
+}
 
 const Sidebar: React.FC<SidebarProps> = ({
     isFips = false,
@@ -45,10 +66,18 @@ const Sidebar: React.FC<SidebarProps> = ({
     legacyUi = false,
     visibleModules = DEFAULT_VISIBLE_MODULES,
     externalOpenRequest,
+    externalCollapseSeq = 0,
     onCompactOverlayChange,
 }) => {
     const [viewportWidth, setViewportWidth] = useState<number>(() => (typeof window !== "undefined" ? window.innerWidth : 1024));
     const [collapsed, setCollapsed] = useState<boolean>(() => typeof window !== "undefined" && window.innerWidth < NARROW_COLLAPSE_WIDTH);
+    const [prevCollapseSeq, setPrevCollapseSeq] = useState<number>(externalCollapseSeq);
+    if (externalCollapseSeq !== prevCollapseSeq) {
+        setPrevCollapseSeq(externalCollapseSeq);
+        if (viewportWidth < COMPACT_SIDER_WIDTH && !collapsed) {
+            setCollapsed(true);
+        }
+    }
     const wasNarrowRef = useRef<boolean>(typeof window !== "undefined" && window.innerWidth < NARROW_COLLAPSE_WIDTH);
     const triggerBtnRef = useRef<HTMLButtonElement>(null);
     const navigate = useNavigate();
@@ -239,10 +268,12 @@ const Sidebar: React.FC<SidebarProps> = ({
         return () => onCompactOverlayChange?.(false);
     }, [isCompactOverlayOpen, onCompactOverlayChange]);
 
-    // Trap Tab focus inside the compact overlay and close on Escape returning focus to the trigger button (W3).
+    // Trap Tab focus inside the compact overlay and close on Escape returning focus to the trigger button,
+    // while yielding immediately whenever a higher-layer modal, drawer, or menu is open (W3, X1).
     useEffect(() => {
         if (!isCompactOverlayOpen) return;
         const onKeyDown = (event: KeyboardEvent) => {
+            if (isHigherOverlayOpen()) return;
             if (event.key === "Escape" && !event.defaultPrevented) {
                 event.preventDefault();
                 event.stopPropagation();
@@ -271,8 +302,8 @@ const Sidebar: React.FC<SidebarProps> = ({
                 }
             }
         };
-        window.addEventListener("keydown", onKeyDown, true);
-        return () => window.removeEventListener("keydown", onKeyDown, true);
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
     }, [isCompactOverlayOpen]);
 
     const triggerLabel = collapsed ? tLayout("header.expandSidebar") : tLayout("header.collapseSidebar");

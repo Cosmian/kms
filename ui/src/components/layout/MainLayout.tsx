@@ -59,6 +59,8 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
     const [legacyUi, setLegacyUi] = useState<boolean>(() => loadLegacyUiMode());
     const [legacyOpenRequest, setLegacyOpenRequest] = useState<SidebarOpenRequest | null>(null);
     const [compactOverlayOpen, setCompactOverlayOpen] = useState(false);
+    const [compactCollapseSeq, setCompactCollapseSeq] = useState(0);
+    const closeCompactSidebar = useCallback(() => setCompactCollapseSeq((n) => n + 1), []);
     const [visibleModules, setVisibleModules] = useState<string[]>(() => loadVisibleSidebarModules());
     const [sidebarModulesOpen, setSidebarModulesOpen] = useState(false);
     const [modulesReturnFocusEl, setModulesReturnFocusEl] = useState<HTMLElement | null>(null);
@@ -169,9 +171,10 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
     };
 
     const startTour = useCallback(() => {
+        closeCompactSidebar();
         setTourStepId("welcome");
         setTourOpen(true);
-    }, []);
+    }, [closeCompactSidebar]);
 
     const closeTour = useCallback(() => {
         setTourOpen(false);
@@ -196,10 +199,14 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
         setVisibleModules(defaults);
     }, []);
 
-    const handleOpenSidebarModules = useCallback((triggerEl: HTMLElement | null) => {
-        setModulesReturnFocusEl(triggerEl);
-        setSidebarModulesOpen(true);
-    }, []);
+    const handleOpenSidebarModules = useCallback(
+        (triggerEl: HTMLElement | null) => {
+            closeCompactSidebar();
+            setModulesReturnFocusEl(triggerEl);
+            setSidebarModulesOpen(true);
+        },
+        [closeCompactSidebar],
+    );
 
     const latestToggleCtxRef = useRef({
         legacyUi,
@@ -270,7 +277,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                         <Header isDarkMode={isDarkMode} />
                     </div>
                     <div className="mx-1.5 flex shrink-0 items-center sm:mx-2 lg:mx-3 lg:min-w-0 lg:shrink">
-                        <QuickJump isFips={isFips} features={features} hasCreateAccess={hasCreateAccess} />
+                        <QuickJump isFips={isFips} features={features} hasCreateAccess={hasCreateAccess} onOpen={closeCompactSidebar} />
                     </div>
                     <div className="flex shrink-0 items-center justify-end h-full lg:min-w-max lg:flex-1 lg:basis-0">
                         <HeaderActions
@@ -285,6 +292,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                             legacyUi={legacyUi}
                             onToggleLegacyUi={handleToggleLegacyUi}
                             onOpenSidebarModules={handleOpenSidebarModules}
+                            onOverlayOpen={closeCompactSidebar}
                             onLogout={handleLogout}
                             onCertLogout={onCertLogout}
                             onStartTour={startTour}
@@ -303,6 +311,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ isDarkMode, setIsDarkMode, auth
                     legacyUi={legacyUi}
                     visibleModules={visibleModules}
                     externalOpenRequest={legacyOpenRequest}
+                    externalCollapseSeq={compactCollapseSeq}
                     onCompactOverlayChange={setCompactOverlayOpen}
                 />
                 <Layout id="main-center" inert={compactOverlayOpen || undefined} className="flex min-w-0 flex-col overflow-hidden">

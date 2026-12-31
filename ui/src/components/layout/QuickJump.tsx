@@ -21,6 +21,7 @@ type QuickJumpProps = {
     isFips: boolean;
     features?: UiFeatures | null;
     hasCreateAccess: boolean;
+    onOpen?: () => void;
 };
 
 type PanelProps = QuickJumpProps & {
@@ -203,11 +204,16 @@ const QuickJumpPanel: React.FC<PanelProps> = ({ isFips, features, hasCreateAcces
  * always-available alternative for browsers that reserve Ctrl+K.
  */
 const QuickJump: React.FC<QuickJumpProps> = (props) => {
+    const { onOpen } = props;
     const { t } = useTranslation("layout");
     const [open, setOpen] = useState(false);
     const inputRef = useRef<InputRef>(null);
     const apple = useMemo(isApplePlatform, []);
     const close = useCallback(() => setOpen(false), []);
+
+    useEffect(() => {
+        if (open) onOpen?.();
+    }, [open, onOpen]);
 
     useEffect(() => {
         const onKeyDown = (event: KeyboardEvent) => {

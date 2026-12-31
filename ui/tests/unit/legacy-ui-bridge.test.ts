@@ -7,6 +7,7 @@ import {
     resolveModernUiTarget,
     setActiveStudioFamilyHint,
     setActiveStudioMacModeHint,
+    verbSupportsFamily,
 } from "../../src/utils/legacyUiBridge";
 import {
     DEFAULT_VISIBLE_MODULES,
@@ -77,7 +78,7 @@ describe("legacyUiBridge and sidebarModules", () => {
         expect(resolveModernUiTarget("/sym/keys/import")).toBe("/create-import?tab=import&family=symmetric");
         expect(resolveModernUiTarget("/certificates/certs/import")).toBe("/create-import?tab=import&family=certificate");
         expect(resolveModernUiTarget("/rsa/verify")).toBe("/crypto-studio?verb=verify&family=rsa");
-        expect(resolveModernUiTarget("/pqc/decapsulate")).toBe("/crypto-studio?verb=decapsulate");
+        expect(resolveModernUiTarget("/pqc/decapsulate")).toBe("/crypto-studio?verb=decapsulate&family=pqc");
         expect(resolveModernUiTarget("/mac/compute")).toBe("/crypto-studio?verb=mac&mode=compute");
         expect(resolveModernUiTarget("/mac/verify")).toBe("/crypto-studio?verb=mac&mode=verify");
         expect(resolveModernUiTarget("/sym/hash")).toBe("/crypto-studio?verb=hash");
@@ -122,6 +123,31 @@ describe("legacyUiBridge and sidebarModules", () => {
             });
             expect(backToLegacy.path, `round-trip failed for ${legacyPath} -> ${modernUrl}`).toBe(legacyPath);
         }
+
+        // Switching operations inside Crypto Studio preserves the family while the new verb supports it (X3).
+        const switchVerbInStudio = (
+            modernUrl: string,
+            nextVerbs: readonly ("encrypt" | "decrypt" | "sign" | "verify" | "encapsulate" | "decapsulate" | "mac" | "hash")[],
+            isFips = false,
+        ) => {
+            let current = new URLSearchParams(modernUrl.split("?")[1] ?? "");
+            for (const nextVerb of nextVerbs) {
+                const next = new URLSearchParams();
+                next.set("verb", nextVerb);
+                const fam = current.get("family") as Parameters<typeof verbSupportsFamily>[1] | null;
+                if (fam && verbSupportsFamily(nextVerb, fam, isFips)) {
+                    next.set("family", fam);
+                }
+                current = next;
+            }
+            return resolveLegacyUiTarget("/crypto-studio", `?${current.toString()}`, { isFips }).path;
+        };
+
+        expect(switchVerbInStudio(resolveModernUiTarget("/rsa/encrypt"), ["decrypt"])).toBe("/rsa/decrypt");
+        expect(switchVerbInStudio(resolveModernUiTarget("/ec/sign"), ["verify"])).toBe("/ec/verify");
+        expect(switchVerbInStudio(resolveModernUiTarget("/pqc/encrypt"), ["decrypt"])).toBe("/pqc/decrypt");
+        expect(switchVerbInStudio(resolveModernUiTarget("/rsa/encrypt"), ["sign", "encrypt"])).toBe("/rsa/encrypt");
+        expect(switchVerbInStudio(resolveModernUiTarget("/sym/encrypt"), ["sign"])).toBe("/rsa/sign");
 
         // While a key is loaded in Crypto Studio, the loaded key's family wins over the URL family hint (W5).
         setActiveStudioFamilyHint("rsa");

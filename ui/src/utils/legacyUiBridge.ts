@@ -1,5 +1,5 @@
 import type { MenuItem } from "../menuItems";
-import type { CryptoFamily } from "./keyCapabilities";
+import type { CryptoFamily, CryptoVerb } from "./keyCapabilities";
 
 const LEGACY_UI_STORAGE_KEY = "legacyUi";
 
@@ -19,6 +19,25 @@ export function setActiveStudioFamilyHint(family: CryptoFamily | undefined): voi
 
 export function setActiveStudioMacModeHint(mode: "compute" | "verify" | undefined): void {
     activeStudioMacModeHint = mode;
+}
+
+export function verbSupportsFamily(verb: CryptoVerb, family: Exclude<CryptoFamily, "other">, isFips: boolean): boolean {
+    if (isFips && (family === "pgp" || family === "fpe")) {
+        return false;
+    }
+    switch (verb) {
+        case "encrypt":
+        case "decrypt":
+            return true;
+        case "sign":
+        case "verify":
+            return family === "rsa" || family === "ec" || family === "pqc" || (!isFips && family === "pgp");
+        case "encapsulate":
+        case "decapsulate":
+            return family === "pqc";
+        default:
+            return false;
+    }
 }
 
 export function loadLegacyUiMode(): boolean {
@@ -174,7 +193,7 @@ export function resolveModernUiTarget(pathname: string, search = ""): string {
 
     const kemMatch = /^pqc\/(encapsulate|decapsulate)$/.exec(clean);
     if (kemMatch) {
-        return `/crypto-studio?verb=${kemMatch[1]}`;
+        return `/crypto-studio?verb=${kemMatch[1]}&family=pqc`;
     }
 
     if (clean === "mac/compute") {

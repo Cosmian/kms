@@ -1,5 +1,5 @@
 import { Button, Card, Input, Segmented, Select } from "antd";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useOutletContext, useSearchParams } from "react-router-dom";
 import LocateButton from "../../components/common/LocateButton";
@@ -16,7 +16,7 @@ import {
     findCounterpartKeyUid,
     getKeyCapabilities,
 } from "../../utils/keyCapabilities";
-import { setActiveStudioFamilyHint, setActiveStudioMacModeHint } from "../../utils/legacyUiBridge";
+import { setActiveStudioFamilyHint, setActiveStudioMacModeHint, verbSupportsFamily } from "../../utils/legacyUiBridge";
 
 const STUDIO_VERBS: readonly CryptoVerb[] = ["encrypt", "decrypt", "sign", "verify", "encapsulate", "decapsulate", "mac", "hash"];
 
@@ -85,30 +85,51 @@ const CryptoStudioPage: React.FC = () => {
     }
     const [resolvedObject, setResolvedObject] = useState<KmsObjectSummary | undefined>(undefined);
     const [resolving, setResolving] = useState<boolean>(false);
-    const [manualFamily, setManualFamily] = useState<Exclude<CryptoFamily, "other">>(urlFamily ?? defaultManualFamilyForVerb(activeVerb));
+    const [manualFamily, setManualFamily] = useState<Exclude<CryptoFamily, "other">>(() =>
+        urlFamily && verbSupportsFamily(urlVerb, urlFamily, isFips) ? urlFamily : defaultManualFamilyForVerb(urlVerb),
+    );
     const [prevUrlFamily, setPrevUrlFamily] = useState(urlFamily);
-    if (urlFamily && urlFamily !== prevUrlFamily) {
+    if (urlFamily !== prevUrlFamily) {
         setPrevUrlFamily(urlFamily);
-        setManualFamily(urlFamily);
+        if (urlFamily && verbSupportsFamily(urlVerb, urlFamily, isFips)) {
+            setManualFamily(urlFamily);
+        }
     }
+    const manualFamilyRef = useRef<Exclude<CryptoFamily, "other">>(manualFamily);
+    manualFamilyRef.current = manualFamily;
+
+    const [studioMacMode, setStudioMacMode] = useState<"compute" | "verify">(urlMacMode ?? "compute");
+    const [prevUrlMacMode, setPrevUrlMacMode] = useState(urlMacMode);
+    if (urlMacMode && urlMacMode !== prevUrlMacMode) {
+        setPrevUrlMacMode(urlMacMode);
+        setStudioMacMode(urlMacMode);
+    }
+    const studioMacModeRef = useRef<"compute" | "verify">(studioMacMode);
+    studioMacModeRef.current = studioMacMode;
+
     const [handoff, setHandoff] = useState<StudioHandoff | null>(null);
 
     const syncUrl = useCallback(
-        (nextVerb: CryptoVerb, nextKey?: string, keepFamilyHint = false) => {
+        (
+            nextVerb: CryptoVerb,
+            nextKey?: string,
+            opts?: { familyOverride?: Exclude<CryptoFamily, "other"> | null; macModeOverride?: "compute" | "verify" },
+        ) => {
             const next = new URLSearchParams();
             next.set("verb", nextVerb);
-            if (keepFamilyHint && urlFamily && nextVerb !== "hash" && nextVerb !== "mac") {
-                next.set("family", urlFamily);
+            const candidateFamily = opts?.familyOverride !== undefined ? opts.familyOverride : urlFamily;
+            if (candidateFamily && verbSupportsFamily(nextVerb, candidateFamily, isFips)) {
+                next.set("family", candidateFamily);
             }
-            if (nextVerb === "mac" && urlMacMode) {
-                next.set("mode", urlMacMode);
+            if (nextVerb === "mac") {
+                next.set("mode", opts?.macModeOverride ?? studioMacModeRef.current);
             }
             if (nextKey && nextKey.trim() && nextVerb !== "hash") {
                 next.set("key", nextKey.trim());
             }
             setSearchParams(next, { replace: true });
         },
-        [setSearchParams, urlFamily, urlMacMode],
+        [isFips, setSearchParams, urlFamily],
     );
 
     const resolveKey = useCallback(
@@ -125,7 +146,10 @@ const CryptoStudioPage: React.FC = () => {
                     setResolvedObject(fetched);
                     return fetched;
                 }
-                const fallbackFam = defaultManualFamilyForVerb(targetVerb);
+                const currentManual = manualFamilyRef.current;
+                const fallbackFam = verbSupportsFamily(targetVerb, currentManual, isFips)
+                    ? currentManual
+                    : defaultManualFamilyForVerb(targetVerb);
                 setManualFamily(fallbackFam);
                 const fallback = buildManualFamilySummary(trimmed, fallbackFam, targetVerb);
                 setResolvedObject(fallback);
@@ -134,7 +158,7 @@ const CryptoStudioPage: React.FC = () => {
                 setResolving(false);
             }
         },
-        [serverUrl],
+        [isFips, serverUrl],
     );
 
     useEffect(() => {
@@ -172,11 +196,30 @@ const CryptoStudioPage: React.FC = () => {
     useEffect(() => {
         const fam = effectiveObject ? getKeyCapabilities(effectiveObject, isFips).family : undefined;
         setActiveStudioFamilyHint(fam === "other" ? undefined : fam);
+    }, [effectiveObject, isFips]);
+
+    useEffect(() => {
+        setActiveStudioMacModeHint(studioMacMode);
+    }, [studioMacMode]);
+
+    useEffect(() => {
         return () => {
             setActiveStudioFamilyHint(undefined);
             setActiveStudioMacModeHint(undefined);
         };
-    }, [effectiveObject, isFips]);
+    }, []);
+
+    const handleEffectiveMacModeChange = useCallback(
+        (nextMode: "compute" | "verify") => {
+            studioMacModeRef.current = nextMode;
+            setStudioMacMode(nextMode);
+            setActiveStudioMacModeHint(nextMode);
+            if (activeVerb === "mac" && urlMacMode !== nextMode) {
+                syncUrl("mac", keyInput, { macModeOverride: nextMode });
+            }
+        },
+        [activeVerb, keyInput, syncUrl, urlMacMode],
+    );
 
     const manualFamilyOptions = useMemo(() => {
         const opts: { value: Exclude<CryptoFamily, "other">; label: string }[] = [
@@ -221,6 +264,9 @@ const CryptoStudioPage: React.FC = () => {
                         const next = val as CryptoVerb;
                         setActiveVerb(next);
                         setHandoff(null);
+                        if (!verbSupportsFamily(next, manualFamilyRef.current, isFips)) {
+                            setManualFamily(defaultManualFamilyForVerb(next));
+                        }
                         syncUrl(next, keyInput);
                     }}
                     options={STUDIO_VERBS.map((v) => ({
@@ -291,7 +337,10 @@ const CryptoStudioPage: React.FC = () => {
                                         data-testid="studio-manual-family-select"
                                         value={manualFamily}
                                         options={manualFamilyOptions}
-                                        onChange={setManualFamily}
+                                        onChange={(fam) => {
+                                            setManualFamily(fam);
+                                            syncUrl(activeVerb, keyInput, { familyOverride: fam });
+                                        }}
                                     />
                                 </div>
                             )}
@@ -303,7 +352,7 @@ const CryptoStudioPage: React.FC = () => {
                         keyId={keyInput}
                         verb={activeVerb}
                         initialMacSubMode={urlMacMode}
-                        onEffectiveMacSubModeChange={setActiveStudioMacModeHint}
+                        onEffectiveMacSubModeChange={handleEffectiveMacModeChange}
                         hideVerbSelector
                         onEnsureObject={handleEnsureObject}
                         onRoundTrip={handleRoundTrip}
