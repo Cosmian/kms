@@ -393,6 +393,61 @@ pub(crate) async fn test_export_wrapped() -> CosmianResult<()> {
         .block_cipher_mode
         .unwrap();
     assert_eq!(block_cipher_mode, BlockCipherMode::GCM);
+    // KMIP 2.1 §3.3: the AES-GCM IV is in the Key Wrapping Data
+    assert_eq!(
+        object
+            .key_block()?
+            .key_wrapping_data
+            .as_ref()
+            .and_then(|kwd| kwd.iv_counter_nonce.as_ref())
+            .map(Vec::len),
+        Some(12)
+    );
+
+    // Raw and base64 files cannot carry Key Wrapping Data: they hold IV ‖ ciphertext ‖ tag
+    let raw_export = |file: &str, format: ExportKeyFormat, key_id: &str, wrap: Option<&str>| {
+        export_key(ExportKeyParams {
+            cli_conf_path: owner_client_conf_path.clone(),
+            sub_command: "sym".to_owned(),
+            key_id: key_id.to_owned(),
+            key_file: tmp_path.join(file).to_str().unwrap().to_owned(),
+            key_format: Some(format),
+            wrap_key_id: wrap.map(str::to_owned),
+            wrapping_algorithm: wrap.map(|_| WrappingAlgorithm::AesGCM),
+            ..Default::default()
+        })?;
+        read_bytes_from_file(&tmp_path.join(file)).map_err(CosmianError::from)
+    };
+    let dek_id = create_symmetric_key(&owner_client_conf_path, &[])?;
+    let kek_bytes = raw_export("kek.raw", ExportKeyFormat::Raw, &sym_key_id, None)?;
+    let dek_bytes = raw_export("dek.raw", ExportKeyFormat::Raw, &dek_id, None)?;
+    let raw = raw_export(
+        "dek_gcm.raw",
+        ExportKeyFormat::Raw,
+        &dek_id,
+        Some(&sym_key_id),
+    )?;
+    let b64 = raw_export(
+        "dek_gcm.b64",
+        ExportKeyFormat::Base64,
+        &dek_id,
+        Some(&sym_key_id),
+    )?;
+    for embedded in [raw, base64::engine::general_purpose::STANDARD.decode(b64)?] {
+        assert_eq!(embedded.len(), 12 + dek_bytes.len() + 16);
+        let (iv, rest) = embedded.split_at(12);
+        let (ciphertext, tag) = rest.split_at(rest.len() - 16);
+        let unwrapped = openssl::symm::decrypt_aead(
+            openssl::symm::Cipher::aes_256_gcm(),
+            &kek_bytes,
+            Some(iv),
+            &[],
+            ciphertext,
+            tag,
+        )
+        .map_err(|e| CosmianError::Default(e.to_string()))?;
+        assert_eq!(unwrapped, dek_bytes);
+    }
 
     // Block-cipher-mode option raises an error when not using symmetric key for wrapping
     assert!(

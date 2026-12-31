@@ -2,19 +2,25 @@
 
 use std::{cell::Cell, time::Duration};
 
-use cosmian_kms_server_database::reexport::cosmian_kmip::{
-    kmip_0::kmip_types::{BlockCipherMode, PaddingMethod, RevocationReason, RevocationReasonCode},
-    kmip_2_1::{
-        extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
-        kmip_data_structures::{KeyValue, KeyWrappingSpecification},
-        kmip_objects::Object,
-        kmip_operations::{Destroy, Import, Revoke},
-        kmip_types::{
-            CryptographicAlgorithm, CryptographicParameters, EncodingOption,
-            EncryptionKeyInformation, UniqueIdentifier,
+use base64::{Engine, engine::general_purpose};
+use cosmian_kms_server_database::reexport::{
+    cosmian_kmip::{
+        kmip_0::kmip_types::{
+            BlockCipherMode, PaddingMethod, RevocationReason, RevocationReasonCode,
         },
-        requests::{create_rsa_key_pair_request, symmetric_key_create_request},
+        kmip_2_1::{
+            extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
+            kmip_data_structures::{KeyValue, KeyWrappingSpecification},
+            kmip_objects::Object,
+            kmip_operations::{Destroy, Import, Revoke},
+            kmip_types::{
+                CryptographicAlgorithm, CryptographicParameters, EncodingOption,
+                EncryptionKeyInformation, UniqueIdentifier,
+            },
+            requests::{create_rsa_key_pair_request, symmetric_key_create_request},
+        },
     },
+    cosmian_kms_crypto::crypto::wrap::aes_gcm_decrypt,
 };
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -499,5 +505,51 @@ async fn test_wait_and_bind_waits_for_peer_and_fails_closed() -> KResult<()> {
         },
     )
     .await?;
+    Ok(())
+}
+
+/// A software KEK configured with `aes-gcm` stores rows as `IV ‖ ciphertext ‖ tag`, without
+/// IV/Counter/Nonce: the layout releases up to 5.31 read (N-1 downgrade), while Get/Export
+/// return the IV in the Key Wrapping Data (KMIP 2.1 §3.3).
+#[tokio::test]
+async fn test_software_kek_aes_gcm_keeps_embedded_iv_at_rest() -> KResult<()> {
+    let first = https_clap_config();
+    let sqlite_path = first.db.sqlite_path.clone();
+    let kms = Box::pin(test_kms_with_config(first)).await?;
+    let kek_owner = UserId::from("kek-owner");
+    let kek_id = create_aes_key(&kms, &kek_owner).await?;
+    let kek_bytes = unwrapped_key_bytes(&kms, &kek_id, &kek_owner).await?;
+    drop(kms);
+
+    let mut conf = https_clap_config();
+    conf.db.sqlite_path = sqlite_path;
+    conf.db.disable_unwrapped_cache = true;
+    conf.key_encryption_key = Some(kek_id.clone());
+    conf.key_encryption_key_wrapping_algorithm = Some("aes-gcm".to_owned());
+    let kms = Box::pin(test_kms_with_config(conf)).await?;
+    let owner = UserId::from(OWNER);
+    let uid = create_aes_key(&kms, &owner).await?;
+    assert_stored_wrapped_by_kek(&kms, &uid, &kek_id).await;
+
+    let stored = stored_object(&kms, &uid).await?;
+    let key_block = stored.key_block()?;
+    let kwd = key_block
+        .key_wrapping_data
+        .as_ref()
+        .expect("stored wrapped by the KEK");
+    assert_eq!(kwd.iv_counter_nonce, None);
+    assert_eq!(
+        kwd.encryption_key_information
+            .as_ref()
+            .and_then(|info| info.cryptographic_parameters.as_ref())
+            .and_then(|parameters| parameters.block_cipher_mode),
+        Some(BlockCipherMode::GCM)
+    );
+    // the N-1 reader takes the first 12 bytes as the IV
+    aes_gcm_decrypt(
+        &general_purpose::STANDARD.encode(key_block.wrapped_key_bytes()?),
+        &kek_bytes,
+    )?;
+    assert_eq!(unwrapped_key_bytes(&kms, &uid, &owner).await?.len(), 32);
     Ok(())
 }

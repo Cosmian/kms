@@ -1,0 +1,51 @@
+name = "KMIPKit D34: a registered EC key keeps its Cryptographic Algorithm"
+description = """
+Replays the KMIPKit report D34 (#1934, KMIP 2.1 §4.13), seen over KMIP 2.1 binary TTLV: Register a P-256 private key in PKCS#8 with Cryptographic Algorithm EC in its Key Block and Usage Mask Sign, then Get Attributes (Cryptographic Algorithm) returns EC, not ECDH. The matching SPKI public key registered with ECDSA in its Key Block reads back as ECDSA, and Get of the private key (the "transfer" read-back) returns EC. Both Pre-Active keys are then destroyed. The key material is a fixed test-only P-256 key.
+"""
+wire_format = "binary"
+kmip_version = [2, 1]
+
+[[steps]]
+operation = "Register"
+request = "step1_register_private_key.json"
+assert_success = true
+[steps.capture]
+private_key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step2_get_attributes_private_key.json"
+assert_success = true
+[steps.assert_fields]
+CryptographicAlgorithm = "EC"
+
+[[steps]]
+operation = "Register"
+request = "step3_register_public_key.json"
+assert_success = true
+[steps.capture]
+public_key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GetAttributes"
+request = "step4_get_attributes_public_key.json"
+assert_success = true
+[steps.assert_fields]
+CryptographicAlgorithm = "ECDSA"
+
+[[steps]]
+operation = "Get"
+request = "step5_get_private_key.json"
+assert_success = true
+[steps.assert_fields]
+CryptographicAlgorithm = "EC"
+
+[[steps]]
+operation = "Destroy"
+request = "step6_destroy_private_key.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step7_destroy_public_key.json"
+assert_success = true

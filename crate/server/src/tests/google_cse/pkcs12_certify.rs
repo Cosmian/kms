@@ -115,7 +115,7 @@ async fn test_google_cse_create_pair_encrypt_decrypt() -> KResult<()> {
         .await?
         .object
         .key_block()?
-        .wrapped_key_bytes()?;
+        .wrapped_key_bytes_with_iv()?;
     debug!(
         "wrapped_key_bytes: {}",
         general_purpose::STANDARD.encode(&wrapped_key_bytes)

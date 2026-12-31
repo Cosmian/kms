@@ -307,21 +307,26 @@ fn hsm_bound_activation_date(offset: Option<i64>) -> KResult<Option<OffsetDateTi
 mod tests {
     use std::collections::HashSet;
 
+    use base64::{Engine, engine::general_purpose};
     use cosmian_kms_server_database::reexport::{
         cosmian_kmip::{
-            kmip_0::kmip_types::State,
+            kmip_0::kmip_types::{BlockCipherMode, CryptographicUsageMask, KeyWrapType, State},
             kmip_2_1::{
                 extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
                 kmip_attributes::Attributes,
+                kmip_data_structures::KeyWrappingSpecification,
+                kmip_objects::ObjectType,
                 kmip_operations::{
-                    Decrypt, Encrypt, EncryptResponse, Locate, ReKey, ReKeyResponse,
+                    Decrypt, Encrypt, EncryptResponse, Get, Import, Locate, ReKey, ReKeyResponse,
                 },
                 kmip_types::{
-                    CryptographicAlgorithm, CryptographicParameters, LinkType, UniqueIdentifier,
+                    CryptographicAlgorithm, CryptographicParameters, EncodingOption,
+                    EncryptionKeyInformation, LinkType, UniqueIdentifier, WrappingMethod,
                 },
                 requests::symmetric_key_create_request,
             },
         },
+        cosmian_kms_crypto::crypto::wrap::aes_gcm_decrypt,
         cosmian_kms_interfaces::{AtomicOperation, ObjectWithMetadata},
     };
 
@@ -1118,6 +1123,144 @@ mod tests {
         assert_eq!(
             decrypt_with(&kms, &user, after).await?,
             b"after rotation".to_vec()
+        );
+        Ok(())
+    }
+
+    /// Returns the plaintext key bytes of `uid`, unwrapped by the server if needed.
+    async fn plain_key_bytes(kms: &KMS, user: &UserId, uid: &str) -> KResult<Vec<u8>> {
+        let object = kms
+            .get(
+                Get {
+                    unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
+                    key_wrap_type: Some(KeyWrapType::NotWrapped),
+                    ..Get::default()
+                },
+                user,
+            )
+            .await?
+            .object;
+        Ok(object.key_block()?.key_bytes()?.to_vec())
+    }
+
+    /// `ReKey` re-wraps an AES-GCM wrapped dependant with its IV in front of the wrapped bytes
+    /// and no `IV/Counter/Nonce`: the at-rest layout a 5.31 server reads after a downgrade.
+    #[tokio::test]
+    async fn rekey_rewraps_aes_gcm_dependant_with_embedded_iv() -> KResult<()> {
+        let kms = crate::tests::test_utils::test_kms().await?;
+        let user = UserId::from("rewrap_gcm@example.com");
+        let new_key = |wrap_key_id: Option<&String>| {
+            symmetric_key_create_request(
+                VENDOR_ID_COSMIAN,
+                None,
+                256,
+                CryptographicAlgorithm::AES,
+                EMPTY_TAGS,
+                false,
+                wrap_key_id,
+            )
+        };
+        let kek_uid = kms
+            .create(new_key(None)?, &user)
+            .await?
+            .unique_identifier
+            .to_string();
+        let dek_uid = kms
+            .create(new_key(None)?, &user)
+            .await?
+            .unique_identifier
+            .to_string();
+        let dek_bytes = plain_key_bytes(&kms, &user, &dek_uid).await?;
+
+        // A client-side copy of the DEK wrapped by the KEK with AES-GCM (IV in KWD), imported as is.
+        let wrapped = kms
+            .get(
+                Get {
+                    unique_identifier: Some(UniqueIdentifier::TextString(dek_uid.clone())),
+                    key_wrapping_specification: Some(KeyWrappingSpecification {
+                        wrapping_method: WrappingMethod::Encrypt,
+                        encryption_key_information: Some(EncryptionKeyInformation {
+                            unique_identifier: UniqueIdentifier::TextString(kek_uid.clone()),
+                            cryptographic_parameters: Some(CryptographicParameters {
+                                block_cipher_mode: Some(BlockCipherMode::GCM),
+                                ..CryptographicParameters::default()
+                            }),
+                        }),
+                        encoding_option: Some(EncodingOption::NoEncoding),
+                        ..KeyWrappingSpecification::default()
+                    }),
+                    ..Get::default()
+                },
+                &user,
+            )
+            .await?
+            .object;
+        assert!(
+            wrapped
+                .key_block()?
+                .key_wrapping_data
+                .as_ref()
+                .is_some_and(|kwd| kwd.iv_counter_nonce.is_some())
+        );
+        let imported_uid = kms
+            .import(
+                Import {
+                    unique_identifier: UniqueIdentifier::TextString(String::new()),
+                    object_type: ObjectType::SymmetricKey,
+                    replace_existing: None,
+                    key_wrap_type: None,
+                    attributes: Attributes {
+                        object_type: Some(ObjectType::SymmetricKey),
+                        cryptographic_usage_mask: Some(
+                            CryptographicUsageMask::Encrypt | CryptographicUsageMask::Decrypt,
+                        ),
+                        activation_date: Some(
+                            time::OffsetDateTime::now_utc() - time::Duration::seconds(1),
+                        ),
+                        ..Attributes::default()
+                    },
+                    object: wrapped,
+                },
+                &user,
+            )
+            .await?
+            .unique_identifier
+            .to_string();
+
+        let new_kek_uid = kms
+            .rekey(
+                ReKey {
+                    unique_identifier: Some(UniqueIdentifier::TextString(kek_uid)),
+                    ..ReKey::default()
+                },
+                &user,
+            )
+            .await?
+            .unique_identifier
+            .to_string();
+
+        let stored = kms
+            .database
+            .retrieve_object(&imported_uid)
+            .await?
+            .expect("imported dek");
+        assert_eq!(
+            stored.object().wrapping_key_uid(),
+            Some(new_kek_uid.clone())
+        );
+        let key_block = stored.object().key_block()?;
+        let kwd = key_block.key_wrapping_data.as_ref().expect("wrapped");
+        assert_eq!(kwd.iv_counter_nonce, None);
+        let new_kek_bytes = plain_key_bytes(&kms, &user, &new_kek_uid).await?;
+        // The 5.31 reader: IV ‖ ciphertext ‖ tag in the Key Value.
+        let decrypted = aes_gcm_decrypt(
+            &general_purpose::STANDARD.encode(key_block.wrapped_key_bytes()?),
+            &new_kek_bytes,
+        )?;
+        assert_eq!(decrypted.as_slice(), dek_bytes.as_slice());
+        assert_eq!(
+            plain_key_bytes(&kms, &user, &imported_uid).await?,
+            dek_bytes
         );
         Ok(())
     }

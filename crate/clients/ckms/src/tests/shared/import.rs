@@ -205,7 +205,7 @@ pub(crate) async fn test_generate_export_import() -> CosmianResult<()> {
         &owner_client_conf_path,
         "ec",
         &private_key_id,
-        CryptographicAlgorithm::ECDH,
+        CryptographicAlgorithm::EC,
     )?;
 
     // generate a symmetric key
@@ -247,7 +247,9 @@ pub(crate) fn export_import_test(
     let object = read_object_from_json_ttlv_file(&PathBuf::from(&export1))?;
     let key_bytes = match algorithm {
         CryptographicAlgorithm::AES => object.key_block()?.key_bytes()?,
-        CryptographicAlgorithm::ECDH => object.key_block()?.ec_raw_bytes()?,
+        CryptographicAlgorithm::EC | CryptographicAlgorithm::ECDH => {
+            object.key_block()?.ec_raw_bytes()?
+        }
         CryptographicAlgorithm::CoverCrypt => object.key_block()?.covercrypt_key_bytes()?,
         x => {
             return Err(CosmianError::Default(format!(
@@ -275,7 +277,9 @@ pub(crate) fn export_import_test(
     let object2 = read_object_from_json_ttlv_file(&PathBuf::from(&export2))?;
     let object2_key_bytes = match algorithm {
         CryptographicAlgorithm::AES => object2.key_block()?.key_bytes()?,
-        CryptographicAlgorithm::ECDH => object2.key_block()?.ec_raw_bytes()?,
+        CryptographicAlgorithm::EC | CryptographicAlgorithm::ECDH => {
+            object2.key_block()?.ec_raw_bytes()?
+        }
         CryptographicAlgorithm::CoverCrypt => object2.key_block()?.covercrypt_key_bytes()?,
         x => {
             return Err(CosmianError::Default(format!(

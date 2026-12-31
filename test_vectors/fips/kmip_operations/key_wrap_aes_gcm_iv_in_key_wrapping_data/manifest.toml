@@ -1,0 +1,97 @@
+name = "AES-GCM key wrapping: IV in Key Wrapping Data"
+description = """
+KMIP 2.1 §3.3 (#1935, KMIPKit D36): Get with an AES-GCM Key Wrapping Specification returns the \
+12-byte IV in IV/Counter/Nonce and ciphertext ‖ tag in the Key Value; a key wrapped that way \
+round-trips through Register. A known-answer key wrapped by another implementation (Python \
+cryptography AESGCM, IV in Key Wrapping Data) unwraps on Get and on Import with Key Wrap Type \
+Not Wrapped, and Get As Registered returns its IV. The embedded layout of releases up to 5.31 \
+(IV ‖ ciphertext ‖ tag, no IV/Counter/Nonce) still unwraps.
+"""
+
+[[steps]]
+operation = "Register"
+request = "step01_register_kek.json"
+assert_success = true
+[steps.capture]
+kek_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Register"
+request = "step02_register_key.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Get"
+request = "step03_get_wrapped_gcm.json"
+assert_success = true
+[steps.capture]
+iv = "IVCounterNonce"
+wrapped = "KeyValue"
+
+[[steps]]
+operation = "Register"
+request = "step04_register_wrapped.json"
+assert_success = true
+[steps.capture]
+rewrapped_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Get"
+request = "step05_get_unwrapped.json"
+assert_success = true
+[steps.assert_fields]
+KeyMaterial = "404142434445464748494A4B4C4D4E4F505152535455565758595A5B5C5D5E5F"
+
+# known answer: K = 00..1F, IV = CAFEBABEFACEDBADDECAF888, key = 40..5F, AAD empty
+[[steps]]
+operation = "Register"
+request = "step06_register_spec_kat.json"
+assert_success = true
+[steps.capture]
+kat_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Get"
+request = "step07_get_spec_kat_unwrapped.json"
+assert_success = true
+[steps.assert_fields]
+KeyMaterial = "404142434445464748494A4B4C4D4E4F505152535455565758595A5B5C5D5E5F"
+
+[[steps]]
+operation = "Get"
+request = "step08_get_spec_kat_as_registered.json"
+assert_success = true
+[steps.assert_fields]
+IVCounterNonce = "CAFEBABEFACEDBADDECAF888"
+KeyValue = "CAE2E265EE3F095C0E4217963750C7705D7192028B4C3C2316865E2AE2D43BA0A11A948048A70C349A2F29C0260D3E39"
+
+# layout written by releases up to 5.31: IV ‖ ciphertext ‖ tag, no IV/Counter/Nonce
+[[steps]]
+operation = "Register"
+request = "step09_register_legacy_kat.json"
+assert_success = true
+[steps.capture]
+legacy_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Get"
+request = "step10_get_legacy_kat_unwrapped.json"
+assert_success = true
+[steps.assert_fields]
+KeyMaterial = "404142434445464748494A4B4C4D4E4F505152535455565758595A5B5C5D5E5F"
+
+[[steps]]
+operation = "Import"
+request = "step11_import_spec_kat_unwrap.json"
+assert_success = true
+[steps.capture]
+imported_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "Get"
+request = "step12_get_imported.json"
+assert_success = true
+[steps.assert_fields]
+KeyMaterial = "404142434445464748494A4B4C4D4E4F505152535455565758595A5B5C5D5E5F"
