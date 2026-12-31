@@ -140,11 +140,13 @@ test.describe("es-ES browser and Spanish switcher", () => {
 
     test("opens in Spanish on first paint and translates Ant Design empty states", async ({ page }) => {
         await page.addInitScript(() => {
-            const win = window as Window & { __firstMountLang?: string };
+            const win = window as Window & { __firstMountLang?: string; __firstLocateLabel?: string };
             const observer = new MutationObserver(() => {
-                const root = document.getElementById("root");
-                if (root && root.childElementCount > 0 && win.__firstMountLang === undefined) {
+                const menuLocate = document.querySelector('[data-testid="menu-locate"]');
+                const text = menuLocate?.textContent?.trim();
+                if (text && win.__firstLocateLabel === undefined) {
                     win.__firstMountLang = document.documentElement.lang;
+                    win.__firstLocateLabel = text;
                     observer.disconnect();
                 }
             });
@@ -153,7 +155,11 @@ test.describe("es-ES browser and Spanish switcher", () => {
         await gotoAndWait(page, "/ui/locate");
         await expect(page.getByTestId("menu-locate")).toHaveText(LOCATE_ES, { timeout: UI_READY_TIMEOUT });
         await expect(page.locator("html")).toHaveAttribute("lang", "es");
-        expect(await page.evaluate(() => (window as Window & { __firstMountLang?: string }).__firstMountLang)).toBe("es");
+        const firstPaint = await page.evaluate(() => {
+            const win = window as Window & { __firstMountLang?: string; __firstLocateLabel?: string };
+            return { lang: win.__firstMountLang, label: win.__firstLocateLabel };
+        });
+        expect(firstPaint).toEqual({ lang: "es", label: LOCATE_ES });
 
         await addTag(page, "#tags", `no-such-tag-${randomUUID()}`);
         await submitAndWaitForResponse(page);
