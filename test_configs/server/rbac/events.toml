@@ -1,17 +1,18 @@
 # Test KMS server — RBAC mode, event notifications enabled, no ceremony.
 # Loaded by start_default_test_kms_server_with_events() and the Events page Playwright tests
 # (ui/tests/e2e/events-subscriptions.spec.ts).
-# Port and database paths are allocated dynamically at runtime by the Rust helper.
+# The Rust helper allocates the port and database paths at runtime; the Playwright path
+# (events-subscriptions.spec.ts) binds port 10008 as is.
 #
 # CO user: owner.client@acme.com (the client certificate the CLI tests and Playwright present).
 # Webhooks are never contacted: the tests only manage subscriptions.
 
 default_username = "tech@cosmian.com"
-kms_public_url = "https://localhost:10005"
+kms_public_url = "https://localhost:10008"
 
 [http]
 insecure_allow_unauthenticated = true
-port = 10005
+port = 10008
 hostname = "0.0.0.0"
 
 [db]

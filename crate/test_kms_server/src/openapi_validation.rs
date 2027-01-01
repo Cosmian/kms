@@ -75,6 +75,11 @@ async fn test_openapi_yaml_endpoint() -> Result<(), String> {
         "/v1/cms/verify:",
         "/v1/cms/envelope:",
         "/v1/cms/open:",
+        "/events/subscriptions:",
+        "/events/subscriptions/{id}:",
+        "/events/dead_letters:",
+        "/events/dead_letters/{id}:",
+        "/certificates:",
     ] {
         if !body.contains(path) {
             return Err(format!("missing OpenAPI path: {path}"));

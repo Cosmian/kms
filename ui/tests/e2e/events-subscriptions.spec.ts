@@ -8,7 +8,7 @@
  * ```bash
  * cargo run -p cosmian_kms_server --features non-fips -- -c test_configs/server/rbac/events.toml
  *
- * cd ui && CI=true PLAYWRIGHT_BASE_URL=https://127.0.0.1:10005 PLAYWRIGHT_KMS_URL=https://127.0.0.1:10005 \
+ * cd ui && CI=true PLAYWRIGHT_BASE_URL=https://127.0.0.1:10008 PLAYWRIGHT_KMS_URL=https://127.0.0.1:10008 \
  *   PLAYWRIGHT_EVENTS_SERVER=true pnpm run test:e2e tests/e2e/events-subscriptions.spec.ts
  * ```
  *
