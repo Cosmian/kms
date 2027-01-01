@@ -34,7 +34,7 @@ See the [Spock documentation](https://docs.pgedge.com/spock-v5/v5-0-12/conflicts
 | ------------- | ------- | ---------------------------- |
 | Node | One PostgreSQL database taking part in the group | One per region |
 | Subscription | A one-way logical replication link from a provider node to a subscriber node | One in each direction makes a two-region group (a full mesh with more regions) |
-| Replication set | The list of tables a node publishes | Every `public` table except `cluster_nodes` (see [Which tables are replicated](#which-tables-are-replicated)) |
+| Replication set | The list of tables a node publishes | Every `public` table except `cluster_nodes` and `object_creation_conflicts` (see [Which tables are replicated](#which-tables-are-replicated)) |
 | Conflict resolution (`last_update_wins`) | When two regions change the same row, the version with the latest commit timestamp is kept | Object payload, attributes and tags; lifecycle states need another mechanism (see [Object-state conflict merge](#object-state-conflict-merge)) |
 | Delta-apply | A numeric column is replicated as an increment instead of a new value | `gcm_invocations.count`, so the AES-GCM counts of the regions add up |
 
@@ -76,6 +76,7 @@ database and is not part of this replication.
 | `event_subscriptions`, `event_dead_letters` | Yes | A subscription applies to every region and a dead letter is listed from every region; random primary keys never conflict. The region that handles an operation delivers its event (see [Several instances and regions](../event-notifications.md#several-instances-and-regions)) |
 | `event_expiry_warnings` | Yes | A rotation warning sent by one region is not sent again by the others; last-update-wins on one row per key, both sides write the same threshold. Two regions running the rotation job within the replication lag can both send it |
 | `cluster_nodes` | **No** | Heartbeats and elected leader are per region |
+| `object_creation_conflicts` | **No** | A creation that replication discarded, staged by the region whose row lost until its KMS publishes it as a copy, then deleted (see [Objects created with the same UID in two regions](#objects-created-with-the-same-uid-in-two-regions) and the upgrade step below) |
 
 **Existing deployments.** `repset_add_all_tables` ran when the replication was set up, so `object_attributes`, created by the first start of this release, is not replicated until you run, on every node:
 
@@ -88,6 +89,14 @@ Run it before the upgraded regions serve traffic. Without `synchronize_data := t
 
 Until then `mr_guard_replication_set_complete` fails and a Locate on custom attributes does not see the objects created in the other regions. Replication is asynchronous: an object just created in another region may not be found by its custom attributes for the replication lag.
 
+`object_creation_conflicts`, created by the first start of 5.32.0, is node-local and must stay **out** of the replication set. `repset_add_all_tables` ran before it existed, so there is nothing to do, unless the table was added afterwards: by running `repset_add_all_tables` again after the upgrade, or by automatic DDL replication (`spock.enable_ddl_replication` with `spock.include_ddl_repset`). Then run, on every node:
+
+```sql
+SELECT spock.repset_remove_table('default', 'object_creation_conflicts');
+```
+
+Until then `mr_guard_cluster_tables` fails, each node sends the deletion of the rows it publishes to the other regions, and a region rebuilt with `synchronize_data` receives the staged rows, with their key material, of the region it copies.
+
 **`objects.written_at`, `objects.domain` and `object_state_events.attributes` columns.** This release adds the `written_at` and `domain` columns to `objects` and the `attributes` column to `object_state_events` at startup (see [Database tables](tables.md#objects)). Spock discards a replicated transaction whose row carries a column the receiving node does not have, so a region upgraded first would lose its writes in the regions not yet upgraded. Before starting this release in any region, run on every node:
 
 ```sql
@@ -97,6 +106,14 @@ ALTER TABLE object_state_events ADD COLUMN IF NOT EXISTS attributes jsonb;
 ```
 
 The previous release keeps working with these columns. `mr_guard_state_event_triggers` fails on a node without any of them.
+
+**`objects.creation_id` column.** Release 5.32.0 adds the `creation_id` column to `objects` at startup (see [Database tables](tables.md#objects)), for the same reason as `written_at` above: before starting 5.32.0 in any region, run on every node:
+
+```sql
+ALTER TABLE objects ADD COLUMN IF NOT EXISTS creation_id VARCHAR(36);
+```
+
+The previous release keeps working with the column. `mr_guard_state_event_triggers` fails on a node without it.
 
 `kms_migration_lock` and `kms_cron_locks` exist on MySQL only. The full list and the purpose of each table is in
 [Database tables](tables.md).
@@ -120,16 +137,16 @@ one-time snapshot, not a rule that stays active, so:
   table as soon as its KMS is upgraded, whether or not the table is replicated.
 - Updates and deletes are replicated through the row's `REPLICA IDENTITY`, in practice the `PRIMARY KEY`; every
   KMS table has one (checked by `mr_guard_primary_keys`).
-- `cluster_nodes` is removed from the set on purpose (`spock.repset_remove_table`).
+- `cluster_nodes` and `object_creation_conflicts` are removed from the set on purpose (`spock.repset_remove_table`).
 
 To list the tables of the `public` schema that a node does **not** publish (an empty result is correct;
-`cluster_nodes` is excluded on purpose):
+`cluster_nodes` and `object_creation_conflicts` are excluded on purpose):
 
 ```sql
 SELECT t.tablename
 FROM pg_tables t
 WHERE t.schemaname = 'public'
-  AND t.tablename <> 'cluster_nodes'
+  AND t.tablename NOT IN ('cluster_nodes', 'object_creation_conflicts')
   AND NOT EXISTS (SELECT 1 FROM spock.replication_set_table r
                   WHERE r.set_reloid = format('public.%I', t.tablename)::regclass);
 ```
@@ -290,11 +307,14 @@ Which region runs each job, and which features the leader region keeps to itself
   keeps one row: a key with Usage Limits can be used up to its limit in each region, and a check-and-set write can
   succeed in two regions.
 
-Configure these two tables on every node, after adding the `public` tables to the replication set:
+Configure these tables on every node, after adding the `public` tables to the replication set
+(`object_creation_conflicts`, local to each node too, is described in
+[Objects created with the same UID in two regions](#objects-created-with-the-same-uid-in-two-regions)):
 
 ```sql
 SELECT spock.repset_add_all_tables('default', ARRAY['public']);
 SELECT spock.repset_remove_table('default', 'cluster_nodes');
+SELECT spock.repset_remove_table('default', 'object_creation_conflicts');
 ALTER TABLE gcm_invocations ALTER COLUMN count
   SET (log_old_value = true, delta_apply_function = spock.delta_apply);
 ```
@@ -396,6 +416,55 @@ nodes: region A leads and generates a CRL, region A is lost, a second leader is 
 region B once the claim expired, region B generates CRLs, and the former leader is refused in turn. The test prints
 `FAILOVER_DRILL_RTO <seconds>`. Run the same steps in a pre-production environment before relying on them.
 
+## Objects created with the same UID in two regions
+
+Fencing the old leader remains the rule (see [Leader region failover](#leader-region-failover)). When it fails, two
+leaders can create the same UID independently: automatic rotation names a key's successor `<name>@<generation>`, so
+two leaders rotating the same key both create `<name>@<generation>`, each with its own key material, and each region
+encrypts with its own. A client that retries a `Create` with its own identifier on the other region does the same.
+Replication then keeps one row per UID in every region (the later commit). Release 5.32.0 and later keep the other
+one as well, so that the data encrypted with it stays decryptable (PostgreSQL with Spock only):
+
+1. Every object row carries the identifier of the creation that wrote it (`objects.creation_id`). When a replicated
+   row of another creation overwrites a local row, the region whose row loses stages it in
+   `object_creation_conflicts`, a table local to each node and not replicated (see
+   [Database tables](./tables.md#object_creation_conflicts)).
+2. Every minute, each KMS node publishes the staged rows of its region as new objects, and deletes each staged row in
+   the transaction that writes its copy: the key material is then held by the copy only. The UID of the copy is the
+   discarded creation identifier (a UUID), the key material, owner and domain are the discarded ones, and the copy is
+   Deactivated (it decrypts and verifies, it never encrypts or signs), has no Name, no rotation attributes and no
+   tags, and has a `ReplacementObjectLink` to the contested UID. Keyset lookups and the rotation scheduler never
+   select it. Access rights granted on the contested UID are not copied.
+3. The node logs a `[creation-conflict]` message at ERROR level that names the contested UID and the copy UID (no
+   key material), and increments the OpenTelemetry counter `kms.region.creation_conflicts.total`. Alert on any
+   increase.
+
+When it happens:
+
+1. Fence one of the two leaders if that is not done yet.
+2. Find the copies: the `[creation-conflict]` error log names each contested UID and its copy, and
+   `kms.region.creation_conflicts.total` counts them. The owner can also run a KMIP `Locate` with a
+   `ReplacementObjectLink` to the contested UID: it returns the copy and, for a rotation successor, the predecessor
+   key, which the rotation linked to the same UID (the copy is the one without a Rotate Name).
+3. Decrypt the data that the region whose row lost encrypted under the contested UID with the copy UID instead
+   (decryption with the contested UID now fails for that data), and re-encrypt it with the current key. Grant access
+   to the copy first if users other than its owner must decrypt.
+4. Destroy the copy once nothing depends on it, like any key: its key material is erased, and a copy destroyed or
+   removed is never published again.
+
+Limits: the protection needs every region on 5.32.0 or later. A row written before the upgrade, or in a region whose
+database has not run 5.32.0 yet (NULL `creation_id`), is converged as before. An older release started on a database
+that 5.32.0 already wrote leaves its schema and triggers untouched (newer compatible writer): the staging continues,
+but only the nodes running 5.32.0 or later publish the copies; until then the staged rows keep the discarded key
+material on the node that staged them. The copy keeps the discarded row as it was when
+replication overwrote it; a write made in the losing region after that is not in the copy. A node of the losing region
+can keep serving the discarded key material under the contested UID from its object cache after replication overwrote
+the row (the cache revalidates the state, not the key material, and an entry stays while it is used): data that region
+encrypts under the contested UID until its nodes restart, until the entry is left unused for
+`unwrapped_cache_max_age`, or until `unwrapped_cache_max_ttl` when set (see [Object cache](../object-cache.md)), also
+needs the copy. MySQL with Galera certifies writes instead of keeping the last one and
+is not concerned.
+
 ## Operating Spock
 
 A 2-region field test of KMS 5.30.0 (PostgreSQL 18.7 and 16.16, Spock 5.0.15, two AWS regions, round-trip time about
@@ -460,14 +529,15 @@ Run on the surviving node, then on the new one:
    synchronize_data := true)`. The field test copied 2.3 M objects (5.9 GB) in 168 s. Then create the reverse
    subscription on the survivor, without synchronization, because the replication is bidirectional.
 3. Add the tables to the replication set on the new node: `spock.repset_add_all_tables('default', ARRAY['public'])`,
-   then `spock.repset_remove_table('default', 'cluster_nodes')`.
+   then `spock.repset_remove_table('default', 'cluster_nodes')` and
+   `spock.repset_remove_table('default', 'object_creation_conflicts')`.
 4. **Check the wiring.** `repset_add_all_tables` can deadlock with the apply worker of the freshly synchronized node.
    The wiring then fails quietly, and outbound replication is mute while Spock reports `replicating`. On every node,
    list the public tables missing from the replication set, and retry step 3 until the query returns no row:
 
    ```sql
    SELECT t.tablename FROM pg_tables t
-   WHERE t.schemaname = 'public' AND t.tablename <> 'cluster_nodes'
+   WHERE t.schemaname = 'public' AND t.tablename NOT IN ('cluster_nodes', 'object_creation_conflicts')
      AND NOT EXISTS (SELECT 1 FROM spock.replication_set_table r
                      WHERE r.set_reloid = format('public.%I', t.tablename)::regclass);
    ```
@@ -527,7 +597,8 @@ run `ALTER ROLE <kms_user> SET work_mem = '256MB'` on every node (role settings 
 - **Client-chosen unique identifiers.** When two regions create an object with the same client-chosen
   identifier before either creation has replicated (for example a client that retries a `Create` whose
   response was lost, on the other region), the object of the later commit wins in every region once
-  replication settles. During the replication lag, the two regions serve different key material for that
+  replication settles, and the other one is kept as a Deactivated copy (see
+  [Objects created with the same UID in two regions](#objects-created-with-the-same-uid-in-two-regions)). During the replication lag, the two regions serve different key material for that
   identifier. Make client-chosen identifiers unique per region (or let the server generate them), retry an
   ambiguous `Create` only on the region that received it. Updates, `Activate` and `Destroy` of that identifier
   in either region before replication has settled converge too: the later write wins in every region, and

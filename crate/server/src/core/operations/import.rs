@@ -229,7 +229,7 @@ pub(crate) async fn import(kms: &KMS, request: Import, user: &UserId) -> KResult
     // To import an object, ensure the user has the `Create` access right.
     // The `Create` right implicitly grants permission for Create, Import, and Register operations.
     kms.enforce_create_permission(user).await?;
-    reject_server_vendor_attributes(&request.attributes)?;
+    reject_server_vendor_attributes(kms.vendor_id(), &request.attributes)?;
     check_attributes_rotate_name_type("Import", &request.attributes)?;
     if let Ok(obj_attrs) = request.object.attributes() {
         check_attributes_rotate_name_type("Import", obj_attrs)?;

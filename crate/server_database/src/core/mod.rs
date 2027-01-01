@@ -2,15 +2,21 @@
 //! permission checks, and caching mechanisms for unwrapped keys.
 mod database_objects;
 pub(crate) use cosmian_kms_interfaces::extract_serial_hex_from_object;
+mod creation_conflicts;
 mod database_permissions;
 mod db_metrics;
 use std::{collections::HashMap, future::Future, num::NonZeroUsize, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
+use cosmian_kmip::{
+    kmip_0::kmip_types::State,
+    kmip_2_1::{kmip_attributes::Attributes, kmip_objects::Object},
+};
 #[cfg(feature = "non-fips")]
 use cosmian_kms_crypto::reexport::cosmian_crypto_core::Secret;
 use cosmian_kms_interfaces::{KeyInventoryBucket, ObjectsStore, PermissionsStore};
 use cosmian_logger::error;
+pub use creation_conflicts::StagedCreationConflict;
 pub use db_metrics::DbMetricsRecorder;
 #[cfg(feature = "non-fips")]
 use redis::AsyncCommands;
@@ -148,6 +154,25 @@ trait DatabaseHealth {
     ) -> DbResult<()>;
 
     async fn list_cluster_nodes(&self, minimum_heartbeat: i64) -> DbResult<Vec<ClusterNode>>;
+
+    /// Only the `PostgreSQL` derive trigger stages discarded creations: the other backends have
+    /// no multi-master replication that could discard one.
+    async fn list_unpublished_creation_conflicts(
+        &self,
+        _limit: i64,
+    ) -> DbResult<Vec<StagedCreationConflict>> {
+        Ok(Vec::new())
+    }
+
+    async fn publish_creation_conflict_copy(
+        &self,
+        _staged: &StagedCreationConflict,
+        _object: &Object,
+        _attributes: &Attributes,
+        _state: State,
+    ) -> DbResult<bool> {
+        Ok(false)
+    }
 }
 
 /// Dedicated connections reserved for cron locks. Each held lock pins one connection, and cron
@@ -420,6 +445,41 @@ impl Database {
         self.health.list_cluster_nodes(minimum_heartbeat).await
     }
 
+    /// Staged discarded creations (see [`StagedCreationConflict`]) not published yet, oldest
+    /// first, at most `limit`. Empty on every backend but `PostgreSQL`.
+    ///
+    /// Staging is local to the region whose row lost (the staging table is not replicated), so
+    /// every region must poll this.
+    pub async fn list_unpublished_creation_conflicts(
+        &self,
+        limit: i64,
+    ) -> DbResult<Vec<StagedCreationConflict>> {
+        self.health.list_unpublished_creation_conflicts(limit).await
+    }
+
+    /// Write the copy of a staged creation under `staged.copy_uid`, owned by `staged.owner`, with
+    /// `object`, `attributes` and `state` as prepared by the caller, and the discarded creation
+    /// identifier, and delete the staged row in the same transaction. Returns `false`, writing
+    /// no copy, when the staged row is no longer there (another node of this region published
+    /// it since it was listed), or when that UID already exists (replicated from another
+    /// region); the staged row is deleted then too.
+    ///
+    /// After this call the key material lives in the copy only: `Destroy` of the copy erases it,
+    /// and a copy removed later is not published again.
+    ///
+    /// No access right is copied: only the owner can use the copy until it grants some.
+    pub async fn publish_creation_conflict_copy(
+        &self,
+        staged: &StagedCreationConflict,
+        object: &Object,
+        attributes: &Attributes,
+        state: State,
+    ) -> DbResult<bool> {
+        self.health
+            .publish_creation_conflict_copy(staged, object, attributes, state)
+            .await
+    }
+
     /// Count all non-destroyed objects across all registered stores.
     ///
     /// Returns the total number of objects (all types) whose state is not `Destroyed`.
@@ -550,6 +610,25 @@ impl DatabaseHealth for PgHealthProbe {
 
     async fn list_cluster_nodes(&self, minimum_heartbeat: i64) -> DbResult<Vec<ClusterNode>> {
         self.store.list_cluster_nodes(minimum_heartbeat).await
+    }
+
+    async fn list_unpublished_creation_conflicts(
+        &self,
+        limit: i64,
+    ) -> DbResult<Vec<StagedCreationConflict>> {
+        self.store.list_unpublished_creation_conflicts(limit).await
+    }
+
+    async fn publish_creation_conflict_copy(
+        &self,
+        staged: &StagedCreationConflict,
+        object: &Object,
+        attributes: &Attributes,
+        state: State,
+    ) -> DbResult<bool> {
+        self.store
+            .publish_creation_conflict_copy(staged, object, attributes, state)
+            .await
     }
 }
 

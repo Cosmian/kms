@@ -268,6 +268,19 @@ leader region and leaves it on a follower.
   attribute convergence. Every PostgreSQL deployment stores one attributes snapshot per end-of-life event.
   Concurrency is detected from one-second state dates: two end-of-life writes of different regions in the same
   second are taken as sequential and not rebuilt.
+- **NEG-012**: Auto-rotation names successors `<rotate_name>@<generation>`, so two leaders (fencing failed) create
+  the same UID with different key material, and same-UID convergence keeps one row (#1906). The scheme and its
+  lookups are kept; instead `objects.creation_id` identifies each creation, the derive trigger of the region whose
+  row loses stages it in `object_creation_conflicts`, and every region's server publishes it as a Deactivated copy
+  (UID = discarded creation identifier, `ReplacementObjectLink` to the contested UID), logged at ERROR and counted
+  by `kms.region.creation_conflicts.total`. The staging table is node-local: like `cluster_nodes`, operators keep it
+  out of the replication set (`mr_guard_cluster_tables` checks it), and the publication deletes the staged row in
+  the transaction that writes the copy, so that the key material then lives in the copy only (`Destroy` erases it,
+  a removed copy is never published again). Data encrypted with the copy stays decryptable, but its UID changed:
+  the operator must decrypt it with the copy UID and re-encrypt it. Rows written before the column, or while a
+  region runs an older release, are not protected. Like `written_at`, adding the column needs an operator `ALTER TABLE`
+  on every node before the first region upgrades. A per-key rotation claim was rejected: it narrows the window but
+  cannot close it during a partition.
 
 ## Alternatives Considered
 

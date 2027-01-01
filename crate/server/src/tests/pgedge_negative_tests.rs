@@ -57,7 +57,7 @@ use crate::{
 
 type Pg = tokio_postgres::Client;
 
-fn pgedge_urls() -> (String, String) {
+pub(super) fn pgedge_urls() -> (String, String) {
     (
         std::env::var("KMS_PGEDGE_1_URL")
             .unwrap_or_else(|_| "postgresql://kms:kms@127.0.0.1:6432/kms".to_owned()),
@@ -66,19 +66,19 @@ fn pgedge_urls() -> (String, String) {
     )
 }
 
-fn server_err(msg: impl Into<String>) -> KmsError {
+pub(super) fn server_err(msg: impl Into<String>) -> KmsError {
     KmsError::ServerError(msg.into())
 }
 
 /// Prefix the error of a step that must succeed with the step label.
-fn ctx<T>(label: &str, result: KResult<T>) -> KResult<T> {
+pub(super) fn ctx<T>(label: &str, result: KResult<T>) -> KResult<T> {
     result.map_err(|e| server_err(format!("{label}: {e}")))
 }
 
-/// A region KMS on a shared pgEdge node. `clear_database` is off: deletes would replicate and
-/// erase the state of the other tests.
-async fn make_region_kms(url: &str, region_role: RegionRole) -> KResult<Arc<KMS>> {
-    test_kms_with_config(ClapConfig {
+/// The configuration of a region KMS on a shared pgEdge node. `clear_database` is off: deletes
+/// would replicate and erase the state of the other tests.
+pub(super) fn region_config(url: &str, region_role: RegionRole) -> ClapConfig {
+    ClapConfig {
         db: MainDBConfig {
             database_type: Some("postgresql".to_owned()),
             database_url: Some(url.to_owned()),
@@ -89,11 +89,15 @@ async fn make_region_kms(url: &str, region_role: RegionRole) -> KResult<Arc<KMS>
         region_role,
         kms_public_url: Some("https://kms.example.com".to_owned()),
         ..Default::default()
-    })
-    .await
+    }
 }
 
-fn uid_of(uid: &str) -> UniqueIdentifier {
+/// A region KMS on a shared pgEdge node (see [`region_config`]).
+async fn make_region_kms(url: &str, region_role: RegionRole) -> KResult<Arc<KMS>> {
+    test_kms_with_config(region_config(url, region_role)).await
+}
+
+pub(super) fn uid_of(uid: &str) -> UniqueIdentifier {
     UniqueIdentifier::TextString(uid.to_owned())
 }
 
@@ -129,7 +133,12 @@ fn gcm_params() -> CryptographicParameters {
     }
 }
 
-async fn encrypt(kms: &KMS, user: &UserId, uid: &str, data: &[u8]) -> KResult<EncryptResponse> {
+pub(super) async fn encrypt(
+    kms: &KMS,
+    user: &UserId,
+    uid: &str,
+    data: &[u8],
+) -> KResult<EncryptResponse> {
     kms.encrypt(
         Encrypt {
             unique_identifier: Some(uid_of(uid)),
@@ -142,7 +151,12 @@ async fn encrypt(kms: &KMS, user: &UserId, uid: &str, data: &[u8]) -> KResult<En
     .await
 }
 
-async fn decrypt(kms: &KMS, user: &UserId, uid: &str, ct: &EncryptResponse) -> KResult<Vec<u8>> {
+pub(super) async fn decrypt(
+    kms: &KMS,
+    user: &UserId,
+    uid: &str,
+    ct: &EncryptResponse,
+) -> KResult<Vec<u8>> {
     let response = kms
         .decrypt(
             Decrypt {
@@ -190,7 +204,7 @@ async fn destroy(kms: &KMS, owner: &UserId, uid: &str) -> KResult<()> {
 
 /// Stored state, read straight from the database: the object cache revalidates a hit only every
 /// couple of seconds, so a cached read can lag a replicated change.
-async fn state(kms: &KMS, uid: &str) -> KResult<State> {
+pub(super) async fn state(kms: &KMS, uid: &str) -> KResult<State> {
     kms.database
         .retrieve_object_uncached(uid)
         .await?
@@ -296,13 +310,13 @@ async fn revoke_access(
 }
 
 /// Cut (or restore) the replication link in both directions.
-async fn partition(c1: &Pg, c2: &Pg, on: bool) -> KResult<()> {
+pub(super) async fn partition(c1: &Pg, c2: &Pg, on: bool) -> KResult<()> {
     set_spock_link(c1, "sub_n1_n2", !on).await?;
     set_spock_link(c2, "sub_n2_n1", !on).await
 }
 
 /// Restore both links, wait for every subscription to replicate, then for the backlog to apply.
-async fn heal(c1: &Pg, c2: &Pg) -> KResult<()> {
+pub(super) async fn heal(c1: &Pg, c2: &Pg) -> KResult<()> {
     partition(c1, c2, false).await?;
     wait_spock_replicating(c1).await?;
     wait_spock_replicating(c2).await?;
@@ -313,7 +327,7 @@ async fn heal(c1: &Pg, c2: &Pg) -> KResult<()> {
 /// Spock does not copy rows that exist before a subscription, and production wires
 /// replication before the first start. The followers only create the schema; the key is then
 /// written by the leader and has to reach the follower through replication.
-async fn start_regions(url1: &str, url2: &str) -> KResult<(Arc<KMS>, Arc<KMS>)> {
+pub(super) async fn start_regions(url1: &str, url2: &str) -> KResult<(Arc<KMS>, Arc<KMS>)> {
     drop(make_region_kms(url1, RegionRole::Follower).await?);
     drop(make_region_kms(url2, RegionRole::Follower).await?);
     wire_spock_bidirectional(url1, url2).await?;

@@ -969,6 +969,10 @@ Crate path: `crate/server`
 | `warn` | `` [certificate-expiry] skipping '{uid}': notAfter `{}` is out of range `` | `src/core/operations/certificate_expiry.rs` | `uid` | - |
 | `warn` | `` [certificate-expiry] unparsable {LAST_SCAN_PARAM} `{t}` ({e}): scanning as a first scan `` | `src/core/operations/certificate_expiry.rs` | `LAST_SCAN_PARAM`, `t`, `e` | - |
 | `debug` | `[certificate-expiry] skipping '{uid}': gone or not a certificate` | `src/core/operations/certificate_expiry.rs` | `uid` | ×2 in this file |
+| `error` | `` [creation-conflict] the UID `{}` was created in two regions with different content; replication kept one of them. The discarded one is kept as the Deactivated object `{}`: decrypt the data it protects with this UID, re-encrypt it, then destroy that object (see multi_region.md) `` | `src/core/creation_conflicts.rs` | - | - |
+| `warn` | `[creation-conflict] failed to list the staged creation conflicts: {e}` | `src/core/creation_conflicts.rs` | `e` | - |
+| `warn` | `` [creation-conflict] failed to publish the copy `{}` of `{}`: {e} `` | `src/core/creation_conflicts.rs` | `e` | - |
+| `debug` | `` [creation-conflict] copy `{}` of `{}` already published: nothing written `` | `src/core/creation_conflicts.rs` | - | - |
 
 ### `cosmian_kms_server_database`
 
@@ -1078,6 +1082,7 @@ Crate path: `crate/server_database`
 | `warn` | `Failed to purge old event dead letters: {}` | `src/stores/sql/pgsql.rs` | - | - |
 | `warn` | `Failed to purge old expiry warnings: {}` | `src/stores/sql/pgsql.rs` | - | - |
 | `warn` | `Skipping unparsable entry {field} of {key}: {e}` | `src/stores/redis/redis_with_findex.rs` | `field`, `key`, `e` | - |
+| `warn` | `[creation-conflict] staged creation skipped: a column cannot be decoded` | `src/stores/sql/pgsql.rs` | - | - |
 
 ### `cosmian_kms_crypto`
 

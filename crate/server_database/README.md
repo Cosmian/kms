@@ -224,7 +224,8 @@ sequenceDiagram
 | --- | --- | --- |
 | Concurrent writers | Both commit; rows merge after replication | One aborts (1213) and retries |
 | State written by the code | An event; the trigger derives `objects.state` | `objects.state` directly, joined under a row lock |
-| Extra tables | `object_state_events`, `object_state_event_tombstones` | none |
+| Extra tables | `object_state_events`, `object_state_event_tombstones`, `object_creation_conflicts` | none |
+| UID created in two regions | One row kept; the derive trigger stages the discarded one (`objects.creation_id` differs) and the server publishes it as a Deactivated copy | Certification refuses the second insert |
 | UNDO | Tombstones plus a replacement event | Plain write |
 | Destroyed payload | Stored in the event and restored by the trigger | Kept by the payload update path of `mysql.rs` |
 

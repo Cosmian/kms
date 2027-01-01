@@ -64,6 +64,18 @@ pub(crate) async fn test_kms_with_config(clap_config: ClapConfig) -> KResult<Arc
     ))
 }
 
+/// Like `test_kms_with_config`, but the KMS records its OpenTelemetry metrics in `metrics`, so
+/// that a test can read them from the provider `metrics` was built on.
+pub(crate) async fn test_kms_with_metrics(
+    clap_config: ClapConfig,
+    metrics: crate::core::otel_metrics::OtelMetrics,
+) -> KResult<Arc<KMS>> {
+    crate::openssl_providers::init_openssl_providers_for_tests();
+    let mut kms = KMS::instantiate(Arc::new(ServerParams::try_from(clap_config)?)).await?;
+    kms.metrics = Some(Arc::new(metrics));
+    Ok(Arc::new(kms))
+}
+
 /// Like `test_kms_with_config`, but the node runs as a `region_role = follower`. `SQLite` stands
 /// in for a replicated database; `ServerParams::try_from` rejects a follower on `SQLite`.
 pub(crate) async fn test_kms_follower(clap_config: ClapConfig) -> KResult<Arc<KMS>> {
@@ -1021,6 +1033,7 @@ pub(crate) async fn wire_spock_bidirectional(url1: &str, url2: &str) -> KResult<
     c1.batch_execute(
             "SELECT spock.repset_add_all_tables('default', ARRAY['public']); \
 SELECT spock.repset_remove_table('default', 'cluster_nodes'); \
+SELECT spock.repset_remove_table('default', 'object_creation_conflicts'); \
 ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_apply_function = spock.delta_apply);",
         )
         .await
@@ -1048,6 +1061,7 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
     c2.batch_execute(
             "SELECT spock.repset_add_all_tables('default', ARRAY['public']); \
 SELECT spock.repset_remove_table('default', 'cluster_nodes'); \
+SELECT spock.repset_remove_table('default', 'object_creation_conflicts'); \
 ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_apply_function = spock.delta_apply);",
         )
         .await

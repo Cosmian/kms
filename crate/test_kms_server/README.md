@@ -159,6 +159,7 @@ replays the steps sequentially.
 | KMIP Operations | `create_split_key_xor` | Creates an AES-256 symmetric key, splits it into 2 shares using XOR splitting (both shares | 12 |
 | KMIP Operations | `crl_validation_lifecycle` | Full CRL validation: create CA+EE cert chain, generate empty CRL (valid), revoke EE cert, regenerate CRL, validate again (invalid due to revocation in CRL) | 16 |
 | KMIP Operations | `deactivation_date_state_guard` | KMIP 2.1 section 4.18: Deactivation Date can be set on a Pre-Active or Active object only. SetAttribute succeeds while Active; after Revoke (Deactivated) SetAttribute and ModifyAttribute fail with Wrong_Key_Lifecycle_State. | 7 |
+| KMIP Operations | `delete_attribute_wildcard_protected` | Non-regression for #1952: a DeleteAttribute with the attribute reference VendorExtension (delete every custom attribute) succeeds when the only custom attributes left are protected (here the user tags), and keeps them. It still fails with Attribute_Not_Found on an object that carries no custom attribute, and removes client custom attributes. | 10 |
 | KMIP Operations | `delete_last_name` | Non-regression for #1574: deleting the only Name of an object drops the Name attribute (no empty Name list is left behind), and deleting it again reports a missing attribute. | 6 |
 | KMIP Operations | `derive_key_hkdf` | Creates a base symmetric key, derives a new AES-128 key using HKDF-SHA256 | 3 |
 | KMIP Operations | `derive_key_pbkdf2` | Creates a base symmetric key, derives a new AES-128 key using PBKDF2-SHA256, retrieves the derived key | 3 |
@@ -606,6 +607,7 @@ replays the steps sequentially.
 | Negative / RSA | `negative/rsa/rsa_encrypt_oversized_data` | Tests that RSA-OAEP encryption fails when plaintext exceeds modulus size limit | 2 |
 | Negative / Security | `negative/security/constraints_enforced` | Server constraints restrict Create and Register for every user until cleared | 10 |
 | Negative / Security | `negative/security/foreign_key_operations_hidden` | A user with no grant cannot read or alter another user's key | 7 |
+| Negative / Security | `negative/security/hsm_markers_server_vendor_id` | Non-regression for #1920: on a server whose vendor identification is `acme`, the HSM distribution markers it stamps and reads under that identification (`acme/hsm-bound`, `acme/derivation-counter`, `acme/derivation-label`) are server-owned. A Create may carry them (stored as sent), but Set, Add and Delete Attribute refuse them. The same name under `cosmian`, not this server's identification, stays client-editable. | 6 |
 | Negative / Security | `negative/security/import_replace_existing_foreign` | Import with ReplaceExisting cannot overwrite another user's object | 3 |
 | Negative / Security | `negative/security/locate_cross_tenant` | Locate by Name does not reveal another user's object | 4 |
 | Negative / Security | `negative/security/multipart_correlation_value_theft` | A user granted Sign cannot continue another user's multi-part Sign stream | 6 |

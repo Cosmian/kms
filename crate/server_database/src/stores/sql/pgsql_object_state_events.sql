@@ -174,6 +174,18 @@ DROP FUNCTION IF EXISTS kms_attributes_need_merge(jsonb, text);
 -- already picked the other rows, and a remote node whose clock stepped back keeps replicating.
 -- shortcut: assumes the validated two-region mesh (an apply-written row comes from the applying
 -- origin) and compares write times, not commit times; compare origins for larger meshes.
+--
+-- `creation_id` identifies the creation that wrote the row (#1906). A local insert draws one
+-- unless the writer chose it (a published conflict copy); every update keeps it. It is not
+-- secret, so `gen_random_uuid()` is used, not the server's KmsRng. When a replicated update
+-- carries another creation_id than the local row, the same UID was created in two regions
+-- (split brain: both rotated a key to the same `<name>@<generation>`). Only one row survives
+-- everywhere, so the discarded one is staged in `object_creation_conflicts` under its
+-- creation_id, for the server to publish as a Deactivated copy: its key material is never lost.
+-- Only the region whose row loses sees the conflict (Spock skips an older incoming row without
+-- firing triggers). The staging table is node-local (out of the replication set) and the server
+-- deletes a row when it publishes its copy. A NULL creation_id (row written before the column,
+-- or by an older release) disables the check.
 CREATE OR REPLACE FUNCTION objects_state_derive() RETURNS trigger
 LANGUAGE plpgsql AS $f$
 DECLARE
@@ -182,20 +194,45 @@ DECLARE
   destroyed record;
   old_xmin xid;
   rewritten boolean;
+  incoming objects%ROWTYPE;
+  discarded objects%ROWTYPE;
 BEGIN
   IF current_setting('session_replication_role') <> 'replica' THEN
     NEW.written_at := clock_timestamp();
-  ELSIF TG_OP = 'UPDATE' AND NEW.written_at < OLD.written_at THEN
-    SELECT o.xmin INTO old_xmin FROM objects o WHERE o.id = OLD.id;
-    IF old_xmin = pg_current_xact_id()::xid THEN
-      NEW := OLD;
-    -- Commit timestamps: Spock requires them, plain PostgreSQL may lack them.
-    ELSIF current_setting('track_commit_timestamp') = 'on' THEN
-      SELECT c.roident <> 0 AND OLD.written_at > c.timestamp INTO rewritten
-      FROM pg_xact_commit_timestamp_origin(old_xmin) c;
-      IF rewritten THEN
+    IF TG_OP = 'INSERT' THEN
+      NEW.creation_id := COALESCE(NEW.creation_id, gen_random_uuid()::text);
+    END IF;
+  ELSIF TG_OP = 'UPDATE' THEN
+    incoming := NEW;
+    IF NEW.written_at < OLD.written_at THEN
+      SELECT o.xmin INTO old_xmin FROM objects o WHERE o.id = OLD.id;
+      IF old_xmin = pg_current_xact_id()::xid THEN
         NEW := OLD;
+      -- Commit timestamps: Spock requires them, plain PostgreSQL may lack them.
+      ELSIF current_setting('track_commit_timestamp') = 'on' THEN
+        SELECT c.roident <> 0 AND OLD.written_at > c.timestamp INTO rewritten
+        FROM pg_xact_commit_timestamp_origin(old_xmin) c;
+        IF rewritten THEN
+          NEW := OLD;
+        END IF;
       END IF;
+    END IF;
+    IF OLD.creation_id IS NOT NULL AND incoming.creation_id IS NOT NULL
+       AND OLD.creation_id <> incoming.creation_id THEN
+      -- `NEW := OLD` above kept the local row: the incoming one is discarded then.
+      IF NEW.creation_id = OLD.creation_id THEN
+        discarded := incoming;
+      ELSE
+        discarded := OLD;
+      END IF;
+      INSERT INTO object_creation_conflicts
+        (copy_uid, object_id, creation_id, object, attributes, state, owner, wrapping_key_id,
+         domain)
+      VALUES (discarded.creation_id, discarded.id, discarded.creation_id, discarded.object,
+              discarded.attributes::jsonb, discarded.state, discarded.owner,
+              discarded.wrapping_key_id,
+              discarded.domain)
+      ON CONFLICT DO NOTHING;
     END IF;
   END IF;
   eff := kms_effective_state(NEW.id);

@@ -94,12 +94,12 @@ All DB tests follow the same pattern: enter Nix shell (FIPS OpenSSL) → run `ca
 | Task | Backend | FIPS? | Notes |
 |------|---------|-------|-------|
 | `sqlite` | SQLite (file) | yes | Default. Also tests workspace binaries and integration targets (`tests/*.rs`) on CI. |
-| `psql` | PostgreSQL | yes | Includes pg-failover test (docker compose stop pg1). Starts `postgres-mtls` for the `sslmode` TLS tests. Runs `test_db_postgresql_state_event_merge` (lifecycle event-log merge and startup reconcile). |
+| `psql` | PostgreSQL | yes | Includes pg-failover test (docker compose stop pg1). Starts `postgres-mtls` for the `sslmode` TLS tests. Runs `test_db_postgresql_state_event_merge` (lifecycle event-log merge and startup reconcile) and `test_db_postgresql_creation_conflicts` (creation identity, staging of a discarded creation, publication of its copy). |
 | `mysql` | MySQL | yes | CI: non-FIPS on pull requests, both variants otherwise. Starts `mysql-mtls` for the `ssl-mode` TLS tests (`test_mysql_tls_*`; non-FIPS also runs `test_db_mysql_mtls_connection`). |
 | `mariadb` | MariaDB | yes | — |
 | `percona` | Percona XtraDB | yes | — |
 | `redis` | Redis + Findex | **no** | Non-FIPS only. |
-| `pgedge` | Two PostgreSQL nodes with Spock | yes | Lifecycle, grants, GCM counter, Crypto Officer activation and local-heartbeat convergence; CRL leader gating; leader-region failover drill (second leader refused, promotion, RTO); ceremony gating and ceremony activation after a leader-region change in non-FIPS mode; negative scenarios (replication partition, region database stopped, restarted and paused). |
+| `pgedge` | Two PostgreSQL nodes with Spock | yes | Lifecycle, grants, GCM counter, Crypto Officer activation and local-heartbeat convergence; Deactivated copy of a UID created in both regions (database staging and publication, then two servers re-keying the same key while partitioned: both messages decrypt in both regions); CRL leader gating; leader-region failover drill (second leader refused, promotion, RTO); ceremony gating and ceremony activation after a leader-region change in non-FIPS mode; negative scenarios (replication partition, region database stopped, restarted and paused). |
 | `galera` | Two Percona XtraDB Cluster nodes (Galera) | yes | Lifecycle-state merge, Destroyed payload guard, exact GCM counter and grants across two multi-primary nodes. |
 | `multi-region-guards` | Two PostgreSQL nodes with Spock, two Galera nodes | yes | Replays the behavioral proofs, then checks primary keys, lifecycle triggers, replication sets and counter delta-apply (PostgreSQL); Galera wiring and InnoDB primary keys (MySQL). CI runs non-FIPS only. |
 | `backup-restore` | SQLite, PostgreSQL, PostgreSQL with pgBackRest, MySQL, Galera, Spock | yes | Backup, wipe, restore and `ckms` verification per backend, with measured RTO and RPO. Not in the `_default` leaves: CI runs it as the `db:backup-restore` unit. |
@@ -133,7 +133,7 @@ graph TB
     Cargo --> Percona
     Cargo --> Redis
     Cargo --> PGEdgeA & PGEdgeB
-    PGEdgeA <-.->|"Spock replication<br/>excluding cluster_nodes"| PGEdgeB
+    PGEdgeA <-.->|"Spock replication<br/>excluding cluster_nodes<br/>and object_creation_conflicts"| PGEdgeB
     SoftHSM --> Cargo
 ```
 
@@ -160,6 +160,9 @@ sequenceDiagram
         Script->>Cargo: test_db_postgresql_state_event_merge
         Cargo->>DB: event-log merge, reopen, startup reconcile
         DB-->>Cargo: derived states and event counts
+        Script->>Cargo: test_db_postgresql_creation_conflicts
+        Cargo->>DB: creates, updates, simulated replication apply, copy publication
+        DB-->>Cargo: creation ids and staged rows
         Script->>DB: docker compose up pg-failover-1 / pg-failover-2
         Script->>Cargo: test_db_postgresql_failover (background)
         Cargo->>DB: warm pool on pg1
@@ -171,7 +174,7 @@ sequenceDiagram
 
 ### `test:db:pgedge`
 
-[Task](db/pgedge): accepts `--variant fips|non-fips` and `--link static|dynamic`, starts the `pgedge` Compose profile, runs the database and CRL proofs, the leader-region failover drill (region A is lost, a second leader is refused while its claim is fresh, [`promote_region.sh`](../scripts/ops/promote_region.sh) promotes region B once the claim expired, and region B generates CRLs; it prints `FAILOVER_DRILL_RTO` and takes about two minutes because the claim lasts one minute), adds the two ceremony proofs in non-FIPS mode (gating, then activation in a region promoted to leader, each in its own `cargo test` run because both reset the same databases), then the partition and region-outage negative tests. The outage test never calls docker: it writes `stop|start|pause|unpause` requests to a temporary directory (`KMS_MR_FAULT_DIR`) that the task serves with `docker`, and the task restores both containers afterwards. Its exit trap stops both containers.
+[Task](db/pgedge): accepts `--variant fips|non-fips` and `--link static|dynamic`, starts the `pgedge` Compose profile, runs the database and CRL proofs, the rotation-successor conflict proof (both regions re-key the same key while partitioned and each encrypts with its own `<name>@1`; after the heal the test runs the copy publication job, and both messages decrypt on both nodes, the discarded one with the Deactivated copy), the leader-region failover drill (region A is lost, a second leader is refused while its claim is fresh, [`promote_region.sh`](../scripts/ops/promote_region.sh) promotes region B once the claim expired, and region B generates CRLs; it prints `FAILOVER_DRILL_RTO` and takes about two minutes because the claim lasts one minute), adds the two ceremony proofs in non-FIPS mode (gating, then activation in a region promoted to leader, each in its own `cargo test` run because both reset the same databases), then the partition and region-outage negative tests. The outage test never calls docker: it writes `stop|start|pause|unpause` requests to a temporary directory (`KMS_MR_FAULT_DIR`) that the task serves with `docker`, and the task restores both containers afterwards. Its exit trap stops both containers.
 
 ### `test:db:galera`
 
@@ -202,7 +205,7 @@ sequenceDiagram
 
 ### `test:db:multi-region-guards`
 
-[Task](db/multi-region-guards), backed by [multi_region_guards.sh](../../lib/multi_region_guards.sh): accepts the same variant/link flags plus `--configs` (space-separated complete server TOML fixtures), `--skip-live` and `--backend postgresql|mysql|all` (default `all`). It validates source/configuration invariants, prebuilds the test binaries before starting the containers, runs the behavioral proofs and checks each node's primary keys, `ENABLE ALWAYS` triggers, Spock wiring, local-only `cluster_nodes` and delta-apply GCM counter (pgEdge), and Galera wiring, InnoDB primary keys and the lifecycle/payload/GCM/grants proof (Galera). Without `--configs` it exercises synthetic detector cases. Missing Docker or `--skip-live` produces an incomplete result and exits with failure, never a passing live proof.
+[Task](db/multi-region-guards), backed by [multi_region_guards.sh](../../lib/multi_region_guards.sh): accepts the same variant/link flags plus `--configs` (space-separated complete server TOML fixtures), `--skip-live` and `--backend postgresql|mysql|all` (default `all`). It validates source/configuration invariants, prebuilds the test binaries before starting the containers, runs the behavioral proofs and checks each node's primary keys, `ENABLE ALWAYS` triggers, Spock wiring, local-only `cluster_nodes` and `object_creation_conflicts`, and delta-apply GCM counter (pgEdge), and Galera wiring, InnoDB primary keys and the lifecycle/payload/GCM/grants proof (Galera). Without `--configs` it exercises synthetic detector cases. Missing Docker or `--skip-live` produces an incomplete result and exits with failure, never a passing live proof.
 
 ```mermaid
 sequenceDiagram
@@ -251,7 +254,7 @@ Schema invariants are checked against the running databases, not the location of
 - **pgBackRest**: the PostgreSQL image plus the `pgbackrest` package of its signed PGDG apt repository (a derived image built by the script and removed on exit), `archive_command = pgbackrest ... archive-push`, a full backup into a repository on a volume, then three restores with `pgbackrest restore`: `--type=immediate`, `--type=time --target=...` and the default replay of the whole archive.
 - **MySQL**: `mysqldump --single-transaction` plus the binary log streamed with `mysqlbinlog --stop-never` (run from the Percona XtraDB Cluster image, the `mysql` image has no `mysqlbinlog`). Three restores into a new server: the dump alone, replay up to a chosen position, and replay to the end of the archive.
 - **Galera**: a two-node Percona XtraDB Cluster started with `docker run` on a private network (cluster-traffic TLS from `target/galera-certs`, as the `galera` compose profile), backed up on one node with the XtraBackup bundled in the image (`--backup`, then `--prepare`). Scenarios: `node-loss` (one node removed with its data and restarted empty: it rejoins by SST and serves every object, markers included), then, after destroying both nodes, `cluster-restore` (`--copy-back` on a new volume, bootstrap of one node) and `sst-second-node` (the second node starts empty and receives the restored data by SST).
-- **Spock**: two pgEdge PostgreSQL regions started with `docker run` on a private network (region A is backed up with `pg_basebackup` and WAL archiving, as for PostgreSQL). Scenarios: `region-loss` (region B destroyed and rebuilt empty with `spock.sub_create` and `synchronize_structure`/`synchronize_data`), then, after destroying both regions, `pitr-to-end` and `base` (region A restored, its Spock metadata removed with `sub_drop`, `node_drop` and the replication origins, region B rebuilt empty from it). Each rebuild is followed by a write on B that must reach A, and by the same object count in both regions.
+- **Spock**: two pgEdge PostgreSQL regions started with `docker run` on a private network, wired as documented (every table replicated except the node-local `cluster_nodes` and `object_creation_conflicts`; region A is backed up with `pg_basebackup` and WAL archiving, as for PostgreSQL). Scenarios: `region-loss` (region B destroyed and rebuilt empty with `spock.sub_create` and `synchronize_structure`/`synchronize_data`), then, after destroying both regions, `pitr-to-end` and `base` (region A restored, its Spock metadata removed with `sub_drop`, `node_drop` and the replication origins, region B rebuilt empty from it). Each rebuild is followed by a write on B that must reach A, and by the same object count in both regions.
 - Each restore must pass `populate_db.sh verify`, and two marker objects written after the backup (the second after the recovery target) must be present or absent exactly as the scenario states. A check that `populate_db.sh verify` fails on an empty database guards the verification itself, and a missing or empty backup artifact fails the task. A `corrupt-backup` scenario per backend alters a copy of the backup and requires the documented integrity check to accept the intact backup and reject the corrupted one (SQLite `PRAGMA integrity_check`, PostgreSQL `pg_verifybackup`, pgBackRest `verify` (its report, since it exits 0 even on errors), Galera `innochecksum` of the prepared backup, MySQL dump completion marker, plus a failed verification of a database loaded from the truncated dump).
 - Timings (backup, RTO from the disaster to a verified restore, RPO) land in `<artifacts-dir>/backup-restore-<backend>.tsv` and are printed as a table.
 - CI: the `db:backup-restore` unit (`ci-paths.toml`) runs when the task, its scripts or the database crate change, and on schedule, tag and dispatch.
@@ -2626,7 +2629,7 @@ sequenceDiagram
     Task->>Kind: connect pgedge1 and pgedge2 to the network kind
     Task->>Helm: install values-leader in a, values-follower in b, --wait
     Helm->>KMS: deploy the pods, each creates its schema
-    Task->>Pg: wire Spock (nodes, replication set, subscriptions)
+    Task->>Pg: wire Spock (nodes, replication set without the node-local tables, subscriptions)
     Task->>KMS: Create an AES-256 key in a
     Task->>KMS: poll GetAttributes in b until the key is served
     Task->>KMS: Create a key in b, poll in a

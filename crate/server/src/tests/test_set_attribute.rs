@@ -42,7 +42,8 @@ use cosmian_kms_server_database::reexport::{
             kmip_types::{
                 AttributeReference, CryptographicAlgorithm, CryptographicDomainParameters, Digest,
                 DigitalSignatureAlgorithm, KeyFormatType, Link, LinkType, LinkedObjectIdentifier,
-                NistKeyType, ProtectionStorageMasks, RecommendedCurve, Tag, UniqueIdentifier,
+                Name, NameType, NistKeyType, ProtectionStorageMasks, RecommendedCurve, Tag,
+                UniqueIdentifier, VendorAttributeValue,
             },
             requests::{create_symmetric_key_kmip_object, symmetric_key_create_request},
         },
@@ -524,5 +525,171 @@ async fn server_managed_attributes_are_rejected(kms: &Arc<KMS>, uid: &str) -> KR
         .attributes;
     assert!(after.protection_storage_masks.is_none());
     assert_eq!(after, before);
+    Ok(())
+}
+
+/// Creates an AES key carrying `user_tags`, then stores the given custom attributes on it
+/// directly in the database, as the server or an older client version would have.
+async fn create_key_with_custom_attributes(
+    kms: &Arc<KMS>,
+    user_tags: &[&str],
+    custom_attributes: &[(&str, &str)],
+) -> KResult<String> {
+    let request = symmetric_key_create_request(
+        VENDOR_ID_COSMIAN,
+        None,
+        256,
+        CryptographicAlgorithm::AES,
+        user_tags,
+        false,
+        None,
+    )?;
+    let uid = kms
+        .create(request, &UserId::from(USER))
+        .await?
+        .unique_identifier
+        .to_string();
+    if !custom_attributes.is_empty() {
+        let owm = kms
+            .database
+            .retrieve_object(&uid)
+            .await?
+            .ok_or_else(|| KmsError::ItemNotFound(uid.clone()))?;
+        let mut attributes = owm.attributes().clone();
+        for (vendor_identification, attribute_name) in custom_attributes {
+            attributes.set_vendor_attribute(
+                vendor_identification,
+                attribute_name,
+                VendorAttributeValue::TextString("value".to_owned()),
+            );
+        }
+        let tags = kms.database.retrieve_tags(&uid).await?;
+        kms.database
+            .update_object(&uid, owm.object(), &attributes, Some(&tags))
+            .await?;
+    }
+    Ok(uid)
+}
+
+/// `DeleteAttribute` of every custom attribute (`Tag::VendorExtension`) with the given
+/// extra references.
+fn delete_custom_attributes(
+    uid: &str,
+    extra_references: Vec<AttributeReference>,
+) -> DeleteAttribute {
+    let mut references = vec![AttributeReference::Standard(Tag::VendorExtension)];
+    references.extend(extra_references);
+    DeleteAttribute {
+        unique_identifier: Some(UniqueIdentifier::TextString(uid.to_owned())),
+        current_attribute: None,
+        attribute_references: Some(references),
+    }
+}
+
+async fn stored_attributes(kms: &Arc<KMS>, uid: &str) -> KResult<Attributes> {
+    let (_, _, attributes) = kms
+        .database
+        .retrieve_object(uid)
+        .await?
+        .ok_or_else(|| KmsError::ItemNotFound(uid.to_owned()))?
+        .into_parts();
+    Ok(attributes)
+}
+
+/// Issue #1952: deleting every custom attribute succeeds when the only custom attributes left
+/// are protected (server-owned ones, the KMS user tags), and keeps them. It fails with
+/// `Attribute_Not_Found` only when the object carries no custom attribute a client can see.
+#[tokio::test]
+async fn test_wildcard_custom_attribute_delete_with_only_protected_ones_left() -> KResult<()> {
+    log_init(None);
+    let kms = test_kms().await?;
+
+    // only a server-owned custom attribute: success, and it is kept
+    let uid = create_key_with_custom_attributes(&kms, &[], &[("KMIP1", "y-server")]).await?;
+    let before = stored_attributes(&kms, &uid).await?;
+    delete_attribute(&kms, delete_custom_attributes(&uid, vec![])).await?;
+    let after = stored_attributes(&kms, &uid).await?;
+    assert!(
+        after
+            .get_vendor_attribute_value("KMIP1", "y-server")
+            .is_some()
+    );
+    assert_eq!(
+        after, before,
+        "nothing deletable: the object must not change"
+    );
+
+    // only user tags: success, and the tags are kept
+    let uid = create_key_with_custom_attributes(&kms, &["blue"], &[]).await?;
+    delete_attribute(&kms, delete_custom_attributes(&uid, vec![])).await?;
+    assert!(kms.database.retrieve_tags(&uid).await?.contains("blue"));
+
+    // server-owned and client custom attributes: success, only the client one is removed
+    let uid = create_key_with_custom_attributes(
+        &kms,
+        &["blue"],
+        &[("KMIP1", "y-server"), ("acme", "client")],
+    )
+    .await?;
+    delete_attribute(&kms, delete_custom_attributes(&uid, vec![])).await?;
+    let after = stored_attributes(&kms, &uid).await?;
+    assert!(
+        after
+            .get_vendor_attribute_value("KMIP1", "y-server")
+            .is_some()
+    );
+    assert!(after.get_vendor_attribute_value("acme", "client").is_none());
+    assert!(kms.database.retrieve_tags(&uid).await?.contains("blue"));
+
+    // only client custom attributes of another vendor: success, and they are removed
+    let uid = create_key_with_custom_attributes(&kms, &[], &[("acme", "client")]).await?;
+    delete_attribute(&kms, delete_custom_attributes(&uid, vec![])).await?;
+    let after = stored_attributes(&kms, &uid).await?;
+    assert!(after.get_vendor_attribute_value("acme", "client").is_none());
+
+    // wildcard plus a Name reference: the Name is removed, the protected attribute kept
+    let uid = create_key_with_custom_attributes(&kms, &[], &[("KMIP1", "y-server")]).await?;
+    set_attribute(
+        &kms,
+        &uid,
+        Attribute::Name(Name {
+            name_value: "wildcard-name".to_owned(),
+            name_type: NameType::UninterpretedTextString,
+        }),
+    )
+    .await?;
+    delete_attribute(
+        &kms,
+        delete_custom_attributes(&uid, vec![AttributeReference::Standard(Tag::Name)]),
+    )
+    .await?;
+    let after = stored_attributes(&kms, &uid).await?;
+    assert!(after.name.is_none());
+    assert!(
+        after
+            .get_vendor_attribute_value("KMIP1", "y-server")
+            .is_some()
+    );
+
+    // wildcard plus a Name reference on an object without a Name: the protected attribute
+    // left satisfies the wildcard, as with the wildcard alone
+    delete_attribute(
+        &kms,
+        delete_custom_attributes(&uid, vec![AttributeReference::Standard(Tag::Name)]),
+    )
+    .await?;
+
+    // no custom attribute a client can see (system tags only): still Attribute_Not_Found
+    let uid = create_key_with_custom_attributes(&kms, &[], &[]).await?;
+    let error = delete_attribute(&kms, delete_custom_attributes(&uid, vec![]))
+        .await
+        .expect_err("an object without custom attributes has nothing to delete");
+    assert!(
+        matches!(
+            error,
+            KmsError::Kmip21Error(ErrorReason::Attribute_Not_Found, _)
+        ),
+        "{error:?}"
+    );
     Ok(())
 }

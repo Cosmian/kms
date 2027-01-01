@@ -1,0 +1,35 @@
+{
+  "tag": "SetAttribute",
+  "value": [
+    {
+      "tag": "UniqueIdentifier",
+      "type": "TextString",
+      "value": "{{key_id}}"
+    },
+    {
+      "tag": "NewAttribute",
+      "value": [
+        {
+          "tag": "Attribute",
+          "value": [
+            {
+              "tag": "VendorIdentification",
+              "type": "TextString",
+              "value": "acme"
+            },
+            {
+              "tag": "AttributeName",
+              "type": "TextString",
+              "value": "hsm-bound"
+            },
+            {
+              "tag": "AttributeValue",
+              "type": "Boolean",
+              "value": false
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

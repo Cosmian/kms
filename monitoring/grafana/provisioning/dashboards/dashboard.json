@@ -3284,7 +3284,7 @@
             "type": "prometheus",
             "uid": "P4169E866C3094E38"
           },
-          "description": "Tables of schema public, other than the node-local cluster_nodes, that are in no Spock replication set, per node: their writes never reach the other region (alert SpockReplicationSetIncomplete). Expected 0.",
+          "description": "Tables of schema public, other than the node-local cluster_nodes and object_creation_conflicts, that are in no Spock replication set, per node: their writes never reach the other region (alert SpockReplicationSetIncomplete). Expected 0.",
           "fieldConfig": {
             "defaults": {
               "color": {

@@ -39,6 +39,7 @@ mod mtls_db;
 mod opa_wrapping_tests;
 #[cfg(feature = "non-fips")]
 mod pgedge_ceremony_tests;
+mod pgedge_creation_conflict_tests;
 mod pgedge_crl_tests;
 mod pgedge_failover_tests;
 mod pgedge_negative_tests;
