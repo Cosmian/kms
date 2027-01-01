@@ -77,6 +77,23 @@ async fn test_list_expiring_filters_by_window_and_subject() -> CosmianResult<()>
     .expect("list");
     assert_eq!(uids(&page), vec![soon.as_str(), later.as_str()]);
 
+    let page = list_expiring(
+        &conf,
+        &[
+            "--days",
+            "365",
+            "--subject-contains",
+            "list-expiring",
+            "--page-size",
+            "1",
+            "--page",
+            "2",
+        ],
+    )
+    .expect("list");
+    assert_eq!(uids(&page), vec![later.as_str()]);
+    assert_eq!(page["total"], 2);
+
     let page = list_expiring(&conf, &["--days", "365", "--issuer", "no-such-ca"]).expect("list");
     assert_eq!(page["total"], 0);
     Ok(())
@@ -86,11 +103,17 @@ async fn test_list_expiring_filters_by_window_and_subject() -> CosmianResult<()>
 async fn test_list_expiring_rejects_invalid_paging() {
     let ctx = start_default_test_kms_server().await;
     let conf = owner_config(ctx);
-    for args in [["--page-size", "0"], ["--page", "0"]] {
+    for args in [
+        ["--page-size", "0"],
+        ["--page", "0"],
+        ["--page-size", "1001"],
+    ] {
         let err = list_expiring(&conf, &args).unwrap_err();
         assert!(
             err.contains("page starts at 1 and page_size is between 1 and"),
             "{args:?}: {err}"
         );
     }
+    let err = list_expiring(&conf, &["--days", "4294967295"]).unwrap_err();
+    assert!(err.contains("out of range"), "{err}");
 }

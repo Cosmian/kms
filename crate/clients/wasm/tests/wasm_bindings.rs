@@ -487,7 +487,7 @@ fn test_parse_export_base64_prepends_gcm_iv() {
         0xCA, 0xFE, 0xBA, 0xBE, 0xFA, 0xCE, 0xDB, 0xAD, 0xDE, 0xCA, 0xF8, 0x88,
     ];
     assert_eq!(export(Some(iv)).as_deref(), Some("yv66vvrO263eyviIoaKj"));
-    // no IV (AES key wrap): the wrapped bytes alone
+    // GCM without IV/Counter/Nonce (layout of releases up to 5.31): the wrapped bytes as they are
     assert_eq!(export(None).as_deref(), Some("oaKj"));
 }
 

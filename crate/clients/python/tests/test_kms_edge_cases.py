@@ -331,6 +331,17 @@ def test_lifecycle_by_unmatched_tags_is_rejected(client, tag):
     run(scenario())
 
 
+def test_empty_tag_list_is_rejected(client):
+    # an empty tag list would otherwise reach the server as "every object"
+    for method, args in (
+        (client.revoke_key, ('reason', [])),
+        (client.destroy_key, ([],)),
+        (client.encrypt, (b'x', [])),
+    ):
+        with pytest.raises(ValueError, match='tag list must not be empty'):
+            call(method, *args)
+
+
 def test_unknown_object(client):
     for method, args in (
         (client.get_object, ('no-such-object',)),

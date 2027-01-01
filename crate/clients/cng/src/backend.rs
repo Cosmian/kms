@@ -298,12 +298,17 @@ fn get_unrevoked_pkcs8(client: &KmsClient, uid: &str) -> KspResult<Object> {
             uid,
             Some(KeyFormatType::PKCS8),
         ))
-        .map_err(|e| match e {
-            KmsClientError::KmipError(ErrorReason::Wrong_Key_Lifecycle_State, msg) => {
-                KspError::KeyRevoked(msg)
-            }
-            e => KspError::Backend(e.to_string()),
-        })
+        .map_err(ksp_error_from_export)
+}
+
+/// A revoked key (KMIP `Wrong_Key_Lifecycle_State`) is a permission error for CNG callers.
+fn ksp_error_from_export(e: KmsClientError) -> KspError {
+    match e {
+        KmsClientError::KmipError(ErrorReason::Wrong_Key_Lifecycle_State, msg) => {
+            KspError::KeyRevoked(msg)
+        }
+        e => KspError::Backend(e.to_string()),
+    }
 }
 
 /// Import an RSA private key (PKCS#8 DER) into the KMS and return
@@ -664,4 +669,30 @@ fn key_bytes_from_object(obj: &Object) -> KspResult<Vec<u8>> {
         .and_then(ckms::reexport::cosmian_kms_cli_actions::reexport::cosmian_kmip::kmip_2_1::kmip_data_structures::KeyBlock::key_bytes)
         .map(|z| z.to_vec())
         .map_err(|e| KspError::Backend(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ErrorReason, KmsClientError, ksp_error_from_export};
+    use crate::error::{NTE_FAIL, NTE_PERM};
+
+    #[test]
+    fn only_a_revoked_key_is_a_permission_error() {
+        let status = |e| ksp_error_from_export(e).to_security_status();
+        assert_eq!(
+            status(KmsClientError::KmipError(
+                ErrorReason::Wrong_Key_Lifecycle_State,
+                "revoked".to_owned()
+            )),
+            NTE_PERM
+        );
+        assert_eq!(
+            status(KmsClientError::KmipError(
+                ErrorReason::Item_Not_Found,
+                "missing".to_owned()
+            )),
+            NTE_FAIL
+        );
+        assert_eq!(status(KmsClientError::Default("io".to_owned())), NTE_FAIL);
+    }
 }

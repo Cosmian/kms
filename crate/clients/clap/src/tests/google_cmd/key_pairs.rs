@@ -387,3 +387,36 @@ async fn create_rejects_private_key_without_public_link() {
         "{err}"
     );
 }
+
+/// The wrapped private key `create` sends to Gmail is IV(12) ‖ ciphertext ‖ tag(16), the layout
+/// Google CSE reads: it decrypts under the CSE key.
+#[tokio::test]
+async fn create_wraps_the_private_key_with_its_gcm_iv() {
+    log_init(None);
+    let ctx = start_default_test_kms_server().await;
+    let action = extension_action(ctx, "john.doe@acme.com", true).await;
+    let client = ctx.get_owner_client();
+    let (_, _, wrapped) = action
+        .resolve_key_pair(&client, "john.doe@acme.com")
+        .await
+        .unwrap();
+
+    let (_, cse_key, _) = export_object(&client, &action.cse_key_id, ExportObjectParams::default())
+        .await
+        .unwrap();
+    let key = cse_key.key_block().unwrap().key_bytes().unwrap();
+    assert!(wrapped.len() > 12 + 16, "{}", wrapped.len());
+    let (iv, rest) = wrapped.split_at(12);
+    let (ciphertext, tag) = rest.split_at(rest.len() - 16);
+    let private_key = openssl::symm::decrypt_aead(
+        openssl::symm::Cipher::aes_256_gcm(),
+        &key,
+        Some(iv),
+        &[],
+        ciphertext,
+        tag,
+    )
+    .unwrap();
+    // a DER-encoded private key (SEQUENCE)
+    assert_eq!(private_key.first(), Some(&0x30));
+}

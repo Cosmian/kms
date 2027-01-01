@@ -99,6 +99,20 @@ fn next_cbom_offset(page: &serde_json::Value) -> Result<Option<usize>, KmsClient
         .transpose()
 }
 
+/// Offset of the page after the one at `current`; a cursor that does not advance would loop
+/// forever, so it is an error.
+fn next_page_offset(
+    page: &serde_json::Value,
+    current: usize,
+) -> Result<Option<usize>, KmsClientError> {
+    match next_cbom_offset(page)? {
+        Some(next) if next <= current => Err(KmsClientError::Default(format!(
+            "CBOM pagination: cursor {next} does not advance past {current}"
+        ))),
+        next => Ok(next),
+    }
+}
+
 /// Append the components of `page` to `merged` (algorithms are shared between pages) and
 /// recompute the `cosmian:cbom-*` counters over the merged assets.
 fn merge_cbom_page(
@@ -119,7 +133,11 @@ fn merge_cbom_page(
         components.iter().filter_map(bom_ref).collect();
     let new_components = match page.get_mut("components").map(serde_json::Value::take) {
         Some(serde_json::Value::Array(components)) => components,
-        _ => Vec::new(),
+        _ => {
+            return Err(KmsClientError::Default(
+                "CBOM pagination: a page has no components".to_owned(),
+            ));
+        }
     }
     .into_iter()
     .filter(|c| bom_ref(c).is_some_and(|bom_ref| seen.insert(bom_ref)))
@@ -915,14 +933,7 @@ impl KmsClient {
     pub async fn cbom(&self, request: &CbomRequest) -> Result<serde_json::Value, KmsClientError> {
         let mut request = request.clone();
         let mut merged = self.cbom_page(&request).await?;
-        while let Some(next) = next_cbom_offset(&merged)? {
-            // a cursor that does not advance would loop forever
-            if next <= request.offset {
-                return Err(KmsClientError::Default(format!(
-                    "CBOM pagination: cursor {next} does not advance past {}",
-                    request.offset
-                )));
-            }
+        while let Some(next) = next_page_offset(&merged, request.offset)? {
             request.offset = next;
             let page = self.cbom_page(&request).await?;
             merge_cbom_page(&mut merged, page)?;
@@ -1405,7 +1416,7 @@ fn handle_error(
 mod cbom_tests {
     use serde_json::{Value, json};
 
-    use super::{KmsClientError, merge_cbom_page, next_cbom_offset};
+    use super::{KmsClientError, merge_cbom_page, next_cbom_offset, next_page_offset};
 
     fn asset(id: &str, safety: &str) -> Value {
         json!({"bom-ref": id, "cryptoProperties": {"assetType": "certificate"},
@@ -1450,9 +1461,35 @@ mod cbom_tests {
     }
 
     #[test]
+    fn cursor_must_advance() {
+        assert_eq!(next_page_offset(&page(None, &[]), 0).ok(), Some(None));
+        assert_eq!(
+            next_page_offset(&page(Some("5"), &[]), 2).ok(),
+            Some(Some(5))
+        );
+        for current in [5, 7] {
+            let err = next_page_offset(&page(Some("5"), &[]), current).unwrap_err();
+            assert!(err.to_string().contains("does not advance"), "{err}");
+        }
+        next_page_offset(&page(Some("x"), &[]), 0).unwrap_err();
+    }
+
+    #[test]
     fn malformed_pages_are_errors() {
-        next_cbom_offset(&page(Some("x"), &[])).unwrap_err();
+        let err = next_cbom_offset(&page(Some("x"), &[])).unwrap_err();
+        assert!(err.to_string().contains("invalid cursor"), "{err}");
         let mut merged = json!({"metadata": {"properties": []}});
-        merge_cbom_page(&mut merged, page(None, &[])).unwrap_err();
+        let err = merge_cbom_page(&mut merged, page(None, &[])).unwrap_err();
+        assert!(err.to_string().contains("has no components"), "{err}");
+        // a later page without components must not be merged as an empty page
+        let err = merge_cbom_page(
+            &mut page(None, &[]),
+            json!({"metadata": {"properties": []}}),
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("a page has no components"),
+            "{err}"
+        );
     }
 }

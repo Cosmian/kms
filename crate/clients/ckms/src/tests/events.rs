@@ -120,16 +120,23 @@ async fn test_events_subscribe_rejects_unsafe_input() {
 async fn test_events_reserved_to_crypto_officers() {
     let ctx = start_default_test_kms_server_with_events().await;
     let operator = load_client_config("cert_user.toml", ctx);
-    let (ok, out) = ckms(&operator, &["events", "list"]);
-    assert!(!ok, "{out}");
-    let (ok, out) = ckms(
-        &operator,
+    let commands: [&[&str]; 5] = [
+        &["events", "list"],
         &[
             "events",
             "subscribe",
             "--url",
             "https://events.example.com/hook",
         ],
-    );
-    assert!(!ok, "{out}");
+        &["events", "unsubscribe", "some-id"],
+        &["events", "dead-letters", "list"],
+        &["events", "dead-letters", "delete", "some-id"],
+    ];
+    for args in commands {
+        let (ok, out) = ckms(&operator, args);
+        assert!(
+            !ok && out.contains("reserved to Crypto Officers"),
+            "{args:?}: {out}"
+        );
+    }
 }

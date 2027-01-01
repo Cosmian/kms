@@ -94,8 +94,16 @@ pub struct DeriveKeyAction {
     pub initialization_vector: Option<String>,
 
     /// Digest algorithm for derivation: PBKDF2, HKDF, and the HMAC PRF of the NIST800-108
-    /// methods
-    #[clap(long, short = 'd', default_value = "sha256")]
+    /// methods (SHA-3 is not supported for derivation)
+    #[clap(
+        long,
+        short = 'd',
+        default_value = "sha256",
+        value_parser = clap::builder::TypedValueParser::try_map(
+            clap::builder::PossibleValuesParser::new(["sha1", "sha224", "sha256", "sha384", "sha512"]),
+            |s: String| <CHashingAlgorithm as clap::ValueEnum>::from_str(&s, true),
+        )
+    )]
     pub digest_algorithm: CHashingAlgorithm,
 
     /// NIST800-108-C, NIST800-108-F and NIST800-108-DPI: use CMAC-AES as the PRF (the base key
@@ -411,5 +419,12 @@ mod default_tests {
             format!("{parsed:?}"),
             format!("{:?}", DeriveKeyAction::default())
         );
+    }
+
+    /// The server refuses SHA-3 for every derivation method.
+    #[test]
+    fn digest_algorithm_refuses_sha3() {
+        DeriveKeyAction::try_parse_from(["derive-key", "-d", "sha3-256"]).unwrap_err();
+        DeriveKeyAction::try_parse_from(["derive-key", "-d", "sha512"]).unwrap();
     }
 }

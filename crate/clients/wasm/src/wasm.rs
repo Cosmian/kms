@@ -25,7 +25,7 @@ use cosmian_kms_client_utils::{
     error::UtilsError,
     export_utils::{
         CertificateExportFormat, ExportKeyFormat, WrappingAlgorithm, der_to_pem, export_request,
-        get_export_key_format_type, get_request, openpgp_key_to_binary,
+        get_export_key_format_type, get_request, object_bytes, openpgp_key_to_binary,
         prepare_certificate_export_elements, prepare_key_export_elements, tag_from_object,
     },
     import_utils::{
@@ -50,7 +50,7 @@ use cosmian_kms_client_utils::{
             KmipOperation,
             extra::{hss::HssParameters, tagging::VENDOR_ID_COSMIAN},
             kmip_attributes::{Attribute, Attributes},
-            kmip_data_structures::{DerivationParameters, KeyMaterial, KeyValue},
+            kmip_data_structures::DerivationParameters,
             kmip_objects::{
                 Certificate as KmipCertificate, Object, ObjectType,
                 OpaqueObject as KmipOpaqueObject, PrivateKey,
@@ -2058,32 +2058,7 @@ pub fn parse_export_ttlv_response(response: &str, key_format: &str) -> Result<Js
 }
 
 fn get_object_bytes(object: &Object) -> Result<Vec<u8>, JsValue> {
-    let key_block = object
-        .key_block()
-        .map_err(|e| JsValue::from_str(&format!("{e}")))?;
-    match key_block
-        .key_value
-        .as_ref()
-        .ok_or_else(|| JsValue::from_str("Key value is missing"))?
-    {
-        // a byte-only export cannot carry Key Wrapping Data: keep an AES-GCM IV in front
-        KeyValue::ByteString(_) => key_block
-            .wrapped_key_bytes_with_iv()
-            .map(|v| v.to_vec())
-            .map_err(|e| JsValue::from_str(&e.to_string())),
-        KeyValue::Structure { key_material, .. } => match key_material {
-            KeyMaterial::ByteString(v) => Ok(v.to_vec()),
-            KeyMaterial::TransparentSymmetricKey { key } => Ok(key.to_vec()),
-            KeyMaterial::TransparentECPrivateKey { .. }
-            | KeyMaterial::TransparentECPublicKey { .. } => key_block
-                .ec_raw_bytes()
-                .map(|v| v.to_vec())
-                .map_err(|e| JsValue::from_str(&e.to_string())),
-            x => Err(JsValue::from_str(&format!(
-                "Unsupported key material type: {x:?}"
-            ))),
-        },
-    }
+    object_bytes(object).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
 // Get requests
