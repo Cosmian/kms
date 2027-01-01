@@ -12,7 +12,10 @@ create-missing = false
 default-theme = "light"
 preferred-dark-theme = "navy"
 site-url = "https://docs.cosmian.com/"
-additional-css = ["theme/css/eviden.css", "theme/css/mdbook-admonish.css", "theme/css/tabs.css"]
+smart-punctuation = false
+sidebar-header-nav = false
+hash-files = false
+additional-css = ["theme/css/eviden-tokens.css", "theme/css/eviden-typography.css", "theme/css/eviden.css", "theme/css/mdbook-admonish.css", "theme/css/tabs.css"]
 additional-js = ["theme/js/tabs.js", "theme/js/theme-invert.js", "theme/js/old-versions-link.js"]
 mathjax-support = true
 
@@ -26,10 +29,5 @@ level = 1
 [preprocessor.tabs]
 command = "python3 ./theme/scripts/mdbook_tabs.py"
 
-[preprocessor.admonish_compat]
-command = "python3 ./theme/scripts/mdbook_admonish_compat.py"
-before = ["admonish"]
-
-[preprocessor.admonish]
-command = "mdbook-admonish"
-assets_version = "3.1.0"
+[preprocessor.admonitions]
+command = "python3 ./theme/scripts/mdbook_admonitions.py"

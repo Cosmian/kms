@@ -772,13 +772,13 @@ postgresql:
 
 - [Percona pg_tde Documentation](https://docs.percona.com/pg-tde/index.html)
 - [Eviden KMS KMIP Support](../../index.md)
-- [Percona pg_tde Architecture](https://docs.percona.com/pg-tde/architecture/architecture.html)
+- [Percona pg_tde Architecture](https://docs.percona.com/pg-tde/architecture/overview.html)
 - [Percona WAL Encryption Blog (2025-09-01)](https://percona.community/blog/2025/09/01/pg_tde-can-now-encrypt-your-wal-on-prod/)
 - [Percona pg_tde Limitations](https://docs.percona.com/pg-tde/index/tde-limitations.html#currently-unsupported-wal-tools)
 
 [1]: https://docs.percona.com/pg-tde/index.html
 [2]: ../../index.md
-[3]: https://docs.percona.com/pg-tde/architecture/architecture.html
+[3]: https://docs.percona.com/pg-tde/architecture/overview.html
 [4]: https://percona.community/blog/2025/09/01/pg_tde-can-now-encrypt-your-wal-on-prod/
 
 ---
