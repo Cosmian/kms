@@ -916,7 +916,14 @@ pub(crate) async fn process_message(
         update_id_placeholder_from_response(&mut next_placeholder, &response_message_batch_item);
         let item_ids = returned_unique_identifiers(&response_message_batch_item);
 
-        let mut response_item = to_versioned(response_message_batch_item, kmip_version)?;
+        // A fatal error ends the batch without any revert: the committed items' events are sent.
+        let release_all = |held_events: &[(usize, events::HeldEvents)]| {
+            for (_, held) in held_events {
+                kms.release_held_events(held);
+            }
+        };
+        let mut response_item = to_versioned(response_message_batch_item, kmip_version)
+            .inspect_err(|_| release_all(&held_events))?;
 
         if track_response_size {
             let mut item_size = encoded_size(None, Some(&response_item), kmip_version).unwrap_or(0);
@@ -933,7 +940,8 @@ pub(crate) async fn process_message(
                     kmip_version,
                     ErrorReason::Response_Too_Large,
                     "TOO_LARGE".to_owned(),
-                )?;
+                )
+                .inspect_err(|_| release_all(&held_events))?;
                 item_size = encoded_size(None, Some(&response_item), kmip_version).unwrap_or(0);
             }
             response_size = response_size.saturating_add(item_size);

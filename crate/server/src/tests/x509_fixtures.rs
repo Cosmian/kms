@@ -1,5 +1,12 @@
 //! X.509 fixtures for the OpenSSL error-queue regression tests (#1888).
 
+use cosmian_kms_server_database::reexport::{
+    cosmian_kmip::kmip_2_1::{
+        kmip_objects::{Object, ObjectType},
+        kmip_types::KeyFormatType,
+    },
+    cosmian_kms_crypto::openssl::{openssl_private_key_to_kmip, openssl_public_key_to_kmip},
+};
 use openssl::{
     asn1::Asn1Time,
     bn::BigNum,
@@ -15,6 +22,8 @@ use openssl::{
     },
 };
 
+use crate::result::KResult;
+
 pub(crate) fn rsa_key() -> PKey<Private> {
     PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap()
 }
@@ -22,6 +31,23 @@ pub(crate) fn rsa_key() -> PKey<Private> {
 pub(crate) fn p256_key() -> PKey<Private> {
     let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
     PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap()
+}
+
+/// `key` in `format` as a KMIP private key, or its public half for any other `object_type`.
+pub(crate) fn kmip_key(
+    key: &PKey<Private>,
+    object_type: ObjectType,
+    format: KeyFormatType,
+) -> KResult<Object> {
+    Ok(if object_type == ObjectType::PrivateKey {
+        openssl_private_key_to_kmip(key, format, None)?
+    } else {
+        openssl_public_key_to_kmip(
+            &PKey::public_key_from_der(&key.public_key_to_der()?)?,
+            format,
+            None,
+        )?
+    })
 }
 
 /// A certificate for `key` named `cn`, valid for a day. Self-signed CA when `issuer` is `None`,

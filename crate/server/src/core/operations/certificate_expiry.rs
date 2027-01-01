@@ -6,6 +6,8 @@
 //! every node of a cluster, the only state is the time of the previous scan (a server
 //! parameter): a threshold fires when the certificate entered its window since that time.
 
+use std::collections::HashSet;
+
 use cosmian_kms_access::{
     certificates::{
         CertificateExpiry, CertificatePage, DEFAULT_PAGE_SIZE, ListCertificatesQuery, MAX_PAGE_SIZE,
@@ -24,6 +26,7 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
 use cosmian_logger::{debug, info, warn};
 use openssl::{
     asn1::{Asn1Time, Asn1TimeRef},
+    nid::Nid,
     x509::X509,
 };
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
@@ -66,7 +69,13 @@ fn subject_dn(x509: &X509) -> String {
     x509.subject_name()
         .entries()
         .map(|entry| {
-            let key = entry.object().nid().short_name().unwrap_or("OID");
+            // unknown attribute types (NID_undef, short name "UNDEF") keep their dotted OID
+            let key = match entry.object().nid() {
+                Nid::UNDEF => entry.object().to_string(),
+                nid => nid
+                    .short_name()
+                    .map_or_else(|_| entry.object().to_string(), str::to_owned),
+            };
             // to_string decodes BMPString / UniversalString; lossy raw bytes only if that fails
             let value = entry
                 .data()
@@ -78,32 +87,54 @@ fn subject_dn(x509: &X509) -> String {
         .join(",")
 }
 
-/// Read certificate `uid`; `None` when it is gone or is not a parsable X.509 certificate.
+/// Read certificate `uid`; `None` when it is gone or is not a parsable X.509 certificate (the
+/// latter logged at warn level).
 ///
 /// # Errors
-/// Database errors: a listing or a scan never silently skips a certificate it could not read.
-async fn describe(kms: &KMS, uid: &str, now: OffsetDateTime) -> KResult<Option<Described>> {
-    let Some(owm) = kms.database.retrieve_object_arc(uid).await? else {
+/// Database errors only.
+async fn describe(kms: &KMS, uid: String, now: OffsetDateTime) -> KResult<Option<Described>> {
+    let Some(owm) = kms.database.retrieve_object_arc(&uid).await? else {
+        debug!("[certificate-expiry] skipping '{uid}': gone or not a certificate");
         return Ok(None);
     };
     let Object::Certificate(Certificate {
         certificate_value, ..
     }) = owm.object()
     else {
+        debug!("[certificate-expiry] skipping '{uid}': gone or not a certificate");
         return Ok(None);
     };
-    let Ok(x509) = X509::from_der(certificate_value) else {
-        return Ok(None);
+    let x509 = match X509::from_der(certificate_value) {
+        Ok(x509) => x509,
+        Err(e) => {
+            warn!("[certificate-expiry] skipping '{uid}': not a parsable X.509 certificate: {e}");
+            return Ok(None);
+        }
     };
     let Some(not_after) = to_offset_date_time(x509.not_after()) else {
+        warn!(
+            "[certificate-expiry] skipping '{uid}': notAfter `{}` is out of range",
+            x509.not_after()
+        );
         return Ok(None);
     };
-    let Ok(expiry) = not_after.format(&Rfc3339) else {
-        return Ok(None);
+    let expiry = match not_after.format(&Rfc3339) {
+        Ok(expiry) => expiry,
+        Err(e) => {
+            warn!("[certificate-expiry] skipping '{uid}': cannot format notAfter: {e}");
+            return Ok(None);
+        }
     };
+    // Like Locate: the stored state lags behind a passed Activation / Deactivation Date.
+    let state = lifecycle_transition(
+        owm.state(),
+        owm.attributes().activation_date,
+        owm.attributes().deactivation_date,
+    )?
+    .unwrap_or_else(|| owm.state());
     Ok(Some(Described {
         entry: CertificateExpiry {
-            uid: uid.to_owned(),
+            uid,
             subject: subject_dn(&x509),
             expiry,
             days_remaining: (not_after - now).whole_days(),
@@ -111,7 +142,7 @@ async fn describe(kms: &KMS, uid: &str, now: OffsetDateTime) -> KResult<Option<D
                 .attributes()
                 .get_link(LinkType::CertificateLink)
                 .map(|link| link.to_string()),
-            state: format!("{:?}", owm.state()),
+            state: state.to_string(),
         },
         not_after,
     }))
@@ -161,19 +192,24 @@ pub(crate) async fn scan_certificate_expiry(
         return Ok(Vec::new());
     };
     let thresholds = &events.certificate_expiry_warning_days;
-    let previous = kms
-        .database
-        .get_parameter(LAST_SCAN_PARAM)
-        .await?
-        .and_then(|t| OffsetDateTime::parse(&t, &Rfc3339).ok());
     let search = Attributes {
         object_type: Some(ObjectType::Certificate),
         ..Attributes::default()
     };
-    let candidates = kms
-        .database
-        .find_all(Some(&search), None, kms.vendor_id())
-        .await?;
+    let (previous, candidates) = tokio::try_join!(
+        kms.database.get_parameter(LAST_SCAN_PARAM),
+        kms.database.find_all(Some(&search), None, kms.vendor_id()),
+    )?;
+    let previous = previous.and_then(|t| {
+        OffsetDateTime::parse(&t, &Rfc3339)
+            .inspect_err(|e| {
+                warn!(
+                    "[certificate-expiry] unparsable {LAST_SCAN_PARAM} `{t}` ({e}): scanning as a \
+                     first scan"
+                );
+            })
+            .ok()
+    });
     let mut warnings = Vec::new();
     for (uid, state, attributes) in candidates {
         // Like Locate: the stored state lags behind a passed Activation / Deactivation Date.
@@ -186,8 +222,7 @@ pub(crate) async fn scan_certificate_expiry(
         if !matches!(state, State::Active | State::PreActive) {
             continue;
         }
-        let Some(described) = describe(kms, &uid, now).await? else {
-            debug!("[certificate-expiry] skipping '{uid}': not a parsable X.509 certificate");
+        let Some(described) = describe(kms, uid, now).await? else {
             continue;
         };
         if let Some(threshold_days) = threshold_to_warn(
@@ -282,7 +317,11 @@ pub(crate) async fn list_certificates(
     }
     let needle = query.subject_contains.as_deref().map(str::to_lowercase);
 
-    let mut found = Vec::new();
+    // Locate pages by offset over a list that may change between pages: collect the uids
+    // first (pages read back to back) and drop the ones a shifted page repeats.
+    // shortcut: a certificate created or deleted between pages can still be missed; replace
+    // the paged Locate with one unpaged visibility query if that matters.
+    let mut seen = HashSet::new();
     let mut offset = 0_i32;
     loop {
         let located = locate(
@@ -302,29 +341,31 @@ pub(crate) async fn list_certificates(
         .await?;
         let uids = located.unique_identifier.unwrap_or_default();
         let fetched = uids.len();
-        for uid in uids {
-            let Some(described) = describe(kms, &uid.to_string(), now).await? else {
-                continue;
-            };
-            let entry = &described.entry;
-            if before.is_some_and(|b| described.not_after > b)
-                || query
-                    .issuer
-                    .as_ref()
-                    .is_some_and(|i| entry.issuer_uid.as_ref() != Some(i))
-                || needle
-                    .as_ref()
-                    .is_some_and(|n| !entry.subject.to_lowercase().contains(n))
-            {
-                continue;
-            }
-            found.push(described);
-        }
+        seen.extend(uids.iter().map(ToString::to_string));
         // Locate never returns more than its cap: a shorter page is the last one
         if fetched < usize::try_from(MAX_LOCATE_ITEMS)? {
             break;
         }
         offset = offset.saturating_add(MAX_LOCATE_ITEMS);
+    }
+    let mut found = Vec::new();
+    for uid in seen {
+        let Some(described) = describe(kms, uid, now).await? else {
+            continue;
+        };
+        let entry = &described.entry;
+        if before.is_some_and(|b| described.not_after > b)
+            || query
+                .issuer
+                .as_ref()
+                .is_some_and(|i| entry.issuer_uid.as_ref() != Some(i))
+            || needle
+                .as_ref()
+                .is_some_and(|n| !entry.subject.to_lowercase().contains(n))
+        {
+            continue;
+        }
+        found.push(described);
     }
     found.sort_by(|a, b| {
         a.not_after
@@ -368,6 +409,13 @@ mod tests {
         let mut x509 = X509::builder()?;
         x509.set_subject_name(&name.build())?;
         assert_eq!(subject_dn(&x509.build()), "C=FR,CN=dev");
+
+        // an attribute type OpenSSL has no name for keeps its dotted OID
+        let mut name = X509NameBuilder::new()?;
+        name.append_entry_by_text("1.3.6.1.4.1.99999.1", "x")?;
+        let mut x509 = X509::builder()?;
+        x509.set_subject_name(&name.build())?;
+        assert_eq!(subject_dn(&x509.build()), "1.3.6.1.4.1.99999.1=x");
         Ok(())
     }
 

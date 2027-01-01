@@ -1262,6 +1262,33 @@ mod tests {
             plain_key_bytes(&kms, &user, &imported_uid).await?,
             dek_bytes
         );
+
+        // ReKey of the GCM-wrapped DEK itself: the replacement is re-wrapped by the same KEK
+        // (rewrap_new_objects, with the default key-wrap mode), no IV/Counter/Nonce at rest,
+        // and unwraps to fresh key material.
+        let new_dek_uid = kms
+            .rekey(
+                ReKey {
+                    unique_identifier: Some(UniqueIdentifier::TextString(imported_uid)),
+                    ..ReKey::default()
+                },
+                &user,
+            )
+            .await?
+            .unique_identifier
+            .to_string();
+        let stored = kms
+            .database
+            .retrieve_object(&new_dek_uid)
+            .await?
+            .expect("replacement dek");
+        assert_eq!(stored.object().wrapping_key_uid(), Some(new_kek_uid));
+        let key_block = stored.object().key_block()?;
+        let kwd = key_block.key_wrapping_data.as_ref().expect("wrapped");
+        assert_eq!(kwd.iv_counter_nonce, None);
+        let new_dek_bytes = plain_key_bytes(&kms, &user, &new_dek_uid).await?;
+        assert_eq!(new_dek_bytes.len(), dek_bytes.len());
+        assert_ne!(new_dek_bytes, dek_bytes);
         Ok(())
     }
 

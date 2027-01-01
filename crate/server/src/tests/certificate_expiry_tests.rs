@@ -195,6 +195,20 @@ async fn a_certificate_past_its_deactivation_date_gives_no_warning() -> KResult<
     Ok(())
 }
 
+/// The listing reports the effective state, not the stored one that lags behind a passed
+/// Deactivation Date.
+#[tokio::test]
+async fn discovery_reports_the_effective_state() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from("expiry_owner");
+    let soon = OffsetDateTime::now_utc() + Duration::seconds(2);
+    certify_deactivated_at(&kms, &owner, "deactivating", 10, Some(soon)).await?;
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    let page = list(&kms, &owner, &ListCertificatesQuery::default()).await?;
+    assert_eq!(page.certificates[0].state, "Deactivated");
+    Ok(())
+}
+
 /// A certificate created since the previous scan is warned about at the next scan, even when the
 /// previous scan time was already inside its window: with no later window it would otherwise
 /// expire without any warning.
