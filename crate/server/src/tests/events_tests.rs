@@ -1059,3 +1059,154 @@ async fn event_api_requests_are_audited_with_their_target() -> KResult<()> {
     );
     Ok(())
 }
+
+/// Subscription filters are bounded: 64 values and 2048-byte fields are accepted, one more is
+/// refused, and so is an empty tag.
+#[tokio::test]
+async fn subscription_filters_are_bounded() -> KResult<()> {
+    let mut conf = events_config(None);
+    conf.events.events_allow_insecure_targets = false;
+    conf.default_username = "co@example.com".to_owned();
+    conf.roles.crypto_officer_users = Some(vec!["co@example.com".to_owned()]);
+    let kms = events_kms(conf).await?;
+    let app = actix_web::test::init_service(
+        actix_web::App::new()
+            .app_data(Data::from(kms.clone()))
+            .service(routes::create_subscription),
+    )
+    .await;
+    let tags = |n: usize| (0..n).map(|i| format!("t{i}")).collect::<Vec<_>>();
+    let long_url = |len: usize| {
+        let base = "https://example.com/";
+        format!("{base}{}", "a".repeat(len - base.len()))
+    };
+    let cases = [
+        (tags(64), Vec::new(), long_url(2048), true),
+        (tags(65), Vec::new(), long_url(20), false),
+        (vec![String::new()], Vec::new(), long_url(20), false),
+        (vec!["a".repeat(2048)], Vec::new(), long_url(20), true),
+        (vec!["a".repeat(2049)], Vec::new(), long_url(20), false),
+        (Vec::new(), vec!["a".repeat(2049)], long_url(20), false),
+        (Vec::new(), Vec::new(), long_url(2049), false),
+    ];
+    for (tags, object_types, url, accepted) in cases {
+        let what = format!(
+            "{} tags (first of {} bytes), object type of {} bytes, URL of {} bytes",
+            tags.len(),
+            tags.first().map_or(0, String::len),
+            object_types.first().map_or(0, String::len),
+            url.len()
+        );
+        let response = actix_web::test::call_service(
+            &app,
+            TestRequest::post()
+                .uri("/events/subscriptions")
+                .set_json(CreateEventSubscription {
+                    url,
+                    tags,
+                    object_types,
+                    ..CreateEventSubscription::default()
+                })
+                .to_request(),
+        )
+        .await;
+        if accepted {
+            assert!(response.status().is_success(), "{what}");
+        } else {
+            assert_eq!(
+                response.status(),
+                actix_web::http::StatusCode::UNPROCESSABLE_ENTITY,
+                "{what}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// A cascading Revoke notifies every revoked object, not only the requested one.
+#[tokio::test]
+async fn cascading_revoke_notifies_each_revoked_key() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::requests::create_rsa_key_pair_request;
+
+    let receiver = MockReceiver::start(|_| 200, Duration::ZERO).await;
+    let kms = events_kms(events_config(Some(&receiver.url))).await?;
+    let owner = UserId::from("cascade_events@example.com");
+    let pair = kms
+        .create_key_pair(
+            create_rsa_key_pair_request(VENDOR_ID_COSMIAN, None, ["cascade"], 2048, false, None)?,
+            &owner,
+        )
+        .await?;
+    kms.revoke(
+        Revoke {
+            unique_identifier: Some(pair.private_key_unique_identifier.clone()),
+            revocation_reason: RevocationReason {
+                revocation_reason_code: RevocationReasonCode::KeyCompromise,
+                revocation_message: None,
+            },
+            compromise_occurrence_date: None,
+            cascade: true,
+        },
+        &owner,
+    )
+    .await?;
+
+    wait_for("2 created and 2 revoked events", || receiver.count() >= 4).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let revoked: BTreeSet<String> = receiver
+        .events()
+        .into_iter()
+        .filter(|(_, e, _)| e["data"]["event"] == "revoked")
+        .map(|(_, e, _)| e["subject"].as_str().expect("subject").to_owned())
+        .collect();
+    assert_eq!(
+        revoked,
+        BTreeSet::from([
+            pair.private_key_unique_identifier.to_string(),
+            pair.public_key_unique_identifier.to_string(),
+        ])
+    );
+    Ok(())
+}
+
+/// A re-key addressed by `name@latest` reports the resolved replaced key, not the handle.
+#[tokio::test]
+async fn rekey_by_keyset_reference_reports_the_replaced_key() -> KResult<()> {
+    let receiver = MockReceiver::start(|_| 200, Duration::ZERO).await;
+    let kms = events_kms(events_config(Some(&receiver.url))).await?;
+    let owner = UserId::from("rekey_keyset_events@example.com");
+    let mut request = symmetric_key_create_request(
+        VENDOR_ID_COSMIAN,
+        None,
+        256,
+        CryptographicAlgorithm::AES,
+        ["keyset"],
+        false,
+        None,
+    )?;
+    request.attributes.unique_identifier = Some("events-keyset".to_owned().into());
+    request.attributes.rotate_name = Some("events-keyset".to_owned().into());
+    let uid = kms.create(request, &owner).await?.unique_identifier;
+    kms.rekey(
+        ReKey {
+            unique_identifier: Some(UniqueIdentifier::TextString(
+                "events-keyset@latest".to_owned(),
+            )),
+            offset: None,
+            attributes: None,
+            protection_storage_masks: None,
+        },
+        &owner,
+    )
+    .await?;
+
+    wait_for("created and rotated events", || receiver.count() >= 2).await;
+    let rotated: Vec<Value> = receiver
+        .events()
+        .into_iter()
+        .filter(|(_, e, _)| e["data"]["event"] == "rotated")
+        .map(|(_, e, _)| e["data"]["replaces"].clone())
+        .collect();
+    assert_eq!(rotated, vec![Value::from(uid.to_string())]);
+    Ok(())
+}

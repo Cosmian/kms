@@ -84,7 +84,8 @@ impl EventsCommands {
                     .context("Can't create the subscription")?;
                 format!(
                     "Subscription {} created.\nSigning secret (hex, shown once): {}",
-                    created.subscription.id, created.signing_secret
+                    created.subscription.id,
+                    created.signing_secret.as_str()
                 )
             }
             Self::List => {

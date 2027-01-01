@@ -123,7 +123,7 @@ pub struct CreatedEventSubscription {
     #[serde(flatten)]
     pub subscription: EventSubscription,
     /// Hex HMAC-SHA256 key of the `X-KMS-Signature` header. Shown once, never stored.
-    pub signing_secret: String,
+    pub signing_secret: cosmian_kmip::SensitiveString,
 }
 
 /// An event whose delivery failed after all retries.
@@ -141,4 +141,23 @@ pub struct EventDeadLetter {
     pub last_error: String,
     /// Time of the last failure, Unix seconds.
     pub failed_at: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CreatedEventSubscription;
+
+    /// The signing secret keeps its JSON form but never shows in `Debug`.
+    #[test]
+    fn test_created_subscription_redacts_the_signing_secret() {
+        let json = r#"{"id":"s","owner":"o","created_at":1,"url":"https://h","event_types":[],"object_types":[],"tags":[],"signing_secret":"c0ffee"}"#;
+        let created: CreatedEventSubscription =
+            serde_json::from_str(json).expect("parse the response");
+        assert_eq!(created.signing_secret.as_str(), "c0ffee");
+        assert!(!format!("{created:?}").contains("c0ffee"));
+        assert_eq!(
+            serde_json::to_value(&created).expect("serialize"),
+            serde_json::from_str::<serde_json::Value>(json).expect("parse")
+        );
+    }
 }

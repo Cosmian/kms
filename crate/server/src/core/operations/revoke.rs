@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use async_recursion::async_recursion;
+use cosmian_kms_access::events::EventType;
 #[cfg(feature = "non-fips")]
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::kmip_types::KeyFormatType;
 use cosmian_kms_server_database::reexport::{
@@ -82,6 +83,19 @@ pub(crate) async fn revoke_operation(
     Ok(RevokeResponse { unique_identifier })
 }
 
+/// One `revoked` event per object whose state changed, so tag selectors, cascades and the
+/// non-KMIP callers (CMC) are covered.
+async fn publish_revoked(kms: &KMS, uid: &str, user: &UserId, reason: &RevocationReason) {
+    let reason_code = format!("{:?}", reason.revocation_reason_code);
+    kms.publish_event(
+        EventType::Revoked,
+        &uid,
+        user,
+        &[("reason_code", reason_code)],
+    )
+    .await;
+}
+
 /// Recursively revoke keys
 #[async_recursion(?Send)]
 pub(crate) async fn recursively_revoke_key(
@@ -121,6 +135,7 @@ pub(crate) async fn recursively_revoke_key(
             };
             if kms.database.update_state(&uid, revoked_state).await.is_ok() {
                 count += 1;
+                publish_revoked(kms, &uid, user, &revocation_reason).await;
                 debug!(
                     "Object with unique identifier: {} revoked by user {}",
                     uid, user
@@ -322,6 +337,7 @@ pub(crate) async fn recursively_revoke_key(
             "Revoked object type: {}",
             object_type,
         );
+        publish_revoked(kms, &uid, user, &revocation_reason).await;
     }
 
     if count == 0 {

@@ -22,6 +22,7 @@ use cosmian_logger::{debug, warn};
 use crate::{
     core::{
         KMS,
+        opa::OpaMode,
         operations::disable_key::ensure_enabled,
         otel_metrics::outcome_label,
         retrieve_object_utils::ensure_not_reserved_for_tsa,
@@ -261,8 +262,10 @@ fn is_exempt_server_kek(kms: &KMS, purpose: UnwrapPurpose, uid: &str) -> bool {
 }
 
 /// Fetch the database key `unwrapping_key_uid` (the private key for a public key or
-/// certificate) and check `user` may unwrap with it: owner, default user, or `Decrypt`/`Get`
-/// grant, then active and `UnwrapKey` usage — except for the server KEK on stored objects.
+/// certificate) and check `user` may unwrap with it, then that it is active with `UnwrapKey`
+/// usage. The permission is that of a `Decrypt` with the key: owner, default user, or
+/// `Decrypt`/`Get` grant without OPA; the OPA policy when OPA is active. The server KEK is
+/// exempt for stored objects.
 async fn authorized_kms_unwrapping_key(
     kms: &KMS,
     user: &UserId,
@@ -316,20 +319,14 @@ async fn authorized_kms_unwrapping_key(
     // check user permissions on the resolved key first: state and usage errors would otherwise
     // reveal another user's key; the server KEK wrapped stored objects on behalf of every user
     // (mirrors `wrap_using_kms`)
-    if !is_exempt_server_kek(kms, purpose, unwrapping_key_uid)
-        && unwrapping_key.owner() != user
-        && user != kms.params.default_username.as_str()
+    let exempt = is_exempt_server_kek(kms, purpose, unwrapping_key_uid)
+        || (kms.opa_mode() == OpaMode::Disabled && user == kms.params.default_username.as_str());
+    if !exempt
+        && !kms
+            .is_owm_authorized_with_get_wildcard(&unwrapping_key, user, KmipOperation::Decrypt)
+            .await?
     {
-        let ops = kms
-            .database
-            .list_user_operations_on_object(unwrapping_key.id(), user, false)
-            .await?;
-        if !ops
-            .iter()
-            .any(|p| [KmipOperation::Decrypt, KmipOperation::Get].contains(p))
-        {
-            return Err(not_accessible());
-        }
+        return Err(not_accessible());
     }
     ensure_enabled(&unwrapping_key)?;
     ensure_not_reserved_for_tsa(kms, &unwrapping_key, KmipOperation::Decrypt).await?;

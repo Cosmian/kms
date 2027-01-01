@@ -1,3 +1,9 @@
+## Breaking Changes
+
+### Database
+
+- Multi-region PostgreSQL (Spock): the server adds the `objects.domain` column at startup, and Spock discards a replicated row carrying a column the receiving node lacks. **Upgrade action:** run `ALTER TABLE objects ADD COLUMN IF NOT EXISTS domain VARCHAR(255) NOT NULL DEFAULT '';` on every node before starting this release in any region, together with the `objects.written_at` and `object_state_events.attributes` columns of the same release; see [Multi-region PostgreSQL](documentation/docs/configuration/database/multi_region.md). Other deployments need nothing: the column is added at startup.
+
 ## Features
 
 - Allow explicitly trusted OIDC UI ID tokens to supply roles and domain to OPA; UI sessions expire no later than the ID token.

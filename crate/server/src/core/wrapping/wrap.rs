@@ -1034,7 +1034,9 @@ pub(crate) fn ensure_wrapping_method_supported(spec: &KeyWrappingSpecification) 
 }
 
 /// Fetch the software wrapping key `wrapping_key_uid` (the public key of a private one) and check
-/// that `user` may wrap with it and that it is active.
+/// that `user` may wrap with it and that it is active. The permission is that of an `Encrypt`
+/// with the key: owner or `Encrypt`/`Get` grant without OPA; the OPA policy when OPA is active.
+/// The server KEK is usable by every user.
 async fn authorized_local_wrapping_key(
     kms: &KMS,
     user: &UserId,
@@ -1090,17 +1092,12 @@ async fn authorized_local_wrapping_key(
         .is_some_and(|kek| kek == wrapping_key_uid);
     // Permission comes before any check on the key itself (state, usage mask): those errors
     // would otherwise reveal the state of another user's key.
-    if !is_server_kek && wrapping_key.owner() != user {
-        let ops = kms
-            .database
-            .list_user_operations_on_object(wrapping_key.id(), user, false)
-            .await?;
-        if !ops
-            .iter()
-            .any(|p| [KmipOperation::Encrypt, KmipOperation::Get].contains(p))
-        {
-            return Err(not_accessible());
-        }
+    if !is_server_kek
+        && !kms
+            .is_owm_authorized_with_get_wildcard(&wrapping_key, user, KmipOperation::Encrypt)
+            .await?
+    {
+        return Err(not_accessible());
     }
     ensure_enabled(&wrapping_key)?;
     if wrapping_key.state() != State::Active {

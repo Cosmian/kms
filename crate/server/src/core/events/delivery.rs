@@ -117,7 +117,7 @@ impl DeliveryError {
 pub(super) async fn post(
     url: &Url,
     body: &[u8],
-    headers: &[(&'static str, String)],
+    headers: &[(&'static str, &str)],
     allow_insecure: bool,
     timeout: std::time::Duration,
 ) -> Result<(), DeliveryError> {
@@ -151,7 +151,7 @@ pub(super) async fn post(
         )
         .body(body.to_vec());
     for (name, value) in headers {
-        request = request.header(*name, value);
+        request = request.header(*name, *value);
     }
     let response = request
         .send()

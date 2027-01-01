@@ -11,7 +11,7 @@ It still applies in two cases:
 - **HSM-backed objects** must also pass the native KMS permission system (owner, HSM admin or
   explicit grant) after OPA has allowed the request.
 
-Every operation on an object queries OPA, in Mode 3 as in [Mode 2](mode2.md), including the cryptographic (Encrypt, Decrypt, Sign, SignatureVerify, MAC, MACVerify) and lifecycle (Revoke, Destroy, Rekey) operations. Locate is the exception: it lists the objects the caller owns or holds a native grant on (see the second warning below).
+Every operation on an object queries OPA, in Mode 3 as in [Mode 2](mode2.md), including the cryptographic (Encrypt, Decrypt, Sign, SignatureVerify, MAC, MACVerify) and lifecycle (Revoke, Destroy, Rekey) operations. Wrapping a key with a database key is an `encrypt` with that key, and unwrapping one (Import of a wrapped key, reading an object stored wrapped by a user key) a `decrypt`; the server `key_encryption_key` is exempt, except to unwrap data the caller supplies. Locate is the exception: it lists the objects the caller owns or holds a native grant on (see the second warning below).
 
 ```toml
 # kms.toml — Mode 3

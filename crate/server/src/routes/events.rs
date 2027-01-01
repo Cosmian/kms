@@ -94,7 +94,12 @@ fn validate(events: &EventsParams, definition: &CreateEventSubscription) -> KRes
 
 fn to_subscription(row: EventSubscriptionRow) -> KResult<EventSubscription> {
     Ok(EventSubscription {
-        definition: serde_json::from_str(&row.definition)?,
+        definition: serde_json::from_str(&row.definition).map_err(|e| {
+            KmsError::ServerError(format!(
+                "stored event subscription {} cannot be decoded: {e}",
+                row.id
+            ))
+        })?,
         id: row.id,
         owner: row.owner,
         created_at: row.created_at,
@@ -131,7 +136,9 @@ pub(crate) async fn create_subscription(
             created_at: row.created_at,
             definition,
         },
-        signing_secret: hex::encode(&*secret),
+        signing_secret: cosmian_kms_server_database::reexport::cosmian_kmip::SensitiveString::from(
+            hex::encode(&*secret),
+        ),
     }))
 }
 
@@ -186,9 +193,14 @@ pub(crate) async fn list_dead_letters(
         rows.into_iter()
             .map(|r| {
                 Ok(EventDeadLetter {
+                    event: serde_json::from_str(&r.event).map_err(|e| {
+                        KmsError::ServerError(format!(
+                            "stored event dead letter {} cannot be decoded: {e}",
+                            r.id
+                        ))
+                    })?,
                     id: r.id,
                     subscription_id: r.subscription_id,
-                    event: serde_json::from_str(&r.event)?,
                     attempts: r.attempts,
                     last_error: r.last_error,
                     failed_at: r.failed_at,

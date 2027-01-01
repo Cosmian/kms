@@ -827,14 +827,10 @@ Crate path: `crate/server`
 | `info` | `bound {bound} stored objects to their row ({failed} failed)` | `src/core/wrapping/wrap.rs` | `bound`, `failed` | - |
 | `info` | `stored objects already bound for KEK {kek}: skipping the scan` | `src/core/wrapping/wrap.rs` | `kek` | - |
 | `debug` | `Azure EKM: key '{key_name}' resolved to '{}' for user {user}` | `src/routes/azure_ekm/handlers.rs` | `key_name`, `user` | - |
-| `warn` | `[events] cannot build an event: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
 | `warn` | `[events] cannot build the runtime, events are NOT delivered: {e}` | `src/core/events/mod.rs` | `e` | - |
 | `warn` | `[events] cannot derive the signing keys, events are NOT delivered: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
-| `warn` | `[events] cannot load the subscriptions: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
-| `warn` | `[events] cannot store a dead letter: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
 | `warn` | `[events] event {} not delivered to {} after {attempts} attempt(s): {last_error}` | `src/core/events/dispatcher.rs` | `attempts`, `last_error` | - |
 | `warn` | `[events] ignoring subscription {}: bad definition: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
-| `warn` | `[events] queue full or closed: {} event(s) dropped so far` | `src/core/events/mod.rs` | - | - |
 | `info` | `DELETE /events/subscriptions` | `src/routes/events.rs` | - | - |
 | `info` | `POST /events/subscriptions` | `src/routes/events.rs` | - | - |
 | `debug` | `[events] {} delivered to {}` | `src/core/events/dispatcher.rs` | - | - |
@@ -958,6 +954,16 @@ Crate path: `crate/server`
 | `warn` | `{action}: key {id} not {action}d: {e}` | `src/core/operations/disable_key.rs` | `action`, `id`, `e` | - |
 | `warn` | `CBOM: the public key of certificate {} cannot be read, classified unknown: {e}` | `src/core/inventory/mod.rs` | `e` | - |
 | `warn` | `HSM configuration reload {outcome} ({}): {e}` | `src/core/kms/hsm_reload.rs` | `outcome`, `e` | - |
+| `error` | `[events] dispatcher not running: {} event(s) dropped so far` | `src/core/events/mod.rs` | - | - |
+| `warn` | `[events] queue full: {} event(s) dropped so far` | `src/core/events/mod.rs` | - | - |
+| `warn` | `[events] cannot build the {} event of {draft_uid}: {e}` | `src/core/events/dispatcher.rs` | `draft_uid`, `e` | - |
+| `warn` | `[events] cannot read the state: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
+| `warn` | `[events] cannot read the tags: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
+| `warn` | `[events] cannot read the replaced key of {new_uid}: {e}` | `src/core/events/mod.rs` | `new_uid`, `e` | - |
+| `warn` | `[events] cannot read the state of {uid}: {e}` | `src/core/events/mod.rs` | `uid`, `e` | - |
+| `warn` | `[events] cannot read the tags of {uid}: {e}` | `src/core/events/mod.rs` | `uid`, `e` | - |
+| `warn` | `[events] cannot load the subscriptions, the {} event of {} reaches only the {} previously loaded subscription(s): {e}` | `src/core/events/dispatcher.rs` | `e` | - |
+| `error` | `[events] event {} to {} lost after {} attempt(s) ({}): cannot store its dead letter: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
 | `warn` | `[certificate-expiry] skipping '{uid}': cannot format notAfter: {e}` | `src/core/operations/certificate_expiry.rs` | `uid`, `e` | - |
 | `warn` | `[certificate-expiry] skipping '{uid}': not a parsable X.509 certificate: {e}` | `src/core/operations/certificate_expiry.rs` | `uid`, `e` | - |
 | `warn` | `` [certificate-expiry] skipping '{uid}': notAfter `{}` is out of range `` | `src/core/operations/certificate_expiry.rs` | `uid` | - |

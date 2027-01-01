@@ -19,10 +19,10 @@ dead letters and expiry warnings are stored in the KMS database.
 
 | Event type | Published when |
 | --- | --- |
-| `com.cosmian.kms.object.created` | Create, Create Key Pair, Create Split Key, Register, Import, Certify and Derive Key produced an object |
+| `com.cosmian.kms.object.created` | Create, Create Key Pair, Create Split Key, Register, Import, Certify and Derive Key produced an object, including through AWS XKS, the SPIRE and Vault transit endpoints, EST, SCEP and CMC |
 | `com.cosmian.kms.object.activated` | Activate succeeded |
 | `com.cosmian.kms.object.rotated` | Re-key, Re-key Key Pair or Re-certify (manual or automatic) produced a replacement; `data.replaces` is the replaced object. A re-keyed key pair publishes one event per new key: the new private key replaces the old private key, the new public key the old public key |
-| `com.cosmian.kms.object.revoked` | Revoke succeeded; `data.reason_code` is the KMIP revocation reason code |
+| `com.cosmian.kms.object.revoked` | Revoke changed the state of an object: one event per revoked object (each object matched by a tag selector, each key reached by a cascade), including revocations requested over CMC; `data.reason_code` is the KMIP revocation reason code |
 | `com.cosmian.kms.object.destroyed` | Destroy succeeded, with or without `--remove` |
 | `com.cosmian.kms.object.expiring` | A key's next scheduled rotation is due in 30, 7 or 1 days, or an active certificate enters an [expiry warning window](#certificate-expiry-warnings); `data.days_remaining` and `data.threshold_days` say when |
 

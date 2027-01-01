@@ -27,7 +27,7 @@ use cosmian_kms_server_database::reexport::{
     },
     cosmian_kms_interfaces::ObjectWithMetadata,
 };
-use cosmian_logger::warn;
+use cosmian_logger::{error, warn};
 #[cfg(test)]
 pub(crate) use delivery::sign;
 pub(crate) use delivery::{derive_subscription_secret, validate_webhook_url};
@@ -82,13 +82,21 @@ pub(crate) struct EventBus {
 
 impl EventBus {
     fn publish(&self, draft: EventDraft) {
-        if self.tx.try_send(Msg::Event(Box::new(draft))).is_err() {
+        if let Err(e) = self.tx.try_send(Msg::Event(Box::new(draft))) {
             let dropped = self.dropped.fetch_add(1, Ordering::Relaxed);
             if dropped.is_multiple_of(1000) {
-                warn!(
-                    "[events] queue full or closed: {} event(s) dropped so far",
-                    dropped + 1
-                );
+                if matches!(e, mpsc::error::TrySendError::Closed(_)) {
+                    // The dispatcher failed to start or stopped: no event is delivered at all.
+                    error!(
+                        "[events] dispatcher not running: {} event(s) dropped so far",
+                        dropped + 1
+                    );
+                } else {
+                    warn!(
+                        "[events] queue full: {} event(s) dropped so far",
+                        dropped + 1
+                    );
+                }
             }
         }
     }
@@ -139,9 +147,16 @@ impl KMS {
                 attributes.object_type.map(|t| format!("{t:?}")),
                 attributes.cryptographic_algorithm.map(|a| format!("{a:?}")),
             ),
-            _ => (None, None),
+            Ok(None) => (None, None),
+            Err(e) => {
+                warn!(uid = uid, "[events] cannot read the state of {uid}: {e}");
+                (None, None)
+            }
         };
-        let tags = tags.ok().map(|tags| tags.into_iter().collect());
+        let tags = tags
+            .inspect_err(|e| warn!(uid = uid, "[events] cannot read the tags of {uid}: {e}"))
+            .ok()
+            .map(|tags| tags.into_iter().collect());
         Some(EventDraft {
             event_type,
             uid,
@@ -211,19 +226,41 @@ impl KMS {
             ),
             (&response.public_key_unique_identifier, hsm_public),
         ] {
-            let new_uid = new_uid.to_string();
-            let replaces = match self.database.retrieve_state(&new_uid).await {
-                Ok(Some((_state, attributes))) => attributes
-                    .get_link(LinkType::ReplacedObjectLink)
-                    .map(|link| link.to_string()),
-                _ => None,
-            }
-            .or(fallback);
-            let mut all = details.to_vec();
-            all.extend(replaces.map(|uid| ("replaces", uid)));
-            self.publish_event(EventType::Rotated, &new_uid, user, &all)
-                .await;
+            self.publish_rotated(new_uid, fallback, user, details).await;
         }
+    }
+
+    /// Queue `rotated` for `new_uid` with `replaces` set to its `ReplacedObjectLink` (the
+    /// resolved replaced object, never a `name@latest` request handle), else to `fallback`.
+    pub(crate) async fn publish_rotated(
+        &self,
+        new_uid: &impl fmt::Display,
+        fallback: Option<String>,
+        user: &UserId,
+        details: &[(&str, String)],
+    ) {
+        if self.events.get().is_none() {
+            return;
+        }
+        let new_uid = new_uid.to_string();
+        let replaces = match self.database.retrieve_state(&new_uid).await {
+            Ok(Some((_state, attributes))) => attributes
+                .get_link(LinkType::ReplacedObjectLink)
+                .map(|link| link.to_string()),
+            Ok(None) => None,
+            Err(e) => {
+                warn!(
+                    uid = new_uid,
+                    "[events] cannot read the replaced key of {new_uid}: {e}"
+                );
+                None
+            }
+        }
+        .or(fallback);
+        let mut all = details.to_vec();
+        all.extend(replaces.map(|uid| ("replaces", uid)));
+        self.publish_event(EventType::Rotated, &new_uid, user, &all)
+            .await;
     }
 
     /// Queue an event captured by [`KMS::prepare_event`] or [`KMS::capture_event`]. Inside
@@ -340,6 +377,8 @@ pub(crate) fn resolve_params(conf: &EventsConfig) -> KResult<Option<EventsParams
     for url in &conf.events_webhook_urls {
         validate_webhook_url(url, conf.events_allow_insecure_targets)?;
     }
+    // Fail at startup, not in the dispatcher thread where the failure would only be logged.
+    derive_subscription_secret(&signing_secret, "config:0")?;
     let mut warning_days = conf.events_certificate_expiry_warning_days.clone();
     warning_days.sort_unstable();
     warning_days.dedup();
@@ -457,20 +496,31 @@ mod tests {
         bad("requires --events-signing-secret", &|c| {
             c.events_signing_secret = None;
         });
-        bad("at least 32 bytes", &|c| {
+        bad("at least", &|c| {
             c.events_signing_secret = Some("ab".repeat(8));
         });
-        bad("must be hex", &|c| {
+        bad("hex-encoded", &|c| {
             c.events_signing_secret = Some("zz".repeat(32));
         });
+        bad("require --events-enable", &|c| c.events_enable = false);
+        bad("require --events-enable", &|c| {
+            c.events_enable = false;
+            c.events_signing_secret = None;
+            c.events_webhook_urls = vec!["https://example.com/hook".to_owned()];
+        });
         bad("greater than 0", &|c| c.events_max_attempts = 0);
-        bad("warning-days", &|c| {
+        bad("greater than 0", &|c| c.events_retry_initial_delay_ms = 0);
+        bad("greater than 0", &|c| c.events_request_timeout_seconds = 0);
+        bad("greater than 0", &|c| {
+            c.events_dead_letter_retention_days = 0;
+        });
+        bad("at least one threshold", &|c| {
             c.events_certificate_expiry_warning_days = vec![];
         });
-        bad("warning-days", &|c| {
+        bad("at least one threshold", &|c| {
             c.events_certificate_expiry_warning_days = vec![30, 0];
         });
-        bad("warning-days", &|c| {
+        bad("at least one threshold", &|c| {
             c.events_certificate_expiry_warning_days = vec![MAX_EXPIRY_WARNING_DAYS + 1];
         });
         let mut unordered = valid.clone();
@@ -486,13 +536,13 @@ mod tests {
         no_scan.events_certificate_expiry_warning_days = vec![];
         no_scan.events_certificate_expiry_scan_hours = 0;
         assert!(resolve_params(&no_scan).unwrap().is_some());
-        bad("scheme must be https", &|c| {
+        bad("the scheme must be https", &|c| {
             c.events_webhook_urls = vec!["http://example.com/hook".to_owned()];
         });
-        bad("private, loopback", &|c| {
+        bad("invalid webhook URL", &|c| {
             c.events_webhook_urls = vec!["https://169.254.169.254/latest".to_owned()];
         });
-        bad("credentials", &|c| {
+        bad("credentials in the URL", &|c| {
             c.events_webhook_urls = vec!["https://user:pw@example.com/hook".to_owned()];
         });
         let mut insecure = valid;

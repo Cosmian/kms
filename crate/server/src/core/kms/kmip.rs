@@ -140,12 +140,9 @@ impl KMS {
     ) -> KResult<CertifyResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "certify");
 
-        let response = Box::pin(operations::certify(self, request, user))
+        Box::pin(operations::certify(self, request, user))
             .instrument(span)
-            .await?;
-        self.publish_event(EventType::Created, &response.unique_identifier, user, &[])
-            .await;
-        Ok(response)
+            .await
     }
 
     /// This operation requests the server to generate a new symmetric key or
@@ -171,13 +168,16 @@ impl KMS {
         user: &UserId,
         system_tags: &[&str],
     ) -> KResult<CreateResponse> {
-        Box::pin(operations::create_with_system_tags(
+        let response = Box::pin(operations::create_with_system_tags(
             self,
             request,
             user,
             system_tags,
         ))
-        .await
+        .await?;
+        self.publish_event(EventType::Created, &response.unique_identifier, user, &[])
+            .await;
+        Ok(response)
     }
 
     /// This operation requests the server to generate a new public/private key
@@ -224,14 +224,21 @@ impl KMS {
     ) -> KResult<CreateKeyPairResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "create_key_pair");
 
-        Box::pin(operations::create_key_pair_with_system_tags(
+        let response = Box::pin(operations::create_key_pair_with_system_tags(
             self,
             request,
             user,
             system_tags,
         ))
         .instrument(span)
-        .await
+        .await?;
+        for uid in [
+            &response.private_key_unique_identifier,
+            &response.public_key_unique_identifier,
+        ] {
+            self.publish_event(EventType::Created, uid, user, &[]).await;
+        }
+        Ok(response)
     }
 
     /// This operation requests the server to split an existing Managed Cryptographic Object
@@ -804,21 +811,12 @@ impl KMS {
     pub(crate) async fn rekey(&self, request: ReKey, user: &UserId) -> KResult<ReKeyResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "rekey");
 
-        let replaces = request.unique_identifier.clone();
+        let replaces = request.unique_identifier.as_ref().map(ToString::to_string);
         let response = Box::pin(operations::rekey(self, request, user))
             .instrument(span)
             .await?;
-        let details: Vec<_> = replaces
-            .into_iter()
-            .map(|u| ("replaces", u.to_string()))
-            .collect();
-        self.publish_event(
-            EventType::Rotated,
-            &response.unique_identifier,
-            user,
-            &details,
-        )
-        .await;
+        self.publish_rotated(&response.unique_identifier, replaces, user, &[])
+            .await;
         Ok(response)
     }
 
@@ -834,21 +832,12 @@ impl KMS {
     ) -> KResult<ReCertifyResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "recertify");
 
-        let replaces = request.unique_identifier.clone();
+        let replaces = request.unique_identifier.as_ref().map(ToString::to_string);
         let response = Box::pin(operations::recertify(self, request, user))
             .instrument(span)
             .await?;
-        let details: Vec<_> = replaces
-            .into_iter()
-            .map(|u| ("replaces", u.to_string()))
-            .collect();
-        self.publish_event(
-            EventType::Rotated,
-            &response.unique_identifier,
-            user,
-            &details,
-        )
-        .await;
+        self.publish_rotated(&response.unique_identifier, replaces, user, &[])
+            .await;
         Ok(response)
     }
 
@@ -945,17 +934,9 @@ impl KMS {
     pub(crate) async fn revoke(&self, request: Revoke, user: &UserId) -> KResult<RevokeResponse> {
         let span = tracing::span!(tracing::Level::ERROR, "revoke");
 
-        let reason = format!("{:?}", request.revocation_reason.revocation_reason_code);
-        let response = Box::pin(operations::revoke_operation(self, request, user))
+        // Events are published per revoked object by the operation.
+        Box::pin(operations::revoke_operation(self, request, user))
             .instrument(span)
-            .await?;
-        self.publish_event(
-            EventType::Revoked,
-            &response.unique_identifier,
-            user,
-            &[("reason_code", reason)],
-        )
-        .await;
-        Ok(response)
+            .await
     }
 }
