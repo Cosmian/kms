@@ -6,12 +6,22 @@ use pkcs11_sys::{
 };
 
 use super::{serialize_tagged_label, utf8_label};
-use crate::{HError, HResult, aes_key_template, hsm_call, session::Session};
+use crate::{HResult, aes_key_template, hsm_call, session::Session};
 
 #[derive(Debug, Clone, Copy)]
 pub enum AesKeySize {
     Aes128,
     Aes256,
+}
+
+impl AesKeySize {
+    /// Key length in bytes (`CKA_VALUE_LEN`).
+    pub(crate) const fn len_bytes(self) -> CK_ULONG {
+        match self {
+            Self::Aes128 => 16,
+            Self::Aes256 => 32,
+        }
+    }
 }
 
 impl Session {
@@ -24,11 +34,7 @@ impl Session {
         extractable: bool,
         error_context: &'static str,
     ) -> HResult<CK_OBJECT_HANDLE> {
-        let size = CK_ULONG::try_from(match size {
-            AesKeySize::Aes128 => 16_u64,
-            AesKeySize::Aes256 => 32_u64,
-        })
-        .map_err(|e| HError::Default(format!("AES key size conversion failed: {e}")))?;
+        let size = size.len_bytes();
         let mut mechanism = CK_MECHANISM {
             mechanism: CKM_AES_KEY_GEN,
             pParameter: ptr::null_mut(),
@@ -102,11 +108,7 @@ impl Session {
             };
         }
         {
-            let size = CK_ULONG::try_from(match size {
-                AesKeySize::Aes128 => 16_u64,
-                AesKeySize::Aes256 => 32_u64,
-            })
-            .map_err(|e| HError::Default(format!("AES key size conversion failed: {e}")))?;
+            let size = size.len_bytes();
             let mut mechanism = CK_MECHANISM {
                 mechanism: CKM_AES_KEY_GEN,
                 pParameter: ptr::null_mut(),

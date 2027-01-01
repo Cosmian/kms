@@ -99,13 +99,13 @@ async fn readable_grants(kms: &KMS, user: &UserId) -> KResult<BTreeSet<String>> 
         .collect())
 }
 
+/// Per-row database reads a CBOM page runs concurrently (bounded below the DB pool size).
+const CBOM_READ_CONCURRENCY: usize = 8;
+
 /// The database objects among `readable` that match the tags and state of `query`.
 ///
 /// shortcut: one lookup per readable grant, since the stores cannot restrict a search to a list
 /// of uids (the grant list itself is already loaded whole); upgrade with such a store query.
-/// Per-row database reads a CBOM page runs concurrently (bounded below the DB pool size).
-const CBOM_READ_CONCURRENCY: usize = 8;
-
 async fn readable_granted_rows(
     kms: &KMS,
     query: &CbomQuery,

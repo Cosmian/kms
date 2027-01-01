@@ -426,6 +426,49 @@ async fn redirects_are_not_followed() -> KResult<()> {
     Ok(())
 }
 
+/// A stored target that is no longer allowed (stored under `allow_insecure_targets`, which was
+/// then turned off) is refused at delivery: one dead letter, no request.
+#[tokio::test]
+async fn stored_target_is_revalidated_at_delivery() -> KResult<()> {
+    let receiver = MockReceiver::start(|_| 200, Duration::ZERO).await;
+    let mut conf = events_config(None);
+    conf.events.events_allow_insecure_targets = false;
+    let kms = events_kms(conf).await?;
+    let row = EventSubscriptionRow {
+        id: "sub-loopback".to_owned(),
+        owner: "co".to_owned(),
+        definition: serde_json::to_string(&CreateEventSubscription {
+            url: receiver.url.clone(),
+            event_types: Vec::new(),
+            object_types: Vec::new(),
+            tags: Vec::new(),
+        })?,
+        created_at: 0,
+    };
+    kms.database.insert_event_subscription(&row).await?;
+    kms.events.get().expect("events").refresh();
+    create_key(&kms, &UserId::from("revalidate@example.com"), "t").await?;
+
+    let mut letters = Vec::new();
+    for _ in 0..500 {
+        letters = kms.database.list_event_dead_letters(10).await?;
+        if !letters.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(letters.len(), 1);
+    assert_eq!(letters[0].subscription_id, "sub-loopback");
+    assert_eq!(letters[0].attempts, 1, "a forbidden target is not retried");
+    assert!(
+        letters[0].last_error.contains("invalid webhook URL"),
+        "{}",
+        letters[0].last_error
+    );
+    assert_eq!(receiver.count(), 0);
+    Ok(())
+}
+
 /// A stored subscription only receives the events of its filter, signed with its own key.
 #[tokio::test]
 async fn subscription_filters_event_type_and_tags() -> KResult<()> {

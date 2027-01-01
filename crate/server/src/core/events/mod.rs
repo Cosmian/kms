@@ -1,7 +1,8 @@
 //! Key lifecycle event notifications.
 //!
-//! Operations call [`KMS::publish_event`], which only queues the event (never blocks, never
-//! fails the operation). A dispatcher task matches the event against the webhooks of the
+//! Operations call [`KMS::publish_event`]: it reads the object type, algorithm and tags (two
+//! metadata reads), then queues the event without waiting for its delivery; it never fails the
+//! operation. A dispatcher task matches the event against the webhooks of the
 //! configuration file and the subscriptions stored in the database, and delivers a signed
 //! `CloudEvents` document to each of them with retries; an event that cannot be delivered is
 //! stored as a dead letter. Other modules (certificate expiry, ...) reuse the bus by publishing
@@ -57,7 +58,8 @@ pub(crate) struct EventDraft {
     pub(crate) uid: String,
     /// The user whose request caused the event.
     pub(crate) actor: Option<String>,
-    /// KMIP object type name; set when the object is about to disappear (destroy).
+    /// KMIP object type name, read when the event is published; `None` if that read failed
+    /// (the dispatcher retries it).
     pub(crate) object_type: Option<String>,
     pub(crate) algorithm: Option<String>,
     /// Tags of the object, system tags included.
@@ -127,19 +129,19 @@ impl KMS {
     ) -> Option<EventDraft> {
         self.events.get()?;
         let uid = uid.to_string();
-        let (object_type, algorithm) = match self.database.retrieve_state(&uid).await {
+        // Two independent reads on the operation's response path: run them together.
+        let (state, tags) = tokio::join!(
+            self.database.retrieve_state(&uid),
+            self.database.retrieve_tags(&uid)
+        );
+        let (object_type, algorithm) = match state {
             Ok(Some((_state, attributes))) => (
                 attributes.object_type.map(|t| format!("{t:?}")),
                 attributes.cryptographic_algorithm.map(|a| format!("{a:?}")),
             ),
             _ => (None, None),
         };
-        let tags = self
-            .database
-            .retrieve_tags(&uid)
-            .await
-            .ok()
-            .map(|tags| tags.into_iter().collect());
+        let tags = tags.ok().map(|tags| tags.into_iter().collect());
         Some(EventDraft {
             event_type,
             uid,
@@ -265,16 +267,16 @@ pub(crate) async fn hold<F: Future>(held: HeldEvents, future: F) -> F::Output {
 
 /// Start the dispatcher when events are enabled. Called once, after the KMS is shared.
 pub(crate) fn start(kms: &Arc<KMS>) {
-    let Some(params) = kms.params.events.clone() else {
+    let Some(params) = kms.params.events.as_ref().map(Arc::clone) else {
         return;
     };
     let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
     if kms
         .events
-        .set(Arc::new(EventBus {
+        .set(EventBus {
             tx,
             dropped: AtomicU64::new(0),
-        }))
+        })
         .is_ok()
     {
         // Database futures are not `Send`: run on a dedicated thread, like the cron jobs.
@@ -442,18 +444,35 @@ mod tests {
         };
         assert!(resolve_params(&valid).unwrap().is_some());
         assert!(resolve_params(&EventsConfig::default()).unwrap().is_none());
-        let bad = |f: &dyn Fn(&mut EventsConfig)| {
+        // Each rejection must be for the expected reason, not any error.
+        let bad = |expected: &str, f: &dyn Fn(&mut EventsConfig)| {
             let mut c = valid.clone();
             f(&mut c);
-            resolve_params(&c).unwrap_err()
+            let e = resolve_params(&c).unwrap_err();
+            assert!(
+                matches!(&e, KmsError::InvalidRequest(m) if m.contains(expected)),
+                "expected `{expected}`, got {e}"
+            );
         };
-        bad(&|c| c.events_signing_secret = None);
-        bad(&|c| c.events_signing_secret = Some("ab".repeat(8)));
-        bad(&|c| c.events_signing_secret = Some("zz".repeat(32)));
-        bad(&|c| c.events_max_attempts = 0);
-        bad(&|c| c.events_certificate_expiry_warning_days = vec![]);
-        bad(&|c| c.events_certificate_expiry_warning_days = vec![30, 0]);
-        bad(&|c| c.events_certificate_expiry_warning_days = vec![MAX_EXPIRY_WARNING_DAYS + 1]);
+        bad("requires --events-signing-secret", &|c| {
+            c.events_signing_secret = None;
+        });
+        bad("at least 32 bytes", &|c| {
+            c.events_signing_secret = Some("ab".repeat(8));
+        });
+        bad("must be hex", &|c| {
+            c.events_signing_secret = Some("zz".repeat(32));
+        });
+        bad("greater than 0", &|c| c.events_max_attempts = 0);
+        bad("warning-days", &|c| {
+            c.events_certificate_expiry_warning_days = vec![];
+        });
+        bad("warning-days", &|c| {
+            c.events_certificate_expiry_warning_days = vec![30, 0];
+        });
+        bad("warning-days", &|c| {
+            c.events_certificate_expiry_warning_days = vec![MAX_EXPIRY_WARNING_DAYS + 1];
+        });
         let mut unordered = valid.clone();
         unordered.events_certificate_expiry_warning_days = vec![7, 30, 7, 1];
         assert_eq!(
@@ -467,9 +486,15 @@ mod tests {
         no_scan.events_certificate_expiry_warning_days = vec![];
         no_scan.events_certificate_expiry_scan_hours = 0;
         assert!(resolve_params(&no_scan).unwrap().is_some());
-        bad(&|c| c.events_webhook_urls = vec!["http://example.com/hook".to_owned()]);
-        bad(&|c| c.events_webhook_urls = vec!["https://169.254.169.254/latest".to_owned()]);
-        bad(&|c| c.events_webhook_urls = vec!["https://user:pw@example.com/hook".to_owned()]);
+        bad("scheme must be https", &|c| {
+            c.events_webhook_urls = vec!["http://example.com/hook".to_owned()];
+        });
+        bad("private, loopback", &|c| {
+            c.events_webhook_urls = vec!["https://169.254.169.254/latest".to_owned()];
+        });
+        bad("credentials", &|c| {
+            c.events_webhook_urls = vec!["https://user:pw@example.com/hook".to_owned()];
+        });
         let mut insecure = valid;
         insecure.events_allow_insecure_targets = true;
         insecure.events_webhook_urls = vec!["http://127.0.0.1:9/hook".to_owned()];

@@ -305,10 +305,7 @@ impl Session {
                 "a derive-only HSM key cannot have any other usage".to_owned(),
             ));
         }
-        let size: CK_ULONG = match size {
-            AesKeySize::Aes128 => 16,
-            AesKeySize::Aes256 => 32,
-        };
+        let size = size.len_bytes();
         let label =
             serialize_tagged_label(id, Some(tags), None, self.hsm_capabilities().max_label_len)?
                 .unwrap_or_else(|| utf8_label(id));

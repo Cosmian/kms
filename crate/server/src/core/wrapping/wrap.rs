@@ -42,7 +42,7 @@ use crate::{
             authorize_unwrap_with, bind_to_row,
             ecdh_kek::{ecdh_kek_wrap, is_ecdh_kek, probe_ecdh_kek},
             is_wrapped_by_server_kek, refuse_distribution_kek, take_row_binding,
-            unwrap::unwrap,
+            unwrap::{UnwrapPurpose, unwrap},
             unwrap_stored_object,
         },
     },
@@ -73,7 +73,7 @@ pub(crate) async fn wrap_and_cache(
         }
         // Wrapped by the server KEK, but not bound to this row: unwrap (the user may decrypt
         // with the KEK, see above) and wrap again below.
-        unwrap(object, kms, owner, true).await?;
+        unwrap(object, kms, owner, UnwrapPurpose::StoredObject).await?;
         take_row_binding(object);
     }
 
@@ -580,7 +580,7 @@ async fn bind_stored_object(kms: &KMS, uid: &str) -> KResult<BindOutcome> {
     {
         return Ok(BindOutcome::Unchanged);
     }
-    Box::pin(unwrap(&mut object, kms, &user, true)).await?;
+    Box::pin(unwrap(&mut object, kms, &user, UnwrapPurpose::StoredObject)).await?;
     match take_row_binding(&mut object) {
         Some(bound_uid) if bound_uid == uid => return Ok(BindOutcome::Unchanged),
         Some(bound_uid) => return Ok(BindOutcome::Moved(bound_uid)),
@@ -615,7 +615,7 @@ async fn rewrap_stored_object(kms: &KMS, uid: &str) -> KResult<BindOutcome> {
     if stored_padding == Some(PaddingMethod::None) {
         return Ok(BindOutcome::Unchanged);
     }
-    Box::pin(unwrap(&mut object, kms, &user, true)).await?;
+    Box::pin(unwrap(&mut object, kms, &user, UnwrapPurpose::StoredObject)).await?;
     match take_row_binding(&mut object) {
         Some(bound_uid) if bound_uid == uid => {}
         Some(bound_uid) => return Ok(BindOutcome::Moved(bound_uid)),
@@ -645,7 +645,7 @@ async fn migrate_stored_object(
         return Ok(BindOutcome::Unchanged);
     }
     let user = UserId::from(kms.params.default_username.as_str());
-    Box::pin(unwrap(&mut object, kms, &user, true)).await?;
+    Box::pin(unwrap(&mut object, kms, &user, UnwrapPurpose::StoredObject)).await?;
     match take_row_binding(&mut object) {
         Some(bound_uid) if bound_uid == uid => {}
         Some(bound_uid) => return Ok(BindOutcome::Moved(bound_uid)),

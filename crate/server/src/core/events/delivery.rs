@@ -96,6 +96,22 @@ pub(super) struct DeliveryError {
     pub(super) message: String,
 }
 
+impl DeliveryError {
+    pub(super) const fn permanent(message: String) -> Self {
+        Self {
+            retryable: false,
+            message,
+        }
+    }
+
+    pub(super) const fn retryable(message: String) -> Self {
+        Self {
+            retryable: true,
+            message,
+        }
+    }
+}
+
 /// One signed `POST` of `body`. Redirects are never followed and proxies are ignored, so the
 /// connection goes only to the addresses checked here.
 pub(super) async fn post(
@@ -105,10 +121,6 @@ pub(super) async fn post(
     allow_insecure: bool,
     timeout: std::time::Duration,
 ) -> Result<(), DeliveryError> {
-    let permanent = |message: String| DeliveryError {
-        retryable: false,
-        message,
-    };
     let mut builder = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
@@ -116,24 +128,21 @@ pub(super) async fn post(
     if let Some(Host::Domain(name)) = url.host() {
         let port = url
             .port_or_known_default()
-            .ok_or_else(|| permanent("the URL has no port".to_owned()))?;
+            .ok_or_else(|| DeliveryError::permanent("the URL has no port".to_owned()))?;
         let addrs: Vec<SocketAddr> = tokio::net::lookup_host((name, port))
             .await
-            .map_err(|e| DeliveryError {
-                retryable: true,
-                message: format!("cannot resolve the webhook host: {e}"),
-            })?
+            .map_err(|e| DeliveryError::retryable(format!("cannot resolve the webhook host: {e}")))?
             .collect();
         if addrs.is_empty() || (!allow_insecure && addrs.iter().any(|a| is_blocked_ip(a.ip()))) {
-            return Err(permanent(
+            return Err(DeliveryError::permanent(
                 "the webhook host resolves to a forbidden address".to_owned(),
             ));
         }
         builder = builder.resolve_to_addrs(name, &addrs);
     }
-    let client = builder
-        .build()
-        .map_err(|e| permanent(format!("cannot build the HTTP client: {}", e.without_url())))?;
+    let client = builder.build().map_err(|e| {
+        DeliveryError::permanent(format!("cannot build the HTTP client: {}", e.without_url()))
+    })?;
     let mut request = client
         .post(url.clone())
         .header(
@@ -144,10 +153,10 @@ pub(super) async fn post(
     for (name, value) in headers {
         request = request.header(*name, value);
     }
-    let response = request.send().await.map_err(|e| DeliveryError {
-        retryable: true,
-        message: format!("request failed: {}", e.without_url()),
-    })?;
+    let response = request
+        .send()
+        .await
+        .map_err(|e| DeliveryError::retryable(format!("request failed: {}", e.without_url())))?;
     let status = response.status();
     if status.is_success() {
         return Ok(());
@@ -160,7 +169,7 @@ pub(super) async fn post(
 
 #[cfg(test)]
 mod tests {
-    use super::derive_subscription_secret;
+    use super::{derive_subscription_secret, post};
 
     /// Known answer from OpenSSL `KBKDF` (`openssl kdf -keylen 32 -kdfopt mac:HMAC -kdfopt
     /// digest:SHA256 -kdfopt hexkey:<key> -kdfopt salt:cosmian-kms-events-v1 -kdfopt
@@ -172,6 +181,22 @@ mod tests {
         assert_eq!(
             hex::encode(derived.as_slice()),
             "d2f951089c9e38d4a75dff9ecc4fb88504931ae5416c9d8e0842cd2d4b0467fa"
+        );
+    }
+
+    /// A host name that resolves to a loopback address at delivery time (DNS rebinding) is
+    /// refused for good, without connecting.
+    #[tokio::test]
+    async fn host_resolving_to_a_forbidden_address_is_refused() {
+        let url = url::Url::parse("https://localhost:9/hook").expect("URL");
+        let error = post(&url, b"{}", &[], false, std::time::Duration::from_secs(1))
+            .await
+            .expect_err("loopback must be refused");
+        assert!(!error.retryable);
+        assert!(
+            error.message.contains("forbidden address"),
+            "{}",
+            error.message
         );
     }
 }

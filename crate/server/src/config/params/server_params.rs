@@ -562,7 +562,7 @@ pub struct ServerParams {
     pub audit_checkpoint: Option<AuditCheckpointParams>,
 
     /// Key lifecycle event notifications; `None` when `--events-enable` is not set.
-    pub events: Option<EventsParams>,
+    pub events: Option<Arc<EventsParams>>,
 
     // ── CRL lifecycle ─────────────────────────────────────────────────────────
     /// Default CRL validity period in days.
@@ -624,7 +624,6 @@ pub struct AuditCheckpointParams {
 }
 
 /// Resolved settings of the event notifications (validated by `core::events::resolve_params`).
-#[derive(Clone)]
 pub struct EventsParams {
     /// Key of the webhook signatures (see `--events-signing-secret`).
     pub signing_secret: SensitiveBytes,
@@ -1024,7 +1023,7 @@ impl ServerParams {
         let audit_backend =
             Self::resolve_audit_backend(&conf.audit, &conf.workspace, main_db_params.as_ref())?;
         let audit_checkpoint = Self::resolve_audit_checkpoint(&conf.audit)?;
-        let events = crate::core::events::resolve_params(&conf.events)?;
+        let events = crate::core::events::resolve_params(&conf.events)?.map(Arc::new);
         let kv_mount = resolve_kv_mount(
             conf.kv.enabled,
             &conf.kv.mount,

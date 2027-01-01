@@ -17,7 +17,7 @@ use tokio::sync::{Semaphore, mpsc};
 use uuid::Uuid;
 
 use super::{EventDraft, Msg, delivery, derive_subscription_secret, matches};
-use crate::{config::EventsParams, core::KMS, result::KResult};
+use crate::{config::EventsParams, core::KMS, kms_error, result::KResult};
 
 /// Deliveries running at the same time to one webhook. An event for a webhook that already has
 /// this many in flight (a slow or hanging receiver) is dead-lettered at once, so one webhook
@@ -42,9 +42,7 @@ struct Target {
     in_flight: Arc<Semaphore>,
 }
 
-pub(super) async fn run(kms: Weak<KMS>, params: EventsParams, mut rx: mpsc::Receiver<Msg>) {
-    // Shared by the deliveries: the signing secret is not copied into every one.
-    let params = Arc::new(params);
+pub(super) async fn run(kms: Weak<KMS>, params: Arc<EventsParams>, mut rx: mpsc::Receiver<Msg>) {
     let mut stored: Vec<Target> = Vec::new();
     let mut loaded_at: Option<Instant> = None;
     let mut stale = true;
@@ -201,28 +199,33 @@ async fn build_event(
     .collect();
     let now = OffsetDateTime::now_utc();
     let id = Uuid::new_v4().to_string();
-    let mut data = serde_json::Map::new();
+    // The details first: a detail named like a reserved member never overwrites it.
+    let mut data = draft.details;
     data.insert("uid".to_owned(), draft.uid.clone().into());
     data.insert("event".to_owned(), draft.event_type.as_str().into());
     data.insert("object_type".to_owned(), json!(object_type));
     data.insert("algorithm".to_owned(), json!(algorithm));
     data.insert("tags".to_owned(), json!(tags));
     data.insert("actor".to_owned(), json!(draft.actor));
-    data.extend(draft.details);
     let event: Value = json!({
         "specversion": "1.0",
         "id": id,
         "source": SOURCE,
         "type": draft.event_type.cloudevents_type(),
         "subject": draft.uid,
-        "time": now.format(&Rfc3339).map_err(|e| crate::error::KmsError::Default(e.to_string()))?,
+        "time": now.format(&Rfc3339).map_err(|e| kms_error!("cannot format the event time: {e}"))?,
         "datacontenttype": "application/json",
         "data": data,
     });
     Ok((
         object_type,
         tags,
-        (draft.event_type, id, serde_json::to_vec(&event)?),
+        (
+            draft.event_type,
+            id,
+            serde_json::to_vec(&event)
+                .map_err(|e| kms_error!("cannot serialize the event: {e}"))?,
+        ),
     ))
 }
 
@@ -270,16 +273,12 @@ impl Job {
     }
 
     async fn attempt(&self) -> Result<(), delivery::DeliveryError> {
-        let permanent = |message: String| delivery::DeliveryError {
-            retryable: false,
-            message,
-        };
         // Validated again: the target may have been stored by an older configuration.
         let url = delivery::validate_webhook_url(&self.url, self.params.allow_insecure_targets)
-            .map_err(|e| permanent(e.to_string()))?;
+            .map_err(|e| delivery::DeliveryError::permanent(e.to_string()))?;
         let timestamp = OffsetDateTime::now_utc().unix_timestamp();
         let signature = delivery::sign(&self.key, timestamp, &self.body)
-            .map_err(|e| permanent(e.to_string()))?;
+            .map_err(|e| delivery::DeliveryError::permanent(e.to_string()))?;
         let headers = [
             ("X-KMS-Signature", format!("sha256={signature}")),
             ("X-KMS-Timestamp", timestamp.to_string()),

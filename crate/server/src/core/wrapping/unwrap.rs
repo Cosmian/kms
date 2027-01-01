@@ -51,7 +51,7 @@ use crate::{
 /// # Returns
 /// * `KResult<()>` - the result of the operation
 pub(crate) async fn unwrap_object(object: &mut Object, kms: &KMS, user: &UserId) -> KResult<()> {
-    unwrap(object, kms, user, false).await
+    unwrap(object, kms, user, UnwrapPurpose::CallerData).await
 }
 
 /// Unwrap an Object read from the server's own storage.
@@ -76,7 +76,7 @@ pub(crate) async fn unwrap_stored_object(
     if !kek_wrapped && wrapping_uid.is_some_and(|w| ObjectHandle::from(w.as_str()).is_hsm()) {
         refuse_hsm_bound(uid, kms).await?;
     }
-    unwrap(object, kms, user, true).await?;
+    unwrap(object, kms, user, UnwrapPurpose::StoredObject).await?;
     if kek_wrapped && take_row_binding(object).as_deref() != Some(uid) {
         return Err(KmsError::ServerError(format!(
             "stored object {uid}: key material is not bound to this row"
@@ -103,7 +103,13 @@ pub(crate) async fn authorize_stored_unwrap(
             "unwrap_object: not key block to unwrap in object: {e}",
         ))
     })?;
-    authorize_unwrapping_key(kms, user, &unwrapping_key_uid(key_block)?, true).await
+    authorize_unwrapping_key(
+        kms,
+        user,
+        &unwrapping_key_uid(key_block)?,
+        UnwrapPurpose::StoredObject,
+    )
+    .await
 }
 
 /// Check that `user` may unwrap caller-supplied data with the key `unwrapping_key_uid`, the
@@ -113,26 +119,20 @@ pub(crate) async fn authorize_unwrap_with(
     user: &UserId,
     unwrapping_key_uid: &str,
 ) -> KResult<()> {
-    authorize_unwrapping_key(kms, user, unwrapping_key_uid, false).await
+    authorize_unwrapping_key(kms, user, unwrapping_key_uid, UnwrapPurpose::CallerData).await
 }
 
 async fn authorize_unwrapping_key(
     kms: &KMS,
     user: &UserId,
     unwrapping_key_uid: &str,
-    allow_server_kek: bool,
+    purpose: UnwrapPurpose,
 ) -> KResult<()> {
     if ObjectHandle::from(unwrapping_key_uid).is_hsm() {
-        authorize_oracle_unwrap(
-            kms,
-            user,
-            unwrapping_key_uid,
-            UnwrapPurpose::from_allow_server_kek(allow_server_kek),
-        )
-        .await?;
+        authorize_oracle_unwrap(kms, user, unwrapping_key_uid, purpose).await?;
     } else {
         let unwrapping_key =
-            authorized_kms_unwrapping_key(kms, user, unwrapping_key_uid, allow_server_kek).await?;
+            authorized_kms_unwrapping_key(kms, user, unwrapping_key_uid, purpose).await?;
         // the unwrapping key is itself a stored object
         if unwrapping_key.object().is_wrapped() {
             Box::pin(authorize_stored_unwrap(unwrapping_key.object(), kms, user)).await?;
@@ -145,7 +145,7 @@ pub(super) async fn unwrap(
     object: &mut Object,
     kms: &KMS,
     user: &UserId,
-    allow_server_kek: bool,
+    purpose: UnwrapPurpose,
 ) -> KResult<()> {
     if !object.is_wrapped() {
         debug!("object is not wrapped, no need to unwrap");
@@ -163,13 +163,8 @@ pub(super) async fn unwrap(
             "...unwrapping the key block with key uid: {unwrapping_key_uid} using an encryption \
              oracle, user: {user}"
         );
-        let oracle_key_uid = authorize_oracle_unwrap(
-            kms,
-            user,
-            &unwrapping_key_uid,
-            UnwrapPurpose::from_allow_server_kek(allow_server_kek),
-        )
-        .await?;
+        let oracle_key_uid =
+            authorize_oracle_unwrap(kms, user, &unwrapping_key_uid, purpose).await?;
         unwrap_using_crypto_oracle(object_key_block, kms, &oracle_key_uid, prefix).await?;
     } else {
         debug!(
@@ -177,7 +172,7 @@ pub(super) async fn unwrap(
              {user}"
         );
         let unwrapping_key =
-            authorized_kms_unwrapping_key(kms, user, &unwrapping_key_uid, allow_server_kek).await?;
+            authorized_kms_unwrapping_key(kms, user, &unwrapping_key_uid, purpose).await?;
         Box::pin(unwrap_using_kms(
             object_key_block,
             kms,
@@ -261,8 +256,8 @@ pub(crate) async fn refuse_distribution_kek(
 ///
 /// Literal match only: the key a UID resolves to through a link is never exempt, since the
 /// link of a user-made public key or certificate is caller-controlled.
-fn is_exempt_server_kek(kms: &KMS, allow_server_kek: bool, uid: &str) -> bool {
-    allow_server_kek && is_stored_object_kek(kms, uid)
+fn is_exempt_server_kek(kms: &KMS, purpose: UnwrapPurpose, uid: &str) -> bool {
+    purpose == UnwrapPurpose::StoredObject && is_stored_object_kek(kms, uid)
 }
 
 /// Fetch the database key `unwrapping_key_uid` (the private key for a public key or
@@ -272,7 +267,7 @@ async fn authorized_kms_unwrapping_key(
     kms: &KMS,
     user: &UserId,
     unwrapping_key_uid: &str,
-    allow_server_kek: bool,
+    purpose: UnwrapPurpose,
 ) -> KResult<Arc<ObjectWithMetadata>> {
     // Every failure before the permission check returns the same error, so an unauthorized
     // caller cannot tell a missing key from another user's key.
@@ -321,7 +316,7 @@ async fn authorized_kms_unwrapping_key(
     // check user permissions on the resolved key first: state and usage errors would otherwise
     // reveal another user's key; the server KEK wrapped stored objects on behalf of every user
     // (mirrors `wrap_using_kms`)
-    if !is_exempt_server_kek(kms, allow_server_kek, unwrapping_key_uid)
+    if !is_exempt_server_kek(kms, purpose, unwrapping_key_uid)
         && unwrapping_key.owner() != user
         && user != kms.params.default_username.as_str()
     {
@@ -406,16 +401,6 @@ pub(crate) enum UnwrapPurpose {
     CallerData,
 }
 
-impl UnwrapPurpose {
-    const fn from_allow_server_kek(allow_server_kek: bool) -> Self {
-        if allow_server_kek {
-            Self::StoredObject
-        } else {
-            Self::CallerData
-        }
-    }
-}
-
 /// Check `user` may unwrap with the HSM key `unwrapping_key_uid` and return the key to
 /// decrypt with (a public key UID is stripped of its `_pk` suffix).
 ///
@@ -427,11 +412,10 @@ pub(crate) async fn authorize_oracle_unwrap(
     unwrapping_key_uid: &str,
     purpose: UnwrapPurpose,
 ) -> KResult<String> {
-    let allow_server_kek = purpose == UnwrapPurpose::StoredObject;
     let oracle_key_uid = unwrapping_key_uid
         .strip_suffix(SYSTEM_TAG_PUBLIC_KEY)
         .unwrap_or(unwrapping_key_uid);
-    if !is_exempt_server_kek(kms, allow_server_kek, unwrapping_key_uid)
+    if !is_exempt_server_kek(kms, purpose, unwrapping_key_uid)
         && !kms
             .is_user_authorized_with_get_wildcard(oracle_key_uid, user, KmipOperation::Decrypt)
             .await?
