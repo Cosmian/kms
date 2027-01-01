@@ -797,11 +797,13 @@ spock_start() {
     }
 }
 
-# Replicate every table of the region $1 (node $2) except the local-only cluster_nodes, and make the GCM counter
-# merge by delta: the settings of docs "Multi-region active-active deployment".
+# Replicate every table of the region $1 (node $2) except the local-only cluster_nodes and object_creation_conflicts
+# (absent before 5.32.0), and make the GCM counter merge by delta: the settings of docs "Multi-region active-active
+# deployment".
 spock_replicate_tables() {
   spock_sql "$1" "SELECT spock.repset_add_all_tables('default', ARRAY['public'])" >/dev/null
   spock_sql "$1" "SELECT spock.repset_remove_table('default', 'cluster_nodes')" >/dev/null
+  spock_sql "$1" "SELECT spock.repset_remove_table('default', t) FROM to_regclass('public.object_creation_conflicts') AS t WHERE t IS NOT NULL" >/dev/null
   spock_sql "$1" "ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_apply_function = spock.delta_apply)"
 }
 

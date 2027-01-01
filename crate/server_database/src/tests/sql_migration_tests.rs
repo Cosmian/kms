@@ -74,6 +74,7 @@ trait MigrationFixture {
              DROP TABLE IF EXISTS crypto_officer_activations; \
              DROP TABLE IF EXISTS object_state_event_tombstones; \
              DROP TABLE IF EXISTS object_state_events; \
+             DROP TABLE IF EXISTS object_creation_conflicts; \
              DROP TABLE IF EXISTS crls; \
              DROP TABLE IF EXISTS gcm_invocations; \
              DROP TABLE IF EXISTS derivation_reservations; \

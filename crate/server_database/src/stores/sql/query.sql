@@ -56,6 +56,12 @@ ALTER TABLE objects ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0;
 -- name: add-column-written-at
 ALTER TABLE objects ADD COLUMN IF NOT EXISTS written_at TIMESTAMPTZ;
 
+-- Identity of the creation that wrote the row, set by the derive trigger on a local insert and
+-- kept by every update: two rows of one UID with different values were created independently
+-- (#1906). NULL on rows written before it existed.
+-- name: add-column-creation-id
+ALTER TABLE objects ADD COLUMN IF NOT EXISTS creation_id VARCHAR(36);
+
 -- name: add-column-object_state_events-attributes
 ALTER TABLE object_state_events ADD COLUMN IF NOT EXISTS attributes jsonb;
 
@@ -634,6 +640,48 @@ CREATE TABLE IF NOT EXISTS object_state_events (
 CREATE TABLE IF NOT EXISTS object_state_event_tombstones (
         event_id UUID PRIMARY KEY
 );
+
+-- A creation that the same-UID convergence of a replication apply session discarded (#1906),
+-- staged by the derive trigger until the server publishes it under `copy_uid`. Node-local: it
+-- must stay out of the Spock replication set, like `cluster_nodes`. The publication deletes the
+-- row in the transaction that writes the copy, so that the key material then lives in the copy
+-- only (Destroy of the copy erases it) and a copy removed later is never published again.
+-- name: create-table-object_creation_conflicts
+CREATE TABLE IF NOT EXISTS object_creation_conflicts (
+        copy_uid VARCHAR(128) PRIMARY KEY,
+        object_id VARCHAR(128) NOT NULL,
+        creation_id VARCHAR(36) NOT NULL,
+        object VARCHAR NOT NULL,
+        attributes jsonb NOT NULL,
+        state VARCHAR(32),
+        owner VARCHAR(255),
+        wrapping_key_id VARCHAR(128),
+        domain VARCHAR(255) NOT NULL DEFAULT '',
+        detected_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);
+
+-- Staged creations not published yet (publication deletes them), oldest first.
+-- name: select-unpublished-object-creation-conflicts
+SELECT c.copy_uid, c.object_id, c.creation_id, c.object, c.attributes, c.state, c.owner, c.domain
+FROM object_creation_conflicts c
+ORDER BY c.detected_at, c.copy_uid
+LIMIT $1;
+
+-- The copy carries the discarded creation_id ($8): copies written by two regions at once then
+-- share it, so their replication conflict is not taken for a new creation conflict.
+-- name: insert-object-creation-conflict-copy
+INSERT INTO objects (id, object, attributes, state, owner, wrapping_key_id, domain, creation_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT (id) DO NOTHING
+RETURNING id;
+
+-- First statement of the transaction that publishes the copy: the copy is written only when it
+-- deleted a row, so a node that listed the row before another node published it writes nothing.
+-- name: delete-object-creation-conflict
+DELETE FROM object_creation_conflicts WHERE copy_uid = $1;
+
+-- name: clean-table-object_creation_conflicts
+DELETE FROM object_creation_conflicts;
 
 -- name: create-index-object_state_events-object_id
 CREATE INDEX IF NOT EXISTS idx_object_state_events_object_id ON object_state_events (object_id);

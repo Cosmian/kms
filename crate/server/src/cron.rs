@@ -11,6 +11,7 @@ use tokio::sync::oneshot;
 use crate::{
     core::{
         KMS,
+        creation_conflicts::publish_creation_conflict_copies,
         operations::{
             certificate_expiry::run_certificate_expiry_scan, dispatch_renewal_warnings,
             run_auto_rotation,
@@ -20,6 +21,8 @@ use crate::{
 };
 
 const CLUSTER_HEARTBEAT_INTERVAL_SECS: u64 = 5;
+/// Period of the publication of creations discarded by multi-region replication (#1906).
+const CREATION_CONFLICT_INTERVAL_SECS: u64 = 60;
 pub(crate) const CLUSTER_NODE_TIMEOUT_SECS: i64 = 15;
 
 /// Whether this node belongs to a follower region of a multi-region deployment.
@@ -58,7 +61,9 @@ where
 }
 
 /// Publish this node's heartbeat and elect a leader, shown by `/cluster/status` only. Also
-/// refreshes the leader-region claim of a leader region that has a `region_id`.
+/// refreshes the leader-region claim of a leader region that has a `region_id`, and publishes
+/// the creations that multi-region replication discarded (every region: their staging is local
+/// to the region whose row lost).
 pub fn spawn_cluster_heartbeat_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
 
@@ -83,6 +88,9 @@ pub fn spawn_cluster_heartbeat_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
             // The claim was just written at startup: first refresh one period later.
             let mut claim_interval =
                 tokio::time::interval_at(tokio::time::Instant::now() + claim_period, claim_period);
+            let mut conflict_interval = tokio::time::interval(std::time::Duration::from_secs(
+                CREATION_CONFLICT_INTERVAL_SECS,
+            ));
             let mut shutdown_rx = shutdown_rx;
             loop {
                 tokio::select! {
@@ -91,6 +99,9 @@ pub fn spawn_cluster_heartbeat_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
                     }
                     _ = claim_interval.tick() => {
                         kms.refresh_region_leader_claim().await;
+                    }
+                    _ = conflict_interval.tick() => {
+                        publish_creation_conflict_copies(&kms).await;
                     }
                     _ = &mut shutdown_rx => {
                         debug!("[cluster-heartbeat] Shutdown signal received; stopping");

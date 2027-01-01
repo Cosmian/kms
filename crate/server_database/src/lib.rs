@@ -38,7 +38,7 @@
 mod core;
 pub use core::{
     AdditionalObjectStoresParams, CacheParams, CachedObject, Database, DbMetricsRecorder,
-    MainDbKind, MainDbParams, ObjectCache, RotateNameCache, UnwrappedCache,
+    MainDbKind, MainDbParams, ObjectCache, RotateNameCache, StagedCreationConflict, UnwrappedCache,
     redact_connection_string,
 };
 pub mod ceremony_keys;

@@ -149,8 +149,8 @@ pub(crate) fn profile_notes(
             notes.push("Run the wizard once per region; exactly one region is the leader.");
             notes.push("Use the same ceremony_secret in every region.");
             notes.push(
-                "PostgreSQL: exclude cluster_nodes from the Spock replication set and enable \
-                 delta-apply on gcm_invocations.count.",
+                "PostgreSQL: exclude cluster_nodes and object_creation_conflicts from the Spock \
+                 replication set and enable delta-apply on gcm_invocations.count.",
             );
             notes.push(
                 "MySQL: use a Galera cluster with an arbitrator (garbd) in a third site, and \

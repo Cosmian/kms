@@ -959,6 +959,10 @@ Crate path: `crate/server`
 | `warn` | `{action}: key {id} not {action}d: {e}` | `src/core/operations/disable_key.rs` | `action`, `id`, `e` | - |
 | `warn` | `CBOM: the public key of certificate {} cannot be read, classified unknown: {e}` | `src/core/inventory/mod.rs` | `e` | - |
 | `warn` | `HSM configuration reload {outcome} ({}): {e}` | `src/core/kms/hsm_reload.rs` | `outcome`, `e` | - |
+| `error` | `` [creation-conflict] the UID `{}` was created in two regions with different content; replication kept one of them. The discarded one is kept as the Deactivated object `{}`: decrypt the data it protects with this UID, re-encrypt it, then destroy that object (see multi_region.md) `` | `src/core/creation_conflicts.rs` | - | - |
+| `warn` | `[creation-conflict] failed to list the staged creation conflicts: {e}` | `src/core/creation_conflicts.rs` | `e` | - |
+| `warn` | `` [creation-conflict] failed to publish the copy `{}` of `{}`: {e} `` | `src/core/creation_conflicts.rs` | `e` | - |
+| `debug` | `` [creation-conflict] copy `{}` of `{}` already published: nothing written `` | `src/core/creation_conflicts.rs` | - | - |
 
 ### `cosmian_kms_server_database`
 
@@ -1065,6 +1069,7 @@ Crate path: `crate/server_database`
 | `info` | `attribute index: {count} objects checked ({total} so far)` | `src/stores/sql/mysql.rs` | `count`, `total` | - |
 | `info` | `attribute index: {count} objects checked ({total} so far)` | `src/stores/sql/pgsql.rs` | `count`, `total` | - |
 | `info` | `attribute index: {count} objects checked ({total} so far)` | `src/stores/sql/sqlite.rs` | `count`, `total` | - |
+| `warn` | `[creation-conflict] staged creation skipped: a column cannot be decoded` | `src/stores/sql/pgsql.rs` | - | - |
 
 ### `cosmian_kms_crypto`
 

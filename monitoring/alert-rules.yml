@@ -121,8 +121,8 @@ groups:
             fix the cause, then copy the missing rows (see "Operating Spock" in multi_region.md).
 
       - alert: SpockReplicationSetIncomplete
-        # A table of schema public, other than the node-local cluster_nodes, is in no replication set:
-        # its writes never leave this node, while the slot and the lag look healthy.
+        # A table of schema public, other than the node-local cluster_nodes and object_creation_conflicts, is in no
+        # replication set: its writes never leave this node, while the slot and the lag look healthy.
         expr: pg_spock_replication_set_missing_tables > 0
         for: 5m
         labels:

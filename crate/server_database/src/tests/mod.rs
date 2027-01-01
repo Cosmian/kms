@@ -517,6 +517,409 @@ fn zeroized_copy(
     Ok(zeroized)
 }
 
+/// `objects.creation_id` of `uid`, or `None` when the row is missing or the column is NULL.
+async fn creation_id_of(pg: &PgPool, uid: &str) -> DbResult<Option<String>> {
+    Ok(pg
+        .raw_pool()
+        .get()
+        .await
+        .map_err(DbError::from)?
+        .query_opt("SELECT creation_id FROM objects WHERE id = $1;", &[&uid])
+        .await
+        .map_err(DbError::from)?
+        .and_then(|row| row.get(0)))
+}
+
+/// The staged discarded creations of the contested `uid`, as `(copy_uid, creation_id, object)`.
+async fn staged_conflicts(pg: &PgPool, uid: &str) -> DbResult<Vec<(String, String, String)>> {
+    Ok(pg
+        .raw_pool()
+        .get()
+        .await
+        .map_err(DbError::from)?
+        .query(
+            "SELECT copy_uid, creation_id, object FROM object_creation_conflicts \
+             WHERE object_id = $1 ORDER BY copy_uid;",
+            &[&uid],
+        )
+        .await
+        .map_err(DbError::from)?
+        .iter()
+        .map(|row| (row.get(0), row.get(1), row.get(2)))
+        .collect())
+}
+
+/// Whether `object_creation_conflicts` of `pg` holds a staged row for `copy_uid`.
+async fn is_staged(pg: &PgPool, copy_uid: &str) -> DbResult<bool> {
+    Ok(pg
+        .raw_pool()
+        .get()
+        .await
+        .map_err(DbError::from)?
+        .query_one(
+            "SELECT EXISTS (SELECT 1 FROM object_creation_conflicts WHERE copy_uid = $1);",
+            &[&copy_uid],
+        )
+        .await
+        .map_err(DbError::from)?
+        .get(0))
+}
+
+/// Stage `object_json` as a discarded creation of `object_id` under `copy_uid`, in an ordinary
+/// session (as if the derive trigger had staged it).
+async fn stage_row(
+    pg: &PgPool,
+    copy_uid: &str,
+    object_id: &str,
+    object_json: &str,
+) -> DbResult<()> {
+    pg.raw_pool()
+        .get()
+        .await
+        .map_err(DbError::from)?
+        .execute(
+            "INSERT INTO object_creation_conflicts (copy_uid, object_id, creation_id, object, \
+             attributes, owner) VALUES ($1, $2, $1, $3, '{}'::jsonb, 'creation_conflict_test_user')",
+            &[&copy_uid, &object_id, &object_json],
+        )
+        .await
+        .map_err(DbError::from)?;
+    Ok(())
+}
+
+/// Creation identity and discarded-creation staging of the derive trigger (#1906), on a single
+/// `PostgreSQL`: a replication apply session is simulated with `session_replication_role`.
+#[ignore = "Requires a running PostgreSQL instance"]
+#[tokio::test]
+pub(crate) async fn test_db_postgresql_creation_conflicts() -> DbResult<()> {
+    use std::collections::HashSet;
+
+    use cosmian_kmip::{
+        kmip_0::kmip_types::State,
+        kmip_2_1::{
+            extra::tagging::VENDOR_ID_COSMIAN, kmip_attributes::Attributes,
+            kmip_types::CryptographicAlgorithm, requests::create_symmetric_key_kmip_object,
+        },
+    };
+    use cosmian_kms_interfaces::{AtomicOperation, ObjectsStore, UserId};
+    use uuid::Uuid;
+
+    log_init(option_env!("RUST_LOG"));
+    let pg = get_pgsql().await?;
+    let owner = UserId::from("creation_conflict_test_user");
+    let symmetric_key = |byte: u8| {
+        create_symmetric_key_kmip_object(
+            VENDOR_ID_COSMIAN,
+            &[byte; 32],
+            &Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                ..Default::default()
+            },
+        )
+        .map_err(|e| DbError::DatabaseError(e.to_string()))
+    };
+    let (key_obj, other_key) = (symmetric_key(0)?, symmetric_key(1)?);
+    let (key_json, other_json) = (
+        serde_json::to_string(&key_obj)?,
+        serde_json::to_string(&other_key)?,
+    );
+    let attrs = Attributes::default();
+    let fail = |msg: String| DbError::ServerError(msg);
+    let creation_id = |uid: String| {
+        let pg = &pg;
+        async move {
+            creation_id_of(pg, &uid)
+                .await?
+                .ok_or_else(|| DbError::ServerError(format!("{uid}: no creation_id")))
+        }
+    };
+
+    // A local insert draws a creation_id (a UUID), different for every creation.
+    let uid = pg
+        .create(None, &owner, &key_obj, &attrs, &HashSet::new(), "")
+        .await?;
+    let cid = creation_id(uid.clone()).await?;
+    Uuid::parse_str(&cid).map_err(|e| fail(format!("creation_id {cid} is not a UUID: {e}")))?;
+    let other_uid = pg
+        .create(None, &owner, &key_obj, &attrs, &HashSet::new(), "")
+        .await?;
+    if creation_id(other_uid.clone()).await? == cid {
+        return Err(fail("two creations share a creation_id".to_owned()));
+    }
+
+    // Every local update keeps it: object, state, versioned update and upsert.
+    pg.update_object(&uid, &other_key, &attrs, None).await?;
+    pg.update_state(&uid, State::Active).await?;
+    pg.atomic(
+        &owner,
+        &[AtomicOperation::Upsert((
+            uid.clone(),
+            key_obj.clone(),
+            attrs.clone(),
+            None,
+            State::Active,
+            String::new(),
+        ))],
+    )
+    .await?;
+    if creation_id(uid.clone()).await? != cid {
+        return Err(fail("a local update changed the creation_id".to_owned()));
+    }
+
+    // A replicated update of the same creation stages nothing.
+    exec_as_replica(
+        &pg,
+        "UPDATE objects SET owner = owner, written_at = clock_timestamp() WHERE id = $1",
+        &[&uid],
+    )
+    .await?;
+    if !staged_conflicts(&pg, &uid).await?.is_empty() {
+        return Err(fail(
+            "a replicated update of the same creation was staged".to_owned(),
+        ));
+    }
+
+    // A replicated row of another creation that wins (newer write) stages the local row.
+    let incoming = Uuid::new_v4().to_string();
+    for _ in 0..2 {
+        exec_as_replica(
+            &pg,
+            "UPDATE objects SET creation_id = $2, object = $3, written_at = clock_timestamp() \
+             WHERE id = $1",
+            &[&uid, &incoming, &other_json],
+        )
+        .await?;
+    }
+    let staged = staged_conflicts(&pg, &uid).await?;
+    // The second update is of the same creation as the row it replaced: one staged row only.
+    if staged.len() != 1
+        || staged.first().map(|(copy, cid_staged, object)| {
+            (copy.as_str(), cid_staged.as_str(), object == &key_json)
+        }) != Some((cid.as_str(), cid.as_str(), true))
+    {
+        return Err(fail(format!(
+            "expected the local creation {cid} staged once, got {} row(s)",
+            staged.len()
+        )));
+    }
+    if creation_id(uid.clone()).await? != incoming {
+        return Err(fail("the incoming creation was not applied".to_owned()));
+    }
+
+    // A replicated row that loses to a local rewrite of the same transaction (`NEW := OLD`)
+    // is the discarded one.
+    let rewritten_uid = pg
+        .create(None, &owner, &key_obj, &attrs, &HashSet::new(), "")
+        .await?;
+    let rewritten_cid = creation_id(rewritten_uid.clone()).await?;
+    let losing = Uuid::new_v4().to_string();
+    {
+        let mut client = pg.raw_pool().get().await.map_err(DbError::from)?;
+        let tx = client.transaction().await.map_err(DbError::from)?;
+        tx.execute(
+            "UPDATE objects SET owner = owner WHERE id = $1",
+            &[&rewritten_uid],
+        )
+        .await
+        .map_err(DbError::from)?;
+        tx.batch_execute("SET LOCAL session_replication_role = 'replica';")
+            .await
+            .map_err(DbError::from)?;
+        tx.execute(
+            "UPDATE objects SET creation_id = $2, object = $3, \
+             written_at = written_at - interval '1 hour' WHERE id = $1",
+            &[&rewritten_uid, &losing, &other_json],
+        )
+        .await
+        .map_err(DbError::from)?;
+        tx.commit().await.map_err(DbError::from)?;
+    }
+    let staged = staged_conflicts(&pg, &rewritten_uid).await?;
+    if staged.len() != 1
+        || staged
+            .first()
+            .map(|(copy, _, object)| (copy.as_str(), object == &other_json))
+            != Some((losing.as_str(), true))
+        || creation_id(rewritten_uid.clone()).await? != rewritten_cid
+    {
+        return Err(fail(
+            "a replicated row discarded by a local rewrite was not the staged one".to_owned(),
+        ));
+    }
+
+    // A NULL creation_id on either side (row from before the column, or an older release)
+    // stages nothing.
+    let null_local = pg
+        .create(None, &owner, &key_obj, &attrs, &HashSet::new(), "")
+        .await?;
+    pg.raw_pool()
+        .get()
+        .await
+        .map_err(DbError::from)?
+        .execute(
+            "UPDATE objects SET creation_id = NULL WHERE id = $1",
+            &[&null_local],
+        )
+        .await
+        .map_err(DbError::from)?;
+    exec_as_replica(
+        &pg,
+        "UPDATE objects SET creation_id = $2, written_at = clock_timestamp() WHERE id = $1",
+        &[&null_local, &Uuid::new_v4().to_string()],
+    )
+    .await?;
+    exec_as_replica(
+        &pg,
+        "UPDATE objects SET creation_id = NULL, written_at = clock_timestamp() WHERE id = $1",
+        &[&other_uid],
+    )
+    .await?;
+    for uid in [&null_local, &other_uid] {
+        if !staged_conflicts(&pg, uid).await?.is_empty() {
+            return Err(fail(format!("{uid}: a NULL creation_id was staged")));
+        }
+    }
+
+    // A replicated insert (no local row) keeps the creation_id it carries.
+    let replicated_uid = Uuid::new_v4().to_string();
+    let replicated_cid = Uuid::new_v4().to_string();
+    exec_as_replica(
+        &pg,
+        "INSERT INTO objects (id, object, attributes, state, owner, domain, creation_id) \
+         VALUES ($1, $2, '{}'::jsonb, 'PreActive', 'creation_conflict_test_user', '', $3)",
+        &[&replicated_uid, &key_json, &replicated_cid],
+    )
+    .await?;
+    if creation_id(replicated_uid.clone()).await? != replicated_cid {
+        return Err(fail(
+            "a replicated insert got another creation_id".to_owned(),
+        ));
+    }
+
+    // A staged row that cannot be decoded (an object of a newer release, for example) is
+    // skipped: it does not block the listing of the others.
+    pg.raw_pool()
+        .get()
+        .await
+        .map_err(DbError::from)?
+        .execute(
+            "INSERT INTO object_creation_conflicts \
+             (copy_uid, object_id, creation_id, object, attributes, detected_at) \
+             VALUES ($1, $2, $1, 'not a KMIP object', '{}'::jsonb, \
+                     clock_timestamp() - interval '1 day')",
+            &[&Uuid::new_v4().to_string(), &uid],
+        )
+        .await
+        .map_err(DbError::from)?;
+
+    // Publication writes the copy once, with the discarded creation_id, and deletes the staged
+    // row in the same transaction: the key material then lives in the copy only.
+    let unpublished = pg.list_unpublished_creation_conflicts(100).await?;
+    if unpublished.len() != 2 {
+        return Err(fail(format!(
+            "expected 2 unpublished staged creations, got {}",
+            unpublished.len()
+        )));
+    }
+    let staged = unpublished
+        .iter()
+        .find(|c| c.object_id == uid)
+        .ok_or_else(|| fail(format!("staged creation of {uid} not listed")))?;
+    if staged.copy_uid != cid
+        || staged.creation_id != cid
+        || serde_json::to_string(&staged.object)? != key_json
+        || staged.owner != owner.as_str()
+    {
+        return Err(fail(
+            "the listed staged creation differs from the stored one".to_owned(),
+        ));
+    }
+    let copy_attrs = Attributes {
+        state: Some(State::Deactivated),
+        ..Default::default()
+    };
+    if !pg
+        .publish_creation_conflict_copy(staged, &staged.object, &copy_attrs, State::Deactivated)
+        .await?
+    {
+        return Err(fail("the copy was not written".to_owned()));
+    }
+    if is_staged(&pg, &cid).await? {
+        return Err(fail("the published staged row was kept".to_owned()));
+    }
+    // Idempotent: a second publication (another node of the region) writes nothing.
+    if pg
+        .publish_creation_conflict_copy(staged, &staged.object, &copy_attrs, State::Deactivated)
+        .await?
+    {
+        return Err(fail("the copy was written twice".to_owned()));
+    }
+    // A staged row whose copy already exists is deleted without touching the copy.
+    stage_row(&pg, &cid, &uid, &other_json).await?;
+    if pg
+        .publish_creation_conflict_copy(staged, &other_key, &copy_attrs, State::Active)
+        .await?
+        || is_staged(&pg, &cid).await?
+    {
+        return Err(fail(
+            "a staged row whose copy exists was published or kept".to_owned(),
+        ));
+    }
+    let copy = pg
+        .retrieve(&cid)
+        .await?
+        .ok_or_else(|| fail("copy missing".to_owned()))?;
+    if copy.state() != State::Deactivated
+        || serde_json::to_string(copy.object())? != key_json
+        || copy.owner() != owner.as_str()
+        || creation_id(cid.clone()).await? != cid
+    {
+        return Err(fail("the copy differs from the staged creation".to_owned()));
+    }
+    if object_attribute_rows(&pg, &cid).await?.is_empty() {
+        return Err(fail("the copy has no attribute index".to_owned()));
+    }
+    let left: Vec<String> = pg
+        .list_unpublished_creation_conflicts(100)
+        .await?
+        .into_iter()
+        .map(|c| c.copy_uid)
+        .collect();
+    if left != vec![losing.clone()] {
+        return Err(fail(format!(
+            "unexpected unpublished copies left: {left:?}"
+        )));
+    }
+    // A copy removed for good (`Destroy` with remove) is not published again, not even by a
+    // node of the region that listed the staged row before another node published it.
+    pg.delete(&cid).await?;
+    if pg
+        .list_unpublished_creation_conflicts(100)
+        .await?
+        .iter()
+        .any(|c| c.copy_uid == cid)
+        || pg.retrieve(&cid).await?.is_some()
+    {
+        return Err(fail(
+            "a removed copy is listed for publication again".to_owned(),
+        ));
+    }
+    if pg
+        .publish_creation_conflict_copy(staged, &staged.object, &copy_attrs, State::Deactivated)
+        .await?
+        || pg.retrieve(&cid).await?.is_some()
+    {
+        return Err(fail(
+            "a stale listing published a removed copy again".to_owned(),
+        ));
+    }
+    // An empty batch lists nothing.
+    if !pg.list_unpublished_creation_conflicts(0).await?.is_empty() {
+        return Err(fail("a zero limit listed staged creations".to_owned()));
+    }
+    Ok(())
+}
+
 #[ignore = "Requires a running PostgreSQL instance"]
 #[tokio::test]
 pub(crate) async fn test_db_postgresql_state_event_merge() -> DbResult<()> {
@@ -1777,6 +2180,7 @@ pub(crate) async fn test_db_pgedge_active_active() -> DbResult<()> {
         c1.batch_execute(
             "SELECT spock.repset_add_all_tables('default', ARRAY['public']); \
 SELECT spock.repset_remove_table('default', 'cluster_nodes'); \
+SELECT spock.repset_remove_table('default', 'object_creation_conflicts'); \
 ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_apply_function = spock.delta_apply);",
         )
             .await
@@ -1806,6 +2210,7 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
         c2.batch_execute(
             "SELECT spock.repset_add_all_tables('default', ARRAY['public']); \
 SELECT spock.repset_remove_table('default', 'cluster_nodes'); \
+SELECT spock.repset_remove_table('default', 'object_creation_conflicts'); \
 ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_apply_function = spock.delta_apply);",
         )
             .await
@@ -2636,6 +3041,259 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
             }
             // The repair is idempotent: a node that no longer holds the UID deletes it as a no-op.
             pg.delete(&uid).await?;
+        }
+    }
+
+    // S20: one UID created in both regions while partitioned, as two leaders rotating one key
+    // to the same `<name>@<generation>` do (#1906). As in S13, one identical row remains; the
+    // discarded creation is staged exactly once, by the region whose row lost, with its key
+    // material. Its publication, run by both regions while partitioned, ends with one identical
+    // Deactivated copy holding that material on both nodes, out of the keyset lookups, and the
+    // two copies' conflict is not staged as a new creation conflict (no chain). The publication
+    // deletes the staged row, is idempotent, and a copy removed afterwards is not published
+    // again. The staging table is node-local: a row written by an ordinary session on one node
+    // never reaches the other.
+    {
+        use cosmian_kmip::kmip_2_1::kmip_types::{
+            LinkType, LinkedObjectIdentifier, Name, NameType, RotateName,
+        };
+
+        let key_json = serde_json::to_string(&key_obj)?;
+        let rotated_attrs = Attributes {
+            cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+            name: Some(vec![Name {
+                name_value: "s20".to_owned(),
+                name_type: NameType::UninterpretedTextString,
+            }]),
+            rotate_name: Some(RotateName::text("s20")),
+            rotate_generation: Some(1),
+            rotate_interval: Some(3600),
+            rotate_automatic: Some(true),
+            ..Default::default()
+        };
+        let s20 = |msg: String| DbError::ServerError(format!("S20: {msg}"));
+        for (order, first, second) in [("pg1 first", &pg1, &pg2), ("pg2 first", &pg2, &pg1)] {
+            let uid = Uuid::new_v4().to_string();
+            set_replication(&pg1, &pg2, false).await?;
+            for (pg, object) in [(first, &key_obj), (second, &other_key)] {
+                pg.create(
+                    Some(uid.clone()),
+                    &owner,
+                    object,
+                    &rotated_attrs,
+                    &HashSet::new(),
+                    "",
+                )
+                .await?;
+            }
+            let (Some(first_cid), Some(second_cid)) = (
+                creation_id_of(first, &uid).await?,
+                creation_id_of(second, &uid).await?,
+            ) else {
+                return Err(s20(format!("{order}: a creation has no creation_id")));
+            };
+            set_replication(&pg1, &pg2, true).await?;
+            sync_both(&pg1, &pg2).await?;
+            expect_identical_objects_row(&format!("S20 {order}"), &pg1, &pg2, &uid).await?;
+            let kept = creation_id_of(&pg1, &uid).await?;
+            let (discarded_cid, discarded_json) = if kept.as_ref() == Some(&first_cid) {
+                (second_cid, &other_json)
+            } else if kept.as_ref() == Some(&second_cid) {
+                (first_cid, &key_json)
+            } else {
+                return Err(s20(format!("{order}: the row holds neither creation")));
+            };
+
+            // Exactly one staged row across the two nodes, for the discarded creation.
+            let mut staged = Vec::new();
+            for (pg, other) in [(&pg1, &pg2), (&pg2, &pg1)] {
+                for row in staged_conflicts(pg, &uid).await? {
+                    staged.push((pg, other, row));
+                }
+            }
+            let [(holder, other, (copy_uid, staged_cid, staged_object))] = staged.as_slice() else {
+                return Err(s20(format!(
+                    "{order}: {} staged rows, expected 1",
+                    staged.len()
+                )));
+            };
+            // The rows hold key material: report only which check failed.
+            if *copy_uid != discarded_cid
+                || *staged_cid != discarded_cid
+                || staged_object != discarded_json
+            {
+                return Err(s20(format!(
+                    "{order}: the staged row is not the discarded creation"
+                )));
+            }
+
+            // Both regions publish the copy while partitioned. Only the region whose row lost
+            // stages it, so stage it on the other node too to cover two regions writing the
+            // same copy (the publication writes a copy only when it deletes a staged row).
+            stage_row(other, copy_uid, &uid, discarded_json).await?;
+            let conflict = holder
+                .list_unpublished_creation_conflicts(1000)
+                .await?
+                .into_iter()
+                .find(|c| c.object_id == uid)
+                .ok_or_else(|| s20(format!("{order}: the staged row is not listed")))?;
+            let (object, attributes, state) = conflict.copy(VENDOR_ID_COSMIAN)?;
+            set_replication(&pg1, &pg2, false).await?;
+            for pg in [&pg1, &pg2] {
+                if !pg
+                    .publish_creation_conflict_copy(&conflict, &object, &attributes, state)
+                    .await?
+                {
+                    return Err(s20(format!("{order}: a partitioned node did not publish")));
+                }
+            }
+            set_replication(&pg1, &pg2, true).await?;
+            sync_both(&pg1, &pg2).await?;
+            expect_identical_objects_row(&format!("S20 {order} copy"), &pg1, &pg2, copy_uid)
+                .await?;
+            let copy = pg1
+                .retrieve(copy_uid)
+                .await?
+                .ok_or_else(|| s20(format!("{order}: copy missing")))?;
+            let discarded_key = conflict
+                .object
+                .key_block()
+                .and_then(cosmian_kmip::kmip_2_1::kmip_data_structures::KeyBlock::key_bytes)
+                .map_err(|e| s20(e.to_string()))?;
+            let copy_key = copy
+                .object()
+                .key_block()
+                .and_then(cosmian_kmip::kmip_2_1::kmip_data_structures::KeyBlock::key_bytes)
+                .map_err(|e| s20(e.to_string()))?;
+            if copy.state() != State::Deactivated
+                || copy.attributes().name.is_some()
+                || copy.attributes().rotate_name.is_some()
+                || copy.attributes().get_link(LinkType::ReplacementObjectLink)
+                    != Some(LinkedObjectIdentifier::TextString(uid.clone()))
+                || copy.owner() != owner.as_str()
+                || copy_key != discarded_key
+            {
+                return Err(s20(format!(
+                    "{order}: the copy is not a Deactivated, unnamed, linked copy of the \
+                     discarded key"
+                )));
+            }
+            for (name, pg) in [("pg1", &pg1), ("pg2", &pg2)] {
+                if !staged_conflicts(pg, copy_uid).await?.is_empty() {
+                    return Err(s20(format!("{order}: {name} staged the copy (chain)")));
+                }
+                if pg
+                    .list_unpublished_creation_conflicts(1000)
+                    .await?
+                    .iter()
+                    .any(|c| c.object_id == uid)
+                {
+                    return Err(s20(format!("{order}: {name} still has a copy to publish")));
+                }
+                if pg
+                    .find_by_rotate_name("s20", None, &owner)
+                    .await?
+                    .iter()
+                    .any(|(found, _)| found == copy_uid)
+                {
+                    return Err(s20(format!("{order}: {name} keyset lookup finds the copy")));
+                }
+            }
+            let staged_after = staged_conflicts(&pg1, &uid).await?.len()
+                + staged_conflicts(&pg2, &uid).await?.len();
+            if staged_after != 0 {
+                return Err(s20(format!(
+                    "{order}: {staged_after} staged rows after publication, expected 0"
+                )));
+            }
+            // Idempotent: publishing again on the node that staged the row writes nothing.
+            if holder
+                .publish_creation_conflict_copy(&conflict, &object, &attributes, state)
+                .await?
+            {
+                return Err(s20(format!("{order}: the copy was published twice")));
+            }
+            // A copy removed for good is not published again, on either node.
+            holder.delete(copy_uid).await?;
+            sync_both(&pg1, &pg2).await?;
+            for (name, pg) in [("pg1", &pg1), ("pg2", &pg2)] {
+                if pg
+                    .list_unpublished_creation_conflicts(1000)
+                    .await?
+                    .iter()
+                    .any(|c| c.copy_uid == *copy_uid)
+                    || pg.retrieve(copy_uid).await?.is_some()
+                {
+                    return Err(s20(format!(
+                        "{order}: {name} would publish the removed copy again"
+                    )));
+                }
+            }
+        }
+
+        // The staging table is out of the replication set: a row staged by an ordinary session
+        // (which Spock would forward from a replicated table) stays on its node.
+        let local_copy = Uuid::new_v4().to_string();
+        stage_row(&pg1, &local_copy, "s20-local", &other_json).await?;
+        sync_both(&pg1, &pg2).await?;
+        if !is_staged(&pg1, &local_copy).await? || is_staged(&pg2, &local_copy).await? {
+            return Err(s20(
+                "a staged row reached the other node: object_creation_conflicts is replicated"
+                    .to_owned(),
+            ));
+        }
+        pg1.raw_pool()
+            .get()
+            .await
+            .map_err(DbError::from)?
+            .execute(
+                "DELETE FROM object_creation_conflicts WHERE copy_uid = $1",
+                &[&local_copy],
+            )
+            .await
+            .map_err(DbError::from)?;
+
+        // A replicated update of an object created in the other region stages nothing.
+        let uid = new_object(false).await?;
+        pg2.update_object(&uid, &key_obj, &updated_attrs, None)
+            .await?;
+        sync_both(&pg1, &pg2).await?;
+        // Rows written before the upgrade, or by an older release, have no creation_id: a
+        // concurrent creation of such rows is converged as before and stages nothing.
+        let null_uid = Uuid::new_v4().to_string();
+        set_replication(&pg1, &pg2, false).await?;
+        for (pg, object) in [(&pg1, &key_obj), (&pg2, &other_key)] {
+            pg.create(
+                Some(null_uid.clone()),
+                &owner,
+                object,
+                &attrs,
+                &HashSet::new(),
+                "",
+            )
+            .await?;
+        }
+        for pg in [&pg1, &pg2] {
+            pg.raw_pool()
+                .get()
+                .await
+                .map_err(DbError::from)?
+                .execute(
+                    "UPDATE objects SET creation_id = NULL WHERE id = $1",
+                    &[&null_uid],
+                )
+                .await
+                .map_err(DbError::from)?;
+        }
+        set_replication(&pg1, &pg2, true).await?;
+        sync_both(&pg1, &pg2).await?;
+        expect_identical_objects_row("S20 NULL creation_id", &pg1, &pg2, &null_uid).await?;
+        for (name, pg) in [("pg1", &pg1), ("pg2", &pg2)] {
+            for (case, uid) in [("replicated update", &uid), ("NULL creation_id", &null_uid)] {
+                if !staged_conflicts(pg, uid).await?.is_empty() {
+                    return Err(s20(format!("{name}: {case} was staged")));
+                }
+            }
         }
     }
 
