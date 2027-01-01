@@ -26,6 +26,14 @@ On every rotation the server:
 
 ![Key rotation: Re-Key, Re-Key Key Pair and ReCertify create a linked replacement](diagrams/index_overview.svg)
 
+| To rotate … | Use | Page |
+| --- | --- | --- |
+| a symmetric key | `Re-Key`: a replacement key whose attributes are copied from the existing key | [Re-Key](_re-key.md) |
+| a public/private key pair | `Re-Key Key Pair`: a replacement key pair whose attributes are copied from the existing pair | [Re-Key Key Pair](_re-key_key_pair.md) |
+| an X.509 certificate | `ReCertify`: a replacement certificate re-signed from the existing certificate | [Re-Certify](_re-certify.md) |
+| automatically, on a schedule | a per-key rotation policy, applied by the background scheduler | [Auto-Rotation Policy](auto_rotation_policy.md) |
+| keys stored in an HSM | `Re-Key`, `Re-Key Key Pair` or the scheduler, on an HSM keyset | [Rotating HSM keys](hsm.md) |
+
 ---
 
 ## State restrictions

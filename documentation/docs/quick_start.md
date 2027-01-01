@@ -26,7 +26,7 @@ To run a KMS where the database will survive restarts, run:
 === "Docker"
 
       ```sh
-      docker run -p 9998:9998 -e KMS_INSECURE_ALLOW_UNAUTHENTICATED=true --name kms --volume cosmian-kms:/cosmian-kms ghcr.io/cosmian/kms:latest
+      docker run -p 9998:9998 -e KMS_INSECURE_ALLOW_UNAUTHENTICATED=true --name kms --volume cosmian-kms:/var/lib/cosmian-kms ghcr.io/cosmian/kms:latest
       ```
 
 === "kms.toml"
