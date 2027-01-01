@@ -23,7 +23,7 @@ so `apk` must be run with `--allow-untrusted` and cannot verify them itself.
 
 ![Verifying the GPG signature of a downloaded release package](diagrams/installation_getting_started_signature-check.svg)
 
-### Import the Eviden public key**
+### Import the Eviden public key
 
 ```sh
 gpg --import cosmian-kms-public.asc
@@ -31,7 +31,7 @@ gpg --import cosmian-kms-public.asc
 
 The key is also bundled inside DMG installers and available in the [GitHub repository](https://github.com/Cosmian/kms/blob/develop/nix/signing-keys/cosmian-kms-public.asc).
 
-### Verify a downloaded package**
+### Verify a downloaded package
 
 ```sh
 gpg --verify <package>.asc <package>
@@ -83,7 +83,7 @@ gpg: Good signature from "Eviden KMS Release <tech@cosmian.com>"
 
     - The KMS UI is available at `http://localhost:9998/ui`.
     - The KMS REST API is available on `http://localhost:9998`,
-    - The server stores its data inside the container in the `/root/cosmian-kms/sqlite-data` directory.
+    - The server stores its data inside the container in the `/var/lib/cosmian-kms/sqlite-data` directory.
 
     A FIPS version is also available:
 
@@ -91,17 +91,17 @@ gpg: Good signature from "Eviden KMS Release <tech@cosmian.com>"
     docker run -p 9998:9998 -e KMS_INSECURE_ALLOW_UNAUTHENTICATED=true --name kms ghcr.io/cosmian/kms-fips:latest
     ```
 
-    To persist data between restarts, mount the `/root/cosmian-kms/sqlite-data` path to a filesystem
+    To persist data between restarts, mount the `/var/lib/cosmian-kms` path to a filesystem
     directory or a Docker volume:
 
     ```sh
     docker run --rm -p 9998:9998 \
     -e KMS_INSECURE_ALLOW_UNAUTHENTICATED=true \
-    -v cosmian-kms:/root/cosmian-kms/sqlite-data \
+    -v cosmian-kms:/var/lib/cosmian-kms \
     --name kms ghcr.io/cosmian/kms:latest
     ```
 
-    A custom configuration file can be provided by mounting it in the container:
+    A custom configuration file can be provided by mounting it in the container; the SQLite path then comes from `kms.toml`:
 
     ```sh
     docker run --rm -p 9998:9998 \

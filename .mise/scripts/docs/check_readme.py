@@ -24,6 +24,10 @@ NOT_IN_OVERVIEW = {
     'integrations/jose/jwks_endpoint.md',
     'integrations/spire_ckms.md',
     'integrations/spire_webui.md',
+    'integrations/spire_spiffe_setup.md',
+    'integrations/spire_spiffe_getting_started.md',
+    'integrations/spire_spiffe_reference.md',
+    'integrations/spire_spiffe_jwt_svid.md',
 }
 # Markdown link or image target, or an HTML src, that is relative (no scheme, not a pure anchor).
 TARGET = re.compile(r'\]\((?![a-z]+:|#)([^)\s]+)\)|\bsrc="(?![a-z]+:)([^"]+)"')

@@ -41,5 +41,5 @@ The database parameters may be configured either:
 | [Redis with Findex](./redis.md) | Encrypted Redis backend (non-FIPS only) |
 | [TLS / mTLS](./tls_mtls.md) | Securing PostgreSQL and MySQL connections |
 | [Database maintenance](./maintenance.md) | Clearing the database, schema migration |
-| [The Unwrapped Objects Cache](./unwrapped_objects_cache.md) | In-memory cache of unwrapped objects |
+| [Object cache and unwrapped cache](../object-cache.md) | In-memory cache of unwrapped objects |
 | [Database tables](./tables.md) | Schema reference |

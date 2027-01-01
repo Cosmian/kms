@@ -73,7 +73,7 @@ Write full documentation in well-formatted Markdown:
 
 ### 4. Update Navigation
 
-After writing the page, add nav entries to both `documentation/docs/SUMMARY.md` and `documentation/nav.yml` under the correct section. Match the existing indentation and structure. Follow the menu order and `nav.yml` layout in `.github/instructions/docs.instructions.md` (top-level order: Why use the Eviden KMS (its children, in order: Use cases, HSM Support, KMIP Support, PKI Support, Integrations), Quick start, Installation, Configuration, Troubleshooting & support, CLI & Web UI, Certifications and compliance, Benchmarks).
+After writing the page, add nav entries to both `documentation/docs/SUMMARY.md` and `documentation/nav.yml` under the correct section. Match the existing indentation and structure. Follow the menu order and `nav.yml` layout in `.github/instructions/docs.instructions.md` (top-level order: Overview, Quick start, Installation, Use cases, Configuration, HSM Support, KMIP Support, PKI Support, Integrations, CLI & Web UI, Troubleshooting & support, Certifications and compliance, Benchmarks).
 
 If the page is in `documentation/docs/integrations/`, also:
 
