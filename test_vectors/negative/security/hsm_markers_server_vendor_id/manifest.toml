@@ -1,0 +1,44 @@
+name = "Negative security: HSM distribution markers under the server vendor identification"
+description = """
+Non-regression for #1920: on a server whose vendor identification is `acme`, the HSM distribution \
+markers it stamps and reads under that identification (`acme/hsm-bound`, `acme/derivation-counter`, \
+`acme/derivation-label`) are server-owned. A Create may carry them (stored as sent), but Set, Add and \
+Delete Attribute refuse them. The same name under `cosmian`, not this server's identification, stays \
+client-editable.
+"""
+server_config = "test_configs/server/test/vendor_identification.toml"
+
+[[steps]]
+operation = "Create (acme/hsm-bound carried)"
+request = "step1_create.json"
+assert_success = true
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "SetAttribute (acme/hsm-bound)"
+request = "step2_set_hsm_bound.json"
+assert_success = false
+assert_error_reason = "Read_Only_Attribute"
+
+[[steps]]
+operation = "AddAttribute (acme/derivation-counter)"
+request = "step3_add_derivation_counter.json"
+assert_success = false
+assert_error_reason = "Read_Only_Attribute"
+
+[[steps]]
+operation = "DeleteAttribute (acme/hsm-bound)"
+request = "step4_delete_hsm_bound.json"
+assert_success = false
+assert_error_reason = "Attribute_Read_Only"
+
+[[steps]]
+operation = "SetAttribute (cosmian/hsm-bound, not this server's identification)"
+request = "step5_set_default_vendor_hsm_bound.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step6_destroy.json"
+assert_success = true

@@ -1343,6 +1343,203 @@ async fn test_delete_attribute_keeps_server_owned_vendor_attributes() -> KResult
     Ok(())
 }
 
+/// Regression test: on a server started with a non-default vendor identification, the HSM
+/// distribution markers it stamps and reads under that identification (`acme/hsm-bound`,
+/// `acme/derivation-counter`, `acme/derivation-label`) are server-owned: Add, Set, Modify and
+/// Delete Attribute refuse them and a wildcard delete keeps them, so a client cannot lift the
+/// `hsm-bound` guards. The same names under the default `cosmian` identification are not
+/// this server's and stay client-editable.
+///
+/// Guards: #1920 (HSM distribution markers only protected under `cosmian`)
+#[tokio::test]
+async fn test_hsm_distribution_markers_follow_server_vendor_identification() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::{
+        kmip_0::kmip_types::ErrorReason,
+        kmip_2_1::{
+            extra::sp800_108::{
+                VENDOR_ATTR_DERIVATION_COUNTER, VENDOR_ATTR_DERIVATION_LABEL, VENDOR_ATTR_HSM_BOUND,
+            },
+            kmip_attributes::Attribute,
+            kmip_operations::{AddAttribute, DeleteAttribute, ModifyAttribute, SetAttribute},
+            kmip_types::{
+                AttributeReference, Tag, VendorAttribute, VendorAttributeReference,
+                VendorAttributeValue,
+            },
+        },
+    };
+
+    const VENDOR: &str = "acme";
+
+    let mut config = https_clap_config();
+    config.vendor_identification = VENDOR.to_owned();
+    let kms = test_kms_with_config(config).await?;
+    let owner = UserId::from("hsm_marker_owner@example.com");
+    let request = symmetric_key_create_request(
+        VENDOR,
+        None,
+        256,
+        CryptographicAlgorithm::AES,
+        EMPTY_TAGS,
+        false,
+        None,
+    )
+    .map_err(|e| KmsError::InvalidRequest(e.to_string()))?;
+    let key = kms.create(request, &owner).await?.unique_identifier;
+    let key_id = key.to_string();
+
+    // Stamp the markers as `DeriveKey` on an HSM would, under the server identification.
+    let owm = kms
+        .database
+        .retrieve_object(&key_id)
+        .await?
+        .ok_or_else(|| KmsError::ItemNotFound(key_id.clone()))?;
+    let mut attributes = owm.attributes().clone();
+    attributes.set_hsm_bound(VENDOR);
+    attributes.set_derivation(VENDOR, b"payments", 42);
+    attributes.set_vendor_attribute(
+        VENDOR,
+        "client",
+        VendorAttributeValue::TextString("removed".to_owned()),
+    );
+    let tags = kms.database.retrieve_tags(&key_id).await?;
+    kms.database
+        .update_object(&key_id, owm.object(), &attributes, Some(&tags))
+        .await?;
+
+    let marker = |vendor: &str, name: &str| {
+        Attribute::VendorAttribute(VendorAttribute {
+            vendor_identification: vendor.to_owned(),
+            attribute_name: name.to_owned(),
+            attribute_value: VendorAttributeValue::Boolean(false),
+        })
+    };
+    let is_read_only = |result: KResult<()>, expected: ErrorReason, what: &str| match result {
+        Err(KmsError::Kmip21Error(reason, _)) if reason == expected => {}
+        other => panic!("{what}: expected {expected:?}, got {other:?}"),
+    };
+
+    for name in [
+        VENDOR_ATTR_HSM_BOUND,
+        VENDOR_ATTR_DERIVATION_COUNTER,
+        VENDOR_ATTR_DERIVATION_LABEL,
+    ] {
+        is_read_only(
+            kms.set_attribute(
+                SetAttribute {
+                    unique_identifier: Some(key.clone()),
+                    new_attribute: marker(VENDOR, name),
+                },
+                &owner,
+            )
+            .await
+            .map(|_| ()),
+            ErrorReason::Read_Only_Attribute,
+            &format!("SetAttribute {name}"),
+        );
+        is_read_only(
+            kms.add_attribute(
+                AddAttribute {
+                    unique_identifier: key.clone(),
+                    new_attribute: marker(VENDOR, name),
+                },
+                &owner,
+            )
+            .await
+            .map(|_| ()),
+            ErrorReason::Read_Only_Attribute,
+            &format!("AddAttribute {name}"),
+        );
+        is_read_only(
+            kms.modify_attribute(
+                ModifyAttribute {
+                    unique_identifier: Some(key.clone()),
+                    current_attribute: None,
+                    new_attribute: marker(VENDOR, name),
+                },
+                &owner,
+            )
+            .await
+            .map(|_| ()),
+            ErrorReason::Attribute_Read_Only,
+            &format!("ModifyAttribute {name}"),
+        );
+        is_read_only(
+            kms.delete_attribute(
+                DeleteAttribute {
+                    unique_identifier: Some(key.clone()),
+                    current_attribute: Some(marker(VENDOR, name)),
+                    attribute_references: None,
+                },
+                &owner,
+            )
+            .await
+            .map(|_| ()),
+            ErrorReason::Attribute_Read_Only,
+            &format!("DeleteAttribute current {name}"),
+        );
+        is_read_only(
+            kms.delete_attribute(
+                DeleteAttribute {
+                    unique_identifier: Some(key.clone()),
+                    current_attribute: None,
+                    attribute_references: Some(vec![AttributeReference::Vendor(
+                        VendorAttributeReference {
+                            vendor_identification: VENDOR.to_owned(),
+                            attribute_name: name.to_owned(),
+                        },
+                    )]),
+                },
+                &owner,
+            )
+            .await
+            .map(|_| ()),
+            ErrorReason::Attribute_Read_Only,
+            &format!("DeleteAttribute reference {name}"),
+        );
+    }
+
+    // A wildcard delete of the vendor attributes keeps the markers, not a client attribute.
+    kms.delete_attribute(
+        DeleteAttribute {
+            unique_identifier: Some(key.clone()),
+            current_attribute: None,
+            attribute_references: Some(vec![AttributeReference::Standard(Tag::VendorExtension)]),
+        },
+        &owner,
+    )
+    .await?;
+    let (_, attributes) = kms
+        .database
+        .retrieve_state(&key_id)
+        .await?
+        .ok_or_else(|| KmsError::ItemNotFound(key_id.clone()))?;
+    assert!(attributes.is_hsm_bound(VENDOR));
+    assert_eq!(attributes.derivation_counter(VENDOR), Some(42));
+    assert_eq!(
+        attributes.derivation_label(VENDOR),
+        Some(b"payments".as_slice())
+    );
+    assert!(
+        attributes
+            .get_vendor_attribute_value(VENDOR, "client")
+            .is_none()
+    );
+
+    // The same names under another identification (the default one included) are not this
+    // server's markers: they stay client-editable.
+    for vendor in [VENDOR_ID_COSMIAN, "ACME"] {
+        kms.set_attribute(
+            SetAttribute {
+                unique_identifier: Some(key.clone()),
+                new_attribute: marker(vendor, VENDOR_ATTR_HSM_BOUND),
+            },
+            &owner,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 /// Regression test: Get Attributes without a Unique Identifier (and no ID Placeholder) no
 /// longer selects the newest object in the database, which could belong to another user,
 /// and the error does not reveal any identifier.

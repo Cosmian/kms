@@ -37,8 +37,13 @@ Most attributes use the server's configured vendor identification: `cosmian` by 
 
 !!! note "Attributes with a fixed vendor identification"
     `x-cosmian-crypto-officer-ceremony`, `x-cosmian-split-key-source`, `x-cosmian-share-wrapping-key`,
-    `x-cosmian-stored-uid` and `x-cosmian-disabled` always use the vendor identification `cosmian`, whatever the
-    configuration.
+    `x-cosmian-stored-uid` and `x-cosmian-disabled` always use the vendor identification `cosmian`,
+    whatever the configuration.
+
+    The HSM distribution markers (`hsm-bound`, `derivation-counter`, `derivation-label`) use the
+    configured vendor identification: only that one is server-owned. On a server configured with
+    `acme`, `acme/hsm-bound` is refused on edit, and `cosmian/hsm-bound` is an ordinary client
+    attribute that the server neither reads nor protects.
 
 KMIP 2.1 §4.60 reserves the vendor identifications `x` and `y` for KMIP 1.x custom attributes. The
 KMS stores the custom attributes of KMIP 1.4 requests (`x-` and `y-` names) under the vendor
@@ -91,7 +96,7 @@ Columns:
 
 | Attribute name | Value | Set by | Stored on the object | Client may set | Build | Why a vendor attribute | Details |
 |---|---|---|---|---|---|---|---|
-| `hsm-bound` | Boolean `true` | server, on NIST800-108-C Derive Key; kept as sent on Create, Import and Register | yes | only at Create, Import and Register; Set, Add, Modify and Delete Attribute are refused | all | The server must stamp it and refuse client rewrites. | [HSM key derivation and distribution](../hsm_support/hsm_key_derivation_distribution.md) |
+| `hsm-bound` | Boolean `true` | server, on NIST800-108-C Derive Key; kept as sent on Create, Create Key Pair, Derive Key, Certify, Import and Register | yes | only at Create, Create Key Pair, Derive Key, Certify, Import and Register; Set, Add, Modify and Delete Attribute are refused | all | The server must stamp it and refuse client rewrites. | [HSM key derivation and distribution](../hsm_support/hsm_key_derivation_distribution.md) |
 | `derivation-counter` | LongInteger | same as `hsm-bound` | yes | same as `hsm-bound` | all | The server must stamp it and refuse client rewrites. | same |
 | `derivation-label` | ByteString, at most 64 bytes, no `0x00` byte | same as `hsm-bound` | yes | same as `hsm-bound` | all | The server must stamp it and refuse client rewrites. | same |
 
@@ -123,7 +128,7 @@ identification `cosmian`.
 
 ## How operations treat vendor attributes
 
-- **Create, Create Key Pair, Derive Key, Import, Register** refuse server-owned vendor attributes
+- **Create, Create Key Pair, Derive Key, Certify, Import, Register** refuse server-owned vendor attributes
   with the error `the custom attribute <vendor>/<name> is server-owned and cannot be set by a client`.
   `hsm-bound`, `derivation-counter` and `derivation-label` are the exception: they are accepted and
   stored as sent, so that distribution artifacts can be imported.

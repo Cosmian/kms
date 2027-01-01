@@ -1,0 +1,24 @@
+# Test KMS server — plain HTTP, dedicated to the non-default vendor identification vector
+# (test_vectors/negative/security/hsm_markers_server_vendor_id). `vendor_identification` is
+# server-wide: the server stamps and reads its own vendor attributes under it, so this vector gets
+# its own server. Ports and storage paths are overridden by the test runner.
+
+default_username = "tech@cosmian.com"
+vendor_identification = "acme"
+
+[http]
+insecure_allow_unauthenticated = true
+port = 9998
+hostname = "0.0.0.0"
+
+[db]
+database_type = "sqlite"
+sqlite_path = "/tmp/kms_test_vendor_identification"
+clear_database = true
+
+[workspace]
+root_data_path = "/tmp/kms_test_workspace_vendor_identification"
+tmp_path = "/tmp"
+
+[ui_config]
+ui_index_html_folder = "ui/dist"
