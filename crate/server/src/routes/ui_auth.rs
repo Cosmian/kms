@@ -21,7 +21,7 @@ use crate::{
     middlewares::{
         AUTH_VERIFIER_SESSION_COOKIE, AuthMethod, AuthenticatedUser, JwtConfig, JwtTokenHeaders,
         LoginAsLimiter, UiSession, UiSessionCookie, UserId,
-        authenticate_auth_verifier_session_cookie, hardened_client_builder,
+        authenticate_auth_verifier_session_cookie, hardened_client_builder, realm_user_id,
         reject_reserved_service_identity, request_cookie, validate_jwt_svid,
     },
     result::KResult,
@@ -610,9 +610,20 @@ pub(crate) async fn login_as(
                 }
             };
             // `verify_auth_verifier_jwt` rejected an empty or reserved subject.
+            let user_id = match realm_user_id(
+                UserId::from(claims.sub),
+                claims.domain.as_deref(),
+                configured_realms,
+            ) {
+                Ok(user_id) => user_id,
+                Err(error) => {
+                    return HttpResponse::Unauthorized()
+                        .json(serde_json::json!({ "error": error.to_string() }));
+                }
+            };
             let Some(set_cookie) = login_cookie_with_claims(
                 &session_cookie,
-                UserId::from(claims.sub),
+                user_id,
                 claims.roles,
                 claims.domain,
             ) else {
@@ -704,11 +715,16 @@ async fn auth_verifier_session_user(
     let realm = auth_verifier_runtime.config.saml_session_realm()?;
     let auth_verifier = auth_verifier_runtime.auth_verifier.as_ref()?;
     let cookie = request_cookie(req.headers(), AUTH_VERIFIER_SESSION_COOKIE)?;
-    authenticate_auth_verifier_session_cookie(auth_verifier, cookie, realm)
-        .await
-        .inspect_err(|e| debug!("Auth Verifier session cookie rejected: {e}"))
-        .ok()
-        .map(|authenticated| authenticated.username)
+    authenticate_auth_verifier_session_cookie(
+        auth_verifier,
+        cookie,
+        realm,
+        auth_verifier_runtime.config.realms(),
+    )
+    .await
+    .inspect_err(|e| debug!("Auth Verifier session cookie rejected: {e}"))
+    .ok()
+    .map(|authenticated| authenticated.username)
 }
 
 /// Start SAML single sign-on through the Auth Verifier server.
@@ -891,6 +907,11 @@ fn expired_auth_verifier_session_cookie() -> String {
 }
 
 /// Invalid or ambiguous authorization claims never contribute privileges.
+///
+/// The bearer-token parsers (`UserClaim`, `AuthVerifierClaims`) are stricter on malformed
+/// claims: a type error or both `as_rid` and `as_domain` reject the whole token. Here the UI
+/// login still succeeds, with no roles and no domain. Both fail closed:
+/// `authorization_claims_fail_closed_on_every_path` checks this.
 fn oidc_authorization_claims(claims: &Value) -> (Vec<String>, Option<String>) {
     let roles = match claims.get("roles") {
         None => Vec::new(),
@@ -2060,6 +2081,50 @@ mod tests {
             oidc_authorization_claims(&serde_json::json!({"as_rid": "realm"})),
             (Vec::new(), Some("realm".to_owned()))
         );
+    }
+
+    /// REF-S2-01: the three parsers of the `roles` / `as_rid` authorization claims (UI OIDC
+    /// login, OIDC/JWT bearer `UserClaim`, Auth Verifier `AuthVerifierClaims`) each fail
+    /// closed on a malformed or ambiguous claim set: the UI login keeps no privilege, a bearer
+    /// token is rejected. A parser made lenient (a single role string accepted, a non-string
+    /// role skipped, one of two domain claims picked) would grant a privilege here.
+    #[actix_web::test]
+    async fn authorization_claims_fail_closed_on_every_path() {
+        use super::oidc_authorization_claims;
+        use crate::middlewares::{UserClaim, auth_verifier_test_helpers::AuthVerifierClaims};
+
+        for claims in [
+            serde_json::json!({"sub": "alice", "roles": "SuperAdmin"}),
+            serde_json::json!({"sub": "alice", "roles": ["SuperAdmin", 42]}),
+            serde_json::json!({"sub": "alice", "roles": [{"name": "SuperAdmin"}]}),
+            serde_json::json!({"sub": "alice", "roles": ["SuperAdmin"], "as_rid": 42}),
+            serde_json::json!({"sub": "alice", "roles": ["SuperAdmin"], "as_rid": ["acme"]}),
+            serde_json::json!({"sub": "alice", "roles": ["User"], "as_rid": "a", "as_domain": "b"}),
+            serde_json::json!({"sub": "alice", "roles": ["User"], "as_rid": "a", "as_domain": "a"}),
+        ] {
+            assert_eq!(
+                oidc_authorization_claims(&claims),
+                (Vec::new(), None),
+                "UI OIDC: {claims}"
+            );
+            assert!(
+                serde_json::from_value::<UserClaim>(claims.clone()).is_err(),
+                "JWT bearer: {claims}"
+            );
+            assert!(
+                serde_json::from_value::<AuthVerifierClaims>(claims.clone()).is_err(),
+                "Auth Verifier: {claims}"
+            );
+        }
+
+        // A well-formed claim set grants the same roles and domain on every path.
+        let claims = serde_json::json!({"sub": "alice", "roles": ["User"], "as_domain": "acme"});
+        let expected = (vec!["User".to_owned()], Some("acme".to_owned()));
+        assert_eq!(oidc_authorization_claims(&claims), expected);
+        let user = serde_json::from_value::<UserClaim>(claims.clone()).expect("JWT claims");
+        assert_eq!((user.roles.unwrap_or_default(), user.domain), expected);
+        let user = serde_json::from_value::<AuthVerifierClaims>(claims).expect("AV claims");
+        assert_eq!((user.roles, user.domain), expected);
     }
 
     /// F-046 / F-014: the `id_token` must carry `iss`, `aud` and `sub`, and a verified email

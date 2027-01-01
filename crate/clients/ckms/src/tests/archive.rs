@@ -160,8 +160,7 @@ async fn test_archive_by_non_owner_is_denied() -> CosmianResult<()> {
     for action in ["archive", "recover"] {
         let stderr = run_ckms_expect_error(&user_conf, &[action, "-i", &key_id])?;
         assert!(
-            stderr.contains("Access denied")
-                && stderr.contains("only the owner or a Crypto Officer"),
+            stderr.contains("Access denied") && stderr.contains("may not"),
             "{action}: {stderr}"
         );
     }

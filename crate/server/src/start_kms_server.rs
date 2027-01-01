@@ -2365,6 +2365,8 @@ pub(crate) fn check_startup_params(params: &ServerParams) -> KResult<()> {
     }
     if let Some(cfg) = &params.auth_verifier_config {
         cfg.validate_realm().map_err(KmsError::ServerError)?;
+        cfg.validate_realms_with_opa(params.opa_params.is_some())
+            .map_err(KmsError::ServerError)?;
         require_https_or_loopback(
             cfg.auth_verifier_url.as_deref().unwrap_or_default(),
             "auth_verifier_url",
@@ -3438,6 +3440,33 @@ mod tests {
         let params = ServerParams::try_from(config).unwrap();
         let error = check_startup_params(&params).unwrap_err().to_string();
         assert!(error.contains("admin realm"), "unexpected error: {error}");
+    }
+
+    /// TM-S2-02: with OPA active, the Auth Verifier must list its accepted realms, before the
+    /// database is opened; once listed, or without OPA, the configuration starts.
+    #[test]
+    fn check_startup_params_requires_auth_verifier_realms_with_opa() {
+        let config = |opa: bool, realm: Option<&str>| {
+            let mut config = https_clap_config();
+            config.tls = crate::config::TlsConfig::default();
+            config.google_cse_config.disable_tokens_validation = false;
+            config.auth_verifier.auth_verifier_url = Some("https://127.0.0.1:9".to_owned());
+            config.auth_verifier.auth_verifier_realm = realm.map(|realm| vec![realm.to_owned()]);
+            if opa {
+                config.opa.opa_url = Some("http://127.0.0.1:8181".to_owned());
+                config.opa.opa_mode = "enforcing".to_owned();
+            }
+            ServerParams::try_from(config).unwrap()
+        };
+        let error = check_startup_params(&config(true, None))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("auth_verifier_realm"),
+            "unexpected error: {error}"
+        );
+        check_startup_params(&config(true, Some("kms"))).unwrap();
+        check_startup_params(&config(false, None)).unwrap();
     }
 
     /// Every response carries HSTS, `Referrer-Policy` and `nosniff`; the UI (index page and static

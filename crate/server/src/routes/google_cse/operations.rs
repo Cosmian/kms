@@ -417,8 +417,9 @@ pub async fn unwrap(
     .await?;
 
     debug!("unwrap key");
+    // AES-GCM only: a KMS <= 4.18 DEK is not bound to `resource_name` (cse_wrapped_dek_decrypt)
     let data =
-        cse_wrapped_dek_decrypt(&request.wrapped_key, &user, resource_name.as_deref(), kms).await?;
+        cse_wrapped_key_decrypt(&request.wrapped_key, &user, resource_name.as_deref(), kms).await?;
     debug!("exiting with success");
     Ok(UnwrapResponse {
         key: general_purpose::STANDARD.encode(data),
@@ -1253,7 +1254,8 @@ where
 }
 /// Decrypts a base64 wrapped key with the `google_cse` key, in the AES-256-GCM format written
 /// by [`cse_key_encrypt`] (`nonce ‖ ciphertext ‖ tag`), authenticating `resource_name` as
-/// additional data. No other format is accepted: the private-key endpoints use it directly,
+/// additional data. No other format is accepted: `unwrap` uses it directly, because a
+/// KMS <= 4.18 DEK is not bound to `resource_name`, and so do the private-key endpoints,
 /// because the private keys KMS <= 4.18 wrapped hold TTLV, not the DER they parse.
 ///
 /// # Errors
@@ -1272,15 +1274,17 @@ async fn cse_wrapped_key_decrypt(
 }
 
 /// Decrypts a base64 wrapped Data Encryption Key (DEK) with the `google_cse` key, for the
-/// `unwrap`, `privilegedunwrap`, `digest` and `rewrap` endpoints.
+/// `privilegedunwrap`, `digest` and `rewrap` endpoints.
 ///
 /// AES-256-GCM bound to `resource_name` is tried first (see [`cse_wrapped_key_decrypt`]). When
 /// it fails with `Cryptographic_Failure` and the wrapped key length is a multiple of 8, the
 /// wrapped key is unwrapped as KMS <= 4.18 wrote it: RFC 5649 AES key wrap with padding under
 /// the same key, through KMIP `Decrypt` so the key never leaves the KMS (HSM keys included).
-/// RFC 5649 has no additional data, so such a legacy DEK is not bound to `resource_name`:
-/// any caller allowed to unwrap a DEK gets it. Nothing writes this format any more, and
-/// `rewrap` re-wraps a legacy DEK as AES-256-GCM bound to its `resource_name`.
+/// RFC 5649 has no additional data, so such a legacy DEK is not bound to `resource_name`.
+/// Hence only these endpoints accept it: `privilegedunwrap` already skips the document access
+/// control, `digest` (Verifier role) returns a keyed hash, not the DEK, and `rewrap` (Migrator
+/// role) re-wraps a legacy DEK as AES-256-GCM bound to its `resource_name`. `unwrap` does not.
+/// Nothing writes this format any more.
 ///
 /// # Errors
 /// As [`cse_wrapped_key_decrypt`]; when the legacy unwrap also fails, the AES-GCM

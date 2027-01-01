@@ -730,4 +730,101 @@ mod tests {
         }
         Ok(())
     }
+
+    /// The single-operation path ([`dispatch`]), the Request Message path and the Query
+    /// Operations list name the same KMIP operations, so an operation wired in one routing table
+    /// only cannot behave differently between a bare TTLV request and a batched one. PKCS11 is
+    /// routed on both paths but only advertised with an HSM (none here).
+    #[tokio::test]
+    async fn bare_and_batched_paths_route_the_same_operations() -> KResult<()> {
+        use cosmian_kms_server_database::reexport::cosmian_kmip::{
+            kmip_0::kmip_messages::{RequestMessageHeader, ResponseMessageBatchItemVersioned},
+            kmip_2_1::{kmip_operations::Query, kmip_types::QueryFunction},
+            ttlv::KmipEnumerationVariant,
+        };
+        use strum::IntoEnumIterator;
+
+        use super::super::message::{decode_request_message, process_message};
+
+        let kms = test_kms().await?;
+        let user = UserId::from("routing-parity@example.com");
+        let not_supported = |error: &KmsError| {
+            matches!(
+                error,
+                KmsError::RouteNotFound(_)
+                    | KmsError::Kmip21Error(ErrorReason::Operation_Not_Supported, _)
+            )
+        };
+        let empty = |tag: String| TTLV {
+            tag: tag.into(),
+            value: TTLValue::Structure(vec![]),
+        };
+        let advertised = kms
+            .query(Query {
+                query_function: Some(vec![QueryFunction::QueryOperations]),
+                ..Query::default()
+            })
+            .await?
+            .operation
+            .unwrap_or_default();
+        let mut header = to_ttlv(&RequestMessageHeader {
+            batch_count: 1,
+            ..Default::default()
+        })?;
+        header.tag = "RequestHeader".into();
+
+        let mut mismatches = Vec::new();
+        for operation in OperationEnumeration::iter() {
+            // An empty payload: a routed operation fails on its fields, an unrouted one first.
+            let bare = Box::pin(dispatch(&kms, empty(operation.to_string()), &user))
+                .await
+                .err()
+                .is_none_or(|e| !not_supported(&e));
+            let message = TTLV {
+                tag: "RequestMessage".into(),
+                value: TTLValue::Structure(vec![
+                    header.clone(),
+                    TTLV {
+                        tag: "BatchItem".into(),
+                        value: TTLValue::Structure(vec![
+                            TTLV {
+                                tag: "Operation".into(),
+                                value: TTLValue::Enumeration(KmipEnumerationVariant {
+                                    value: u32::from(operation),
+                                    name: operation.to_string().into(),
+                                }),
+                            },
+                            empty("RequestPayload".to_owned()),
+                        ]),
+                    },
+                ]),
+            };
+            // A payload the operation's decoder refuses fails the whole message: it is routed.
+            let batched = match decode_request_message(&message) {
+                Err(_) => true,
+                Ok(decoded) => match Box::pin(process_message(&kms, decoded, &user)).await {
+                    Err(e) => !not_supported(&e),
+                    Ok(response) => !response.batch_item.iter().any(|item| {
+                        matches!(
+                            item,
+                            ResponseMessageBatchItemVersioned::V21(item)
+                                if item.result_reason == Some(ErrorReason::Operation_Not_Supported)
+                        )
+                    }),
+                },
+            };
+            let listed = advertised.contains(&operation);
+            if bare != batched || listed != (bare && operation != OperationEnumeration::PKCS11) {
+                mismatches.push(format!(
+                    "{operation}: bare {bare}, batched {batched}, advertised {listed}"
+                ));
+            }
+        }
+        if !mismatches.is_empty() {
+            return Err(KmsError::Default(format!(
+                "routing tables disagree: {mismatches:?}"
+            )));
+        }
+        Ok(())
+    }
 }

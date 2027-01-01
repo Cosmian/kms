@@ -6,8 +6,10 @@
 //! the cryptographic operations are unaffected.
 //!
 //! Authorization: the object owner or an active Crypto Officer (§6.1.42: special
-//! authorization SHOULD be enforced). A per-object grant is not enough. HSM objects have no
-//! attribute store and are refused with `Feature_Not_Supported`.
+//! authorization SHOULD be enforced). A per-object grant is not enough. When OPA is active, the
+//! OPA policy decides instead, as for the attribute changed: `set_attribute` for Archive,
+//! `delete_attribute` for Recover. HSM objects have no attribute store and are refused with
+//! `Feature_Not_Supported`.
 
 use cosmian_kms_server_database::reexport::{
     cosmian_kmip::{
@@ -24,8 +26,11 @@ use cosmian_kms_server_database::reexport::{
 
 use crate::{
     core::{
-        KMS, operations::rekey::reject_hsm_uid,
-        retrieve_object_utils::retrieve_object_for_operation, uid_utils::from_request,
+        KMS,
+        opa::OpaMode,
+        operations::rekey::reject_hsm_uid,
+        retrieve_object_utils::{retrieve_object_for_operation, user_has_permission},
+        uid_utils::from_request,
     },
     error::KmsError,
     middlewares::UserId,
@@ -33,12 +38,13 @@ use crate::{
 };
 
 /// Retrieves the object of an Archive or Recover request, after checking that `user` owns it
-/// or is an active Crypto Officer.
+/// or is an active Crypto Officer, or, when OPA is active, that the policy allows `operation`.
 async fn owned_object(
     kms: &KMS,
     unique_identifier: Option<&UniqueIdentifier>,
     user: &UserId,
     op_name: &str,
+    operation: KmipOperation,
 ) -> KResult<std::sync::Arc<ObjectWithMetadata>> {
     let handle = from_request(unique_identifier, op_name)?;
     reject_hsm_uid(handle, op_name)?;
@@ -56,9 +62,19 @@ async fn owned_object(
             owm.id()
         )));
     }
-    if owm.owner() != user.as_str() && !kms.is_crypto_officer(user).await? {
+    let authorized = if kms.opa_mode() == OpaMode::Disabled {
+        // a Crypto Officer goes through the audited ownership bypass
+        owm.owner() == user.as_str()
+            || (kms.is_crypto_officer(user).await?
+                && kms
+                    .user_can_perform_operation(&owm, user, &operation)
+                    .await?)
+    } else {
+        user_has_permission(user, Some(&owm), &operation, kms).await?
+    };
+    if !authorized {
         return Err(KmsError::Unauthorized(format!(
-            "{op_name}: only the owner or a Crypto Officer may {op_name} object {}",
+            "{op_name}: user {user} may not {op_name} object {}",
             owm.id()
         )));
     }
@@ -72,7 +88,14 @@ pub(crate) async fn archive(
     request: Archive,
     user: &UserId,
 ) -> KResult<ArchiveResponse> {
-    let owm = owned_object(kms, request.unique_identifier.as_ref(), user, "Archive").await?;
+    let owm = owned_object(
+        kms,
+        request.unique_identifier.as_ref(),
+        user,
+        "Archive",
+        KmipOperation::SetAttribute,
+    )
+    .await?;
     let now = time_normalize()?;
     kms.update_attributes_versioned(&owm, user, "Archive", |current, target| {
         if current.attributes().archive_date.is_some() {
@@ -98,7 +121,14 @@ pub(crate) async fn recover(
     request: Recover,
     user: &UserId,
 ) -> KResult<RecoverResponse> {
-    let owm = owned_object(kms, request.unique_identifier.as_ref(), user, "Recover").await?;
+    let owm = owned_object(
+        kms,
+        request.unique_identifier.as_ref(),
+        user,
+        "Recover",
+        KmipOperation::DeleteAttribute,
+    )
+    .await?;
     if owm.attributes().archive_date.is_some() {
         let now = time_normalize()?;
         kms.update_attributes_versioned(&owm, user, "Recover", |_, target| {
@@ -135,7 +165,7 @@ mod tests {
         error::KmsError,
         middlewares::UserId,
         result::KResult,
-        tests::test_utils::{https_clap_config, test_kms, test_kms_with_config},
+        tests::test_utils::{https_clap_config, opa_stub, test_kms, test_kms_with_config},
     };
 
     async fn create_key(kms: &KMS, user: &UserId) -> KResult<UniqueIdentifier> {
@@ -547,6 +577,36 @@ mod tests {
         let uid = create_key(&kms, &owner).await?;
         archive(&kms, archive_req(&uid), &officer).await?;
         recover(&kms, recover_req(&uid), &officer).await?;
+        Ok(())
+    }
+
+    /// With OPA active, the policy decides Archive (`set_attribute`) and Recover
+    /// (`delete_attribute`): ownership does not bypass a denial, and an allow is enough.
+    #[tokio::test]
+    async fn opa_decides_archive_and_recover() -> KResult<()> {
+        let mut config = https_clap_config();
+        config.opa.opa_url =
+            Some(opa_stub(|op| matches!(op, "create" | "get_attributes" | "set_attribute")).await?);
+        config.opa.opa_mode = "exclusive".to_owned();
+        let kms = test_kms_with_config(config).await?;
+        let owner = UserId::from("archive_opa_owner@example.com");
+        let stranger = UserId::from("archive_opa_stranger@example.com");
+        let uid = create_key(&kms, &owner).await?;
+
+        // the policy allows set_attribute to anyone: a non-owner without grant may archive
+        archive(&kms, archive_req(&uid), &stranger).await?;
+        // it denies delete_attribute, even to the owner
+        let result = recover(&kms, recover_req(&uid), &owner).await;
+        assert!(
+            matches!(result, Err(KmsError::Unauthorized(_))),
+            "{result:?}"
+        );
+        let stored = kms
+            .database
+            .retrieve_object(&uid.to_string())
+            .await?
+            .expect("key");
+        assert!(stored.attributes().archive_date.is_some());
         Ok(())
     }
 }

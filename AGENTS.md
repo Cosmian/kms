@@ -345,7 +345,7 @@ Run **`/kms-sync-rules`** (or `mise run dev:sync-rules`): it maps the diff throu
 ### 5. Update SECURITY.md on security-related changes (when applicable)
 
 Update SECURITY.md **only when the security change fixes a vulnerability that was already
-shipped in a tagged KMS release (vX.Y.Z)**. The key question is: _were real users exposed?_
+shipped in a tagged KMS release (tag `X.Y.Z` or `cosmian-kms-X.Y.Z`)**. The key question is: _were real users exposed?_
 
 - **Released code → update SECURITY.md**: the `Affected` range references real version tags
   (e.g., `from 5.0.0 before 5.23.0`). Add a `COSMIAN-<year>-NNN` entry with severity,

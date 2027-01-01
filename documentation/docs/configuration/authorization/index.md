@@ -62,7 +62,10 @@ unrestricted access:
 
 The names are the `operation` values the KMS sends. Several KMIP operations share one:
 `CreateKeyPair` is `create`, `Register` is `import`, `ReKeyKeyPair` is `rekey` and `MACVerify` is
-`mac`. The `Auditor` role has no `get`: `get` returns the key material, which an auditor does not
+`mac`. `Archive` is `set_attribute` and `Recover` is `delete_attribute`; `GetUsageAllocation` is
+the operation the key protects data with (`encrypt` or `mac` for a symmetric key, either one is
+enough; `sign` for a private key; `encrypt` for a public key). The `Auditor` role has no `get`:
+`get` returns the key material, which an auditor does not
 need to inspect the state of the keys (`get_attributes` does); it has no `mac` either, since `mac`
 also computes tags with the key. In the reference policy, unsupported
 operations are denied by default for role-based access, and each role is limited to its listed
@@ -144,8 +147,9 @@ For every dispatchable KMIP operation (in Modes 2 and 3), the KMS sends:
 
 Response: `{"result": true}`. Any error or non-`true` value → `false` (fail-closed).
 
-The `roles` and `as_rid` claims are read from Authentication Verifier tokens (`[auth_verifier]`)
-and, for a third-party identity provider configured with `jwt_auth_provider`, only when its
+The `roles` and `as_rid` claims are read from Authentication Verifier tokens (`[auth_verifier]`,
+which must then list its accepted realms in `auth_verifier_realm`: the server refuses to start
+with OPA and without it) and, for a third-party identity provider configured with `jwt_auth_provider`, only when its
 issuer URI is listed in `jwt_trust_authorization_claims` (`--jwt-trust-authorization-claims`,
 `KMS_JWT_TRUST_AUTHORIZATION_CLAIMS`). The other providers still authenticate their users, with
 no roles and no domain: list only an identity provider whose administrators alone can set these

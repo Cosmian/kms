@@ -291,5 +291,7 @@ database_url = "redis://0.0.0.0:6379"
 # [opa]
 # OPA sidecar base URL; requires opa_mode = "exclusive" or "enforcing".
 ## opa_url = "http://localhost:8181"
+# Accept a cleartext http:// opa_url to a non-loopback host (trusted private network only).
+## opa_allow_cleartext_http = false
 # "disabled" (default), "exclusive" (OPA only) or "enforcing" (OPA authoritative).
 ## opa_mode = "disabled"

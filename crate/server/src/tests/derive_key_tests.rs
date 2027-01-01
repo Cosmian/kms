@@ -2156,12 +2156,29 @@ async fn import_derivation_base(
     key: &[u8],
     algorithm: CryptographicAlgorithm,
 ) -> KResult<UniqueIdentifier> {
+    import_derivation_base_with_usage(
+        kms,
+        owner,
+        key,
+        algorithm,
+        CryptographicUsageMask::DeriveKey,
+    )
+    .await
+}
+
+async fn import_derivation_base_with_usage(
+    kms: &KMS,
+    owner: &UserId,
+    key: &[u8],
+    algorithm: CryptographicAlgorithm,
+    usage: CryptographicUsageMask,
+) -> KResult<UniqueIdentifier> {
     let object = create_symmetric_key_kmip_object(
         VENDOR_ID_COSMIAN,
         key,
         &Attributes {
             cryptographic_algorithm: Some(algorithm),
-            cryptographic_usage_mask: Some(CryptographicUsageMask::DeriveKey),
+            cryptographic_usage_mask: Some(usage),
             ..Attributes::default()
         },
     )?;
@@ -2745,7 +2762,14 @@ async fn test_derive_key_encrypt() -> KResult<()> {
     let key = hex::decode("f30f9724b3b940bd5f53a40a2b27bd6991d56ab7bb16f0f08867310eb6a4631a")
         .expect("hex");
     let data = hex::decode("d79792e045842a314cd782018de1571f").expect("hex");
-    let base = import_derivation_base(&kms, &owner, &key, CryptographicAlgorithm::AES).await?;
+    let base = import_derivation_base_with_usage(
+        &kms,
+        &owner,
+        &key,
+        CryptographicAlgorithm::AES,
+        ENCRYPT_BASE,
+    )
+    .await?;
     let parameters =
         |mode: Option<BlockCipherMode>, iv: Option<Vec<u8>>, data: &[u8]| DerivationParameters {
             cryptographic_parameters: Some(CryptographicParameters {
@@ -2865,8 +2889,14 @@ async fn test_derive_key_encrypt() -> KResult<()> {
         ErrorReason::Invalid_Field,
     );
     // AES on a key of another algorithm is refused.
-    let hmac_base =
-        import_derivation_base(&kms, &owner, &key, CryptographicAlgorithm::HMACSHA256).await?;
+    let hmac_base = import_derivation_base_with_usage(
+        &kms,
+        &owner,
+        &key,
+        CryptographicAlgorithm::HMACSHA256,
+        ENCRYPT_BASE,
+    )
+    .await?;
     assert_reason(
         kms.derive_key(
             derive_aes(
@@ -2891,6 +2921,91 @@ async fn test_derive_key_encrypt() -> KResult<()> {
     )
     .await
     .expect_err("256 bits from a 16-byte encryption");
+    Ok(())
+}
+
+/// The usage of an `ENCRYPT` base key: `ENCRYPT` is an encryption under it.
+#[cfg(feature = "non-fips")]
+const ENCRYPT_BASE: CryptographicUsageMask =
+    CryptographicUsageMask::DeriveKey.union(CryptographicUsageMask::Encrypt);
+
+/// `ENCRYPT` returns the encryption of caller-chosen data under the base key, so it needs the
+/// Encrypt permission and the Encrypt usage on top of Derive Key; the other methods do not.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_derive_key_encrypt_needs_encrypt_permission_and_usage() -> KResult<()> {
+    let kms = test_kms().await?;
+    let owner = UserId::from("encrypt_authz_owner");
+    let grantee = UserId::from("encrypt_authz_grantee");
+    let ecb = || DerivationParameters {
+        cryptographic_parameters: Some(CryptographicParameters {
+            block_cipher_mode: Some(BlockCipherMode::ECB),
+            ..CryptographicParameters::default()
+        }),
+        derivation_data: Some(vec![0x42; 16].into()),
+        ..DerivationParameters::default()
+    };
+    let encrypt = |base: &UniqueIdentifier| derive_aes(base, DerivationMethod::ENCRYPT, ecb(), 128);
+    let grant = |base: &UniqueIdentifier, operation: KmipOperation| Access {
+        unique_identifier: Some(base.clone()),
+        user_id: grantee.to_string(),
+        operation_types: vec![operation],
+    };
+    let import = |usage| {
+        import_derivation_base_with_usage(
+            &kms,
+            &owner,
+            &[0x5a; 32],
+            CryptographicAlgorithm::AES,
+            usage,
+        )
+    };
+
+    let base = import(ENCRYPT_BASE | CryptographicUsageMask::Decrypt).await?;
+    derived_bytes(&kms, &owner, encrypt(&base)).await?;
+    kms.grant_access(&grant(&base, KmipOperation::DeriveKey), &owner)
+        .await?;
+    // Regression: a Derive Key grant alone gave the encryption of chosen data under the key.
+    let refused = kms.derive_key(encrypt(&base), &grantee).await;
+    if !matches!(refused, Err(KmsError::Unauthorized(_))) {
+        return Err(KmsError::Default(format!(
+            "expected Unauthorized, got {refused:?}"
+        )));
+    }
+    // The other methods keep needing the Derive Key grant only.
+    derived_bytes(
+        &kms,
+        &grantee,
+        derive_aes(
+            &base,
+            DerivationMethod::HMAC,
+            data_parameters(b"label"),
+            128,
+        ),
+    )
+    .await?;
+    kms.grant_access(&grant(&base, KmipOperation::Encrypt), &owner)
+        .await?;
+    derived_bytes(&kms, &grantee, encrypt(&base)).await?;
+
+    // Without the Encrypt usage, ENCRYPT is refused even to the owner and to an Encrypt grantee.
+    for usage in [
+        CryptographicUsageMask::DeriveKey,
+        CryptographicUsageMask::DeriveKey | CryptographicUsageMask::Decrypt,
+    ] {
+        let base = import(usage).await?;
+        assert_reason(
+            kms.derive_key(encrypt(&base), &owner).await,
+            ErrorReason::Incompatible_Cryptographic_Usage_Mask,
+        );
+        for operation in [KmipOperation::DeriveKey, KmipOperation::Encrypt] {
+            kms.grant_access(&grant(&base, operation), &owner).await?;
+        }
+        assert_reason(
+            kms.derive_key(encrypt(&base), &grantee).await,
+            ErrorReason::Incompatible_Cryptographic_Usage_Mask,
+        );
+    }
     Ok(())
 }
 

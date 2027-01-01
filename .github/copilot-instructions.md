@@ -165,7 +165,7 @@ When a prompt matches a trigger below, read `.github/skills/<skill>/SKILL.md` an
 | `/ci-fix` | `\b(fix\|repair)\s+(the\s+)?ci\b` |
 | `/ci-fix` | `\bnightly\b.*\b(ci\|builds?\|runs?\|failures?)\b` |
 | `/ship-branch` | `\b(ship\s+(this\|the\s+branch\|my\s+changes)\|(create\|make\|new)\s+(a\s+)?(git\s+)?branch\b.*\bcommit\b.*\bpush\b)` |
-| `/rebase-develop` | `\b(rebase\s+(on\s+\|onto\s+)?(origin/)?develop\|update\s+(the\s+\|my\s+)?branch\s+from\s+develop\|git\s+rebase\s+-i)` |
+| `/rebase-develop` | `\b(rebase\b(.*\b(on\|onto))?\s+(origin/)?develop\|(update\|bring)\s+(\w+\s+)?branch\b.*\b(from\|with)\s+(origin/)?develop\|behind\s+(origin/)?develop\|git\s+rebase\s+-i)` |
 | `/issue-workflow` | `github\.com/Cosmian/kms/issues/\d+` |
 | `/issue-workflow` | `\b(resolve\|fix\|implement)\s+(github\s+)?issue\s+#?\d+` |
 | `/kms-pr-description` | `\bpr\s+(description\|title)\b` |
@@ -183,7 +183,7 @@ When a prompt matches a trigger below, read `.github/skills/<skill>/SKILL.md` an
 | `/kms-db-compat` | `\b(database\|db\|schema)\s+(upgrade\|migration)\b` |
 | `/kms-db-compat` | `\b(multi[- ]region\|spock\|galera\|pgedge\|cluster mode\|replication set)\b` |
 | `/adr` | `\barchitectural decision record\b` |
-| `/ai-docs-audit` | `\b(prompt[- ]audit\|audit\s+(the\s+)?(ai\s+)?(instructions\|skills\|prompts\|skill files))\b` |
+| `/ai-docs-audit` | `\b(prompt[- ]audit\|(audit\|review)\s+(the\s+)?(agents\.md\|copilot[- ]instructions\|(ai\s+)?(instructions\|skills\|prompts\|skill files))\b(?!.*\bfor\s+(security\|kmip\|crypto\w*\|fips))\|(contradictions\|drift)\b.*\b(agents\.md\|skills?\|instructions))` |
 
 ## Credit-Saving Strategies
 

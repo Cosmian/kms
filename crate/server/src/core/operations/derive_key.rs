@@ -292,6 +292,24 @@ async fn derive_key_symmetric(
             "DeriveKey: base object does not have DeriveKey usage mask".to_owned()
         ));
     }
+    // ENCRYPT returns the encryption of caller-chosen data under the base key: on top of Derive
+    // Key it needs what an Encrypt with that key needs, the Encrypt permission and usage.
+    if request.derivation_method == DerivationMethod::ENCRYPT {
+        if !user_has_permission(user, Some(&base_key_owm), &KmipOperation::Encrypt, kms).await? {
+            kms_bail!(KmsError::Unauthorized(format!(
+                "DeriveKey: ENCRYPT needs the Encrypt permission on {base_key_handle}"
+            )));
+        }
+        if !base_key_owm
+            .attributes()
+            .is_usage_authorized_for(CryptographicUsageMask::Encrypt)?
+        {
+            kms_bail!(KmsError::Kmip21Error(
+                ErrorReason::Incompatible_Cryptographic_Usage_Mask,
+                "DeriveKey: ENCRYPT needs a base object with the Encrypt usage mask".to_owned()
+            ));
+        }
+    }
 
     // Extract the key material from the base object (supports both SymmetricKey and SecretData)
     let base_key_bytes = match base_key_owm.object() {

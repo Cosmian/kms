@@ -22,6 +22,8 @@
 # - `dependabot = true`: also runs on Dependabot PRs, which keep only these units.
 # Tags, schedule and workflow_dispatch ignore the diff and run every unit whose events list them.
 
+# test_vectors/ and test_configs/ stay in `full` on purpose (coverage over CI minutes): their readers span most units
+# (test_kms_server build.rs, server tests, db population scripts, Windows HSM/EKM legs), so a per-unit map would miss one.
 full = '''
   ^\.mise/lib/(common|nix_helpers|kms_build|kms_server|test_slots)\.sh$
 | ^\.mise/scripts/common\.sh$

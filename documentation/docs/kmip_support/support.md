@@ -160,7 +160,8 @@ The following table shows operation support across all KMIP versions.
   Pair requests only (Object Group defaults apply to the listed groups only; an empty Object
   Groups structure returns `Invalid Field`) and are re-checked against the algorithm policy.
   Query with Query Defaults Information returns them. They are held in memory only: lost on
-  restart and not shared between server instances.
+  restart and not shared between server instances (in a cluster, set them on every node: see
+  [State kept on each node](../installation/cluster_coordination.md#state-kept-on-each-node)).
 
 PKCS#11 needs an HSM and a configured Crypto Officer; Query lists it only when both are configured.
 

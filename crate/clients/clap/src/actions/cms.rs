@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::{Parser, Subcommand};
-use cosmian_kms_client::{KmsClient, read_bytes_from_file, write_bytes_to_file};
+use cosmian_kms_client::{
+    KmsClient, read_bytes_from_file, write_bytes_to_file, write_private_bytes_to_file,
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -217,7 +219,7 @@ impl OpenAction {
             "cms": URL_SAFE_NO_PAD.encode(read_bytes_from_file(&self.input_file)?),
         });
         let answer = post(kms_rest_client, "open", &body).await?;
-        write(&self.out, &decode_field(&answer, "data")?)?;
+        write_private_bytes_to_file(&decode_field(&answer, "data")?, &self.out)?;
         console::Stdout::new(&format!("Content saved to {}.", self.out.display())).write()
     }
 }

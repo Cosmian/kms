@@ -285,6 +285,56 @@ mod tests {
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
 
+    /// Security (SEC-S2-01): with several `auth_verifier_realm` entries, the same `sub` in
+    /// two realms is two KMS users. Users of the second and later realms are `sub#<realm>`,
+    /// whether they authenticate with a bearer token or the SAML session cookie; a `sub`
+    /// containing `#` is refused since it could spell such a name.
+    #[actix_web::test]
+    async fn users_of_secondary_realms_are_namespaced() {
+        let app = test::init_service(
+            App::new()
+                .wrap(AuthVerifier::new(
+                    Some(live_auth_verifier().await),
+                    Some(Arc::from("partner")),
+                    Arc::from(["kms".to_owned(), "partner".to_owned()]),
+                ))
+                .route("/", web::route().to(identity)),
+        )
+        .await;
+        let bearer = |sub: &str, realm: &str| {
+            test::TestRequest::get().insert_header((
+                header::AUTHORIZATION,
+                format!("Bearer {}", auth_verifier_token(sub, Some(realm))),
+            ))
+        };
+        for (request, expected) in [
+            (
+                bearer("alice", "kms"),
+                format!("{:?}:alice", AuthMethod::AuthVerifierJwt),
+            ),
+            (
+                bearer("alice", "partner"),
+                format!("{:?}:alice#partner", AuthMethod::AuthVerifierJwt),
+            ),
+            (
+                with_cookie(&auth_verifier_token("alice", Some("partner"))),
+                format!("{:?}:alice#partner", AuthMethod::AuthVerifierSession),
+            ),
+        ] {
+            let response = test::call_service(&app, request.to_request()).await;
+            assert_eq!(response.status(), StatusCode::OK, "{expected}");
+            let body = test::read_body(response).await;
+            assert_eq!(String::from_utf8_lossy(&body), expected);
+        }
+        for request in [
+            bearer("alice#partner", "kms"),
+            with_cookie(&auth_verifier_token("bob#kms", Some("partner"))),
+        ] {
+            let response = test::call_service(&app, request.to_request()).await;
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
+    }
+
     /// An explicit bearer token takes precedence over an ambient session cookie.
     #[actix_web::test]
     async fn bearer_token_takes_precedence_over_session_cookie() {

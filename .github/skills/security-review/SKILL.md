@@ -269,7 +269,7 @@ For every 🔴 CRITICAL and 🟠 HIGH finding, generate a concrete patch:
 
 Only for a 🔴 CRITICAL or 🟠 HIGH finding whose fix is already in the codebase **and** whose
 vulnerable code shipped in a tagged release (`git tag --contains <commit that introduced it>`
-lists a `vX.Y.Z` tag). A vulnerability that never shipped gets no entry (`AGENTS.md` §5 step 5).
+lists a KMS release tag: `X.Y.Z` or `cosmian-kms-X.Y.Z`; `ansible-v*` tags do not count). A vulnerability that never shipped gets no entry (`AGENTS.md` §5 step 5).
 Present the entry in the report for human review; do not edit `SECURITY.md` (see Output rules).
 Format:
 

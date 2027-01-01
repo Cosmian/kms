@@ -49,14 +49,27 @@ Up to version 4.18, the KMS wrapped Data Encryption Keys (DEKs) with RFC 5649 AE
 additional authenticated data. A 34-byte Google DEK gives a 48-byte wrapped key in the old format and a 62-byte one in
 the current format.
 
-`unwrap`, `privilegedunwrap`, `digest` and `rewrap` try AES-256-GCM first. When it fails and the wrapped key length is a
-multiple of 8, they unwrap it as RFC 5649 with the same `google_cse` key. When both fail, the error says
+`privilegedunwrap`, `digest` and `rewrap` try AES-256-GCM first. When it fails and the wrapped key length is a multiple
+of 8, they unwrap it as RFC 5649 with the same `google_cse` key. When both fail, the error says
 `it is not a KMS <= 4.18 RFC 5649 wrapped key either`. `wrap`, `privilegedwrap` and `rewrap` always write the
 AES-256-GCM format, so a migration (`rewrap`) upgrades these keys. `privatekeysign`, `privatekeydecrypt` and
 `privilegedprivatekeydecrypt` accept AES-256-GCM wrapped private keys only.
 
-A key in the old format is not bound to its `resource_name`: a user allowed to unwrap the DEK of one document can unwrap
-an old-format DEK copied from another document. Migrate the Drive content to re-wrap these keys.
+A key in the old format is not bound to its `resource_name`, so `unwrap`, which serves any reader or writer of a
+document, accepts AES-256-GCM wrapped keys only: otherwise a user allowed to open one document could unwrap an
+old-format DEK copied from another one. `privilegedunwrap` skips the document access control anyway, and `digest`
+(Verifier role) returns a keyed hash, not the DEK.
+
+Users cannot open a document with an old-format key (they could not since 4.19 either) until it is re-wrapped. To
+re-wrap these keys, run a Google key-service migration (see
+[Google's migration guide](https://support.google.com/a/answer/12850453#migrate)):
+
+- to another KACLS: this KMS is the original KACLS; whitelist the new KACLS in `google_cse_incoming_url_whitelist`, and
+  its `rewrap` calls this KMS's `privilegedunwrap`, which accepts old-format DEKs;
+- to the same KMS: Google calls `rewrap` with this KMS as the original KACLS; the DEK is unwrapped locally and
+  re-wrapped as AES-256-GCM bound to its `resource_name`.
+
+After the migration, `unwrap` opens these documents again.
 
 Each old-format unwrap logs `unwrapped a KMS <= 4.18 RFC 5649 wrapped key for resource_name "<name>"` at the `info`
 level. Use it to list the documents that still use old-format keys. A `rewrap` that still fails was not wrapped by the

@@ -54,14 +54,16 @@ jwt_trust_authorization_claims = ["https://keycloak.localhost:8443/realms/kms"]
 # `opa` is the Compose service name; patch it to http://127.0.0.1:8181 on a host.
 # The KMS has no OPA-specific authentication (no bearer token, no client
 # certificate) and trusts OPA's answers. Cleartext http:// is acceptable only on
-# the private Compose network or the host loopback. The server logs a SECURITY
-# warning for any host other than localhost or a loopback IP, so this Compose
-# service name triggers it: the warning is expected here because the traffic
-# never leaves the private network. Anywhere else, use an https:// proxy that
-# authenticates callers.
+# the private Compose network or the host loopback. The server refuses cleartext
+# http:// to any host other than localhost or a loopback IP unless
+# `opa_allow_cleartext_http` is set, and then logs a SECURITY warning: both are
+# expected here because the traffic never leaves the private network. Anywhere
+# else, use an https:// proxy that authenticates callers.
 [opa]
 opa_url  = "http://opa:8181"
 opa_mode = "exclusive"
+# Cleartext to a non-loopback host is refused without this opt-in.
+opa_allow_cleartext_http = true
 
 [db]
 database_type  = "sqlite"

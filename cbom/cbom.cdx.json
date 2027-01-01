@@ -3679,6 +3679,767 @@
           "value": "false"
         }
       ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-camellia-128-cbc",
+      "name": "Camellia-128-CBC",
+      "description": "KMIP Encrypt/Decrypt (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "block-cipher",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 0,
+          "mode": "cbc",
+          "parameterSetIdentifier": "128"
+        },
+        "oid": "1.2.392.200011.61.1.1.1.2"
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-camellia-192-cbc",
+      "name": "Camellia-192-CBC",
+      "description": "KMIP Encrypt/Decrypt (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "block-cipher",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "classicalSecurityLevel": 192,
+          "nistQuantumSecurityLevel": 0,
+          "mode": "cbc",
+          "parameterSetIdentifier": "192"
+        },
+        "oid": "1.2.392.200011.61.1.1.1.3"
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-camellia-256-cbc",
+      "name": "Camellia-256-CBC",
+      "description": "KMIP Encrypt/Decrypt (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "block-cipher",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 0,
+          "mode": "cbc",
+          "parameterSetIdentifier": "256"
+        },
+        "oid": "1.2.392.200011.61.1.1.1.4"
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-aria-128-cbc",
+      "name": "ARIA-128-CBC",
+      "description": "KMIP Encrypt/Decrypt (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "block-cipher",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 0,
+          "mode": "cbc",
+          "parameterSetIdentifier": "128"
+        },
+        "oid": "1.2.410.200046.1.1.2"
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-aria-192-cbc",
+      "name": "ARIA-192-CBC",
+      "description": "KMIP Encrypt/Decrypt (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "block-cipher",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "classicalSecurityLevel": 192,
+          "nistQuantumSecurityLevel": 0,
+          "mode": "cbc",
+          "parameterSetIdentifier": "192"
+        },
+        "oid": "1.2.410.200046.1.1.7"
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-aria-256-cbc",
+      "name": "ARIA-256-CBC",
+      "description": "KMIP Encrypt/Decrypt (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "block-cipher",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 0,
+          "mode": "cbc",
+          "parameterSetIdentifier": "256"
+        },
+        "oid": "1.2.410.200046.1.1.12"
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-aria-128-gcm",
+      "name": "ARIA-128-GCM",
+      "description": "KMIP Encrypt/Decrypt (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 0,
+          "mode": "gcm",
+          "parameterSetIdentifier": "128"
+        },
+        "oid": "1.2.410.200046.1.1.34"
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-aria-192-gcm",
+      "name": "ARIA-192-GCM",
+      "description": "KMIP Encrypt/Decrypt (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "classicalSecurityLevel": 192,
+          "nistQuantumSecurityLevel": 0,
+          "mode": "gcm",
+          "parameterSetIdentifier": "192"
+        },
+        "oid": "1.2.410.200046.1.1.35"
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-aria-256-gcm",
+      "name": "ARIA-256-GCM",
+      "description": "KMIP Encrypt/Decrypt (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "ae",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 0,
+          "mode": "gcm",
+          "parameterSetIdentifier": "256"
+        },
+        "oid": "1.2.410.200046.1.1.36"
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-sm4-cbc",
+      "name": "SM4-CBC",
+      "description": "KMIP Encrypt/Decrypt (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "block-cipher",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "encrypt",
+            "decrypt"
+          ],
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 0,
+          "mode": "cbc",
+          "parameterSetIdentifier": "128"
+        },
+        "oid": "1.2.156.10197.1.104.2"
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-ecdsa-brainpoolp256r1",
+      "name": "ECDSA-brainpoolP256r1",
+      "description": "KMIP Create Key Pair, Sign and Signature Verify on brainpoolP256r1 (RFC 5639; non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "256"
+        },
+        "oid": "1.3.36.3.3.2.8.1.1.7"
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-ecdsa-brainpoolp384r1",
+      "name": "ECDSA-brainpoolP384r1",
+      "description": "KMIP Create Key Pair, Sign and Signature Verify on brainpoolP384r1 (RFC 5639; non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "classicalSecurityLevel": 192,
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "384"
+        },
+        "oid": "1.3.36.3.3.2.8.1.1.11"
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-ecdsa-brainpoolp512r1",
+      "name": "ECDSA-brainpoolP512r1",
+      "description": "KMIP Create Key Pair, Sign and Signature Verify on brainpoolP512r1 (RFC 5639; non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "512"
+        },
+        "oid": "1.3.36.3.3.2.8.1.1.13"
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-dsa-2048",
+      "name": "DSA-2048",
+      "description": "KMIP Create Key Pair, Sign and Signature Verify with SHA-224 to SHA-512 (FIPS 186-4; non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "classicalSecurityLevel": 112,
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "2048"
+        },
+        "oid": "1.2.840.10040.4.1"
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-dsa-3072",
+      "name": "DSA-3072",
+      "description": "KMIP Create Key Pair, Sign and Signature Verify with SHA-224 to SHA-512 (FIPS 186-4; non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "sign",
+            "verify"
+          ],
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "3072"
+        },
+        "oid": "1.2.840.10040.4.1"
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-ffdh-modp-2048",
+      "name": "FFDH-MODP-2048",
+      "description": "KMIP Create Key Pair and DeriveKey Diffie-Hellman agreement on RFC 3526 group 14 (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "generate"
+          ],
+          "classicalSecurityLevel": 112,
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "2048"
+        },
+        "oid": "1.2.840.113549.1.3.1"
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-ffdh-modp-3072",
+      "name": "FFDH-MODP-3072",
+      "description": "KMIP Create Key Pair and DeriveKey Diffie-Hellman agreement on RFC 3526 group 15 (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "generate"
+          ],
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "3072"
+        },
+        "oid": "1.2.840.113549.1.3.1"
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-ffdh-modp-4096",
+      "name": "FFDH-MODP-4096",
+      "description": "KMIP Create Key Pair and DeriveKey Diffie-Hellman agreement on RFC 3526 group 16 (non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "generate"
+          ],
+          "classicalSecurityLevel": 152,
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "4096"
+        },
+        "oid": "1.2.840.113549.1.3.1"
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-kbkdf-counter",
+      "name": "SP 800-108 KBKDF Counter",
+      "description": "KMIP DeriveKey NIST800-108-C (NIST SP 800-108r1 §4.1)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kdf",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [
+            "fips140-3-l1"
+          ],
+          "cryptoFunctions": [
+            "keyderive"
+          ],
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "PRF: HMAC or CMAC-AES"
+        }
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-kbkdf-feedback",
+      "name": "SP 800-108 KBKDF Feedback",
+      "description": "KMIP DeriveKey NIST800-108-F (NIST SP 800-108r1 §4.2)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kdf",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [
+            "fips140-3-l1"
+          ],
+          "cryptoFunctions": [
+            "keyderive"
+          ],
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "PRF: HMAC or CMAC-AES"
+        }
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "algo-kbkdf-doublepipeline",
+      "name": "SP 800-108 KBKDF DoublePipeline",
+      "description": "KMIP DeriveKey NIST800-108-DPI (NIST SP 800-108r1 §4.3; non-FIPS only)",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kdf",
+          "executionEnvironment": "software-plain-ram",
+          "certificationLevel": [],
+          "cryptoFunctions": [
+            "keyderive"
+          ],
+          "classicalSecurityLevel": 128,
+          "nistQuantumSecurityLevel": 0,
+          "parameterSetIdentifier": "PRF: HMAC or CMAC-AES"
+        }
+      },
+      "properties": [
+        {
+          "name": "fips140-3:approved",
+          "value": "false"
+        },
+        {
+          "name": "cosmian:non-fips-feature-required",
+          "value": "true"
+        },
+        {
+          "name": "cosmian:found-in-source",
+          "value": "true"
+        }
+      ]
     }
   ],
   "dependencies": [
@@ -3793,7 +4554,28 @@
         "algo-slh-dsa-shake-192s",
         "algo-slh-dsa-shake-192f",
         "algo-slh-dsa-shake-256s",
-        "algo-slh-dsa-shake-256f"
+        "algo-slh-dsa-shake-256f",
+        "algo-camellia-128-cbc",
+        "algo-camellia-192-cbc",
+        "algo-camellia-256-cbc",
+        "algo-aria-128-cbc",
+        "algo-aria-192-cbc",
+        "algo-aria-256-cbc",
+        "algo-aria-128-gcm",
+        "algo-aria-192-gcm",
+        "algo-aria-256-gcm",
+        "algo-sm4-cbc",
+        "algo-ecdsa-brainpoolp256r1",
+        "algo-ecdsa-brainpoolp384r1",
+        "algo-ecdsa-brainpoolp512r1",
+        "algo-dsa-2048",
+        "algo-dsa-3072",
+        "algo-ffdh-modp-2048",
+        "algo-ffdh-modp-3072",
+        "algo-ffdh-modp-4096",
+        "algo-kbkdf-counter",
+        "algo-kbkdf-feedback",
+        "algo-kbkdf-doublepipeline"
       ]
     },
     {
@@ -4376,6 +5158,132 @@
     },
     {
       "ref": "algo-slh-dsa-shake-256f",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-camellia-128-cbc",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-camellia-192-cbc",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-camellia-256-cbc",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-aria-128-cbc",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-aria-192-cbc",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-aria-256-cbc",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-aria-128-gcm",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-aria-192-gcm",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-aria-256-gcm",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-sm4-cbc",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-ecdsa-brainpoolp256r1",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-ecdsa-brainpoolp384r1",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-ecdsa-brainpoolp512r1",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-dsa-2048",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-dsa-3072",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-ffdh-modp-2048",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-ffdh-modp-3072",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-ffdh-modp-4096",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-kbkdf-counter",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-kbkdf-feedback",
+      "dependsOn": [
+        "lib-openssl"
+      ]
+    },
+    {
+      "ref": "algo-kbkdf-doublepipeline",
       "dependsOn": [
         "lib-openssl"
       ]

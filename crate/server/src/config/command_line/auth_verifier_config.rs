@@ -90,7 +90,8 @@ pub struct AuthVerifierConfig {
     /// ```
     ///
     /// When multiple realms are configured the Web UI shows a realm selector before
-    /// the username/password form.
+    /// the username/password form. Users of the second and later realms are identified
+    /// as `sub#<realm>`; users of the first realm keep their bare `sub`.
     #[clap(
         long,
         env = "KMS_AUTH_VERIFIER_REALM",
@@ -173,6 +174,26 @@ impl AuthVerifierConfig {
         if self.realms().iter().any(|realm| realm == "_") {
             return Err(
                 "auth_verifier_realm: the admin realm `_` cannot be used for KMS authentication; create a dedicated realm"
+                    .to_owned(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Checks that OPA only receives the `roles` and `as_rid` of realms the operator listed.
+    ///
+    /// Without `auth_verifier_realm`, bearer tokens of every non-admin realm of the Auth
+    /// Verifier are accepted, so with OPA active the administrator of any realm (another
+    /// application's, for instance) could give its users OPA roles such as `SuperAdmin`.
+    ///
+    /// # Errors
+    /// Returns the reason when OPA is active, the Auth Verifier is enabled and no realm is listed.
+    pub fn validate_realms_with_opa(&self, opa_active: bool) -> Result<(), String> {
+        if opa_active && self.is_enabled() && self.realms().is_empty() {
+            return Err(
+                "auth_verifier_realm must list the realms whose tokens the KMS accepts when OPA \
+                 is enabled (opa_mode exclusive or enforcing): otherwise the roles and domain of \
+                 a token of any realm of the Auth Verifier reach OPA"
                     .to_owned(),
             );
         }
@@ -262,6 +283,24 @@ mod tests {
         assert!(mixed.validate_realm().is_err());
         assert_eq!(with_realm(Some("kms")).validate_realm(), Ok(()));
         assert_eq!(with_realm(None).validate_realm(), Ok(()));
+    }
+
+    #[test]
+    fn test_validate_realms_with_opa_requires_a_realm_list() {
+        let enabled = |realm: Option<&str>| AuthVerifierConfig {
+            auth_verifier_url: Some("https://auth.example.com".to_owned()),
+            auth_verifier_realm: realm.map(|realm| vec![realm.to_owned()]),
+            ..AuthVerifierConfig::default()
+        };
+        assert!(enabled(None).validate_realms_with_opa(true).is_err());
+        assert_eq!(enabled(Some("kms")).validate_realms_with_opa(true), Ok(()));
+        // Without OPA, an unset list keeps accepting every non-admin realm.
+        assert_eq!(enabled(None).validate_realms_with_opa(false), Ok(()));
+        // A disabled Auth Verifier contributes no token.
+        assert_eq!(
+            AuthVerifierConfig::default().validate_realms_with_opa(true),
+            Ok(())
+        );
     }
 
     #[test]
