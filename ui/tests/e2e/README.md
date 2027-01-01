@@ -14,7 +14,7 @@ FIPS mode because they exercise algorithms that are not NIST-approved:
 | `fpe`                    | FPE-FF1 is a non-FIPS algorithm                                                                      |
 | `tokenize`               | Anonymization endpoints are non-FIPS only                                                            |
 | `pgp-key-flow`           | OpenPGP is not available in FIPS mode                                                                |
-| `non-fips-algorithms`    | Camellia, ARIA, SM4 and Brainpool are non-FIPS only                                                  |
+| `non-fips-algorithms`    | Camellia, ARIA, SM4 and Brainpool are non-FIPS only (its FIPS tests check they are not offered)      |
 | `pqc-hss-lms-verify`     | HSS/LMS verification is non-FIPS only (no LMS in the OpenSSL FIPS provider 3.5.9)                    |
 | `pqc-hss-lms-hsm-create` | HSS/LMS key creation on an HSM is non-FIPS only (its FIPS test checks that `hss-lms` is not offered) |
 
@@ -129,13 +129,15 @@ neither form offers these four modes.
 
 ### non-fips-algorithms
 
-_Skipped in FIPS mode (`PLAYWRIGHT_FIPS_MODE=true`)._
+_The non-FIPS tests are skipped in FIPS mode (`PLAYWRIGHT_FIPS_MODE=true`); FIPS builds check instead that the symmetric algorithm and EC curve selects do not offer Camellia, ARIA, SM4 or Brainpool._
 
 ```mermaid
 graph LR
     A[Create Camellia key] --> B[SM4 bits fixed to 128]
     B --> C[Create ARIA key] --> D[ARIA-GCM encrypt] --> E[Decrypt and compare]
-    E --> F[Create Brainpool P-256r1 key pair]
+    E --> W[ARIA-GCM decrypt with another ARIA key fails]
+    W --> F[Create Brainpool P-256r1 key pair]
+    F -.FIPS builds.-> G[Selects do not offer Camellia, ARIA, SM4, Brainpool]
 ```
 
 ## RSA Keys
@@ -894,10 +896,12 @@ graph LR
     D --> E[Delete + confirm → row gone]
     A --> F[Private URL 169.254.169.254]
     F --> G[Refused: private, loopback, link-local or internal]
+    S[Standard server: events disabled] --> T[Refusal shown, nothing listed]
 ```
 
 **Requires a server with `[events] enabled = true` and the client certificate user as
-Crypto Officer** — tests are skipped unless `PLAYWRIGHT_EVENTS_SERVER=true`.
+Crypto Officer** — tests are skipped unless `PLAYWRIGHT_EVENTS_SERVER=true`. Without it, only the
+standard-server test runs: it checks the page shows the server's refusal.
 
 Run with:
 

@@ -73,13 +73,13 @@ const CertificateExpiryForm: React.FC = () => {
             <Card title={t("certificateExpiry.filters")} className="mb-4">
                 <Form form={form} layout="vertical" initialValues={{ days: 30 }} onFinish={search}>
                     <Form.Item name="days" label={t("certificateExpiry.days")} help={t("certificateExpiry.daysHelp")}>
-                        <InputNumber min={1} max={3650} data-testid="expiry-days" />
+                        <InputNumber min={0} max={3650} data-testid="expiry-days" />
                     </Form.Item>
                     <Form.Item name="issuer" label={t("certificateExpiry.issuer")}>
-                        <Input />
+                        <Input data-testid="expiry-issuer" />
                     </Form.Item>
                     <Form.Item name="subject_contains" label={t("certificateExpiry.subjectContains")}>
-                        <Input />
+                        <Input data-testid="expiry-subject-contains" />
                     </Form.Item>
                     <Button type="primary" htmlType="submit" loading={isLoading} className="bg-primary" data-testid="submit-btn">
                         {t("certificateExpiry.list")}

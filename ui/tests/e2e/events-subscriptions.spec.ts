@@ -3,7 +3,7 @@
  *
  * The page is reserved to Crypto Officers and needs `[events] enabled = true`, so these tests
  * need a dedicated server (the default `test_ui.sh` server has neither) and are skipped unless
- * `PLAYWRIGHT_EVENTS_SERVER=true`:
+ * `PLAYWRIGHT_EVENTS_SERVER=true`. Without it, only the standard-server test runs (the refusal is shown):
  *
  * ```bash
  * cargo run -p cosmian_kms_server --features non-fips -- -c test_configs/server/rbac/events.toml
@@ -26,6 +26,18 @@ const tid = (id: string) => `[data-testid="${id}"]`;
 
 /** Unique per call: tests are retried and share one server. */
 const uniq = () => `e2e-events-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+test.describe("Events page on the standard server", () => {
+    test.skip(EVENTS_SERVER, "Runs against the default test_ui.sh server, which has events disabled");
+
+    test("the server's refusal is shown and nothing is listed", async ({ page }) => {
+        await gotoAndWait(page, "/ui/events");
+        await expect(page.locator(tid("response-output"))).toContainText("event notifications are not enabled", {
+            timeout: UI_READY_TIMEOUT,
+        });
+        await expect(page.locator(`${tid("events-subscriptions")} .ant-table-row`)).toHaveCount(0);
+    });
+});
 
 test.describe("Events page", () => {
     test.skip(!EVENTS_SERVER, "Requires a server with events enabled and a Crypto Officer (PLAYWRIGHT_EVENTS_SERVER=true)");

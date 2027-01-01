@@ -116,6 +116,17 @@ export async function submitAndWaitForDownload(
 }
 
 /**
+ * Open the Ant Design `<Select>` with this `data-testid` and return its rendered options
+ * (not the hidden a11y options of the virtual list), once the first one is visible.
+ */
+export async function visibleSelectOptions(page: Page, selectTestId: string): Promise<Locator> {
+    await page.locator(`[data-testid="${selectTestId}"] .ant-select-selector`).click({ force: true });
+    const options = page.locator(".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option");
+    await expect(options.first()).toBeVisible();
+    return options;
+}
+
+/**
  * Open an Ant Design `<Select>` identified by a `data-testid` attribute and
  * choose the option whose visible label matches `optionText`.
  *

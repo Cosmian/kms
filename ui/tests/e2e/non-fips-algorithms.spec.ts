@@ -16,6 +16,7 @@ import {
     selectOption,
     submitAndWaitForDownload,
     submitAndWaitForResponse,
+    visibleSelectOptions,
     uploadFile,
     writeTempFile,
 } from "./helpers";
@@ -104,10 +105,7 @@ test.describe("Non-FIPS algorithms in FIPS builds", () => {
     ] as const) {
         test(`${testId} does not offer ${labels.join(", ")}`, async ({ page }) => {
             await gotoAndWait(page, path);
-            await page.locator(`[data-testid="${testId}"] .ant-select-selector`).click({ force: true });
-            // rendered items, not the hidden a11y options of the virtual list
-            const options = page.locator(".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option");
-            await expect(options.first()).toBeVisible();
+            const options = await visibleSelectOptions(page, testId);
             for (const label of labels) {
                 await expect(options.filter({ hasText: label })).toHaveCount(0);
             }
