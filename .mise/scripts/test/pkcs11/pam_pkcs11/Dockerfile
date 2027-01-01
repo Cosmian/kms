@@ -2,7 +2,7 @@
 # (backtrace of a pamtester crash, #1786), plus the toolchain that builds libcosmian_pkcs11 for
 # Linux. The KMS itself runs on the host.
 # The base image ships the Rust toolchain pinned by rust-toolchain.toml.
-FROM rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
+FROM rust:1.101.0-bookworm@sha256:2c873f08f668851095c2df73442a1a3097ba696d5a3ad46b05b52b69cf6b2e19
 
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
