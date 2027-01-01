@@ -4,6 +4,11 @@ The **KMS User Interface (UI)** is a web-based application served from the **KMS
 
 ![The Web UI is served by the KMS and signs users in with the configured method](diagrams/ui_overview.svg)
 
+## Live demo
+
+Try the Web UI without installing anything: <https://demo-kms.cosmian.dev/ui>.
+The demo server is reset regularly; do not store real keys or secrets in it.
+
 ## Accessing the User Interface
 
 Once the **KMS server** is running, open the following URL in your browser:

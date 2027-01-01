@@ -12,12 +12,11 @@ print_header "Building KMS documentation"
 
 REPO_ROOT="$(get_repo_root)"
 
-# Keep these versions synchronized with documentation/theme/scripts/setup-mdbook.sh:6-8.
-if [[ "$(mdbook --version 2>/dev/null || true)" != "mdbook v0.4.52" ]] ||
-  [[ "$(mdbook-admonish --version 2>/dev/null || true)" != "mdbook-admonish 1.20.0" ]]; then
+# Keep this version synchronized with MDBOOK_VERSION in documentation/theme/scripts/setup-mdbook.sh.
+if [[ "$(mdbook --version 2>/dev/null || true)" != "mdbook v0.5.4" ]]; then
   # The theme script bootstraps rustup with `curl | sh` when cargo is missing: never reach it from here.
   command -v cargo >/dev/null 2>&1 ||
-    print_error "mdBook toolchain missing or outdated and cargo is not on PATH: install Rust (https://rustup.rs) or the pinned mdbook and mdbook-admonish versions"
+    print_error "mdBook toolchain missing or outdated and cargo is not on PATH: install Rust (https://rustup.rs) or the pinned mdbook version"
   print_info "Installing pinned mdBook toolchain..."
   bash "${REPO_ROOT}/documentation/theme/scripts/setup-mdbook.sh"
 fi
@@ -25,7 +24,7 @@ fi
 cd "${REPO_ROOT}/documentation"
 mdbook build
 
-print_success "Documentation built → documentation/book/html/"
+print_success "Documentation built → documentation/book/"
 
 if [ "${usage_combined:-false}" = "true" ] || [ -n "${TOKEN}" ]; then
   # Disposable checkout outside the repo: build-staging.sh resets the other products in it
@@ -48,8 +47,8 @@ if [ "${usage_combined:-false}" = "true" ] || [ -n "${TOKEN}" ]; then
   ln -sfn "${REPO_ROOT}" "${PUBLIC_DOCS_DIR}/kms"
 
   cd "${PUBLIC_DOCS_DIR}"
-  # Never check external URLs (403/flaky): mdBook env override of the combined book's [output.linkcheck]
-  MDBOOK_OUTPUT__LINKCHECK__FOLLOW_WEB_LINKS=false bash .github/scripts/build-staging.sh kms
+  # Fails on broken internal links or anchors in the KMS section
+  bash .github/scripts/build-staging.sh kms
 
   print_success "Combined documentation built → ${PUBLIC_DOCS_DIR}/book/"
 fi
