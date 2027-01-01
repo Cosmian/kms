@@ -110,4 +110,4 @@ GH_PAGER=cat gh pr view <N> --repo Cosmian/kms --json body,baseRefName,closingIs
 
 ## Report
 
-`PR #<N>: body updated | unchanged — sections written, diagram source (mdBook SVG path / new SVG / Mermaid), diagram embed (weserv white bg / raw fallback), tests listed (ran / not run), items flagged (missing CHANGELOG, non-conventional title, unverified claims removed)`.
+`PR #<N>: body updated | unchanged; title rewritten (previous: "<old>") | unchanged — sections written, diagram source (mdBook SVG path / new SVG / Mermaid), diagram embed (weserv white bg / raw fallback), tests listed (ran / not run), items flagged (missing CHANGELOG, unverified claims removed)`.

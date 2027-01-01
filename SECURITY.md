@@ -258,7 +258,7 @@ We take the security of Cosmian KMS seriously. If you discover a security vulner
 
 **Impact:** Only a caller holding the `certify` access right on the PKI CA key can call the route. Such a caller could obtain an intermediate CA certificate carrying a requester-chosen `basicConstraints` extension in addition to the server's one.
 
-**Mitigation:** The fix is not released yet ([PR #1596](https://github.com/Cosmian/kms/pull/1596)): the route accepts exactly one PEM `CERTIFICATE REQUEST` block and signs the DER it checked. Until a release ships it, grant `certify` on the PKI CA key only to trusted SPIRE servers, and inspect certificates issued by `sign-intermediate` for more than one `basicConstraints` extension.
+**Mitigation:** Upgrade to 5.32.0 ([PR #1596](https://github.com/Cosmian/kms/pull/1596)): the route accepts exactly one PEM `CERTIFICATE REQUEST` block and signs the DER it checked. Before upgrading, grant `certify` on the PKI CA key only to trusted SPIRE servers, and inspect certificates issued by `sign-intermediate` for more than one `basicConstraints` extension.
 
 ---
 

@@ -96,7 +96,7 @@ signing secret with the NIST SP 800-108r1 KDF in counter mode: PRF HMAC-SHA256, 
 OpenSSL derives the same key with `openssl kdf -keylen 32 -kdfopt mac:HMAC -kdfopt digest:SHA256
 -kdfopt hexkey:<signing_secret> -kdfopt salt:cosmian-kms-events-v1 -kdfopt info:config:<n> KBKDF`.
 Compare the signature in constant time and reject a
-delivery whose timestamp is older than a few minutes. Delivery is at least once: a receiver can see the same event twice.
+delivery whose timestamp is older than a few minutes. Delivery is best-effort: a receiver can see the same event twice (retry after a timeout) and an event can be lost if the instance stops.
 
 ## Retries and undelivered events
 
@@ -137,7 +137,7 @@ Several KMS instances can share one database (cluster mode) and several regions 
 | --- | --- | --- |
 | Subscriptions | Database | Shared by every instance and region. An instance reloads them at most 30 seconds after a change made through another instance or replicated from another region, so a new subscription can miss the first seconds of events and a deleted one can still receive them for the same time |
 | Event queue and delivery | Memory of each instance | The instance that handled the operation queues and delivers its event. An operation is delivered once, never by two instances: no instance forwards or re-publishes the events of another, and the replication of an object between regions publishes nothing |
-| Retries | Memory of the delivering instance | At most once: an event waiting in the queue or in a retry when the instance stops is lost, and no dead letter is written for it |
+| Retries | Memory of the delivering instance | An event waiting in the queue or in a retry when the instance stops is lost, and no dead letter is written for it |
 | Dead letters | Database | Written by the instance that failed to deliver, listed and deleted from any instance or region. Rows have random identifiers, so concurrent writes never conflict; the retention purge runs when a dead letter is written |
 | Webhooks of `kms.toml` | Configuration of each instance | Each instance delivers its own events to its own `webhook_urls`: use the same list everywhere |
 | Signing secret | Configuration of each instance | **Must be identical on every instance and region**. A subscription key is derived from it and the subscription identifier, so an instance with another secret signs with another key and the receiver rejects its deliveries |
