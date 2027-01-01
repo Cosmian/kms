@@ -2412,12 +2412,15 @@ impl PermissionsStore for RedisWithFindex {
     }
 
     async fn delete_event_subscription(&self, id: &str) -> InterfaceResult<bool> {
+        if !self.hdel(EVENT_SUBSCRIPTIONS_KEY, id).await? {
+            return Ok(false);
+        }
         for letter in self.event_dead_letters().await? {
             if letter.subscription_id == id {
                 self.hdel(EVENT_DEAD_LETTERS_KEY, &letter.id).await?;
             }
         }
-        self.hdel(EVENT_SUBSCRIPTIONS_KEY, id).await
+        Ok(true)
     }
 
     async fn insert_event_dead_letter(

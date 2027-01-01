@@ -3,7 +3,7 @@
 use std::str::FromStr;
 
 use actix_web::{
-    HttpRequest, delete, get, post,
+    HttpMessage, HttpRequest, delete, get, post,
     web::{Data, Json, Path},
 };
 use cosmian_kms_access::{
@@ -13,17 +13,22 @@ use cosmian_kms_access::{
         EventType,
     },
 };
-use cosmian_kms_server_database::reexport::cosmian_kms_interfaces::EventSubscriptionRow;
+use cosmian_kms_server_database::reexport::{
+    cosmian_kmip::kmip_2_1::kmip_objects::ObjectType, cosmian_kms_interfaces::EventSubscriptionRow,
+};
 use cosmian_logger::info;
+use strum::IntoEnumIterator as _;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
+    config::EventsParams,
     core::{
         KMS,
         events::{derive_subscription_secret, validate_webhook_url},
     },
     error::KmsError,
+    middlewares::KmipObjectUid,
     result::KResult,
 };
 
@@ -34,28 +39,24 @@ const MAX_FILTER_ITEMS: usize = 64;
 const MAX_FIELD_LEN: usize = 2048;
 
 /// Events must be enabled and the caller must hold the Crypto Officer role.
-async fn authorize(req: &HttpRequest, kms: &KMS) -> KResult<()> {
+async fn authorize<'a>(req: &HttpRequest, kms: &'a KMS) -> KResult<&'a EventsParams> {
     let user = kms.get_user(req);
-    if kms.params.events.is_none() {
+    let Some(events) = kms.params.events.as_ref() else {
         return Err(KmsError::InvalidRequest(
             "event notifications are not enabled (see --events-enable)".to_owned(),
         ));
-    }
+    };
     if !kms.is_crypto_officer(&user).await? {
         return Err(KmsError::Unauthorized(
             "event subscriptions are reserved to Crypto Officers".to_owned(),
         ));
     }
-    Ok(())
+    Ok(events)
 }
 
-fn validate(kms: &KMS, definition: &CreateEventSubscription) -> KResult<()> {
+fn validate(events: &EventsParams, definition: &CreateEventSubscription) -> KResult<()> {
     let invalid = |m: &str| Err(KmsError::InvalidRequest(m.to_owned()));
-    let allow_insecure = kms
-        .params
-        .events
-        .as_ref()
-        .is_some_and(|e| e.allow_insecure_targets);
+    let allow_insecure = events.allow_insecure_targets;
     if definition.url.len() > MAX_FIELD_LEN {
         return invalid("the webhook URL is too long");
     }
@@ -74,15 +75,29 @@ fn validate(kms: &KMS, definition: &CreateEventSubscription) -> KResult<()> {
     for event_type in &definition.event_types {
         EventType::from_str(event_type).map_err(KmsError::InvalidRequest)?;
     }
+    // Events carry the object type as its `Debug` name; any other value never matches.
+    if let Some(unknown) = definition
+        .object_types
+        .iter()
+        .find(|s| !ObjectType::iter().any(|t| format!("{t:?}").eq_ignore_ascii_case(s)))
+    {
+        let known = ObjectType::iter()
+            .map(|t| format!("{t:?}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(KmsError::InvalidRequest(format!(
+            "unknown object type {unknown}: expected one of {known}"
+        )));
+    }
     Ok(())
 }
 
-fn to_subscription(row: &EventSubscriptionRow) -> KResult<EventSubscription> {
+fn to_subscription(row: EventSubscriptionRow) -> KResult<EventSubscription> {
     Ok(EventSubscription {
-        id: row.id.clone(),
-        owner: row.owner.clone(),
-        created_at: row.created_at,
         definition: serde_json::from_str(&row.definition)?,
+        id: row.id,
+        owner: row.owner,
+        created_at: row.created_at,
     })
 }
 
@@ -93,26 +108,29 @@ pub(crate) async fn create_subscription(
     body: Json<CreateEventSubscription>,
     kms: Data<KMS>,
 ) -> KResult<Json<CreatedEventSubscription>> {
-    authorize(&req, &kms).await?;
+    let events = authorize(&req, &kms).await?;
     let definition = body.into_inner();
-    validate(&kms, &definition)?;
+    validate(events, &definition)?;
     let row = EventSubscriptionRow {
         id: Uuid::new_v4().to_string(),
         owner: kms.get_user(&req).into_string(),
         definition: serde_json::to_string(&definition)?,
         created_at: OffsetDateTime::now_utc().unix_timestamp(),
     };
-    let secret = match &kms.params.events {
-        Some(events) => derive_subscription_secret(&events.signing_secret, &row.id)?,
-        None => return Err(KmsError::InvalidRequest("events are disabled".to_owned())),
-    };
+    let secret = derive_subscription_secret(&events.signing_secret, &row.id)?;
     kms.database.insert_event_subscription(&row).await?;
+    req.extensions_mut().insert(KmipObjectUid(row.id.clone()));
     if let Some(bus) = kms.events.get() {
         bus.refresh();
     }
     info!(id = row.id, owner = row.owner, "POST /events/subscriptions");
     Ok(Json(CreatedEventSubscription {
-        subscription: to_subscription(&row)?,
+        subscription: EventSubscription {
+            id: row.id,
+            owner: row.owner,
+            created_at: row.created_at,
+            definition,
+        },
         signing_secret: hex::encode(&*secret),
     }))
 }
@@ -126,7 +144,9 @@ pub(crate) async fn list_subscriptions(
     authorize(&req, &kms).await?;
     let rows = kms.database.list_event_subscriptions().await?;
     Ok(Json(
-        rows.iter().map(to_subscription).collect::<KResult<_>>()?,
+        rows.into_iter()
+            .map(to_subscription)
+            .collect::<KResult<_>>()?,
     ))
 }
 
@@ -138,6 +158,7 @@ pub(crate) async fn delete_subscription(
     kms: Data<KMS>,
 ) -> KResult<Json<SuccessResponse>> {
     authorize(&req, &kms).await?;
+    req.extensions_mut().insert(KmipObjectUid(id.to_string()));
     if !kms.database.delete_event_subscription(&id).await? {
         return Err(KmsError::ItemNotFound(format!("subscription {id}")));
     }
@@ -185,6 +206,7 @@ pub(crate) async fn delete_dead_letter(
     kms: Data<KMS>,
 ) -> KResult<Json<SuccessResponse>> {
     authorize(&req, &kms).await?;
+    req.extensions_mut().insert(KmipObjectUid(id.to_string()));
     if !kms.database.delete_event_dead_letter(&id).await? {
         return Err(KmsError::ItemNotFound(format!("dead letter {id}")));
     }

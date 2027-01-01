@@ -1946,16 +1946,18 @@ impl PermissionsStore for MySqlPool {
             .start_transaction(mysql_async::TxOpts::default())
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-        tx.exec_drop(
-            mysql_query("delete-event-dead-letters-of-subscription")?,
-            (id,),
-        )
-        .await
-        .map_err(|e| InterfaceError::from(DbError::from(e)))?;
         tx.exec_drop(mysql_query("delete-event-subscription")?, (id,))
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
         let deleted = tx.affected_rows() > 0;
+        if deleted {
+            tx.exec_drop(
+                mysql_query("delete-event-dead-letters-of-subscription")?,
+                (id,),
+            )
+            .await
+            .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+        }
         tx.commit()
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;

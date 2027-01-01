@@ -12,6 +12,7 @@ use cosmian_kms_server_database::{
     CeremonyKeys, MainDbParams,
     reexport::{
         cosmian_kmip::{
+            SensitiveBytes,
             kmip_0::kmip_types::{BlockCipherMode, HashingAlgorithm, PaddingMethod},
             kmip_2_1::{
                 extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
@@ -626,7 +627,7 @@ pub struct AuditCheckpointParams {
 #[derive(Clone)]
 pub struct EventsParams {
     /// Key of the webhook signatures (see `--events-signing-secret`).
-    pub signing_secret: zeroize::Zeroizing<Vec<u8>>,
+    pub signing_secret: SensitiveBytes,
     /// Webhooks of the configuration file, receiving every event.
     pub webhook_urls: Vec<String>,
     /// `http://` and private-address webhooks are allowed.
@@ -1691,13 +1692,11 @@ fn parse_default_unwrap_types(types: Option<Vec<String>>) -> KResult<Option<Vec<
         .transpose()
 }
 
-/// Resolve the KV mount name. An empty value (what a TOML generated from `Default` contains)
-/// means the documented default `kv`. Collisions are only an error when KV is enabled.
 /// Value of `crl_revocation_check_minutes` when the configuration leaves it unset.
 ///
 /// The check only matters when another region can write revocations or CRLs to the same
-/// database, so it is on (5 minutes) for a `follower` region or a region with a `region_id`, and
-/// off otherwise: a single-region server keeps its CRL run at startup and its hourly schedule.
+/// database, so it is on (5 minutes) for a region with a `region_id` or a `follower` region (ready
+/// if it is promoted), and off otherwise: a single-region server keeps its CRL run at startup and its hourly schedule.
 /// A leader of a multi-region deployment without `region_id` must set the value explicitly.
 const fn default_crl_revocation_check_minutes(role: RegionRole, has_region_id: bool) -> u32 {
     if has_region_id || matches!(role, RegionRole::Follower) {
@@ -1707,6 +1706,8 @@ const fn default_crl_revocation_check_minutes(role: RegionRole, has_region_id: b
     }
 }
 
+/// Resolve the KV mount name. An empty value (what a TOML generated from `Default` contains)
+/// means the documented default `kv`. Collisions are only an error when KV is enabled.
 fn resolve_kv_mount(
     kv_enabled: bool,
     kv_mount: &str,

@@ -481,6 +481,7 @@ async fn subscription_api_is_reserved_to_crypto_officers() -> KResult<()> {
                     .service(routes::create_subscription)
                     .service(routes::list_subscriptions)
                     .service(routes::delete_subscription)
+                    .service(routes::list_dead_letters)
                     .service(routes::delete_dead_letter),
             )
             .await
@@ -518,13 +519,55 @@ async fn subscription_api_is_reserved_to_crypto_officers() -> KResult<()> {
     let mut conf = events_config(None);
     conf.events.events_allow_insecure_targets = false;
     let kms = events_kms(conf).await?;
+    kms.database
+        .insert_event_subscription(&EventSubscriptionRow {
+            id: "seeded".to_owned(),
+            owner: "co@example.com".to_owned(),
+            definition: serde_json::to_string(&CreateEventSubscription {
+                url: "https://example.com/hook".to_owned(),
+                ..CreateEventSubscription::default()
+            })?,
+            created_at: 1,
+        })
+        .await?;
+    kms.database
+        .insert_event_dead_letter(
+            &EventDeadLetterRow {
+                id: "seeded-dead-letter".to_owned(),
+                subscription_id: "config:0".to_owned(),
+                event: "{}".to_owned(),
+                attempts: 3,
+                last_error: "timeout".to_owned(),
+                failed_at: 1,
+            },
+            0,
+        )
+        .await?;
     let app = app!(kms);
-    let response = actix_web::test::call_service(
-        &app,
-        TestRequest::get().uri("/events/subscriptions").to_request(),
-    )
-    .await;
-    assert_eq!(response.status(), actix_web::http::StatusCode::UNAUTHORIZED);
+    for request in [
+        TestRequest::get().uri("/events/subscriptions"),
+        TestRequest::post()
+            .uri("/events/subscriptions")
+            .set_json(CreateEventSubscription {
+                url: "https://example.com/hook".to_owned(),
+                ..CreateEventSubscription::default()
+            }),
+        TestRequest::delete().uri("/events/subscriptions/seeded"),
+        TestRequest::get().uri("/events/dead_letters"),
+        TestRequest::delete().uri("/events/dead_letters/seeded-dead-letter"),
+    ] {
+        let request = request.to_request();
+        let uri = request.uri().to_string();
+        let response = actix_web::test::call_service(&app, request).await;
+        assert_eq!(
+            response.status(),
+            actix_web::http::StatusCode::UNAUTHORIZED,
+            "{uri}"
+        );
+    }
+    let subscriptions = kms.database.list_event_subscriptions().await?;
+    assert_eq!(subscriptions.len(), 1, "a non-CO must not create or delete");
+    assert_eq!(kms.database.list_event_dead_letters(10).await?.len(), 1);
 
     // Crypto Officer.
     let mut conf = events_config(None);
@@ -546,6 +589,23 @@ async fn subscription_api_is_reserved_to_crypto_officers() -> KResult<()> {
             "{bad}"
         );
     }
+    // An object type that names no KMIP object type would never match: refused.
+    let response = actix_web::test::call_service(
+        &app,
+        TestRequest::post()
+            .uri("/events/subscriptions")
+            .set_json(CreateEventSubscription {
+                url: "https://example.com/hook".to_owned(),
+                object_types: vec!["NotAnObjectType".to_owned()],
+                ..CreateEventSubscription::default()
+            })
+            .to_request(),
+    )
+    .await;
+    assert_eq!(
+        response.status(),
+        actix_web::http::StatusCode::UNPROCESSABLE_ENTITY
+    );
     let created: CreatedEventSubscription =
         actix_web::test::call_and_read_body_json(&app, post("https://example.com/hook")).await;
     assert_eq!(created.signing_secret.len(), 64);
@@ -594,6 +654,18 @@ async fn subscription_api_is_reserved_to_crypto_officers() -> KResult<()> {
             .uri("/events/dead_letters/dead-letter-1")
             .to_request()
     };
+    // Deleting an unknown subscription (a config webhook has no row) keeps its dead letters.
+    assert_eq!(
+        actix_web::test::call_service(
+            &app,
+            TestRequest::delete()
+                .uri("/events/subscriptions/config:0")
+                .to_request()
+        )
+        .await
+        .status(),
+        actix_web::http::StatusCode::UNPROCESSABLE_ENTITY
+    );
     assert!(
         actix_web::test::call_service(&app, delete_dead_letter())
             .await
@@ -862,6 +934,85 @@ async fn rekeyed_pair_events_replace_their_own_keys() -> KResult<()> {
     assert_eq!(
         rotated.get(&rekeyed.public_key_unique_identifier.to_string()),
         Some(&pair.public_key_unique_identifier.to_string())
+    );
+    Ok(())
+}
+
+/// Regression: the audit trail names the subscription or dead letter a request created or
+/// deleted.
+#[tokio::test]
+async fn event_api_requests_are_audited_with_their_target() -> KResult<()> {
+    let path = std::env::temp_dir().join(format!("kms_events_audit_{}.jsonl", std::process::id()));
+    std::fs::remove_file(&path).ok();
+    let store = crate::core::audit::AuditStore::start(&path, 128)?;
+    let mut conf = events_config(None);
+    conf.default_username = "co@example.com".to_owned();
+    conf.roles.crypto_officer_users = Some(vec!["co@example.com".to_owned()]);
+    let kms = events_kms(conf).await?;
+    kms.database
+        .insert_event_dead_letter(
+            &EventDeadLetterRow {
+                id: "audited-dead-letter".to_owned(),
+                subscription_id: "config:0".to_owned(),
+                event: "{}".to_owned(),
+                attempts: 3,
+                last_error: "timeout".to_owned(),
+                failed_at: 1,
+            },
+            0,
+        )
+        .await?;
+    let app = actix_web::test::init_service(
+        actix_web::App::new()
+            .wrap(crate::middlewares::AuditMiddleware::new(
+                Some(store.clone()),
+                vec![],
+                crate::config::AuditFailureMode::Continue,
+                false,
+            ))
+            .app_data(Data::from(kms.clone()))
+            .service(routes::create_subscription)
+            .service(routes::delete_subscription)
+            .service(routes::delete_dead_letter),
+    )
+    .await;
+    let created: CreatedEventSubscription = actix_web::test::call_and_read_body_json(
+        &app,
+        TestRequest::post()
+            .uri("/events/subscriptions")
+            .set_json(CreateEventSubscription {
+                url: "https://example.com/hook".to_owned(),
+                ..CreateEventSubscription::default()
+            })
+            .to_request(),
+    )
+    .await;
+    let id = created.subscription.id;
+    for uri in [
+        format!("/events/subscriptions/{id}"),
+        "/events/dead_letters/audited-dead-letter".to_owned(),
+    ] {
+        let response =
+            actix_web::test::call_service(&app, TestRequest::delete().uri(&uri).to_request()).await;
+        assert!(response.status().is_success(), "{uri}");
+    }
+
+    store.flush().await;
+    let file = std::fs::File::open(&path)?;
+    let uids = std::io::BufRead::lines(std::io::BufReader::new(file))
+        .map(|line| {
+            let event: cosmian_kms_access::audit::AuditEvent = serde_json::from_str(&line?)?;
+            Ok(event.object_uid)
+        })
+        .collect::<KResult<Vec<_>>>()?;
+    std::fs::remove_file(&path).ok();
+    assert_eq!(
+        uids,
+        vec![
+            Some(id.clone()),
+            Some(id),
+            Some("audited-dead-letter".to_owned())
+        ]
     );
     Ok(())
 }

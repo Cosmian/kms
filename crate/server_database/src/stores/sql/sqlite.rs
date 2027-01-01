@@ -2253,7 +2253,9 @@ impl PermissionsStore for SqlitePool {
                 move |c: &mut rusqlite::Connection| -> Result<bool, rusqlite::Error> {
                     let tx = c.transaction()?;
                     let deleted = tx.execute(delete_sql, rusqlite::params![id])?;
-                    tx.execute(dead_letters_sql, rusqlite::params![id])?;
+                    if deleted > 0 {
+                        tx.execute(dead_letters_sql, rusqlite::params![id])?;
+                    }
                     tx.commit()?;
                     Ok(deleted > 0)
                 },

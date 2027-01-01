@@ -7,13 +7,14 @@ use std::{
 };
 
 use cosmian_kms_access::events::{CreateEventSubscription, EventType};
-use cosmian_kms_server_database::reexport::cosmian_kms_interfaces::EventDeadLetterRow;
+use cosmian_kms_server_database::reexport::{
+    cosmian_kmip::SensitiveBytes, cosmian_kms_interfaces::EventDeadLetterRow,
+};
 use cosmian_logger::{debug, warn};
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::sync::{Semaphore, mpsc};
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
 use super::{EventDraft, Msg, delivery, derive_subscription_secret, matches};
 use crate::{config::EventsParams, core::KMS, result::KResult};
@@ -36,7 +37,7 @@ struct Target {
     /// Subscription id, or `config:<n>` for a webhook of the configuration file.
     id: String,
     filter: CreateEventSubscription,
-    key: Arc<Zeroizing<Vec<u8>>>,
+    key: Arc<SensitiveBytes>,
     /// Deliveries in flight to this webhook; kept across subscription reloads.
     in_flight: Arc<Semaphore>,
 }
@@ -122,7 +123,7 @@ fn config_targets(params: &EventsParams) -> KResult<Vec<Target>> {
         .map(|(n, url)| {
             let id = format!("config:{n}");
             Ok(Target {
-                key: Arc::new(derive_subscription_secret(&params.signing_secret, &id)?),
+                key: Arc::new(derive_subscription_secret(&params.signing_secret, &id)?.into()),
                 filter: CreateEventSubscription {
                     url: url.clone(),
                     ..CreateEventSubscription::default()
@@ -158,7 +159,7 @@ async fn load_subscriptions(
             }
         };
         targets.push(Target {
-            key: Arc::new(derive_subscription_secret(&params.signing_secret, &row.id)?),
+            key: Arc::new(derive_subscription_secret(&params.signing_secret, &row.id)?.into()),
             in_flight: in_flight.get(row.id.as_str()).map_or_else(
                 || Arc::new(Semaphore::new(MAX_CONCURRENT_DELIVERIES_PER_TARGET)),
                 |s| Arc::clone(s),
@@ -231,7 +232,7 @@ struct Job {
     params: Arc<EventsParams>,
     subscription_id: String,
     url: String,
-    key: Arc<Zeroizing<Vec<u8>>>,
+    key: Arc<SensitiveBytes>,
     event_id: String,
     body: Arc<Vec<u8>>,
 }

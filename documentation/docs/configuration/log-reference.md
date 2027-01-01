@@ -842,7 +842,6 @@ Crate path: `crate/server`
 | `warn` | `[certificate-expiry] scan failed: {e}` | `src/core/operations/certificate_expiry.rs` | `e` | - |
 | `info` | `GET /certificates` | `src/routes/certificates.rs` | - | - |
 | `debug` | `[certificate-expiry] Shutdown signal received; stopping` | `src/cron.rs` | - | - |
-| `debug` | `[certificate-expiry] skipping '{uid}': not a parsable X.509 certificate` | `src/core/operations/certificate_expiry.rs` | `uid` | - |
 | `debug` | `[certificate-expiry] Skipping the scan on follower region` | `src/cron.rs` | - | - |
 | `info` | `certificate.expiry.warning: {} expires within {threshold_days} day(s)` | `src/core/operations/certificate_expiry.rs` | `threshold_days` | - |
 | `info` | `GET /support/bundle {user}` | `src/routes/support_bundle.rs` | `user` | - |
@@ -959,6 +958,11 @@ Crate path: `crate/server`
 | `warn` | `{action}: key {id} not {action}d: {e}` | `src/core/operations/disable_key.rs` | `action`, `id`, `e` | - |
 | `warn` | `CBOM: the public key of certificate {} cannot be read, classified unknown: {e}` | `src/core/inventory/mod.rs` | `e` | - |
 | `warn` | `HSM configuration reload {outcome} ({}): {e}` | `src/core/kms/hsm_reload.rs` | `outcome`, `e` | - |
+| `warn` | `[certificate-expiry] skipping '{uid}': cannot format notAfter: {e}` | `src/core/operations/certificate_expiry.rs` | `uid`, `e` | - |
+| `warn` | `[certificate-expiry] skipping '{uid}': not a parsable X.509 certificate: {e}` | `src/core/operations/certificate_expiry.rs` | `uid`, `e` | - |
+| `warn` | `` [certificate-expiry] skipping '{uid}': notAfter `{}` is out of range `` | `src/core/operations/certificate_expiry.rs` | `uid` | - |
+| `warn` | `` [certificate-expiry] unparsable {LAST_SCAN_PARAM} `{t}` ({e}): scanning as a first scan `` | `src/core/operations/certificate_expiry.rs` | `LAST_SCAN_PARAM`, `t`, `e` | - |
+| `debug` | `[certificate-expiry] skipping '{uid}': gone or not a certificate` | `src/core/operations/certificate_expiry.rs` | `uid` | ×2 in this file |
 
 ### `cosmian_kms_server_database`
 

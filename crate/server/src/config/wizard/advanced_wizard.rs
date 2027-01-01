@@ -29,7 +29,12 @@ use crate::{
         KmipPolicyId, KvConfig, PkiMountConfig, ScepConfig, TlsConfig, TspConfig, UiConfig,
         VaultConfig, VaultPkiConfig, WorkspaceConfig,
     },
-    core::{events::MAX_EXPIRY_WARNING_DAYS, operations::certify::template::CertTemplate},
+    core::{
+        events::{
+            MAX_EXPIRY_WARNING_DAYS, resolve_params as resolve_events_params, validate_webhook_url,
+        },
+        operations::certify::template::CertTemplate,
+    },
     error::KmsError,
     result::KResult,
     routes::aws_xks::AwsXksConfig,
@@ -408,18 +413,27 @@ fn configure_events(theme: &ColorfulTheme) -> KResult<EventsConfig> {
 
     let secret: String = dialoguer::Password::with_theme(theme)
         .with_prompt("Events signing secret: >=32 random bytes as hex, e.g. `openssl rand -hex 32`")
+        .validate_with(|secret: &String| check_signing_secret(secret))
         .interact()
         .prompt_err()?;
     let webhook: String = Input::with_theme(theme)
         .with_prompt("Webhook URL receiving every event (blank: use `ckms events` subscriptions)")
         .allow_empty(true)
+        .validate_with(|url: &String| check_webhook_url(url))
         .interact_text()
         .prompt_err()?;
     let webhook = webhook.trim();
     let defaults = EventsConfig::default();
     let warning_days: String = Input::with_theme(theme)
         .with_prompt("Days before expiry at which a certificate warning is sent (comma-separated)")
-        .default("30,7,1".to_owned())
+        .default(
+            defaults
+                .events_certificate_expiry_warning_days
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(","),
+        )
         .validate_with(|days: &String| parse_warning_days(days).map(drop))
         .interact_text()
         .prompt_err()?;
@@ -442,6 +456,28 @@ fn configure_events(theme: &ColorfulTheme) -> KResult<EventsConfig> {
         events_certificate_expiry_scan_hours: scan_hours,
         ..defaults
     })
+}
+
+/// Check the signing secret with the server's own startup rule.
+fn check_signing_secret(secret: &str) -> Result<(), String> {
+    resolve_events_params(&EventsConfig {
+        events_enable: true,
+        events_signing_secret: Some(secret.trim().to_owned()),
+        ..EventsConfig::default()
+    })
+    .map(drop)
+    .map_err(|e| e.to_string())
+}
+
+/// Check a webhook URL (blank: none) with the server's own startup rule.
+fn check_webhook_url(url: &str) -> Result<(), String> {
+    let url = url.trim();
+    if url.is_empty() {
+        return Ok(());
+    }
+    validate_webhook_url(url, false)
+        .map(drop)
+        .map_err(|e| e.to_string())
 }
 
 /// Parse the comma-separated certificate expiry thresholds, each a number of days the server
@@ -1086,7 +1122,33 @@ fn default_tmp_path(root: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_EXPIRY_WARNING_DAYS, parse_warning_days};
+    use super::{
+        MAX_EXPIRY_WARNING_DAYS, check_signing_secret, check_webhook_url, parse_warning_days,
+    };
+
+    /// Regression: the wizard refused nothing here and could write an `[events]` section the
+    /// server refuses at startup.
+    #[test]
+    fn events_secret_and_webhook_accept_only_what_the_server_accepts() {
+        assert_eq!(check_signing_secret(&"ab".repeat(32)), Ok(()));
+        for bad in ["", "not hex", &"ab".repeat(31)] {
+            assert!(
+                check_signing_secret(bad).is_err(),
+                "{bad:?} must be refused"
+            );
+        }
+        for good in ["", " ", "https://example.com/hook"] {
+            assert!(check_webhook_url(good).is_ok(), "{good:?} must be accepted");
+        }
+        for bad in [
+            "http://example.com/hook",
+            "https://127.0.0.1/hook",
+            "https://user:pw@example.com/hook",
+            "not a url",
+        ] {
+            assert!(check_webhook_url(bad).is_err(), "{bad:?} must be refused");
+        }
+    }
 
     #[test]
     fn warning_days_accept_only_what_the_server_accepts() {

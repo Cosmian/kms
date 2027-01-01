@@ -2868,6 +2868,8 @@ paths:
                   $ref: '#/components/schemas/EventSubscription'
         '401':
           description: The caller is not a Crypto Officer
+        '422':
+          description: Events disabled
     post:
       tags: [Events]
       summary: Create an event subscription
@@ -2875,7 +2877,8 @@ paths:
         Subscribes an HTTPS webhook to key lifecycle events. Deliveries are CloudEvents 1.0 JSON
         signed with HMAC-SHA256 (`X-KMS-Signature: sha256=<hex of HMAC(signing_secret, "<X-KMS-Timestamp>.<body>")>`).
         The signing secret is returned only here. Plain HTTP, credentials in the URL and private,
-        loopback or link-local targets are refused. Reserved to Crypto Officers.
+        loopback or link-local targets are refused unless `--events-allow-insecure-targets` is set.
+        Reserved to Crypto Officers.
       operationId: createEventSubscription
       security:
         - bearerAuth: []
@@ -2922,13 +2925,15 @@ paths:
         '401':
           description: The caller is not a Crypto Officer
         '422':
-          description: Unknown subscription
+          description: Unknown subscription, or events disabled
 
   /events/dead_letters:
     get:
       tags: [Events]
       summary: List the undelivered events
-      description: Events not delivered after all the retries, newest first (at most 1000).
+      description: >
+        Events that could not be delivered: retries exhausted, a non-retryable answer, or the
+        webhook saturated (attempts 0); newest first, at most 1000.
       operationId: listEventDeadLetters
       security:
         - bearerAuth: []
@@ -2944,6 +2949,8 @@ paths:
                   $ref: '#/components/schemas/EventDeadLetter'
         '401':
           description: The caller is not a Crypto Officer
+        '422':
+          description: Events disabled
 
   /events/dead_letters/{id}:
     delete:
@@ -2969,7 +2976,7 @@ paths:
         '401':
           description: The caller is not a Crypto Officer
         '422':
-          description: Unknown dead letter
+          description: Unknown dead letter, or events disabled
 
   # ── Server ───────────────────────────────────────────────────────────────────
 
@@ -3294,7 +3301,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/CertificatePage'
         '400':
-          description: Invalid date or page parameters
+          description: Unparsable query string
+        '422':
+          description: Invalid `expiring_before`, `page` or `page_size`
 
   /certificates/{issuer_id}/crl:
     get:

@@ -353,7 +353,7 @@ pub(crate) fn resolve_params(conf: &EventsConfig) -> KResult<Option<EventsParams
         )));
     }
     Ok(Some(EventsParams {
-        signing_secret,
+        signing_secret: signing_secret.into(),
         webhook_urls: conf.events_webhook_urls.clone(),
         allow_insecure_targets: conf.events_allow_insecure_targets,
         max_attempts: conf.events_max_attempts,

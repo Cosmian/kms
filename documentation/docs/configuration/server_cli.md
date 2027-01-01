@@ -1241,12 +1241,14 @@ Options:
           Webhook URLs that receive every event, in addition to the subscriptions created
           through the API. The `n`-th URL (from 0) is signed with the key derived from the signing
           secret by NIST SP 800-108r1 counter mode (HMAC-SHA256, label `cosmian-kms-events-v1`,
-          context `config:<n>`, 256 bits).
+          context `config:<n>`, 256 bits). The flag and the environment variable split on `,`:
+          set a URL containing `,` in the TOML `webhook_urls` array instead.
 
           [env: KMS_EVENTS_WEBHOOK_URL=]
 
       --events-allow-insecure-targets
-          Allow `http://` webhooks and webhooks on private, loopback or link-local addresses.
+          Allow `http://` webhooks and webhooks on private, loopback, link-local or internal host
+          names (also checked at delivery time).
           Off by default: a webhook is a server-side request and must not reach internal services.
 
           [env: KMS_EVENTS_ALLOW_INSECURE_TARGETS=]
@@ -1276,8 +1278,8 @@ Options:
           [default: 30]
 
       --events-certificate-expiry-warning-days <EVENTS_CERTIFICATE_EXPIRY_WARNING_DAYS>
-          Warn this many days (comma-separated, each a threshold) before an active certificate
-          expires: one `expiring` event per certificate and threshold, published by the
+          Warn this many days (comma-separated, each a threshold) before an active or pre-active
+          certificate expires: one `expiring` event per certificate and threshold, published by the
           certificate expiry scan.
 
           [env: KMS_EVENTS_CERTIFICATE_EXPIRY_WARNING_DAYS=]
@@ -1363,9 +1365,10 @@ Options:
           `crl_refresh_check_hours`) or on a `follower` region.
 
           Valid range: 0–1440 when set via the CLI flag.
-          Default when unset: 5 in a multi-region deployment (`region_role = "follower"`
-          or `region_id` set), 0 otherwise, so a single-region server keeps its
-          startup run and hourly schedule.
+          Default when unset: 5 when `region_id` is set or on a `follower` region (ready if
+          it is promoted), 0 otherwise, so a single-region server keeps its startup run and
+          hourly schedule. The check runs on the leader only: a multi-region leader without
+          `region_id` gets 0 and must set the value explicitly.
 
       --ocsp-enabled
           Enable the OCSP responder endpoint at `GET /ocsp/{encoded_request}` and `POST /ocsp/`.

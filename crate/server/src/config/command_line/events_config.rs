@@ -35,7 +35,8 @@ pub struct EventsConfig {
     /// Webhook URLs that receive every event, in addition to the subscriptions created
     /// through the API. The `n`-th URL (from 0) is signed with the key derived from the signing
     /// secret by NIST SP 800-108r1 counter mode (HMAC-SHA256, label `cosmian-kms-events-v1`,
-    /// context `config:<n>`, 256 bits).
+    /// context `config:<n>`, 256 bits). The flag and the environment variable split on `,`:
+    /// set a URL containing `,` in the TOML `webhook_urls` array instead.
     #[clap(
         long = "events-webhook-url",
         env = "KMS_EVENTS_WEBHOOK_URL",
@@ -45,7 +46,8 @@ pub struct EventsConfig {
     #[serde(rename = "webhook_urls")]
     pub events_webhook_urls: Vec<String>,
 
-    /// Allow `http://` webhooks and webhooks on private, loopback or link-local addresses.
+    /// Allow `http://` webhooks and webhooks on private, loopback, link-local or internal host
+    /// names (also checked at delivery time).
     /// Off by default: a webhook is a server-side request and must not reach internal services.
     #[clap(
         long = "events-allow-insecure-targets",
@@ -96,8 +98,8 @@ pub struct EventsConfig {
     #[serde(rename = "dead_letter_retention_days")]
     pub events_dead_letter_retention_days: u32,
 
-    /// Warn this many days (comma-separated, each a threshold) before an active certificate
-    /// expires: one `expiring` event per certificate and threshold, published by the
+    /// Warn this many days (comma-separated, each a threshold) before an active or pre-active
+    /// certificate expires: one `expiring` event per certificate and threshold, published by the
     /// certificate expiry scan.
     #[clap(
         long = "events-certificate-expiry-warning-days",

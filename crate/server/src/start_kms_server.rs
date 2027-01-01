@@ -3341,11 +3341,27 @@ mod tests {
             status(client.get(format!("{base}/me")).send().await),
             StatusCode::UNAUTHORIZED
         );
-        assert_eq!(
-            status(client.get(format!("{base}/v1/inventory/cbom")).send().await),
-            StatusCode::UNAUTHORIZED
-        );
+        for path in [
+            "/v1/inventory/cbom",
+            "/events/subscriptions",
+            "/events/dead_letters",
+            "/certificates",
+        ] {
+            assert_eq!(
+                status(client.get(format!("{base}{path}")).send().await),
+                StatusCode::UNAUTHORIZED,
+                "{path}"
+            );
+        }
+        for path in ["/events/subscriptions/x", "/events/dead_letters/x"] {
+            assert_eq!(
+                status(client.delete(format!("{base}{path}")).send().await),
+                StatusCode::UNAUTHORIZED,
+                "{path}"
+            );
+        }
         let posts = [
+            "/events/subscriptions",
             "/kmip/2_1",
             "/v1/crypto/keys",
             "/v1/secrets/password",

@@ -172,4 +172,37 @@ mod tests {
             ))),
         }
     }
+
+    /// A `PreActive` public key (activation date in the future) is refused too.
+    #[tokio::test]
+    async fn test_rsa_key_metadata_refuses_pre_active_key() -> KResult<()> {
+        let kms = test_kms().await?;
+        let owner = UserId::from("rsa_key_metadata_pre_active");
+        let key_name = "rsa-key-metadata-pre-active";
+        let mut request = create_rsa_key_pair_request(
+            VENDOR_ID_COSMIAN,
+            Some(UniqueIdentifier::TextString(key_name.to_owned())),
+            EMPTY_TAGS,
+            2048,
+            false,
+            None,
+        )?;
+        let tomorrow = time::OffsetDateTime::now_utc() + time::Duration::days(1);
+        for attributes in [
+            &mut request.common_attributes,
+            &mut request.private_key_attributes,
+            &mut request.public_key_attributes,
+        ] {
+            attributes
+                .get_or_insert_with(Default::default)
+                .activation_date = Some(tomorrow);
+        }
+        kms.create_key_pair(request, &owner).await?;
+        match get_rsa_key_metadata_from_public_key(&kms, key_name, &owner).await {
+            Err(KmsError::Kmip21Error(ErrorReason::Wrong_Key_Lifecycle_State, _)) => Ok(()),
+            other => Err(KmsError::Default(format!(
+                "a PreActive public key must not be published: {other:?}"
+            ))),
+        }
+    }
 }
