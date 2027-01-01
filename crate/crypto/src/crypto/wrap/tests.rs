@@ -195,10 +195,13 @@ fn test_aes_gcm_unwrap_spec_kat() -> CryptoResult<()> {
     );
 
     // an IV in the key wrapping data is authoritative: the legacy layout is not tried
-    crypto_ensure!(
-        unwrap_raw(&kek, &wrapping_data, &[iv.as_slice(), &ct_tag].concat()).is_err(),
-        "legacy layout accepted with an IV in the key wrapping data"
-    );
+    {
+        let r = unwrap_raw(&kek, &wrapping_data, &[iv.as_slice(), &ct_tag].concat());
+        assert!(
+            matches!(r, Err(CryptoError::OpenSSL(_))),
+            "legacy layout with an IV in the key wrapping data: {r:?}"
+        );
+    }
 
     // shorter than the tag
     assert!(matches!(
@@ -231,10 +234,13 @@ fn test_aes_gcm_unwrap_legacy_kat() -> CryptoResult<()> {
     if let Some(byte) = legacy.get_mut(12) {
         *byte ^= 1;
     }
-    crypto_ensure!(
-        unwrap_raw(&kek, &wrapping_data, &legacy).is_err(),
-        "tampered ciphertext accepted"
-    );
+    {
+        let r = unwrap_raw(&kek, &wrapping_data, &legacy);
+        assert!(
+            matches!(r, Err(CryptoError::OpenSSL(_))),
+            "tampered ciphertext: {r:?}"
+        );
+    }
     Ok(())
 }
 
@@ -608,6 +614,10 @@ fn test_encrypt_decrypt_rfc_5649() -> CryptoResult<()> {
 }
 
 #[test]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "tests: a failed assertion is the failure signal"
+)]
 fn test_wrap_unwrap_aes_gcm_all_kek_sizes() -> CryptoResult<()> {
     #[cfg(not(feature = "non-fips"))]
     // Load FIPS provider module from OpenSSL.
@@ -672,9 +682,10 @@ fn test_wrap_unwrap_aes_gcm_all_kek_sizes() -> CryptoResult<()> {
         {
             *last ^= 1;
         }
-        crypto_ensure!(
-            unwrap_key_block(tampered.key_block_mut()?, &kek).is_err(),
-            "tampered tag accepted"
+        let r = unwrap_key_block(tampered.key_block_mut()?, &kek);
+        assert!(
+            matches!(r, Err(CryptoError::OpenSSL(_))),
+            "tampered tag: {r:?}"
         );
         let mut other = KeyWrappingData {
             iv_counter_nonce: None,
@@ -685,9 +696,10 @@ fn test_wrap_unwrap_aes_gcm_all_kek_sizes() -> CryptoResult<()> {
         if let Some(swapped_kwd) = &mut swapped_iv.key_block_mut()?.key_wrapping_data {
             swapped_kwd.iv_counter_nonce = other.iv_counter_nonce;
         }
-        crypto_ensure!(
-            unwrap_key_block(swapped_iv.key_block_mut()?, &kek).is_err(),
-            "IV of another wrap accepted"
+        let r = unwrap_key_block(swapped_iv.key_block_mut()?, &kek);
+        assert!(
+            matches!(r, Err(CryptoError::OpenSSL(_))),
+            "IV of another wrap: {r:?}"
         );
 
         unwrap_key_block(dek.key_block_mut()?, &kek)?;

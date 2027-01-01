@@ -14,7 +14,7 @@
 //!
 //! Every `unsafe` block carries a `// SAFETY:` comment.
 
-use std::{collections::HashSet, ptr};
+use std::collections::HashSet;
 
 use foreign_types::{ForeignType, ForeignTypeRef};
 use openssl::{
@@ -37,7 +37,6 @@ use super::{
     },
     cms_ffi::{CMS_BINARY, CMS_NOSMIMECAP},
     drain_error_queue,
-    ffi::MemBio,
     scep_cms::{SIGNER_DIGESTS, signer_digest},
 };
 use crate::{crypto_bail, crypto_error, error::result::CryptoResult};
@@ -161,8 +160,8 @@ fn children(content: &[u8], max: usize) -> CryptoResult<Vec<Tlv<'_>>> {
     Ok(items)
 }
 
-/// The single element of `input`, which must have tag `tag`.
-fn single(input: &[u8], tag: u8, what: &str) -> CryptoResult<()> {
+/// Fail unless `input` is exactly one element with tag `tag`.
+fn expect_single(input: &[u8], tag: u8, what: &str) -> CryptoResult<()> {
     let (item, rest) = read_tlv(input)?;
     if item.tag != tag || !rest.is_empty() {
         crypto_bail!("CMC: {what} is not a single element of the expected type");
@@ -410,7 +409,7 @@ pub fn parse_request(der: &[u8]) -> CryptoResult<CmcRequest> {
     let message = if content_type_is(&cms, OID_CCT_PKI_DATA)? {
         CmcMessage::Full(parse_pki_data(&content)?)
     } else if content_type_is(&cms, OID_DATA)? {
-        single(&content, TAG_SEQUENCE, "the PKCS#10 request")?;
+        expect_single(&content, TAG_SEQUENCE, "the PKCS#10 request")?;
         CmcMessage::Simple(content)
     } else {
         crypto_bail!("CMC: the encapsulated content is neither a PKIData nor a PKCS#10 request");
@@ -425,7 +424,7 @@ pub fn parse_request(der: &[u8]) -> CryptoResult<CmcRequest> {
 /// # Errors
 /// Fails when `der` is not a single DER `SEQUENCE` of definite length.
 pub fn parse_bare_pkcs10(der: &[u8]) -> CryptoResult<CmcMessage> {
-    single(der, TAG_SEQUENCE, "the PKCS#10 request")?;
+    expect_single(der, TAG_SEQUENCE, "the PKCS#10 request")?;
     Ok(CmcMessage::Simple(der.to_vec()))
 }
 
@@ -681,6 +680,9 @@ fn verify_crmf_pop(
     cert_request: &[u8],
     key: &PKeyRef<openssl::pkey::Public>,
 ) -> Result<(), Rejection> {
+    fn malformed(what: impl std::fmt::Display) -> Rejection {
+        Rejection::bad_request(format!("CRMF POP: {what}"))
+    }
     let unsupported = || {
         Rejection::new(
             STATUS_FAILED,
@@ -693,23 +695,21 @@ fn verify_crmf_pop(
         // raVerified, keyEncipherment and keyAgreement are not supported
         return Err(unsupported());
     }
-    let malformed =
-        |what: &dyn std::fmt::Display| Rejection::bad_request(format!("CRMF POP: {what}"));
-    let fields = children(popo.content, 3).map_err(|e| malformed(&e))?;
+    let fields = children(popo.content, 3).map_err(malformed)?;
     let [algorithm, signature] = fields.as_slice() else {
         return Err(malformed(
-            &"poposkInput is not allowed, and a signature is required",
+            "poposkInput is not allowed, and a signature is required",
         ));
     };
     let algorithm = children(
-        expect_tag(algorithm, TAG_SEQUENCE, "the POP algorithm").map_err(|e| malformed(&e))?,
+        expect_tag(algorithm, TAG_SEQUENCE, "the POP algorithm").map_err(malformed)?,
         2,
     )
-    .map_err(|e| malformed(&e))?;
+    .map_err(malformed)?;
     let algorithm = algorithm
         .first()
-        .ok_or_else(|| malformed(&"no signature algorithm"))
-        .and_then(|oid| oid_string(oid, "the POP algorithm").map_err(|e| malformed(&e)))?;
+        .ok_or_else(|| malformed("no signature algorithm"))
+        .and_then(|oid| oid_string(oid, "the POP algorithm").map_err(malformed))?;
     // OpenSSL verifies with the key whatever algorithm is declared: an EC key declared as RSA
     // would pass, so the declared algorithm must fit the key, as for a CMS signer
     let digest = pop_algorithm(&algorithm)
@@ -722,13 +722,12 @@ fn verify_crmf_pop(
                 format!("POP signature algorithm {algorithm} is not supported for this key"),
             )
         })?;
-    let bits =
-        expect_tag(signature, TAG_BIT_STRING, "the POP signature").map_err(|e| malformed(&e))?;
+    let bits = expect_tag(signature, TAG_BIT_STRING, "the POP signature").map_err(malformed)?;
     let signature = bits
         .split_first()
         .filter(|(unused, _)| **unused == 0)
         .map(|(_, signature)| signature)
-        .ok_or_else(|| malformed(&"the signature is not a whole number of bytes"))?;
+        .ok_or_else(|| malformed("the signature is not a whole number of bytes"))?;
     let failed = |reason: String| Rejection::new(STATUS_FAILED, FAIL_POP_FAILED, reason);
     let valid = Verifier::new(digest, key)
         .and_then(|mut verifier| verifier.verify_oneshot(signature, cert_request))
@@ -911,15 +910,7 @@ fn sign_content(
     if signer_info.is_null() {
         return Err(openssl::error::ErrorStack::get().into());
     }
-    let data = MemBio::over(content)?;
-    // SAFETY: `cms` is a partial `SignedData` with its signer added; `data` outlives the call.
-    let ok = unsafe {
-        super::cms_ffi::CMS_final(cms.as_ptr(), data.as_ptr(), ptr::null_mut(), CMS_BINARY)
-    };
-    if ok != 1 {
-        return Err(openssl::error::ErrorStack::get().into());
-    }
-    Ok(cms.to_der()?)
+    super::scep_cms::finalize(&cms, content)
 }
 
 /// Build a Full PKI Response: a `SignedData` of a `PKIResponse`, signed by `signer`/`key`

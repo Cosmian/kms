@@ -105,6 +105,7 @@ replays the steps sequentially.
 | Asymmetric | `rsa2048_pkcs1v15_encrypt_decrypt` | Creates an RSA-2048 key pair, encrypts data with PKCS#1 v1.5 padding (non-FIPS), decrypts with the private key and verifies | 3 |
 | Asymmetric | `rsa2048_pkcs1v15_padding_only_sign` | Registers a fixed RSA-2048 key and signs with only PaddingMethod PKCS1v15 (KMIP 2.1 §4.16): the signature is the deterministic RSASSA-PKCS1-v1_5 SHA-256 signature, not RSASSA-PSS | 2 |
 | Asymmetric | `rsa2048_pkcs1v15_sha256_sign` | Creates an RSA-2048 key pair, signs data with PKCS#1 v1.5 (SHA-256WithRSAEncryption), verifies the signature | 3 |
+| Asymmetric | `rsa2048_pss_mgf1_sha1_refused` | A FIPS build signs with RSASSA-PSS (SHA-256) and MGF1-SHA-256, and refuses an explicit Mask Generator Hashing Algorithm SHA-1 instead of substituting the signature hash | 3 |
 | Asymmetric | `rsa2048_pss_sha1_sign` | Creates an RSA-2048 key pair, signs data with PSS-SHA1 (non-FIPS: SHA-1 signing disallowed in FIPS mode), verifies the signature | 3 |
 | Asymmetric | `rsa2048_pss_sha256_sign` | Creates an RSA-2048 key pair, signs data with RSASSA-PSS (SHA-256), verifies the signature | 3 |
 | Asymmetric | `rsa2048_pss_sha384_sign` | Creates an RSA-2048 key pair, signs data with RSASSA-PSS (SHA-384), verifies the signature | 3 |

@@ -322,8 +322,8 @@ fn insufficient_length() -> CryptoError {
 /// # Arguments
 /// * `iv` - the `IV/Counter/Nonce` of the key wrapping data (KMIP 2.1 §3.3); it must be
 ///   12 bytes. When absent, the IV is read from the first 12 bytes of `ciphertext`, the
-///   layout written by releases up to 5.31 and still used for objects stored wrapped by
-///   the server key encryption key. A present IV is authoritative: no fallback.
+///   layout written by releases up to 5.31 and still used for every object the server
+///   stores wrapped (see `embed_gcm_iv_at_rest`). A present IV is authoritative: no fallback.
 /// * `ciphertext` - `ciphertext ‖ tag`, or `IV ‖ ciphertext ‖ tag` when `iv` is `None`
 /// * `unwrap_secret` - the unwrapping key
 ///
