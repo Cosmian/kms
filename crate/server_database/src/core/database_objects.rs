@@ -2253,14 +2253,25 @@ mod tests {
         };
         let found = store
             .find_with_options(None, None, &owner, false, VENDOR_ID_COSMIAN, &options)
-            .await
-            .expect("find_with_options");
-        assert!(found.is_empty(), "date range ignored: {found:?}");
+            .await;
+        assert!(
+            matches!(found, Err(InterfaceError::NotSupported(_))),
+            "date range ignored: {found:?}"
+        );
         let all = store
             .find_all_with_options(None, None, VENDOR_ID_COSMIAN, &options)
+            .await;
+        assert!(
+            matches!(all, Err(InterfaceError::NotSupported(_))),
+            "date range ignored: {all:?}"
+        );
+        // Without a date range the default answers.
+        let plain = cosmian_kms_interfaces::FindOptions::default();
+        let rows = store
+            .find_all_with_options(None, None, VENDOR_ID_COSMIAN, &plain)
             .await
             .expect("find_all_with_options");
-        assert!(all.is_empty(), "date range ignored: {all:?}");
+        assert_eq!(rows.len(), 1, "{rows:?}");
     }
 
     /// Create a key and warm its object, unwrapped (plaintext) and rotate-name cache entries.

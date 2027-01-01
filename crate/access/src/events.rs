@@ -10,7 +10,8 @@ pub const EVENT_TYPE_PREFIX: &str = "com.cosmian.kms.object.";
 /// A lifecycle event published by the server.
 ///
 /// A non-compromise `Revoke` moves the object to `Deactivated` (the KMIP way to disable a key)
-/// and is reported as [`EventType::Revoked`]; `data.reason_code` carries the revocation reason.
+/// and is reported as [`EventType::Revoked`]; `data.reason_code` is the name of the KMIP
+/// Revocation Reason Code, e.g. `KeyCompromise`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EventType {
@@ -20,7 +21,8 @@ pub enum EventType {
     Activated,
     /// An object was replaced by a new version (`ReKey`, auto-rotation).
     Rotated,
-    /// An object was revoked (`data.reason_code` is the KMIP revocation reason code).
+    /// An object was revoked (`data.reason_code` is the name of the KMIP Revocation Reason
+    /// Code, e.g. `KeyCompromise`).
     Revoked,
     /// An object was destroyed.
     Destroyed,

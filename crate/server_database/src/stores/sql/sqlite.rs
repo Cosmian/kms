@@ -1089,7 +1089,7 @@ impl ObjectsStore for SqlitePool {
                 let mut stmt = c.prepare_cached(select_object)?;
                 let row = stmt
                     .query_row(params_from_iter([&uid_s]), |row| {
-                            sqlite_row_to_owm(row).map_err(|_err| rusqlite::Error::InvalidQuery)
+                            sqlite_row_to_owm(row).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
                     })
                     .optional()?;
                 Ok(row)
@@ -1109,10 +1109,10 @@ impl ObjectsStore for SqlitePool {
                     .query_row(params_from_iter([&uid_s]), |row| {
                         let state_str: String = row.get(0)?;
                         let state = State::try_from(state_str.as_str())
-                            .map_err(|_e| rusqlite::Error::InvalidQuery)?;
+                            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
                         let attrs_str: String = row.get(1)?;
                         let attrs: Attributes = serde_json::from_str(&attrs_str)
-                            .map_err(|_e| rusqlite::Error::InvalidQuery)?;
+                            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
                         Ok((state, attrs))
                     })
                     .optional()?;
@@ -1398,13 +1398,13 @@ impl ObjectsStore for SqlitePool {
                         let id: String = r.get(0)?;
                         let state_str: String = r.get(1)?;
                         let state = State::try_from(state_str.as_str())
-                            .map_err(|_e| rusqlite::Error::InvalidQuery)?;
+                            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
                         let raw: String = r.get(2)?;
                         let attrs = if raw.is_empty() {
                             Attributes::default()
                         } else {
                             serde_json::from_str::<Attributes>(&raw)
-                                .map_err(|_e| rusqlite::Error::InvalidQuery)?
+                                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?
                         };
                         out.push((id, state, attrs));
                     }
@@ -1868,10 +1868,10 @@ impl PermissionsStore for SqlitePool {
                         let owner: String = r.get(1)?;
                         let state_str: String = r.get(2)?;
                         let state = State::try_from(state_str.as_str())
-                            .map_err(|_err| rusqlite::Error::InvalidQuery)?;
+                            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
                         let perms_raw: String = r.get(3)?;
                         let perms: HashSet<KmipOperation> = serde_json::from_str(&perms_raw)
-                            .map_err(|_err| rusqlite::Error::InvalidQuery)?;
+                            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
                         merge_granted_operations(&mut ids, id, owner, state, perms);
                     }
                     Ok(ids)
@@ -1896,7 +1896,7 @@ impl PermissionsStore for SqlitePool {
                     let user: String = r.get(0)?;
                     let perms_val: Value = r.get(1)?;
                     let perms: HashSet<KmipOperation> = serde_json::from_value(perms_val)
-                        .map_err(|_err| rusqlite::Error::InvalidQuery)?;
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
                     ids.insert(user, perms);
                 }
                 Ok(ids)
@@ -1922,8 +1922,10 @@ impl PermissionsStore for SqlitePool {
                     let mut perms: HashSet<KmipOperation> = stmt
                         .query_row(params_from_iter([&uid_s, &user_s]), |row| {
                             let raw: String = row.get(0)?;
-                            let p: HashSet<KmipOperation> = serde_json::from_str(&raw)
-                                .map_err(|_err| rusqlite::Error::InvalidQuery)?;
+                            let p: HashSet<KmipOperation> =
+                                serde_json::from_str(&raw).map_err(|e| {
+                                    rusqlite::Error::ToSqlConversionFailure(Box::new(e))
+                                })?;
                             Ok(p)
                         })
                         .optional()?
@@ -1933,7 +1935,7 @@ impl PermissionsStore for SqlitePool {
                     }
                     perms.extend(operations.iter().copied());
                     let json_str = serde_json::to_string(&perms)
-                        .map_err(|_err| rusqlite::Error::InvalidQuery)?;
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
                     c.execute(sql_upsert, params_from_iter([&uid_s, &user_s, &json_str]))?;
                     Ok(())
                 },
@@ -1961,8 +1963,10 @@ impl PermissionsStore for SqlitePool {
                     let perms: HashSet<KmipOperation> = stmt
                         .query_row(params_from_iter([&uid_s, &user_s]), |row| {
                             let raw: String = row.get(0)?;
-                            let p: HashSet<KmipOperation> = serde_json::from_str(&raw)
-                                .map_err(|_err| rusqlite::Error::InvalidQuery)?;
+                            let p: HashSet<KmipOperation> =
+                                serde_json::from_str(&raw).map_err(|e| {
+                                    rusqlite::Error::ToSqlConversionFailure(Box::new(e))
+                                })?;
                             Ok(p)
                         })
                         .optional()?
@@ -1974,7 +1978,7 @@ impl PermissionsStore for SqlitePool {
                         return Ok(());
                     }
                     let json_str = serde_json::to_string(&perms)
-                        .map_err(|_err| rusqlite::Error::InvalidQuery)?;
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
                     c.execute(sql_update, params_from_iter([&uid_s, &user_s, &json_str]))?;
                     Ok(())
                 },
@@ -2274,8 +2278,7 @@ impl PermissionsStore for SqlitePool {
         self.writer
             .call(
                 move |c: &mut rusqlite::Connection| -> Result<(), rusqlite::Error> {
-                    let tx = c.transaction()?;
-                    tx.execute(
+                    c.execute(
                         insert_sql,
                         rusqlite::params![
                             row.id,
@@ -2286,8 +2289,10 @@ impl PermissionsStore for SqlitePool {
                             row.failed_at
                         ],
                     )?;
-                    tx.execute(purge_sql, rusqlite::params![purge_before])?;
-                    tx.commit()?;
+                    // Housekeeping only: a failed purge must not lose the dead letter just written.
+                    if let Err(e) = c.execute(purge_sql, rusqlite::params![purge_before]) {
+                        tracing::warn!("Failed to purge old event dead letters: {e}");
+                    }
                     Ok(())
                 },
             )
@@ -2297,7 +2302,7 @@ impl PermissionsStore for SqlitePool {
 
     async fn list_event_dead_letters(
         &self,
-        limit: i64,
+        limit: u32,
     ) -> InterfaceResult<Vec<EventDeadLetterRow>> {
         let sql: &'static str = sqlite_query("list-event-dead-letters")?;
         Ok(self
@@ -2305,7 +2310,7 @@ impl PermissionsStore for SqlitePool {
             .call(
                 move |c: &mut rusqlite::Connection| -> Result<Vec<EventDeadLetterRow>, rusqlite::Error> {
                     let mut stmt = c.prepare_cached(sql)?;
-                    stmt.query_map(rusqlite::params![limit], |r| {
+                    stmt.query_map(rusqlite::params![i64::from(limit)], |r| {
                         Ok(EventDeadLetterRow {
                             id: r.get(0)?,
                             subscription_id: r.get(1)?,
@@ -2348,12 +2353,11 @@ impl PermissionsStore for SqlitePool {
             .writer
             .call(
                 move |c: &mut rusqlite::Connection| -> Result<bool, rusqlite::Error> {
-                    let tx = c.transaction()?;
-                    tx.execute(purge_sql, rusqlite::params![purge_before])?;
-                    let claimed =
-                        tx.execute(claim_sql, rusqlite::params![uid, threshold_days, now])? > 0;
-                    tx.commit()?;
-                    Ok(claimed)
+                    // Housekeeping only: a failed purge must not prevent the claim.
+                    if let Err(e) = c.execute(purge_sql, rusqlite::params![purge_before]) {
+                        tracing::warn!("Failed to purge old expiry warnings: {e}");
+                    }
+                    Ok(c.execute(claim_sql, rusqlite::params![uid, threshold_days, now])? > 0)
                 },
             )
             .await?)
@@ -2390,13 +2394,13 @@ impl SqlitePool {
                         let id: String = r.get(0)?;
                         let state_str: String = r.get(1)?;
                         let state = State::try_from(state_str.as_str())
-                            .map_err(|_err| rusqlite::Error::InvalidQuery)?;
+                            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
                         let raw: String = r.get(2)?;
                         let attrs = if raw.is_empty() {
                             Attributes::default()
                         } else {
                             serde_json::from_str::<Attributes>(&raw)
-                                .map_err(|_err| rusqlite::Error::InvalidQuery)?
+                                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?
                         };
                         out.push((id, state, attrs));
                     }
@@ -2417,7 +2421,7 @@ impl SqlitePool {
                     .query_row(params_from_iter([&uid_s, &user_s]), |row| {
                         let raw: String = row.get(0)?;
                         let p: HashSet<KmipOperation> = serde_json::from_str(&raw)
-                            .map_err(|_err| rusqlite::Error::InvalidQuery)?;
+                            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
                         Ok(p)
                     })
                     .optional()?;
@@ -2871,6 +2875,54 @@ mod tests {
             return Err(DbError::DatabaseError(
                 "sync skipped an unchanged row".to_owned(),
             ));
+        }
+        Ok(())
+    }
+
+    /// A row that does not decode is reported as a database error naming the cause, not as
+    /// `Object_Already_Exists` (the message of `rusqlite::Error::InvalidQuery`).
+    #[tokio::test]
+    async fn test_retrieve_undecodable_row_reports_the_cause() -> DbResult<()> {
+        use std::collections::HashSet;
+
+        use cosmian_kmip::kmip_2_1::{
+            extra::tagging::VENDOR_ID_COSMIAN, kmip_attributes::Attributes,
+            kmip_types::CryptographicAlgorithm, requests::create_symmetric_key_kmip_object,
+        };
+        use cosmian_kms_interfaces::{ObjectsStore, UserId};
+
+        let dir = TempDir::new()?;
+        let file = dir.path().join("corrupt.db");
+        let pool = SqlitePool::instantiate(&file, true, None).await?;
+        let key = create_symmetric_key_kmip_object(
+            VENDOR_ID_COSMIAN,
+            &[0; 32],
+            &Attributes {
+                cryptographic_algorithm: Some(CryptographicAlgorithm::AES),
+                ..Default::default()
+            },
+        )?;
+        pool.create(
+            Some("u".to_owned()),
+            &UserId::from("owner"),
+            &key,
+            key.attributes()?,
+            &HashSet::new(),
+            "",
+        )
+        .await?;
+        rusqlite::Connection::open(&file)?
+            .execute("UPDATE objects SET object = 'not json' WHERE id = 'u'", [])?;
+        let Err(e) = pool.retrieve("u").await else {
+            return Err(DbError::DatabaseError(
+                "undecodable row retrieved".to_owned(),
+            ));
+        };
+        let message = e.to_string();
+        if message.contains("already exist") {
+            return Err(DbError::DatabaseError(format!(
+                "decode failure reported as a duplicate: {message}"
+            )));
         }
         Ok(())
     }

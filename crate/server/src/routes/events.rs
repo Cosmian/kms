@@ -33,7 +33,7 @@ use crate::{
 };
 
 /// Dead letters returned by `GET /events/dead_letters`.
-const DEAD_LETTER_LIST_LIMIT: i64 = 1000;
+const DEAD_LETTER_LIST_LIMIT: u32 = 1000;
 /// Bound of a stored subscription definition.
 const MAX_FILTER_ITEMS: usize = 64;
 const MAX_FIELD_LEN: usize = 2048;

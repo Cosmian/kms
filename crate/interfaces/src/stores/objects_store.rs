@@ -268,10 +268,9 @@ pub trait ObjectsStore {
 
     /// Same as [`Self::find`], restricted by `options`.
     ///
-    /// The default implementation applies `options` after [`Self::find`] has
-    /// returned every match; SQL stores override it to filter and limit in the
-    /// query itself. It cannot evaluate `options.date_ranges` and returns no row
-    /// when any is set.
+    /// Every store of the server overrides it (SQL, Redis-with-Findex, HSM). This
+    /// default applies `options` after [`Self::find`] and cannot evaluate
+    /// `options.date_ranges`: it fails when any is set.
     async fn find_with_options(
         &self,
         researched_attributes: Option<&Attributes>,
@@ -283,7 +282,9 @@ pub trait ObjectsStore {
     ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
         // `apply()` cannot filter on dates: answering anyway would return rows outside the range
         if !options.date_ranges.is_empty() {
-            return Ok(Vec::new());
+            return Err(InterfaceError::NotSupported(
+                "Date ranges are not supported by this store".to_owned(),
+            ));
         }
         let mut rows = self
             .find(
@@ -580,10 +581,9 @@ pub trait ObjectsStore {
 
     /// Same as [`Self::find_all`], restricted by `options`.
     ///
-    /// The default implementation applies `options` after [`Self::find_all`]
-    /// has returned every match; SQL stores override it to filter and limit in
-    /// the query itself. It cannot evaluate `options.date_ranges` and returns no
-    /// row when any is set.
+    /// Every store of the server overrides it (SQL, Redis-with-Findex, HSM). This
+    /// default applies `options` after [`Self::find_all`] and cannot evaluate
+    /// `options.date_ranges`: it fails when any is set.
     async fn find_all_with_options(
         &self,
         researched_attributes: Option<&Attributes>,
@@ -592,7 +592,9 @@ pub trait ObjectsStore {
         options: &FindOptions,
     ) -> InterfaceResult<Vec<(String, State, Attributes)>> {
         if !options.date_ranges.is_empty() {
-            return Ok(Vec::new());
+            return Err(InterfaceError::NotSupported(
+                "Date ranges are not supported by this store".to_owned(),
+            ));
         }
         let mut rows = self
             .find_all(researched_attributes, state, vendor_id)

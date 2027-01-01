@@ -10,7 +10,7 @@ use crate::{InterfaceResult, UserId};
 /// The URL and the filters travel as one JSON document, so adding a filter never changes the
 /// storage layout. The webhook signing secret is never stored: it is derived from the
 /// server-wide signing secret and the subscription `id`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct EventSubscriptionRow {
     /// Random identifier (UUID).
     pub id: String,
@@ -23,7 +23,7 @@ pub struct EventSubscriptionRow {
 }
 
 /// An event whose delivery failed after all retries.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct EventDeadLetterRow {
     /// Random identifier (UUID).
     pub id: String,
@@ -204,7 +204,8 @@ pub trait PermissionsStore {
     async fn delete_event_subscription(&self, id: &str) -> InterfaceResult<bool>;
 
     /// Persist a dead letter and drop the dead letters whose `failed_at` is before `purge_before`
-    /// (Unix seconds), so that the table stays bounded.
+    /// (Unix seconds), so that the table stays bounded. The purge is housekeeping: its failure is
+    /// logged and never fails the insert (same for the purge of [`Self::claim_expiry_warning`]).
     async fn insert_event_dead_letter(
         &self,
         row: &EventDeadLetterRow,
@@ -212,7 +213,7 @@ pub trait PermissionsStore {
     ) -> InterfaceResult<()>;
 
     /// The `limit` most recent dead letters, newest first.
-    async fn list_event_dead_letters(&self, limit: i64)
+    async fn list_event_dead_letters(&self, limit: u32)
     -> InterfaceResult<Vec<EventDeadLetterRow>>;
 
     /// Delete one dead letter; `false` when it does not exist.
@@ -220,7 +221,9 @@ pub trait PermissionsStore {
 
     /// Record that the rotation warning of `uid` reached `threshold_days`. Returns `true` when
     /// it was not recorded with this threshold yet (the caller then sends the warning), `false`
-    /// when it already was. The claim is atomic, so two instances never both get `true`.
+    /// when it already was. Atomic within one database: two instances sharing it never both get
+    /// `true`. On multi-region PostgreSQL, regions that claim during the replication lag can both
+    /// get `true` (a duplicate warning).
     /// Rows warned before `purge_before` (Unix seconds) are deleted first.
     async fn claim_expiry_warning(
         &self,

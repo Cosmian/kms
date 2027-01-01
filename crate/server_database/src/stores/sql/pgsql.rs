@@ -2540,7 +2540,10 @@ impl PermissionsStore for PgPool {
                 .execute(pgsql_query("purge-ui-session-revocations")?, &[&now])
                 .await
             {
-                tracing::warn!("Failed to purge expired UI session revocations: {e}");
+                tracing::warn!(
+                    "Failed to purge expired UI session revocations: {}",
+                    DbError::from(e)
+                );
             }
             Ok(())
         })
@@ -2632,7 +2635,10 @@ impl PermissionsStore for PgPool {
                 .execute(pgsql_query("purge-event-dead-letters")?, &[&purge_before])
                 .await
             {
-                tracing::warn!("Failed to purge old event dead letters: {e}");
+                tracing::warn!(
+                    "Failed to purge old event dead letters: {}",
+                    DbError::from(e)
+                );
             }
             Ok(())
         })
@@ -2640,11 +2646,14 @@ impl PermissionsStore for PgPool {
 
     async fn list_event_dead_letters(
         &self,
-        limit: i64,
+        limit: u32,
     ) -> InterfaceResult<Vec<EventDeadLetterRow>> {
         pg_retry!(self.pool, |client| {
             let rows = client
-                .query(pgsql_query("list-event-dead-letters")?, &[&limit])
+                .query(
+                    pgsql_query("list-event-dead-letters")?,
+                    &[&i64::from(limit)],
+                )
                 .await
                 .map_err(|e| InterfaceError::from(DbError::from(e)))?;
             Ok(rows
@@ -2687,7 +2696,7 @@ impl PermissionsStore for PgPool {
                 )
                 .await
             {
-                tracing::warn!("Failed to purge old expiry warnings: {e}");
+                tracing::warn!("Failed to purge old expiry warnings: {}", DbError::from(e));
             }
             let claimed = client
                 .execute(

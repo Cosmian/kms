@@ -265,7 +265,7 @@ impl Database {
     }
 
     /// The `limit` most recent dead letters, newest first.
-    pub async fn list_event_dead_letters(&self, limit: i64) -> DbResult<Vec<EventDeadLetterRow>> {
+    pub async fn list_event_dead_letters(&self, limit: u32) -> DbResult<Vec<EventDeadLetterRow>> {
         Ok(self.permissions.list_event_dead_letters(limit).await?)
     }
 

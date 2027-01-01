@@ -165,10 +165,10 @@ impl HsmStore {
     /// The state and attributes of a key read from its PKCS#11 attributes, without the key
     /// material.
     fn metadata_state(&self, meta: &KeyMetadata) -> (State, Attributes) {
-        let mut attrs = build_sensitive_stub_attributes(meta);
-        set_hsm_label(&mut attrs, &self.vendor_id, meta);
-        let (start, end) = meta.validity();
-        (state_from_validity(start, end, today_utc()), attrs)
+        (
+            metadata_lifecycle_state(meta, today_utc()),
+            metadata_attributes(meta, &self.vendor_id),
+        )
     }
 
     /// Returns the name to use as the owner of HSM objects.
@@ -284,10 +284,7 @@ impl HsmStore {
         let today = time::OffsetDateTime::now_utc().date();
         // Lifecycle state derived from the validity dates stored in the HSM.
         let state_of = |meta: Option<&KeyMetadata>| {
-            meta.map_or(State::Active, |meta| {
-                let (start, end) = meta.validity();
-                state_from_validity(start, end, today)
-            })
+            meta.map_or(State::Active, |meta| metadata_lifecycle_state(meta, today))
         };
         let wanted = |uid: &str, meta: Option<&KeyMetadata>| {
             state.is_none_or(|wanted_state| state_of(meta) == wanted_state)
@@ -531,6 +528,8 @@ impl ObjectsStore for HsmStore {
                     let attrs = owm.attributes_mut();
                     attrs.rotate_name = meta.rotate_name.as_deref().map(RotateName::text);
                     attrs.rotate_generation = meta.rotate_generation;
+                    // Same value as `retrieve_state`, which the object cache compares against.
+                    attrs.sensitive = Some(meta.sensitive);
                     // HsmStore::update_object is a no-op for KMIP attributes so there is no
                     // persistent KMIP storage for the rotation schedule or the validity dates
                     // of HSM keys; they are recovered from the label and CKA_START/END_DATE
@@ -538,9 +537,7 @@ impl ObjectsStore for HsmStore {
                     // see them.
                     apply_schedule_and_validity(attrs, &meta);
                     set_hsm_label(attrs, &self.vendor_id, &meta);
-                    let (start, end) = meta.validity();
-                    let state = state_from_validity(start, end, today_utc());
-                    owm = owm.with_state(state);
+                    owm = owm.with_state(metadata_lifecycle_state(&meta, today_utc()));
                 }
                 Ok(Some(owm))
             }
@@ -631,9 +628,8 @@ impl ObjectsStore for HsmStore {
                 .get_key_metadata(slot_id, key_id.as_bytes())
                 .await?
             {
-                let (start, end) = meta.validity();
                 let today = today_utc();
-                match state_from_validity(start, end, today) {
+                match metadata_lifecycle_state(&meta, today) {
                     State::Active => return Ok(()),
                     State::PreActive if self.hsm.supports_key_dates() => {
                         return self
@@ -1730,6 +1726,19 @@ const fn deactivation_day(t: time::OffsetDateTime) -> time::Date {
     t.to_offset(time::UtcOffset::UTC).date()
 }
 
+/// Lifecycle state of the HSM key of `meta` on `today`, from its validity dates.
+fn metadata_lifecycle_state(meta: &KeyMetadata, today: time::Date) -> State {
+    let (start, end) = meta.validity();
+    state_from_validity(start, end, today)
+}
+
+/// The KMIP attributes of the HSM key of `meta`, read from its PKCS#11 attributes and label.
+fn metadata_attributes(meta: &KeyMetadata, vendor_id: &str) -> Attributes {
+    let mut attrs = build_sensitive_stub_attributes(meta);
+    set_hsm_label(&mut attrs, vendor_id, meta);
+    attrs
+}
+
 /// Lifecycle state of an HSM key from its validity dates.
 fn state_from_validity(
     start: Option<time::Date>,
@@ -2229,8 +2238,7 @@ fn metadata_filter(filter: &Attributes, vendor_id: &str) -> Option<Attributes> {
 /// Whether the HSM key of `meta` holds every value of `wanted`, compared as the attribute index
 /// compares them: a usage mask holds every requested bit, a Date is equal to the second.
 fn metadata_matches(wanted: &Attributes, vendor_id: &str, meta: &KeyMetadata) -> bool {
-    let mut held = build_sensitive_stub_attributes(meta);
-    set_hsm_label(&mut held, vendor_id, meta);
+    let held = metadata_attributes(meta, vendor_id);
     let same_second = |want: Option<time::OffsetDateTime>, have: Option<time::OffsetDateTime>| {
         want.is_none_or(|w| have.is_some_and(|h| h.unix_timestamp() == w.unix_timestamp()))
     };
@@ -2322,16 +2330,7 @@ fn check_basic_compatibility(
     Ok(())
 }
 
-/// The creation of RSA/EC key pairs is done via 2 atomic operations,
-/// one to create the private key and one to generate the public key.
-/// All the information we need is contained in the atomic operation
-/// to create the private key, so we recover it here
-///
-/// # Returns
-/// - the UID of the private key
-/// - the object of the private key
-/// - the attributes of the private key
-/// - the `HsmKeypairAlgorithm` to delegate key generation to (RSA or EC)
+/// The HSM key pair algorithm of a private key creation, `None` when the HSM cannot generate it.
 ///
 /// # Errors
 /// An HSS/LMS key pair: it is not available in FIPS mode.
@@ -2439,6 +2438,9 @@ type KeypairCreation = (
 );
 
 /// The private key creation of a key pair the HSM can generate, if `operations` hold one.
+///
+/// A key pair creation is 2 atomic operations, one creating the private key and one the public
+/// key; the private key one holds everything needed, so it is the one recovered here.
 ///
 /// # Errors
 /// An HSS/LMS key pair without a valid `hss-parameters` vendor attribute.
@@ -3816,6 +3818,33 @@ mod tests {
                 "CKTAG1:6b6579".to_owned()
             ))
         );
+    }
+
+    /// The object cache revalidates with `retrieve_state`: both reads must report the same
+    /// `Sensitive` for an exportable key, or every revalidation re-exports it.
+    #[tokio::test]
+    async fn test_retrieve_and_retrieve_state_agree_on_sensitive() {
+        let mut mock = MockHsm::new();
+        mock.expect_export().return_once(|_, _| {
+            Ok(Some(HsmObject::new(
+                KeyMaterial::AesKey(Zeroizing::new(vec![0; 32])),
+                "key".to_owned(),
+                HashSet::new(),
+            )))
+        });
+        mock.expect_get_key_metadata()
+            .times(2)
+            .returning(|_, _| Ok(Some(test_metadata("key", HashSet::new()))));
+
+        let store = HsmStore::new(Arc::new(mock), &["admin".to_owned()], "cosmian", "hsm");
+        let Ok(Some(owm)) = store.retrieve("hsm::1::key").await else {
+            panic!("retrieve must return the exported key");
+        };
+        let Ok(Some((_, attributes))) = store.retrieve_state("hsm::1::key").await else {
+            panic!("retrieve_state must read the metadata");
+        };
+        assert_eq!(owm.attributes().sensitive, Some(false));
+        assert_eq!(owm.attributes().sensitive, attributes.sensitive);
     }
 
     #[test]

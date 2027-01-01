@@ -1170,7 +1170,7 @@ pub(crate) async fn test_db_postgresql_attribute_merge_rules() -> DbResult<()> {
     }
 
     // The deciding snapshot does not revert the other region's later edits: its Name, set at
-    // Destroy time, loses to the row's; its owned DestroyDate still applies (#1933 review N1).
+    // Destroy time, loses to the row's; its owned DestroyDate still applies (#1933).
     let uid = object_with(vec![
         ("Deactivated", Some(deactivated.clone()), 0, false),
         (
@@ -2749,7 +2749,7 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
     sync_both(&pg1, &pg2).await?;
     for (name, pg) in [("pg1", &pg1), ("pg2", &pg2)] {
         if !pg
-            .list_event_dead_letters(i64::MAX)
+            .list_event_dead_letters(u32::MAX)
             .await?
             .iter()
             .all(|l| l.id != id)
@@ -2870,6 +2870,20 @@ pub(crate) async fn test_db_mysql() -> DbResult<()> {
         || MySqlPool::instantiate(mysql_url, false, None),
     )
     .await?;
+    // The reopen ran `purge-orphan-object-attributes` (rewritten for mismatched collations): the
+    // planted orphan row must be gone.
+    let mut conn = mysql_async::Conn::new(mysql_async::Opts::from_url(mysql_url)?).await?;
+    let orphans: Option<u64> = mysql_async::prelude::Queryable::query_first(
+        &mut conn,
+        "SELECT COUNT(*) FROM object_attributes WHERE id LIKE 'orphan-%'",
+    )
+    .await?;
+    conn.disconnect().await?;
+    if orphans != Some(0) {
+        return Err(DbError::DatabaseError(format!(
+            "orphan object_attributes rows not purged: {orphans:?}"
+        )));
+    }
     Box::pin(sql_migration_tests::mysql_migration_scenarios()).await?;
     Ok(())
 }
