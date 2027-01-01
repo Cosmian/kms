@@ -9,8 +9,7 @@ This documentation is built with [mdBook](https://rust-lang.github.io/mdBook/).
 Install the toolchain:
 
 ```sh
-cargo install mdbook --version 0.4.52 --locked
-cargo install mdbook-admonish --version 1.20.0
+sh theme/scripts/setup-mdbook.sh   # pinned mdbook and mdbook-mermaid (run `git submodule update --init theme` first)
 ```
 
 The mdBook `src/` for the combined, production site is assembled from every product's `docs/`

@@ -112,6 +112,6 @@ Gate: pre-commit hook `no-curl-pipe-shell` (workflows, actions, `.mise/`).
 
 - `.mise/scripts/edb_tde/Dockerfile.edb`: tag-only `FROM` (the digest needs `EDB_SUBSCRIPTION_TOKEN`; excluded from the digest hook).
 - `.mise/scripts/pykmip/setup_pykmip.sh`: unpinned `pip install PyKMIP`, with a `git+https://github.com/OpenKMIP/PyKMIP.git` fallback.
-- `documentation/theme/scripts/setup-mdbook.sh` (submodule): `curl | sh` rustup fallback when `cargo` is missing; `cargo install` without `--locked` for `mdbook-admonish`, `mdbook-mermaid` and `mdbook-linkcheck`.
+- `documentation/theme/scripts/setup-mdbook.sh` (submodule): `curl | sh` rustup fallback when `cargo` is missing; `cargo install` without `--locked` for `mdbook-mermaid`.
 
 > Rule 4.19 of `/kms-sync-rules`. Nix hashes are left to the nightly build: `lockfile-hashes.instructions.md` (rule 4.11).
