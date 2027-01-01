@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Run all HSM × DB backend × variant combinations"
+#CI local-only: aggregates every HSM x database x variant combination; CI runs each HSM leaf as its own unit
 #USAGE flag "-v --variant <variant>" env="VARIANT" help="Variant to test: fips, non-fips, or all (runs both)" default="all" {
 #USAGE   choices "fips" "non-fips" "all"
 #USAGE }

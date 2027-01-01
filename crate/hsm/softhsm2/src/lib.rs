@@ -46,7 +46,7 @@ impl HsmProvider for SofthsmCapabilityProvider {
                 ..Default::default()
             },
             rsa: RsaCapabilities {
-                oaep_requires_source_data_ptr: true,
+                // OAEP wrap would work with SHA-1 only, which the FIPS build refuses
                 supports_oaep_key_wrap: false,
                 ..Default::default()
             },

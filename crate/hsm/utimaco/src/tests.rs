@@ -49,9 +49,11 @@ fn test_hsm_utimaco_all() -> HResult<()> {
     // partway through with `CKR_DEVICE_REMOVED` ("Failed to initialize signing"/"Failed to
     // get signature length", return code 50) against the bundled `bl_sim5` CI simulator,
     // where the same composite was green before these additions. The failure surfaces at
-    // the first signing call after `aes_cbc_multi_round` (~460 rapid C_EncryptInit/
-    // C_DecryptInit cycles on one session), but the root cause has not been confirmed
-    // against the simulator directly (no local Utimaco access in this investigation).
+    // the first RSA-PSS signing call. CI (#1911) shows it is the simulator, not the
+    // session or the step order: run alone in a fresh process, with or without
+    // `aes_cbc_multi_round` before it, `rsa_pss_sign_all_algorithms` gets
+    // `CKR_DEVICE_REMOVED`, although the KMS sends standard `CK_RSA_PKCS_PSS_PARAMS`
+    // (sLen = digest length) and the same step passes on SoftHSM2.
     // Each omitted function still has its own standalone `#[ignore]` test below for
     // targeted investigation by whoever has simulator access; re-add here once resolved.
     shared::rsa_key_wrap(&slot, RsaOaepDigest::SHA256)?;
@@ -94,7 +96,7 @@ fn test_hsm_utimaco_aes_cbc_multi_round_encrypt() -> HResult<()> {
 }
 
 #[test]
-#[ignore = "Requires Linux, Utimaco PKCS#11 library, and HSM environment"]
+#[ignore = "local-only: the bl_sim5 CI simulator answers CKR_DEVICE_REMOVED to RSA-PSS signing; needs a real Utimaco HSM"]
 fn test_hsm_utimaco_rsa_pss_sign_all_algorithms() -> HResult<()> {
     let slot = shared::instantiate_and_get_slot::<UtimacoCapabilityProvider>(&cfg()?)?;
     shared::rsa_pss_sign_all_algorithms(&slot)
@@ -108,7 +110,7 @@ fn test_hsm_utimaco_ecdsa_sign_all_curves_and_hashes() -> HResult<()> {
 }
 
 #[test]
-#[ignore = "Requires Linux, Utimaco PKCS#11 library, and HSM environment"]
+#[ignore = "local-only: debug replay of a test_hsm_utimaco_all step, which CI runs"]
 fn test_hsm_utimaco_multi_threaded_rsa_encrypt_decrypt_test() -> HResult<()> {
     let slot = shared::instantiate_and_get_slot::<UtimacoCapabilityProvider>(&cfg()?)?;
     shared::multi_threaded_rsa(&slot, RsaOaepDigest::SHA256, 4)
@@ -136,7 +138,7 @@ fn test_hsm_utimaco_concurrent_sign_does_not_degrade() -> HResult<()> {
 }
 
 #[test]
-#[ignore = "Requires Linux, Utimaco PKCS#11 library, and HSM environment"]
+#[ignore = "local-only: debug replay of a test_hsm_utimaco_all step, which CI runs"]
 fn test_hsm_utimaco_search_incompatible_key() -> HResult<()> {
     let config = &cfg()?;
     let hsm = shared::instantiate::<UtimacoCapabilityProvider>(config)?;
@@ -144,7 +146,7 @@ fn test_hsm_utimaco_search_incompatible_key() -> HResult<()> {
 }
 
 #[test]
-#[ignore = "Requires Linux, Utimaco PKCS#11 library, and HSM environment"]
+#[ignore = "local-only: debug replay of a test_hsm_utimaco_all step, which CI runs"]
 fn test_hsm_utimaco_destroy_all() -> HResult<()> {
     let slot = shared::instantiate_and_get_slot::<UtimacoCapabilityProvider>(&cfg()?)?;
     shared::destroy_all(&slot)

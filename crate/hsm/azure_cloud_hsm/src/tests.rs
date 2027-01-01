@@ -18,7 +18,7 @@ fn cfg() -> HResult<shared::HsmTestConfig> {
 }
 
 #[test]
-#[ignore = "Requires Linux, the Azure Cloud HSM PKCS#11 library, and a live Azure Cloud HSM"]
+#[ignore = "local-only: requires Linux, the Azure Cloud HSM PKCS#11 library, and a live Azure Cloud HSM"]
 fn test_hsm_azure_cloud_hsm_all() -> HResult<()> {
     let config = cfg()?;
     let hsm = shared::instantiate::<AzureCloudHsmCapabilityProvider>(&config)?;

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Apple SCEP interoperability (macOS, interactive): native macOS SCEP client against a live KMS, capturing a regression fixture"
+#CI local-only: interactive: a person approves the profile in macOS System Settings
 #USAGE flag "-v --variant <variant>" env="VARIANT" help="FIPS variant" default="fips" {
 #USAGE   choices "fips" "non-fips"
 #USAGE }

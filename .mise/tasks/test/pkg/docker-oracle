@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Oracle TDE remote upgrade and smoke test (non-fips amd64 only)"
+#CI local-only: needs the Oracle TDE host over Netbird and its secrets; its packaging-docker.yml step is disabled
 set -euo pipefail
 source "${MISE_CONFIG_ROOT}/.mise/lib/common.sh"
 has_env_vars DOCKER_IMAGE_NAME ORACLE_KMS_DEMO_USER_PASS COSMIAN_HSM_PIN || skip_test "env DOCKER_IMAGE_NAME ORACLE_KMS_DEMO_USER_PASS COSMIAN_HSM_PIN not set"

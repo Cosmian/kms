@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Local only (never CI): ckms tests against cse.cosmian.com and cse.test.cosmian.com (login, Gmail CSE identities and key pairs)"
+#CI local-only: needs Google CSE OAuth credentials and network access to cse.cosmian.com
 #USAGE flag "-v --variant <variant>" env="VARIANT" help="FIPS variant" default="non-fips" {
 #USAGE   choices "fips" "non-fips"
 #USAGE }

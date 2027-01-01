@@ -136,6 +136,7 @@ Every runnable test task lives in `.mise/tasks/test/<group>/<name>` (`authz`, `d
 - An upstream leaf (repository secrets) calls `print_error` before `skip_test` when `CI=true` and a secret is unset, so a green upstream CI leg proves it ran.
 - Never hand-roll a test aggregator: a group's `_default` is `run_test_leaves "$(dirname "$0")" <leaf>...`; add the new leaf to that list.
 - To run a leaf in CI, add it to its group's `_default` (the leaf must declare `-v --variant`); `.github/ci-paths.toml` decides which pull requests run the group.
+- A `test` or `test:*` task that no CI job reaches declares why on line 3, right after `#MISE description`: `#CI local-only: <reason>` (hardware, cloud account or person it needs, or the CI step that already runs its script). Otherwise `mise run dev:ci-orphan-suites --strict` (the `changes` job of `main.yml`) fails.
 
 ## Aggregator tasks — collect failures, report at the end
 

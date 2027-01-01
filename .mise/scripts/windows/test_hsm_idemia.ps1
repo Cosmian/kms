@@ -129,6 +129,17 @@ function Assert-SimulatorInitialized {
 Start-NumberedStep "Loader tests"
 Invoke-Cargo @("test", "-p", "idemia_sphere_pkcs11_loader", "--features", $LoaderFeatures, "--",
     "--nocapture", "tests::test_hsm_idemia_sphere_all", "--ignored", "--exact")
+# Not steps of the composite, each in its own process (one C_Initialize per process).
+foreach ($test in @("tests::test_hsm_idemia_sphere_low_level_test",
+        "tests::test_hsm_idemia_sphere_pkcs11_v3_capability_probe_is_additive")) {
+    Invoke-Cargo @("test", "-p", "idemia_sphere_pkcs11_loader", "--features", $LoaderFeatures, "--",
+        "--nocapture", $test, "--ignored", "--exact")
+}
+# SHA-1 only on the SoftHSM2 the simulator forwards to, which the FIPS build refuses.
+if (-not $Fips) {
+    Invoke-Cargo @("test", "-p", "idemia_sphere_pkcs11_loader", "--features", $LoaderFeatures, "--",
+        "--nocapture", "tests::test_hsm_idemia_sphere_rsa_oaep_encrypt", "--ignored", "--exact")
+}
 
 # Skipped in both shared-server launches: the test running the `hsm_kek` Synology vector (it
 # runs as soon as HSM_SLOT_ID is set) fails on its Register step with a KMIP parse error, before

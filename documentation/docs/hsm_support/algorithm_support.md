@@ -51,6 +51,7 @@ Legend:
 | AES-CBC (+ multi-round) | ✅ | ✅ | 📄 | 📄 | 📄 | ✅ | ✅ (single-round) | ✅ (single-round) | ✅ | ✅ |
 | RSA PKCS#1 v1.5 | ✅ | ✅ | ✅ | ✅ | ✅ | 📄 | — | 📄 | ✅ | ✅ |
 | RSA-OAEP (SHA-256), direct `Encrypt`/`Decrypt` | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | — | ✅ | ✅ | ✅ |
+| RSA-OAEP (SHA-1), direct `Encrypt`/`Decrypt` (non-fips) | ✅ | — | — | — | — | — | — | — | — | — |
 | RSA-OAEP key wrap (`C_WrapKey`/`C_UnwrapKey`) | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ | ✅ |
 
 ## Signing mechanisms
@@ -77,16 +78,16 @@ Legend:
     Crypt2Pay's shared RSA/AES/encrypt/sign test coverage above does not depend on live key
     generation succeeding for those two mechanisms and continues to pass.
 
-!!! note SoftHSM2 RSA-OAEP (direct `Encrypt`/`Decrypt`): confirmed unsupported, by design
-    SoftHSM2 2.6.1 rejects `CKM_RSA_PKCS_OAEP` with explicit mechanism parameters
-    (`CKR_ARGUMENTS_BAD` / "Return code: 7") for **both** SHA-256 and SHA-1 regardless of the
-    fix to the OAEP empty-label source pointer described in the quirks table below — confirmed
-    by an explicit code comment in `crate/hsm/softhsm2/src/tests.rs`'s `test_hsm_softhsm2_all`,
-    which skips `rsa_oaep_encrypt`/`multi_threaded_rsa` entirely for this reason, and by the
-    KMIP-level test vectors `test_vectors/hsm/resident_rsa2048_encrypt_oaep_sha{256,1}`.
-    RSA-OAEP **key wrap** (`C_WrapKey`/`C_UnwrapKey`, a separate mechanism/code path) is
-    unaffected by this and genuinely does not support it either
-    (`rsa.supports_oaep_key_wrap: false`, already reflected in the quirks table).
+!!! note SoftHSM2 RSA-OAEP: SHA-1 only
+    SoftHSM2 (2.6.1 and 2.7.0, `MechParamCheckRSAPKCSOAEP` in `SoftHSM.cpp`) accepts
+    `CKM_RSA_PKCS_OAEP` only with `hashAlg = CKM_SHA_1`, `mgf = CKG_MGF1_SHA1`, `source =
+    CKZ_DATA_SPECIFIED` and an empty label given as `pSourceData = NULL`; anything else returns
+    `CKR_ARGUMENTS_BAD`. OAEP with SHA-256, the only OAEP digest of the FIPS build, is therefore
+    refused by the token (`test_hsm_softhsm2_rsa_oaep_sha256_rejected`, test vector
+    `test_vectors/hsm/resident_rsa2048_encrypt_oaep_sha256`). OAEP with SHA-1 works in the non-fips
+    build (`test_hsm_softhsm2_rsa_oaep_encrypt`, `test_hsm_softhsm2_multi_threaded_rsa_encrypt_decrypt_test`,
+    test vector `test_vectors/hsm/resident_rsa2048_encrypt_oaep_sha1`). RSA-OAEP **key wrap** stays
+    disabled on SoftHSM2 (`rsa.supports_oaep_key_wrap: false`): it would work with SHA-1 only.
 
 !!! note Kryoptic 1.5.2: P-224 and Ed448 key generation confirmed unsupported
     Live-verified against Kryoptic 1.5.2 (`cargo build --features standard`, this repository's
@@ -143,8 +144,8 @@ mechanism the slot offers and opens the result.
 
 - AES-KW and AES-KWP are checked in software against a key of known value. On Crypt2Pay the token refuses
   a known-value key, so only the wrapped size (40 bytes for an AES-256 key) is checked.
-- Kryoptic 1.5.2 does not list `CKM_RSA_AES_KEY_WRAP`; SoftHSM2 lists it but rejects the OAEP parameters it carries
-  (`CKR_ARGUMENTS_BAD`), like direct OAEP, so the KMS refuses it up front where `rsa.supports_oaep_key_wrap` is false
+- Kryoptic 1.5.2 does not list `CKM_RSA_AES_KEY_WRAP`; SoftHSM2 lists it, but accepts the OAEP parameters it carries
+  with SHA-1 only, like direct OAEP. The KMS refuses it up front where `rsa.supports_oaep_key_wrap` is false
   (SoftHSM2, GCP Cloud HSM, SmartCard HSM).
 - The `ecdh-aes-key-wrap` key encryption key (`test_hsm_ecdh_kek`) passes against the real Crypt2Pay HSM (FIPS and non-FIPS builds) and Kryoptic 1.5.2 (non-FIPS build). On SoftHSM2
   the `C_DeriveKey` of the derived AES key fails with `CKR_MECHANISM_PARAM_INVALID`, so the test skips itself there and on the
@@ -203,7 +204,7 @@ branches on them so KMS operations behave correctly regardless of HSM model.
 | PKCS#11 v3.0 message-based AES-GCM | ❌ | ✅ (default) | ✅ | ❌ | ✅ | ✅ | ❌ | ❌ (v2.40 library) | ✅ | ❌ |
 | Caller-supplied AES-GCM IV | ✅ | ✅ (default) | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
 | Caller-supplied AES-GCM IV in FIPS builds (IG C.H) | ✅ (not FIPS-validated) | ✅ (not FIPS-validated) | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| RSA-OAEP empty-label source pointer | non-null required | NULL (default) | NULL | NULL | NULL | NULL required | NULL | NULL | NULL | NULL |
+| RSA-OAEP empty-label source pointer | NULL required | NULL (default) | NULL | NULL | NULL | NULL required | NULL | NULL | NULL | NULL |
 | `CKA_START_DATE`/`CKA_END_DATE` (KMIP Activation / Deactivation Date) | ❌ | ✅ (default) | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
 | Explicit `CKA_SENSITIVE` on key generation | ✅ | ✅ (default) | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ✅ | ❌ |
 | Enforces ECDSA digest ≥ curve strength | ❌ | ❌ (default) | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ (default) | ❌ | ❌ |

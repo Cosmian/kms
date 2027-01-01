@@ -1,7 +1,8 @@
 name = "HSM Resident: RSA-2048 OAEP-SHA256 encrypt rejected (SoftHSM2 limitation)"
 description = """
 Creates an RSA-2048 keypair on the HSM, then attempts to encrypt with RSA-OAEP-SHA256.
-SoftHSM2 does not support OAEP with SHA-256 (CKR_MECHANISM_PARAM_INVALID).
+SoftHSM2 (2.6.1 and 2.7.0) accepts OAEP only with hashAlg CKM_SHA_1 and mgf CKG_MGF1_SHA1
+(`MechParamCheckRSAPKCSOAEP`) and answers CKR_ARGUMENTS_BAD to SHA-256.
 This vector documents the SoftHSM2 limitation — other HSMs may support this.
 Tests: SoftHSM2 rejects RSA-OAEP-SHA256 with return code 7.
 """

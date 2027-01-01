@@ -31,8 +31,6 @@ mod locate_2_1;
 mod message_1_4;
 mod normative_tests;
 mod ping_2_1;
-#[cfg(not(target_os = "windows"))]
-mod pykmip;
 mod query;
 mod register_1_4;
 mod register_2_1;
@@ -144,53 +142,6 @@ fn start_test_server() -> &'static TestServerCtx {
                         Some(socket_listener),
                     )
                     .map_err(|e| {
-                        tracing::error!("Failed to start Test KMS server: {e}");
-                        e
-                    }),
-                )
-        });
-        trace!("Waiting for test KMS server to start...");
-        let server_handle = rx
-            .recv_timeout(Duration::from_secs(60))
-            .expect("Can't get test KMS server handle");
-        trace!("... server started");
-
-        TestServerCtx {
-            server_handle,
-            thread_handle: Some(thread_handle),
-            socket_port,
-        }
-    })
-}
-
-/// Starts a test server bound to a caller-chosen, fixed socket port.
-///
-/// Only used by the (`#[ignore]`d, run manually) `pykmip` integration test,
-/// whose external Python test suite is hard-coded to connect to a specific
-/// port. It is never exercised by the default test run, so the fixed port
-/// does not create the cross-process contention that [`start_test_server`]
-/// used to have.
-#[cfg(not(target_os = "windows"))] // only used by the `pykmip` test module, not built on Windows
-fn start_test_server_with_fixed_port(socket_port: u16) -> &'static TestServerCtx {
-    static SERVER_HANDLES: OnceLock<TestServerCtx> = OnceLock::new();
-    let mut https_config = https_clap_config();
-    https_config.socket_server.port = socket_port;
-    https_config.socket_server.hostname = TEST_HOST.to_owned();
-    https_config.http.port = socket_port - 1;
-    https_config.http.hostname = TEST_HOST.to_owned();
-
-    SERVER_HANDLES.get_or_init(|| {
-        let server_params = ServerParams::try_from(https_config).unwrap();
-
-        let (tx, rx) = mpsc::channel::<ServerHandle>();
-
-        let thread_handle = thread::spawn(move || {
-            // allow others `spawn` to happen within the KMS Server future
-            tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()?
-                .block_on(
-                    start_kms_server(Arc::new(server_params), Some(tx), None, None).map_err(|e| {
                         tracing::error!("Failed to start Test KMS server: {e}");
                         e
                     }),

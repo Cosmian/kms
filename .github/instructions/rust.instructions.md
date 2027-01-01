@@ -166,6 +166,7 @@ async fn test_<feature>_rejects_invalid_input() -> KResult<()> { ... }
 - Use `use super::*;` in test modules.
 - Run targeted tests: `cargo test -p <crate> <test_name>` — not the full suite.
 - **Never mark a test `#[ignore]` to make the suite green.** If a test requires infrastructure (DB, network), annotate it with the reason: `#[ignore = "Requires running PostgreSQL"]`.
+- An `#[ignore]` test runs in CI: a `cargo test --ignored` (or `--include-ignored`) of a task, script or workflow names it, or `mise run dev:ci-orphan-suites --strict` fails. A test CI cannot run starts its reason with `local-only: <why>` (hardware, cloud account, person); a test that replays one step of an aggregate CI runs says `local-only: debug replay of a <aggregate> step, which CI runs`; a test spawned by a parent test says `child of <parent test>`.
 - Register every new test module in `crate/server/src/tests/mod.rs`.
 - Every test asserts an observable result: a value, a state transition or an error substring (`assert!(err.to_string().contains("..."))`). `is_ok()`, `is_err()`, a bare `?`, `a || !a` and `assert!(true)` are not assertions. Assert the error *kind/message*, not just "an error occurred".
 - A missing prerequisite (HSM, DB, env var, network) is `#[ignore = "<missing infrastructure>"]` or a hard failure — never `eprintln!` + `return Ok(())`, which reports as a pass. Reasons such as "to be fixed", "noisy", "flaky" are forbidden.

@@ -62,8 +62,9 @@ Gates are one-liners such as `[ "$VARIANT" = non-fips ] || skip_test "non-fips o
 
 1. Create `.mise/tasks/test/<group>/<name>` (executable) with the standard header and the prologue above.
 2. Add `<name>` to the `run_test_leaves` line of `.mise/tasks/test/<group>/_default`.
-3. A helper script the leaf calls goes in `.mise/scripts/test/<group>/` (see [`.mise/scripts/test/README.md`](../../scripts/test/README.md)).
+3. A helper script the leaf calls goes in `.mise/scripts/test/<group>/` (see [`.mise/scripts/test/README.md`](../../scripts/test/README.md)). A shell script there that no other tracked file names fails `mise run dev:ci-orphan-suites --strict` (the `changes` job of `main.yml`): delete it with its last caller.
 4. It then runs in CI with its group (a unit of `.github/ci-paths.toml`, hence a leg of `test-suites` in `.github/workflows/test-all.yml`); the leaf must declare `-v --variant`. A leaf no group lists runs locally only.
+5. A `test` or `test:*` task that no CI job reaches fails `mise run dev:ci-orphan-suites --strict` unless its header (line 3, after `#MISE description`) declares `#CI local-only: <reason>`, for instance the hardware, cloud account or person it needs, or the CI step that already runs the same script. An `#[ignore]` Rust test that no CI `cargo test --ignored` (or `--include-ignored`) runs fails the same check unless its reason starts with `local-only:` (`local-only: debug replay of a <aggregate> step, which CI runs` for a step of an aggregate test) or `child of <parent test>`.
 
 ### Sequence Diagram
 
@@ -94,11 +95,11 @@ All DB tests follow the same pattern: enter Nix shell (FIPS OpenSSL) → run `ca
 | Task | Backend | FIPS? | Notes |
 |------|---------|-------|-------|
 | `sqlite` | SQLite (file) | yes | Default. Also tests workspace binaries and integration targets (`tests/*.rs`) on CI. |
-| `psql` | PostgreSQL | yes | Includes pg-failover test (docker compose stop pg1). Starts `postgres-mtls` for the `sslmode` TLS tests. Runs `test_db_postgresql_state_event_merge` (lifecycle event-log merge and startup reconcile). |
+| `psql` | PostgreSQL | yes | Includes pg-failover test (docker compose stop pg1). Starts `postgres-mtls` for the `sslmode` TLS tests. Runs `test_db_postgresql_state_event_merge` (lifecycle event-log merge and startup reconcile), the live SQLSTATE classification tests (`characterization_tests::transient_and_permanent_sqlstates`, `terminated_backend_is_retryable`, `pg_connection_released_during_backoff`) and the client-certificate connection `tests::mtls_db::test_db_postgresql_mtls_connection` (`postgres-mtls`, port 5433). |
 | `mysql` | MySQL | yes | CI: non-FIPS on pull requests, both variants otherwise. Starts `mysql-mtls` for the `ssl-mode` TLS tests (`test_mysql_tls_*`; non-FIPS also runs `test_db_mysql_mtls_connection`). |
 | `mariadb` | MariaDB | yes | — |
 | `percona` | Percona XtraDB | yes | — |
-| `redis` | Redis + Findex | **no** | Non-FIPS only. |
+| `redis` | Redis + Findex | **no** | Non-FIPS only. Runs `routes::jwks::tests::test_jwks_excludes_disabled_keys_until_enabled_redis_findex` last: its fixture flushes the database. |
 | `pgedge` | Two PostgreSQL nodes with Spock | yes | Lifecycle, grants, GCM counter, Crypto Officer activation and local-heartbeat convergence; CRL leader gating; leader-region failover drill (second leader refused, promotion, RTO); ceremony gating and ceremony activation after a leader-region change in non-FIPS mode; negative scenarios (replication partition, region database stopped, restarted and paused). |
 | `galera` | Two Percona XtraDB Cluster nodes (Galera) | yes | Lifecycle-state merge, Destroyed payload guard, exact GCM counter and grants across two multi-primary nodes. |
 | `multi-region-guards` | Two PostgreSQL nodes with Spock, two Galera nodes | yes | Replays the behavioral proofs, then checks primary keys, lifecycle triggers, replication sets and counter delta-apply (PostgreSQL); Galera wiring and InnoDB primary keys (MySQL). CI runs non-FIPS only. |
@@ -291,13 +292,13 @@ sequenceDiagram
 
 | Task | HSM Model | Platform | DB param |
 |------|-----------|----------|----------|
-| `softhsm2` | SoftHSM2 (software); the server `test_hsm_all` includes keyset rotation (re-key, retirement, all-generation processing; SoftHSM2 stores no key dates, so scheduling is asserted refused), the `rsa-aes-key-wrap` KEK test, which skips itself on SoftHSM2 (no RSA-OAEP `C_Encrypt`/`C_Decrypt`), and the `ecdh-aes-key-wrap` KEK test, which skips itself too (`C_DeriveKey` fails with `CKR_MECHANISM_PARAM_INVALID`); the RSA certificate transport key test is not run: SoftHSM2 has no RSA-OAEP `C_WrapKey`; then, in its own process, `test_hsm_reload` (HSM configuration reload on the three standard tokens: PIN change, slot added and removed, admins changed, instance added, removed and added back, invalid configurations refused, requests in flight, KEK checks, one audit event per attempt) | All | configurable |
+| `softhsm2` | SoftHSM2 (software); the server `test_hsm_all` includes keyset rotation (re-key, retirement, all-generation processing; SoftHSM2 stores no key dates, so scheduling is asserted refused), the `rsa-aes-key-wrap` KEK test, which skips itself on SoftHSM2 (no RSA-OAEP `C_Encrypt`/`C_Decrypt`), and the `ecdh-aes-key-wrap` KEK test, which skips itself too (`C_DeriveKey` fails with `CKR_MECHANISM_PARAM_INVALID`); the RSA certificate transport key test is not run: SoftHSM2 accepts RSA-OAEP with SHA-1 only, so `rsa.supports_oaep_key_wrap` is false. Also runs `test:pkcs11:library` on the SoftHSM2 module, the three-token tests (`HSM_SLOT_ID_1..3`: server `multi_hsm::test_multi_hsm_routing`, non-FIPS only, the issue #933 replay `synology_dsm::test_issue_933_modify_attribute_kmip12_payload`, `ckms` `multi_softhsm2::test_multi_hsm_key_creation_test`) and, each in its own process, the loader tests `low_level_test`, `pkcs11_v3_capability_probe_is_additive`, `sensitive_aes_key_without_sensitive_attribute`, `rsa_oaep_sha256_rejected` and, non-FIPS only (SoftHSM2 OAEP is SHA-1 only), `rsa_oaep_encrypt` and `multi_threaded_rsa_encrypt_decrypt_test`; then, in its own process, `test_hsm_reload` (HSM configuration reload on the three standard tokens: PIN change, slot added and removed, admins changed, instance added, removed and added back, invalid configurations refused, requests in flight, KEK checks, one audit event per attempt) | All | configurable |
 | `kryoptic` | Kryoptic 1.5.2 (PKCS#11 v3.0 software token built out of tree): loader tests, the server `test_hsm_all` (which includes the `rsa-aes-key-wrap` KEK test: migration from `rsa-oaep`, and the `ecdh-aes-key-wrap` HSM EC KEK test) and the `test_kms_server` HSM vector tests, the two-slot `hsm-bound` key distribution test (`test_hsm_key_distribution`: master key, in-HSM SP 800-108 derivation, wrapped import on a second slot, renewal; the task initialises the tokens of slots 1 and 2 and exports `HSM_SLOT_ID_2`), the same flow driven through the `ckms` binary (`tests::hsm::key_distribution`, after `kryoptic_provision_distribution_keks` provisions the distribution KEK on both slots in its own process), and (non-FIPS) the two-process RSA certificate transport key test (`provision`, server `test_hsm_transport_key_certificate`, `destroy`) | All | configurable |
-| `utimaco` | Utimaco simulator: loader tests, KMS startup with an HSM KEK and the server keyset rotation test, whose scheduler pass relies on the simulator storing `CKA_START_DATE` / `CKA_END_DATE`, then `test_hsm_rsa_aes_key_wrap_kek` (migration from `rsa-oaep` to `rsa-aes-key-wrap`, AES key creation, ReKey) and `test_hsm_ecdh_kek` (the `ecdh-aes-key-wrap` HSM EC KEK) | Linux only | passthrough |
-| `proteccio` | Proteccio | Linux only | passthrough |
+| `utimaco` | Utimaco simulator: loader tests, KMS startup with an HSM KEK and the server keyset rotation test, whose scheduler pass relies on the simulator storing `CKA_START_DATE` / `CKA_END_DATE`, then `test_hsm_rsa_aes_key_wrap_kek` (migration from `rsa-oaep` to `rsa-aes-key-wrap`, AES key creation, ReKey) and `test_hsm_ecdh_kek` (the `ecdh-aes-key-wrap` HSM EC KEK); each in its own process and with `RUST_LOG=warn`, six of the seven loader steps that `test_hsm_utimaco_all` leaves out because, chained, they abort the simulator (`rsa_pss_sign_all_algorithms` is local-only: the simulator answers `CKR_DEVICE_REMOVED` to RSA-PSS signing); the `ckms` `tests::hsm::test_all_hsm_cli`; non-FIPS, `cosmian_kms_cli_actions` `google_cmd::using_hsm::hsm_google_cse_create_key_pair` (dry run, no Google endpoint) | Linux only | passthrough |
+| `proteccio` | Proteccio (nightly, real HSM): loader `test_hsm_proteccio_all`, then `eddsa_sign_all_curves` and `low_level_test`, each in its own process, and KMS startup with an HSM KEK (`hsm_startup_tests::test_startup_with_hsm_kek_proteccio`) | Linux only | passthrough |
 | `crypt2pay` | Crypt2Pay: loader tests, the `C_WrapKey` check of every wrap mechanism the slot offers (`wrap_key_through_hsm_trait`), the server `test_hsm_rsa_aes_key_wrap_kek` (`rsa-aes-key-wrap` HSM RSA KEK: migration of a plain RSA-OAEP row, AES key creation, ReKey, unwrapped cache) and `test_hsm_ecdh_kek` (the `ecdh-aes-key-wrap` HSM EC KEK created through KMIP, startup round-trip probe), BPCE scenario 3, non-FIPS only (PKCS#12 needs PKCS12KDF), in two processes (`crypt2pay_provision_transport_key` loads the public key of an RSA certificate and creates a sensitive, extractable AES key in the HSM, then the server `test_hsm_transport_key_certificate` imports the certificate as a PKCS#12 `hsm_transport_key` and checks that Encrypt/Decrypt on that AES key run in the KMS; both HSM objects are destroyed afterwards), and KMS startup with an HSM KEK | Linux only | passthrough |
 | `crypt2pay-simulator` | Crypt2Pay simulator (local `bnt`; `CRYPT2PAY_SIM_PASSWORD` = PIN, default empty): loader tests, the server `test_hsm_rsa_aes_key_wrap_kek` and `test_hsm_ecdh_kek` (as for `crypt2pay`), and KMS startup with an HSM KEK | Linux only | passthrough |
-| `idemia-sphere-simulator` | Idemia SPHERE simulator (Windows, SoftHSM2 backend; the `rsa-aes-key-wrap` KEK tests of `test_hsm_all` skip themselves); `fips` variant = FIPS-level simulator + OpenSSL FIPS provider + IV shim | Windows only (CI: the `windows-hsm-idemia` leg of `test-group.yml`) | — |
+| `idemia-sphere-simulator` | Idemia SPHERE simulator (Windows, SoftHSM2 backend; the `rsa-aes-key-wrap` KEK tests of `test_hsm_all` skip themselves); loader `test_hsm_idemia_sphere_all`, then, each in its own process, `low_level_test`, `pkcs11_v3_capability_probe_is_additive` and, non-FIPS only (SHA-1), `rsa_oaep_encrypt`; `fips` variant = FIPS-level simulator + OpenSSL FIPS provider + IV shim | Windows only (CI: the `windows-hsm-idemia` leg of `test-group.yml`) | — |
 | `other` | Generic PKCS#11 shim over SoftHSM2 (v2/v3 message API, caller-IV policy per variant) | All (Windows: `.mise/scripts/windows/test_hsm_other.ps1`) | — |
 | `nix-helpers` | nix-shell re-entry secret-handling regression test (no HSM) | All | — |
 | `luna` | Thales Luna (`LUNA_PASSWORD`, `LUNA_SLOT`; not in `test:hsm`) | Linux only | — |
@@ -555,7 +556,7 @@ sequenceDiagram
 
 **Tasks:** `test:cloud:secret-aws`, `test:cloud:secret-azure`, `test:cloud:secret-cosmian-kms`, `test:cloud:secret-vault`
 
-All four tasks delegate to the same underlying test harness; only the target backend changes.
+All four tasks delegate to the same underlying test harness; only the target backend changes. Each `test_secret_<backend>.sh` runs `cargo test -p cosmian_kms_secret_backends --lib -- --ignored --exact tests::test_secret_<backend>` (the crate has no feature flag).
 
 `test:cloud:secret-cosmian-kms` registers its secret and reads the returned `UniqueIdentifier` through `.mise/scripts/lib/kmip_json.py` (`post`, `find`), the shared KMIP JSON-TTLV helper. `test:cloud:secret-vault` starts an isolated dev Vault service via root `docker-compose.yml` (`--profile secret-vault`, `up -d --wait`, ephemeral loopback port, `down -v --remove-orphans`).
 
@@ -2232,7 +2233,7 @@ sequenceDiagram
 
 ### `test:pkcs11:library`
 
-Checks that an external PKCS#11 library loads and exposes `C_GetFunctionList` by running `.mise/scripts/test/pkcs11_library_check.py`; that script is not in the repository at present, so the task fails when run. Flag `--module` or env `PKCS11_LIB` (required); needs `python3`.
+Checks that an external PKCS#11 library loads and exposes a usable function list by running `.mise/scripts/test/pkcs11/pkcs11_library_check.py` (Python `ctypes`, no third-party package): `C_GetFunctionList` returns `CKR_OK`, the list version is 2.x or 3.x, and the 68 PKCS#11 v2.40 entry points (OASIS PKCS#11 Base v2.40 §3.6) are all non-NULL. Its unit tests (`test_pkcs11_library_check.py`) run in `mise run dev:python-tests`. Flag `--module` or env `PKCS11_LIB` (required); needs `python3`. `test:hsm:softhsm2` runs it against SoftHSM2.
 
 ```mermaid
 sequenceDiagram
@@ -2241,7 +2242,9 @@ sequenceDiagram
     participant Lib as PKCS#11 library
     Task->>Py: run with the module path
     Py->>Lib: dlopen and C_GetFunctionList
-    Lib-->>Py: function list
+    Lib-->>Py: CK_FUNCTION_LIST pointer
+    Py->>Py: check version 2.x or 3.x
+    Py->>Py: check the 68 v2.40 entries are non-NULL
 ```
 
 ### `test:pkcs11:support`
@@ -3123,7 +3126,7 @@ sequenceDiagram
 
 ### `test:pkg:load-balancer`
 
-**Description:** nginx load-balancer graceful shutdown test. Runs three KMS containers (`kms1`..`kms3`, sharing one PostgreSQL) behind `nginx-load-balancer` from `.mise/scripts/docker-compose.yml` and checks that `/health` through nginx stays 200 while at least one backend is up, answers 502/504 with none, and recovers to 200 once the backends are restored. The same script also runs at the end of `test:pkg:docker`.
+**Description:** nginx load-balancer graceful shutdown test. Runs three KMS containers (`kms1`..`kms3`, sharing one PostgreSQL) behind `nginx-load-balancer` from `.mise/scripts/docker-compose.yml` and checks that `/health` through nginx stays 200 while at least one backend is up, answers 502/504 with none, and recovers to 200 once the backends are restored. The same script runs at the end of `test:pkg:docker`, which is how CI runs it; the task is `#CI local-only` to replay that step alone.
 
 #### Architecture Overview
 

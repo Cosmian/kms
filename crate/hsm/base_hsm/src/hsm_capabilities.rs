@@ -174,13 +174,14 @@ pub struct RsaCapabilities {
     /// `CKR_ATTRIBUTE_VALUE_INVALID`; its keys are inherently sensitive.
     pub supports_sensitive_attribute: bool,
 
-    /// Whether RSA-OAEP `C_UnwrapKey` needs a non-null `pSourceData` pointer for an
-    /// empty `CKZ_DATA_SPECIFIED` label. `SoftHSM2` rejects `NULL`, while AWS `CloudHSM`
-    /// rejects anything but `NULL` (the PKCS#11 default for an empty label).
+    /// Whether RSA-OAEP (`C_EncryptInit`, `C_DecryptInit`, `C_WrapKey`, `C_UnwrapKey`) needs a
+    /// non-null `pSourceData` pointer for an empty `CKZ_DATA_SPECIFIED` label. `NULL` is the
+    /// PKCS#11 encoding of an empty label; `SoftHSM2` (`MechParamCheckRSAPKCSOAEP`) and AWS
+    /// `CloudHSM` reject anything else with `CKR_ARGUMENTS_BAD`.
     pub oaep_requires_source_data_ptr: bool,
 
     /// Whether `CKM_RSA_PKCS_OAEP` `C_WrapKey`/`C_UnwrapKey` of AES keys works.
-    /// `SoftHSM2` 2.6.1 returns `CKR_ARGUMENTS_BAD` from OAEP `C_WrapKey`; SmartCard-HSM
+    /// `SoftHSM2` accepts OAEP with SHA-1 only (`CKR_ARGUMENTS_BAD` for SHA-256); SmartCard-HSM
     /// does not support it.
     pub supports_oaep_key_wrap: bool,
 }

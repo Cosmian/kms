@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Run every interop test that can run here (skips print why)"
+#CI local-only: aggregates the interop leaves; CI runs each one as its own .github/ci-paths.toml unit
 #USAGE flag "-v --variant <variant>" env="VARIANT" help="FIPS variant" default="non-fips" {
 #USAGE   choices "fips" "non-fips"
 #USAGE }

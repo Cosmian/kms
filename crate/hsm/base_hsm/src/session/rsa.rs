@@ -316,8 +316,8 @@ impl Session {
             ));
         }
         let mut wrapped_key = wrapped_aes_key.to_vec();
-        // Empty OAEP label: SoftHSM2 requires a non-null source pointer, AWS
-        // CloudHSM requires NULL (see `RsaCapabilities::oaep_requires_source_data_ptr`).
+        // Empty OAEP label: NULL `pSourceData` unless the HSM needs a pointer
+        // (see `RsaCapabilities::oaep_requires_source_data_ptr`).
         let mut oaep_label = 0_u8;
         let source_data = if self.hsm_capabilities().rsa.oaep_requires_source_data_ptr {
             (&raw mut oaep_label).cast::<std::ffi::c_void>()

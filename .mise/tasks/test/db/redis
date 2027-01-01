@@ -26,5 +26,8 @@ docker compose -f "${REPO_ROOT}/docker-compose.yml" up -d redis || {
 
 check_and_test_db "Redis" "redis" "REDIS_HOST" "REDIS_PORT"
 run_db_softhsm2_tests "redis_with_findex_softhsm2"
-
+# JWKS over Redis-findex. Its fixture flushes the database, so it runs after every other Redis test.
+KMS_REDIS_URL="${KMS_REDIS_URL:-redis://${REDIS_HOST:-127.0.0.1}:${REDIS_PORT:-6379}}" \
+  cargo test -p cosmian_kms_server --lib "${FEATURES_FLAG[@]}" \
+  -- --ignored --exact routes::jwks::tests::test_jwks_excludes_disabled_keys_until_enabled_redis_findex
 print_success "Redis tests completed"

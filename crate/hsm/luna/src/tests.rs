@@ -49,7 +49,7 @@ fn scoped(test: impl FnOnce(&Arc<SlotManager>) -> HResult<()>) -> HResult<()> {
 }
 
 #[test]
-#[ignore = "Requires Linux, the Thales Luna Client and a Luna HSM partition"]
+#[ignore = "local-only: requires Linux, the Thales Luna Client and a Luna HSM partition"]
 fn test_hsm_luna_all() -> HResult<()> {
     let cfg = cfg()?;
     let hsm = shared::instantiate::<LunaCapabilityProvider>(&cfg)?;
@@ -85,19 +85,19 @@ fn test_hsm_luna_all() -> HResult<()> {
 /// HSS/LMS needs a partition whose firmware implements `CKM_HSS` (PKCS#11 3.1); skipped otherwise.
 #[cfg(feature = "non-fips")]
 #[test]
-#[ignore = "Requires Linux, the Thales Luna Client and a Luna HSM partition"]
+#[ignore = "local-only: requires Linux, the Thales Luna Client and a Luna HSM partition"]
 fn test_hsm_luna_hss_sign_verify() -> HResult<()> {
     scoped(shared::hss_sign_verify)
 }
 
 #[test]
-#[ignore = "Requires Linux, the Thales Luna Client and a Luna HSM partition"]
+#[ignore = "local-only: requires Linux, the Thales Luna Client and a Luna HSM partition"]
 fn test_hsm_luna_low_level_test() -> HResult<()> {
     shared::low_level_init_test(&cfg()?)
 }
 
 #[test]
-#[ignore = "Requires Linux, the Thales Luna Client and a Luna HSM partition"]
+#[ignore = "local-only: requires Linux, the Thales Luna Client and a Luna HSM partition"]
 fn test_hsm_luna_multi_threaded_rsa_encrypt_decrypt_test() -> HResult<()> {
     scoped(|slot| shared::multi_threaded_rsa(slot, RsaOaepDigest::SHA256, 4))
 }

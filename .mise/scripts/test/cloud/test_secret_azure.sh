@@ -103,7 +103,7 @@ AZURE_TENANT_ID="${AZURE_TENANT_ID}" \
   AZURE_CLIENT_SECRET="${AZURE_CLIENT_SECRET}" \
   KMS_TEST_AZURE_KV_URI="azure-kv://${AZURE_KV_NAME}/secrets/${SECRET_NAME}" \
   KMS_TEST_AZURE_KV_EXPECTED="${SECRET_VALUE}" \
-  cargo test ${FEATURES_FLAG[@]+${FEATURES_FLAG[@]}} -p cosmian_kms_server --lib -- \
-  --ignored --nocapture test_secret_azure_kv
+  cargo test -p cosmian_kms_secret_backends --lib -- \
+  --ignored --exact --nocapture tests::test_secret_azure_kv
 
 echo "Azure Key Vault secret backend test completed successfully."

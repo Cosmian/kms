@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Run nginx load-balancer graceful shutdown test"
+#CI local-only: replay of the last test:pkg:docker step (test_docker_image.sh runs test_lb_kms_shutdown.sh), which CI runs
 #USAGE flag "-v --variant <variant>" env="VARIANT" help="FIPS variant" default="fips" {
 #USAGE   choices "fips" "non-fips"
 #USAGE }

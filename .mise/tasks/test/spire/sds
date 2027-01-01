@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="PKI-10: Service mesh SDS delivery test (Envoy + SPIRE + Cosmian KMS)"
+#CI local-only: heavy SPIRE + Envoy + socat Docker stack around a KMS, kept out of CI (#1428)
 #USAGE flag "-v --variant <variant>" env="VARIANT" help="FIPS variant" default="non-fips" {
 #USAGE   choices "fips" "non-fips"
 #USAGE }

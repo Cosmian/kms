@@ -147,7 +147,6 @@ show_summary() {
   echo "1. Start KMS server: COSMIAN_KMS_CONF=./scripts/kms.toml cargo run --bin cosmian_kms"
   echo "2. Test connectivity: ./scripts/test_pykmip.sh check"
   echo "3. Run PyKMIP tests: ./scripts/test_pykmip.sh all"
-  echo "4. Run Rust tests: cargo test test_pykmip --package cosmian_kms_server"
   echo
 }
 

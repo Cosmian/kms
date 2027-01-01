@@ -98,6 +98,20 @@ fn test_hsm_idemia_sphere_all() -> HResult<()> {
     Ok(())
 }
 
+/// RSA-OAEP-SHA1 encrypt/decrypt with an empty label. The simulator forwards to `SoftHSM2`, which
+/// accepts the empty label only as `pSourceData == NULL` and OAEP with SHA-1 only, which the FIPS
+/// build refuses, hence non-fips only; a `SECURITY_LEVEL=FIPS` simulator may refuse SHA-1 at use.
+#[cfg(feature = "non-fips")]
+#[test]
+#[ignore = "Requires the Idemia SPHERE HSM or the Windows Idemia HSM simulator"]
+fn test_hsm_idemia_sphere_rsa_oaep_encrypt() -> HResult<()> {
+    let slot = shared::instantiate_and_get_slot::<IdemiaSphereCapabilityProvider>(&cfg()?)?;
+    non_fips_only_step(
+        "rsa_oaep_encrypt",
+        shared::rsa_oaep_encrypt(&slot, cosmian_kms_base_hsm::RsaOaepDigest::SHA1),
+    )
+}
+
 #[test]
 #[ignore = "Requires the Idemia SPHERE HSM or the Windows Idemia HSM simulator"]
 fn test_hsm_idemia_sphere_low_level_test() -> HResult<()> {

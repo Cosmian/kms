@@ -123,7 +123,7 @@ async fn import_google_cse_demo_key_and_grant(ctx: &TestsContext) -> KmsCliResul
 // ----------------------------- Tests -----------------------------
 #[tokio::test]
 #[serial]
-#[ignore = "Requires Google OAuth credentials and access to Google CSE endpoints and an Utimaco HSM"]
+#[ignore = "local-only: requires Google OAuth credentials and access to Google CSE endpoints and an Utimaco HSM"]
 async fn hsm_google_cse_status() -> KmsCliResult<()> {
     log_init(option_env!("RUST_LOG"));
     let ctx = start_default_test_kms_server_with_utimaco_and_kek().await;
@@ -135,7 +135,7 @@ async fn hsm_google_cse_status() -> KmsCliResult<()> {
 }
 
 #[tokio::test]
-#[ignore = "Requires Google OAuth credentials and access to Google CSE endpoints and an Utimaco HSM"]
+#[ignore = "local-only: requires Google OAuth credentials and access to Google CSE endpoints and an Utimaco HSM"]
 #[serial]
 async fn hsm_google_cse_private_key_sign() -> KmsCliResult<()> {
     log_init(None);
@@ -187,7 +187,7 @@ async fn hsm_google_cse_private_key_sign() -> KmsCliResult<()> {
 
 #[tokio::test]
 #[serial]
-#[ignore = "Requires Google OAuth credentials and access to Google CSE endpoints and an Utimaco HSM"]
+#[ignore = "local-only: requires Google OAuth credentials and access to Google CSE endpoints and an Utimaco HSM"]
 async fn hsm_google_cse_encrypt_and_private_key_decrypt() -> KmsCliResult<()> {
     log_init(None);
     let ctx = start_default_test_kms_server_with_utimaco_hsm().await;
@@ -235,7 +235,7 @@ async fn hsm_google_cse_encrypt_and_private_key_decrypt() -> KmsCliResult<()> {
 
 #[tokio::test]
 #[serial]
-#[ignore = "Requires Google OAuth credentials and access to Google CSE endpoints and an Utimaco HSM"]
+#[ignore = "local-only: requires Google OAuth credentials and access to Google CSE endpoints and an Utimaco HSM"]
 async fn hsm_google_cse_wrap_unwrap_key() -> KmsCliResult<()> {
     log_init(None);
     let ctx = start_default_test_kms_server_with_utimaco_hsm().await;
@@ -366,7 +366,7 @@ async fn hsm_google_cse_create_key_pair() -> KmsCliResult<()> {
     Ok(())
 }
 
-#[ignore = "Requires Google OAuth credentials and an Utimaco HSM"]
+#[ignore = "local-only: requires Google OAuth credentials and an Utimaco HSM"]
 #[serial]
 #[tokio::test]
 async fn hsm_google_cse_create_key_pair_using_imported_google_cse() -> KmsCliResult<()> {
@@ -408,7 +408,7 @@ async fn hsm_google_cse_create_key_pair_using_imported_google_cse() -> KmsCliRes
 
 #[tokio::test]
 #[serial]
-#[ignore = "Requires Google OAuth credentials and an Utimaco HSM"]
+#[ignore = "local-only: requires Google OAuth credentials and an Utimaco HSM"]
 async fn hsm_google_cse_privileged_wrap_unwrap_key() -> KmsCliResult<()> {
     log_init(None);
     let ctx = start_default_test_kms_server_with_utimaco_and_kek().await;
@@ -451,7 +451,7 @@ async fn hsm_google_cse_privileged_wrap_unwrap_key() -> KmsCliResult<()> {
 
 #[tokio::test]
 #[serial]
-#[ignore = "Requires Google OAuth credentials and access to Google CSE privileged endpoints and an Utimaco HSM"]
+#[ignore = "local-only: requires Google OAuth credentials and access to Google CSE privileged endpoints and an Utimaco HSM"]
 async fn hsm_google_cse_privileged_private_key_decrypt() -> KmsCliResult<()> {
     log_init(None);
     let ctx = start_default_test_kms_server_with_utimaco_and_kek().await;

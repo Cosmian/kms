@@ -285,18 +285,6 @@ run_dsm_simulation() {
   fi
 }
 
-# Function to run Rust tests
-run_rust_tests() {
-  print_status "Running Rust PyKMIP integration tests..."
-
-  if cargo test test_pykmip --package cosmian_kms_server; then
-    print_success "Rust PyKMIP tests passed"
-  else
-    print_warning "Rust PyKMIP tests failed"
-    return 1
-  fi
-}
-
 # Function to show usage
 # Certify is not directly implemented by PyKMIP client, so it's commented out for now
 # the pykmip_certify.py is a workaround but it invokes Operations not supported by the Cosmian KMS
@@ -327,7 +315,6 @@ show_usage() {
   echo "  signature_verify    Run PyKMIP sign + signature verify (RSA-SHA256)"
   echo "  dsm_simulation      Run Synology DSM end-to-end KMIP simulation"
   echo "  all                 Run all PyKMIP operations + Synology DSM simulation"
-  echo "  rust-test           Run Rust PyKMIP integration tests"
   echo "  help                Show this help message"
   echo ""
   echo "Options:"
@@ -360,7 +347,7 @@ main() {
         show_usage
         exit 0
         ;;
-      all | activate | check | create | create_keypair | decrypt | destroy | discover_versions | encrypt | get | get_attribute_list | get_attributes | locate | mac | modify_attribute | query | revoke | sign | signature_verify | dsm_simulation | rust-test)
+      all | activate | check | create | create_keypair | decrypt | destroy | discover_versions | encrypt | get | get_attribute_list | get_attributes | locate | mac | modify_attribute | query | revoke | sign | signature_verify | dsm_simulation)
         command=$1
         shift
         ;;
@@ -398,10 +385,6 @@ main() {
       else
         print_success "ALL TESTS PASSED (PyKMIP operations + Synology DSM simulation)"
       fi
-      ;;
-    rust-test)
-      check_prerequisites
-      run_rust_tests
       ;;
     *)
       show_usage

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Run AWS CloudHSM tests against the persistent CI cluster (Linux only)"
+#CI local-only: the AWS CloudHSM cluster is torn down to limit cloud costs (.github/ci-paths.toml)
 #USAGE flag "-v --variant <variant>" env="VARIANT" help="FIPS variant" default="fips" {
 #USAGE   choices "fips" "non-fips"
 #USAGE }
