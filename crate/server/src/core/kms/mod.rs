@@ -163,7 +163,7 @@ pub struct KMS {
     pub(crate) audit_store: Option<AuditStore>,
 
     /// Queue of the key lifecycle events, set once the dispatcher started (only when enabled).
-    pub(crate) events: OnceLock<Arc<crate::core::events::EventBus>>,
+    pub(crate) events: OnceLock<crate::core::events::EventBus>,
 
     /// Per-node floor of the CRL Number (RFC 5280 §5.2.3).
     ///

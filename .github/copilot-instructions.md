@@ -130,7 +130,7 @@ branch again; never rewrite shared history. Applies to every branch.
 |---------|-------------|
 | `/issue-workflow` | Entry point for resolving a GitHub issue — scope, plan, **user plan approval**, then automated implement, test, document, §5 workflow, PR, one-shot CI status, review feedback |
 | `/kms-sync-rules` | After every code change — maps the diff via .github/sync-map.toml; CI fails on missing companions (exempt: Sync-Exempt: <id> <reason> trailer) |
-| `/kms-test-config` | When a test/script needs a KMS or Auth Verifier config — reuse/create complete fixtures in `test_data` |
+| `/kms-test-config` | When a test/script needs a KMS or Auth Verifier config — reuse/create complete fixtures under `test_configs/` |
 | `/kms-db-compat` | When a change touches crate/server_database/, *.sql or persisted KMIP types — upgrade/downgrade (N-1) verdict per change |
 | `/kms-docs-verify` | After writing/editing documentation — verify ckms commands, flags, env vars, config keys, versions, links against the code |
 | `/ai-docs-audit` | After changing AI instructions or skills (sync rule 4.23) — contradictions, stale facts vs code, drift, duplicates, trigger overlap, bloat |
@@ -147,7 +147,7 @@ branch again; never rewrite shared history. Applies to every branch.
 | `/react-ant-patterns` | UI coding conventions |
 | `/ckms-subcommand-test` | **After adding a `ckms` subcommand or flag** (mandatory: no clap action without `ckms` binary tests) — write + run integration tests |
 | `/kms-pr-review` | Mandatory self-review — two-pass diff review that auto-applies confirmed fixes (≤ 2 cycles) |
-| `/kms-pr-description` | Summarize the branch changes (What / Why / How / Diagram / Tests / Docs) into the PR description via `gh pr edit` |
+| `/kms-pr-description` | Summarize the branch changes into the PR title (Conventional Commits) and description (What / Why / How / Diagram / Tests / Docs) via `gh pr edit` |
 | `/kms-changelog` | Writing the branch CHANGELOG entry; `consolidate <version>` merges `CHANGELOG/*.md` into the root `CHANGELOG.md` entry and archives them into `CHANGELOG/<version>/` |
 | `/threat-model` | STRIDE-A threat model |
 | `/ci-fix` | Fix CI failures for a supplied run/job URL, HEAD, or the last nightly on develop (`/ci-fix nightly`); reruns lost hosted runners |
@@ -165,10 +165,10 @@ When a prompt matches a trigger below, read `.github/skills/<skill>/SKILL.md` an
 | `/ci-fix` | `\b(fix\|repair)\s+(the\s+)?ci\b` |
 | `/ci-fix` | `\bnightly\b.*\b(ci\|builds?\|runs?\|failures?)\b` |
 | `/ship-branch` | `\b(ship\s+(this\|the\s+branch\|my\s+changes)\|(create\|make\|new)\s+(a\s+)?(git\s+)?branch\b.*\bcommit\b.*\bpush\b)` |
-| `/rebase-develop` | `\b(rebase\s+(on\s+\|onto\s+)?(origin/)?develop\|update\s+(the\s+\|my\s+)?branch\s+from\s+develop\|git\s+rebase\s+-i)` |
+| `/rebase-develop` | `\b(rebase\b(.*\b(on\|onto))?\s+(origin/)?develop\|(update\|bring)\s+(\w+\s+)?branch\b.*\b(from\|with)\s+(origin/)?develop\|behind\s+(origin/)?develop\|git\s+rebase\s+-i)` |
 | `/issue-workflow` | `github\.com/Cosmian/kms/issues/\d+` |
 | `/issue-workflow` | `\b(resolve\|fix\|implement)\s+(github\s+)?issue\s+#?\d+` |
-| `/kms-pr-description` | `\bpr description\b` |
+| `/kms-pr-description` | `\bpr\s+(description\|title)\b` |
 | `/kms-pr-review` | `\breview\s+(this\s+\|the\s+\|my\s+)?(pr\|pull request\|diff\|branch)\b` |
 | `/kms-release-notes` | `\brelease notes\b` |
 | `/pre-release` | `\bpre-?release\s+(gate\|check\|audit)\b` |
@@ -183,7 +183,7 @@ When a prompt matches a trigger below, read `.github/skills/<skill>/SKILL.md` an
 | `/kms-db-compat` | `\b(database\|db\|schema)\s+(upgrade\|migration)\b` |
 | `/kms-db-compat` | `\b(multi[- ]region\|spock\|galera\|pgedge\|cluster mode\|replication set)\b` |
 | `/adr` | `\barchitectural decision record\b` |
-| `/ai-docs-audit` | `\b(prompt[- ]audit\|audit\s+(the\s+)?(ai\s+)?(instructions\|skills\|prompts\|skill files))\b` |
+| `/ai-docs-audit` | `\b(prompt[- ]audit\|(audit\|review)\s+(the\s+)?(agents\.md\|copilot[- ]instructions\|(ai\s+)?(instructions\|skills\|prompts\|skill files))\b(?!.*\bfor\s+(security\|kmip\|crypto\w*\|fips))\|(contradictions\|drift)\b.*\b(agents\.md\|skills?\|instructions))` |
 
 ## Credit-Saving Strategies
 

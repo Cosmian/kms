@@ -363,6 +363,7 @@ const baseMenu: MenuItem[] = [
         key: "events",
         label: "Events",
         icon: <BellOutlined />,
+        feature: "crypto_officer",
     },
     {
         key: "inventory",

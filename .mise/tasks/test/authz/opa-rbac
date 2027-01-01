@@ -21,16 +21,16 @@ fi
 # The authentication submodule requires a newer rustc than the KMS nix shell
 # provides: build it with the host toolchain, as test:ui:auth does. ensure_nix_shell
 # re-execs this script inside the nix shell, so this block only runs on the host.
-# Without the submodule, test_opa_rbac.sh skips Phase 3 with a warning.
+# Without the binary, test_opa_rbac.sh fails in CI and skips Phase 3 locally with a warning.
 if [ "${IN_NIX_SHELL:-0}" != "1" ]; then
   AUTH_VERIFIER_REPO="$(get_repo_root)/authentication"
   if [ -f "${AUTH_VERIFIER_REPO}/Cargo.toml" ]; then
     echo "==> Building auth_verifier (host toolchain) …"
-    # A failed build is not fatal: test_opa_rbac.sh then reports Phase 3 as skipped.
+    # Not fatal here: test_opa_rbac.sh then fails in CI and skips Phase 3 locally.
     (
       cd "${AUTH_VERIFIER_REPO}"
       cargo build -p auth_verifier
-    ) || echo "WARNING: auth_verifier host build failed; Phase 3 will be skipped" >&2
+    ) || echo "WARNING: auth_verifier host build failed; Phase 3 will be skipped (fails in CI)" >&2
   fi
 fi
 

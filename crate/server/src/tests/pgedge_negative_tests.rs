@@ -707,24 +707,21 @@ async fn test_pgedge_partition_negative() -> KResult<()> {
     heal(&c1, &c2).await?;
 
     let stored_crl = |kms: Arc<KMS>, issuer: String| async move {
-        kms.database
-            .get_crl(&issuer)
-            .await
-            .ok()
-            .flatten()
-            .map(|(der, _)| der)
+        let crl: KResult<Option<Vec<u8>>> =
+            Ok(kms.database.get_crl(&issuer).await?.map(|(der, _)| der));
+        crl
     };
     let (ka, kb, ca) = (&kms_a, &kms_b, &ca_id);
     eventually("A14: both regions store the same CRL", || async move {
         let (a, b) = (
-            stored_crl(ka.clone(), ca.clone()).await,
-            stored_crl(kb.clone(), ca.clone()).await,
+            stored_crl(ka.clone(), ca.clone()).await.ok().flatten(),
+            stored_crl(kb.clone(), ca.clone()).await.ok().flatten(),
         );
         a.is_some() && a == b
     })
     .await?;
     let converged = stored_crl(kms_a.clone(), ca_id.clone())
-        .await
+        .await?
         .ok_or_else(|| server_err("A14: no stored CRL"))?;
     let listed = revoked_serials(&converged);
     assert!(
@@ -736,7 +733,7 @@ async fn test_pgedge_partition_negative() -> KResult<()> {
     sync_spock_both(&c1, &c2).await?;
     for (name, kms) in [("a", &kms_a), ("b", &kms_b)] {
         let der = stored_crl(kms.clone(), ca_id.clone())
-            .await
+            .await?
             .ok_or_else(|| server_err(format!("A14: no stored CRL on {name}")))?;
         let listed = revoked_serials(&der);
         assert!(

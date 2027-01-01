@@ -75,6 +75,7 @@ intentional: a crashed sidecar does not degrade the KMS to open access.
 | Privileged users (creation rights) | No | OPA decides `Create` for every caller; native privileged-user and Crypto Officer settings do not bypass it |
 | HSM admin bypass | No | OPA handles all HSM key decisions |
 | Ceremony super-admin | No | The native ceremony role does not bypass OPA; role/domain permissions in Rego decide KMIP operations |
+| Issuer authority of certificate copies (CRL, OCSP) | Ownership only | A certificate linked to a CA counts for its CRL and OCSP answers when its owner owns the CA certificate or private key. OPA is not asked: it decides for the caller, with the caller's roles, not for the certificate owner. This also applies in Mode 3 |
 
 Unsupported or otherwise ungranted operations remain denied by the reference policy's default-deny rule, except for its unconditional `SuperAdmin` rule. The server still rejects KMIP operations that it does not dispatch.
 
@@ -102,7 +103,7 @@ opa run --server --addr 127.0.0.1:8181 \
 The policy can be updated at runtime without restarting KMS or OPA.
 
 !!! warning "Harden a production OPA"
-    - Keep the OPA port off public and shared networks. For remote OPA, use an `https://` `opa_url` with a valid server certificate. If the service also needs to authenticate KMS clients, put a TLS-terminating reverse proxy that authenticates the KMS in front of OPA.
+    - Keep the OPA port off public and shared networks. For remote OPA, use an `https://` `opa_url` with a valid server certificate. The server refuses to start with an `http://` `opa_url` to a host other than `localhost` or a loopback IP unless `opa_allow_cleartext_http = true` (`--opa-allow-cleartext-http`) is set, which only a private network that you trust, such as a Compose network, justifies. If the service also needs to authenticate KMS clients, put a TLS-terminating reverse proxy that authenticates the KMS in front of OPA.
     - Pin the OPA image by digest rather than by a mutable tag such as `latest` or `edge`.
     - Serve the policy as a signed bundle and restrict who can publish it: the bundle is the authorization policy of the whole KMS.
     - Do not expose the `/v1/data/kms/reasons` debug endpoint or console decision logs to untrusted readers: they contain user identities and object identifiers.

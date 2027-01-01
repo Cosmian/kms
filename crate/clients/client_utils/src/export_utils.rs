@@ -2,7 +2,7 @@ use clap::ValueEnum;
 use cosmian_kmip::{
     kmip_0::kmip_types::{BlockCipherMode, HashingAlgorithm, PaddingMethod},
     kmip_2_1::{
-        kmip_data_structures::KeyWrappingSpecification,
+        kmip_data_structures::{KeyMaterial, KeyValue, KeyWrappingSpecification},
         kmip_objects::{Object, ObjectType},
         kmip_operations::{Export, Get},
         kmip_types::{
@@ -175,6 +175,39 @@ pub fn openpgp_key_to_binary(_input: &[u8]) -> Result<Vec<u8>, UtilsError> {
         "binary OpenPGP export requires a non-FIPS build".to_owned(),
     ))
 }
+/// The bytes of an exported object for a byte-only output (raw, base64): the opaque data, the
+/// key material, or the wrapped key with an AES-GCM IV in front (a byte-only output cannot carry
+/// Key Wrapping Data).
+///
+/// # Errors
+///
+/// Returns an error if the object has no key value or an unsupported key material.
+pub fn object_bytes(object: &Object) -> Result<Vec<u8>, UtilsError> {
+    if let Object::OpaqueObject(o) = object {
+        return Ok(o.opaque_data_value.clone());
+    }
+    let key_block = object.key_block()?;
+    match key_block
+        .key_value
+        .as_ref()
+        .ok_or_else(|| UtilsError::Default("Key value is missing".to_owned()))?
+    {
+        // already an owned buffer: move it out instead of copying
+        KeyValue::ByteString(_) => Ok(std::mem::take(&mut *key_block.wrapped_key_bytes_with_iv()?)),
+        KeyValue::Structure { key_material, .. } => match key_material {
+            KeyMaterial::ByteString(v) => Ok(v.to_vec()),
+            KeyMaterial::TransparentSymmetricKey { key } => Ok(key.to_vec()),
+            KeyMaterial::TransparentECPrivateKey { .. }
+            | KeyMaterial::TransparentECPublicKey { .. } => {
+                Ok(std::mem::take(&mut *key_block.ec_raw_bytes()?))
+            }
+            x => Err(UtilsError::Default(format!(
+                "Unsupported key material type: {x:?}"
+            ))),
+        },
+    }
+}
+
 pub fn prepare_key_export_elements(
     key_format: &ExportKeyFormat,
     wrapping_algorithm: &Option<WrappingAlgorithm>,

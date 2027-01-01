@@ -101,6 +101,61 @@ pub(crate) async fn test_kms() -> KResult<Arc<KMS>> {
     test_kms_with_config(https_clap_config()).await
 }
 
+/// Start a stand-in OPA server on a loopback port and return its base URL. Every decision query
+/// is answered `{"result": allow(operation)}`, `operation` being the queried KMIP operation name
+/// (e.g. `"get_attributes"`).
+pub(crate) async fn opa_stub(allow: fn(&str) -> bool) -> KResult<String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                // read the whole request (headers and `Content-Length` body) before answering
+                let mut request = Vec::new();
+                let mut chunk = [0_u8; 4096];
+                let body = loop {
+                    let read = stream.read(&mut chunk).await.unwrap_or(0);
+                    let Some(bytes) = chunk.get(..read).filter(|bytes| !bytes.is_empty()) else {
+                        return;
+                    };
+                    request.extend_from_slice(bytes);
+                    let text = String::from_utf8_lossy(&request);
+                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                        let announced = head
+                            .lines()
+                            .filter_map(|line| line.split_once(':'))
+                            .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                            .and_then(|(_, value)| value.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if body.len() >= announced {
+                            break body.to_owned();
+                        }
+                    }
+                };
+                let operation = serde_json::from_str::<serde_json::Value>(&body)
+                    .ok()
+                    .and_then(|query| {
+                        query
+                            .pointer("/input/operation")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned)
+                    })
+                    .unwrap_or_default();
+                let decision = format!("{{\"result\":{}}}", allow(&operation));
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \
+                     {}\r\nConnection: close\r\n\r\n{decision}",
+                    decision.len()
+                );
+                stream.write_all(response.as_bytes()).await.ok();
+            });
+        }
+    });
+    Ok(url)
+}
+
 /// Create a test KMS whose `key_encryption_key` is an AES-256 key created beforehand, by
 /// `kek_owner`, on the same database. `make_config` is called twice and must return a fresh
 /// config each time. Returns the KMS and the UID of the KEK.

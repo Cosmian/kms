@@ -8,7 +8,7 @@ description: >
 
 inputs:
   variant:
-    description: FIPS variant the prefix is built for (fips or non-fips)
+    description: 'Cache-key discriminator: fips, non-fips, or python-wheel (prefixes built in the manylinux container, never shared with host builds)'
     required: true
 
 runs:

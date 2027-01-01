@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[4]
 SCRIPT = ROOT / '.mise/scripts/sbom/generate_cbom.py'
 VALIDATOR = ROOT / '.mise/scripts/sbom/validate_cbom.py'
 PQC_MOD = ROOT / 'crate/crypto/src/crypto/pqc/mod.rs'
+SYM_CIPHERS = ROOT / 'crate/crypto/src/crypto/symmetric/symmetric_ciphers.rs'
 PKI_DOC = ROOT / 'documentation/docs/use_cases/pki.md'
 OFFICIAL_SCHEMA = ROOT / '.mise/scripts/sbom/schema/bom-1.6.schema.json'
 
@@ -97,6 +98,28 @@ class GenerateCbomTests(unittest.TestCase):
         catalogued = [a['name'] for a in self.generator.ALGORITHMS]
         missing = [n for n in names if not any(c.startswith(n) for c in catalogued)]
         self.assertEqual(missing, [])
+
+    def test_every_symmetric_cipher_of_the_code_has_a_catalogue_entry(self) -> None:
+        enum = re.search(
+            r'pub enum SymCipher \{(.*?)\n\}',
+            SYM_CIPHERS.read_text(encoding='utf-8'),
+            re.DOTALL,
+        )
+        self.assertIsNotNone(enum)
+        # Key wraps (Rfc3394_*, Rfc5649_*) are catalogued as AES-KW / AES-KWP.
+        variants = [
+            v
+            for v in re.findall(r'^\s*([A-Z]\w*),', enum.group(1), re.MULTILINE)
+            if not v.startswith('Rfc')
+        ]
+        self.assertGreaterEqual(
+            len(variants), 30
+        )  # guards against the regex silently matching nothing
+        catalogued = {
+            re.sub(r'[^a-z0-9]', '', a['name'].lower())
+            for a in self.generator.ALGORITHMS
+        }
+        self.assertEqual([v for v in variants if v.lower() not in catalogued], [])
 
     def test_generated_cbom_passes_the_validator_structural_pass(self) -> None:
         self.assertEqual(self.validator.validate_structural(self.cbom), [])

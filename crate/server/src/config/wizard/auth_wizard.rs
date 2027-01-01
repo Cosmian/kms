@@ -9,7 +9,10 @@ use dialoguer::{Confirm, Input, MultiSelect, Select, theme::ColorfulTheme};
 
 use super::PromptResultExt;
 use crate::{
-    config::{AuthVerifierConfig, HttpConfig, IdpAuthConfig, OidcConfig, OpaConfig, UiConfig},
+    config::{
+        AuthVerifierConfig, HttpConfig, IdpAuthConfig, OidcConfig, OpaConfig, UiConfig,
+        is_cleartext_non_loopback,
+    },
     result::KResult,
 };
 
@@ -322,6 +325,33 @@ pub(crate) fn configure_auth(
     }
 
     let opa = configure_opa(&theme)?;
+    if auth_verifier
+        .validate_realms_with_opa(opa.opa_url.is_some())
+        .is_err()
+    {
+        let realms: String = Input::with_theme(&theme)
+            .with_prompt(
+                "Auth Verifier realm(s) whose tokens the KMS accepts, required with OPA \
+                 (comma-separated; also enables the Web UI login form)",
+            )
+            .validate_with(|input: &String| {
+                if input.split(',').any(|realm| !realm.trim().is_empty()) {
+                    Ok(())
+                } else {
+                    Err("At least one realm is required when OPA is enabled")
+                }
+            })
+            .interact_text()
+            .prompt_err()?;
+        auth_verifier.auth_verifier_realm = Some(
+            realms
+                .split(',')
+                .map(str::trim)
+                .filter(|realm| !realm.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        );
+    }
 
     // Default username
     let default_username: String = Input::with_theme(&theme)
@@ -382,15 +412,35 @@ fn configure_opa(theme: &ColorfulTheme) -> KResult<OpaConfig> {
         .default(0)
         .interact()
         .prompt_err()?;
-    let opa_url: String = Input::with_theme(theme)
-        .with_prompt(
-            "OPA base URL (keep it on loopback or a trusted network, e.g. http://localhost:8181)",
-        )
-        .validate_with(|input: &String| check_opa_url(input))
-        .interact_text()
-        .prompt_err()?;
+    // Ask again for a cleartext non-loopback URL whose opt-in is declined: the server refuses it.
+    let (opa_url, opa_allow_cleartext_http) = loop {
+        let opa_url: String = Input::with_theme(theme)
+            .with_prompt(
+                "OPA base URL (keep it on loopback or a trusted network, e.g. \
+                 http://localhost:8181)",
+            )
+            .validate_with(|input: &String| check_opa_url(input))
+            .interact_text()
+            .prompt_err()?;
+        let opa_url = opa_url.trim().to_owned();
+        if !url::Url::parse(&opa_url).is_ok_and(|url| is_cleartext_non_loopback(&url)) {
+            break (opa_url, false);
+        }
+        if Confirm::with_theme(theme)
+            .with_prompt(
+                "This http:// URL is not on the loopback interface: authorization decisions \
+                 would travel in clear text. Allow it (trusted private network only)?",
+            )
+            .default(false)
+            .interact()
+            .prompt_err()?
+        {
+            break (opa_url, true);
+        }
+    };
     Ok(OpaConfig {
-        opa_url: Some(opa_url.trim().to_owned()),
+        opa_url: Some(opa_url),
+        opa_allow_cleartext_http,
         opa_mode: OPA_MODES
             .get(mode)
             .copied()

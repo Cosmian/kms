@@ -299,7 +299,9 @@ async fn rearm_rotation_policy(
 ///
 /// For each Active key whose next rotation falls within the next
 /// [`WARNING_THRESHOLDS_DAYS`] days, an `info!` event is emitted at the
-/// most urgent matching threshold and an `OTel` counter is incremented.
+/// most urgent matching threshold, an `OTel` counter is incremented and an `expiring` event
+/// is published (see [`crate::core::events`]). These thresholds are fixed, independent of
+/// `--events-certificate-expiry-warning-days`.
 ///
 /// Deduplication is stored in the database (`claim_expiry_warning`), so a restart or the next
 /// run on another instance does not send a `(uid, threshold)` warning twice. A key stays at
@@ -308,7 +310,7 @@ async fn rearm_rotation_policy(
 pub(crate) async fn dispatch_renewal_warnings(kms: &KMS) {
     let now = time::OffsetDateTime::now_utc();
     let now_ts = now.unix_timestamp();
-    let purge_before = now_ts - WARNING_RECORD_RETENTION_DAYS * 86_400;
+    let purge_before = (now - time::Duration::days(WARNING_RECORD_RETENTION_DAYS)).unix_timestamp();
     let max_horizon = WARNING_THRESHOLDS_DAYS.iter().copied().max().unwrap_or(30);
     let horizon = now + time::Duration::days(max_horizon);
 

@@ -197,7 +197,7 @@ pub(crate) async fn set_keys_disabled(
         let id = owm.id().to_owned();
         if let Err(e) = write_flag(kms, owm, disabled, user).await {
             warn!("{action}: key {id} not {action}d: {e}");
-            failed.push(id);
+            failed.push((id, e));
             continue;
         }
         // Audit events must survive any RUST_LOG setting: error! level is intentional.
@@ -211,14 +211,86 @@ pub(crate) async fn set_keys_disabled(
         debug!("{action}d key {id}");
         done.push(id);
     }
-    if !failed.is_empty() {
-        return Err(KmsError::ServerError(format!(
-            "{action}: failed for [{}]; {action}d: [{}]",
-            failed.join(", "),
-            done.join(", ")
-        )));
+    write_outcome(action, done, failed)
+        .map(|unique_identifiers| KeyDisableResponse { unique_identifiers })
+}
+
+/// The identifiers written, or the error: the original one when nothing was written (a
+/// single-key Conflict stays a Conflict), otherwise one naming each failure with its cause,
+/// a `Conflict` when every failure was one.
+fn write_outcome(
+    action: &str,
+    done: Vec<String>,
+    mut failed: Vec<(String, KmsError)>,
+) -> KResult<Vec<String>> {
+    if failed.is_empty() {
+        return Ok(done);
     }
-    Ok(KeyDisableResponse {
-        unique_identifiers: done,
+    if done.is_empty()
+        && failed.len() == 1
+        && let Some((_, e)) = failed.pop()
+    {
+        return Err(e);
+    }
+    let all_conflicts = failed
+        .iter()
+        .all(|(_, e)| matches!(e, KmsError::Conflict(_)));
+    let message = format!(
+        "{action}: failed for [{}]; {action}d: [{}]",
+        failed
+            .iter()
+            .map(|(id, e)| format!("{id}: {e}"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        done.join(", ")
+    );
+    Err(if all_conflicts {
+        KmsError::Conflict(message)
+    } else {
+        KmsError::ServerError(message)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_outcome;
+    use crate::error::KmsError;
+
+    #[test]
+    fn write_outcome_keeps_the_cause() {
+        let ids = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            write_outcome("disable", ids(&["a"]), Vec::new()).ok(),
+            Some(ids(&["a"]))
+        );
+        // single target: the original error, not a ServerError
+        let single = write_outcome(
+            "disable",
+            Vec::new(),
+            vec![("a".to_owned(), KmsError::ItemNotFound("a gone".to_owned()))],
+        );
+        assert!(
+            matches!(single, Err(KmsError::ItemNotFound(_))),
+            "{single:?}"
+        );
+        // partial failure: every cause named; Conflict only when all failures are conflicts
+        let partial = write_outcome(
+            "disable",
+            ids(&["a"]),
+            vec![("b".to_owned(), KmsError::Conflict("raced".to_owned()))],
+        );
+        assert!(
+            matches!(&partial, Err(KmsError::Conflict(m)) if m.contains("b: ") && m.contains("raced") && m.contains("disabled: [a]")),
+            "{partial:?}"
+        );
+        let mixed = write_outcome(
+            "enable",
+            Vec::new(),
+            vec![
+                ("b".to_owned(), KmsError::Conflict("raced".to_owned())),
+                ("c".to_owned(), KmsError::ServerError("db".to_owned())),
+            ],
+        );
+        assert!(matches!(mixed, Err(KmsError::ServerError(_))), "{mixed:?}");
+    }
 }

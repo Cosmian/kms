@@ -1,4 +1,4 @@
-## Breaking Changes
+## Bug Fixes
 
 ### KMIP
 

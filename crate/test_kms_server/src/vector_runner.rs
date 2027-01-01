@@ -3096,12 +3096,6 @@ ObjectType = "SymmetricKey"
                             // Disable Google CSE: startup would create a CSE RSA key as the
                             // default user who has no OPA roles → denied in exclusive/enforcing.
                             cfg.google_cse_config.enable = false;
-                            // Per-process paths per mode + jwt combination: concurrent test
-                            // processes on one host must not share the SQLite database.
-                            let tag = format!("opa_av_{opa_mode}_{jwt_env}_{}", std::process::id());
-                            cfg.db.sqlite_path = std::env::temp_dir().join(format!("kms_test_{tag}"));
-                            cfg.workspace.root_data_path =
-                                std::env::temp_dir().join(format!("kms_test_{tag}_ws"));
                         },
                         crate::TestClientOptions {
                             http: cosmian_kms_client::reexport::cosmian_http_client::HttpClientConfig {

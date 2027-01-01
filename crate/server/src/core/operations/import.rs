@@ -1561,24 +1561,19 @@ mod ec_algorithm_tests {
     use openssl::pkey::PKey;
 
     use super::*;
-    use crate::tests::{test_utils::test_kms, x509_fixtures::p256_key};
+    use crate::tests::{
+        test_utils::test_kms,
+        x509_fixtures::{kmip_key, p256_key},
+    };
 
     /// `key` as a PKCS#8 private key or an SPKI public key, with `algorithm` in its Key Block
     /// and no embedded attributes.
     fn ec_key_object(
         key: &PKey<openssl::pkey::Private>,
-        private: bool,
+        object_type: ObjectType,
         algorithm: Option<CryptographicAlgorithm>,
     ) -> KResult<Object> {
-        let mut object = if private {
-            openssl_private_key_to_kmip(key, KeyFormatType::PKCS8, None)?
-        } else {
-            openssl_public_key_to_kmip(
-                &PKey::public_key_from_der(&key.public_key_to_der()?)?,
-                KeyFormatType::PKCS8,
-                None,
-            )?
-        };
+        let mut object = kmip_key(key, object_type, KeyFormatType::PKCS8)?;
         let key_block = object.key_block_mut()?;
         key_block.cryptographic_algorithm = algorithm;
         if let Some(KeyValue::Structure { attributes, .. }) = key_block.key_value.as_mut() {
@@ -1626,24 +1621,24 @@ mod ec_algorithm_tests {
     async fn import_ec_pair_keeps_the_supplied_algorithm() -> KResult<()> {
         let kms = test_kms().await?;
         let key = p256_key();
-        for private in [true, false] {
-            let uid = format!("ec-import-{private}");
+        for object_type in [ObjectType::PrivateKey, ObjectType::PublicKey] {
+            let uid = format!("ec-import-{object_type}");
             for algorithm in [
                 CryptographicAlgorithm::EC,
                 CryptographicAlgorithm::ECDSA,
                 CryptographicAlgorithm::EC,
             ] {
-                let object = ec_key_object(&key, private, None)?;
+                let object = ec_key_object(&key, object_type, None)?;
                 assert_eq!(
                     import_and_read(&kms, &uid, object, Some(algorithm)).await?,
                     Some(algorithm),
-                    "private: {private}"
+                    "{object_type}"
                 );
             }
         }
         // No Attributes algorithm: the Key Block one is kept.
         let ecdsa = Some(CryptographicAlgorithm::ECDSA);
-        let object = ec_key_object(&key, false, ecdsa)?;
+        let object = ec_key_object(&key, ObjectType::PublicKey, ecdsa)?;
         assert_eq!(
             import_and_read(&kms, "ec-import-kb", object, None).await?,
             ecdsa

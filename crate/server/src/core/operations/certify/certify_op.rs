@@ -327,6 +327,14 @@ pub(crate) async fn certify_for_owner(
     kms.constraints.check_new_objects(&operations)?;
     // perform DB operations
     kms.database.atomic(owner, &operations).await?;
+    // Here rather than in the KMIP facade: EST, SCEP and CMC issue through this function too.
+    kms.publish_event(
+        cosmian_kms_access::events::EventType::Created,
+        &unique_identifier,
+        user,
+        &[],
+    )
+    .await;
 
     Ok(CertifyResponse { unique_identifier })
 }

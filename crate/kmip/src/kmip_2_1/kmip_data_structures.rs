@@ -294,6 +294,10 @@ impl<'de> Deserialize<'de> for KeyBlock {
 impl KeyBlock {
     /// Return the wrapped key bytes if the object is wrapped, an error otherwise
     pub fn wrapped_key_bytes(&self) -> Result<Zeroizing<Vec<u8>>, KmipError> {
+        self.wrapped_key_slice().map(|v| Zeroizing::new(v.to_vec()))
+    }
+
+    fn wrapped_key_slice(&self) -> Result<&[u8], KmipError> {
         let key_value = self.key_value.as_ref().ok_or_else(|| {
             KmipError::InvalidKmip21Value(
                 ErrorReason::Invalid_Attribute_Value,
@@ -302,7 +306,7 @@ impl KeyBlock {
         })?;
 
         match key_value {
-            KeyValue::ByteString(v) => Ok(v.to_zeroizing()),
+            KeyValue::ByteString(v) => Ok(v),
             KeyValue::Structure { .. } => Err(KmipError::InvalidKmip21Value(
                 ErrorReason::Invalid_Object_Type,
                 "wrapped_key_bytes: the key is not wrapped".to_owned(),
@@ -319,7 +323,7 @@ impl KeyBlock {
     /// Wrapping Data has no IV. Other wrapping modes never read an embedded IV, so prepending
     /// theirs would make the output unusable.
     pub fn wrapped_key_bytes_with_iv(&self) -> Result<Zeroizing<Vec<u8>>, KmipError> {
-        let wrapped = self.wrapped_key_bytes()?;
+        let wrapped = self.wrapped_key_slice()?;
         let gcm_iv = self.key_wrapping_data.as_ref().and_then(|kwd| {
             let mode = kwd
                 .encryption_key_information
@@ -330,8 +334,8 @@ impl KeyBlock {
             (mode == Some(BlockCipherMode::GCM)).then_some(kwd.iv_counter_nonce.as_deref()?)
         });
         match gcm_iv {
-            Some(iv) if !iv.is_empty() => Ok(Zeroizing::new([iv, wrapped.as_slice()].concat())),
-            _ => Ok(wrapped),
+            Some(iv) if !iv.is_empty() => Ok(Zeroizing::new([iv, wrapped].concat())),
+            _ => Ok(Zeroizing::new(wrapped.to_vec())),
         }
     }
 

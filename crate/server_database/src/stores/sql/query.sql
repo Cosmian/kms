@@ -441,8 +441,9 @@ SELECT 1 FROM ui_session_revocations WHERE sid = $1;
 DELETE FROM ui_session_revocations;
 
 -- ── Event notifications ───────────────────────────────────────────────────────
--- Webhook subscriptions and the events whose delivery failed. Both are insert-only rows keyed by
--- a random UUID; the webhook signing secret is derived, never stored.
+-- Webhook subscriptions and the events whose delivery failed. Both are never updated (insert and
+-- delete only), keyed by a random UUID, so concurrent writes in two regions never
+-- conflict; the webhook signing secret is derived, never stored.
 
 -- name: create-table-event_subscriptions
 CREATE TABLE IF NOT EXISTS event_subscriptions (

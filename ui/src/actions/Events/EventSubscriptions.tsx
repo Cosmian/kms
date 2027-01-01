@@ -101,13 +101,17 @@ const EventSubscriptions: React.FC = () => {
                             <Input placeholder="https://events.example.com/kms" data-testid="events-url" />
                         </Form.Item>
                         <Form.Item name="event_types" label={t("events.eventTypes")} help={t("events.eventTypesHelp")}>
-                            <Select mode="multiple" options={EVENT_TYPES.map((v) => ({ value: v, label: v }))} />
+                            <Select
+                                mode="multiple"
+                                options={EVENT_TYPES.map((v) => ({ value: v, label: v }))}
+                                data-testid="events-event-types"
+                            />
                         </Form.Item>
                         <Form.Item name="object_types" label={t("events.objectTypes")} help={t("events.objectTypesHelp")}>
-                            <Select mode="tags" tokenSeparators={[","]} />
+                            <Select mode="tags" tokenSeparators={[","]} data-testid="events-object-types" />
                         </Form.Item>
                         <Form.Item name="tags" label={t("events.tags")} help={t("events.tagsHelp")}>
-                            <Select mode="tags" tokenSeparators={[","]} />
+                            <Select mode="tags" tokenSeparators={[","]} data-testid="events-tags" />
                         </Form.Item>
                         <Button type="primary" htmlType="submit" loading={isLoading} className="bg-primary" data-testid="events-submit">
                             {t("events.subscribe")}
@@ -115,7 +119,14 @@ const EventSubscriptions: React.FC = () => {
                     </Form>
                 </Card>
 
-                <Card title={t("events.subscriptions")} extra={<Button onClick={refresh}>{t("events.refresh")}</Button>}>
+                <Card
+                    title={t("events.subscriptions")}
+                    extra={
+                        <Button onClick={refresh} data-testid="events-refresh">
+                            {t("events.refresh")}
+                        </Button>
+                    }
+                >
                     <Table
                         data-testid="events-subscriptions"
                         dataSource={subscriptions}
@@ -149,6 +160,7 @@ const EventSubscriptions: React.FC = () => {
                 <Card title={t("events.deadLetters")}>
                     <p className="mb-4">{t("events.deadLettersHelp")}</p>
                     <Table
+                        data-testid="events-dead-letters"
                         dataSource={deadLetters}
                         rowKey="id"
                         loading={isLoading}

@@ -10,7 +10,8 @@ pub const EVENT_TYPE_PREFIX: &str = "com.cosmian.kms.object.";
 /// A lifecycle event published by the server.
 ///
 /// A non-compromise `Revoke` moves the object to `Deactivated` (the KMIP way to disable a key)
-/// and is reported as [`EventType::Revoked`]; `data.reason_code` carries the revocation reason.
+/// and is reported as [`EventType::Revoked`]; `data.reason_code` is the name of the KMIP
+/// Revocation Reason Code, e.g. `KeyCompromise`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EventType {
@@ -20,7 +21,8 @@ pub enum EventType {
     Activated,
     /// An object was replaced by a new version (`ReKey`, auto-rotation).
     Rotated,
-    /// An object was revoked (`data.reason_code` is the KMIP revocation reason code).
+    /// An object was revoked (`data.reason_code` is the name of the KMIP Revocation Reason
+    /// Code, e.g. `KeyCompromise`).
     Revoked,
     /// An object was destroyed.
     Destroyed,
@@ -121,7 +123,7 @@ pub struct CreatedEventSubscription {
     #[serde(flatten)]
     pub subscription: EventSubscription,
     /// Hex HMAC-SHA256 key of the `X-KMS-Signature` header. Shown once, never stored.
-    pub signing_secret: String,
+    pub signing_secret: cosmian_kmip::SensitiveString,
 }
 
 /// An event whose delivery failed after all retries.
@@ -139,4 +141,23 @@ pub struct EventDeadLetter {
     pub last_error: String,
     /// Time of the last failure, Unix seconds.
     pub failed_at: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CreatedEventSubscription;
+
+    /// The signing secret keeps its JSON form but never shows in `Debug`.
+    #[test]
+    fn test_created_subscription_redacts_the_signing_secret() {
+        let json = r#"{"id":"s","owner":"o","created_at":1,"url":"https://h","event_types":[],"object_types":[],"tags":[],"signing_secret":"c0ffee"}"#;
+        let created: CreatedEventSubscription =
+            serde_json::from_str(json).expect("parse the response");
+        assert_eq!(created.signing_secret.as_str(), "c0ffee");
+        assert!(!format!("{created:?}").contains("c0ffee"));
+        assert_eq!(
+            serde_json::to_value(&created).expect("serialize"),
+            serde_json::from_str::<serde_json::Value>(json).expect("parse")
+        );
+    }
 }

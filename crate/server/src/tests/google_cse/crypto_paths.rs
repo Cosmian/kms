@@ -701,20 +701,18 @@ async fn wrapped_key_too_short() {
     }
 }
 
-/// A DEK wrapped by KMS <= 4.18 (RFC 5649, no resource name) unwraps on `unwrap` and
-/// `privilegedunwrap`.
+/// A DEK wrapped by KMS <= 4.18 (RFC 5649, no resource name) unwraps on `privilegedunwrap`,
+/// but not on `unwrap`: it is not bound to the resource of the caller's authorization token.
 #[tokio::test]
-async fn legacy_rfc5649_wrapped_key_unwraps() {
+async fn legacy_rfc5649_wrapped_key_unwraps_on_privileged_unwrap_only() {
     let app = app().await;
     let dek = general_purpose::STANDARD.decode(GOOGLE_DEK).unwrap();
     let legacy = legacy_wrapped_key(&dek, GOOGLE_CSE_KEY_FILE).unwrap();
     // 34-byte DEK padded to 40, plus the 8-byte integrity block: the length seen in production
     assert_eq!(general_purpose::STANDARD.decode(&legacy).unwrap().len(), 48);
 
-    let (status, body) =
-        post_json_raw(&app, unwrap_request(legacy.clone()), "/google_cse/unwrap").await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(field(&body, "key"), GOOGLE_DEK);
+    let reply = post_json_raw(&app, unwrap_request(legacy.clone()), "/google_cse/unwrap").await;
+    assert_crypto_failure(reply, false);
 
     let (status, body) = post_json_raw(
         &app,
@@ -726,7 +724,8 @@ async fn legacy_rfc5649_wrapped_key_unwraps() {
     assert_eq!(field(&body, "key"), GOOGLE_DEK);
 }
 
-/// A legacy wrapped key made with another key, or corrupted, fails both formats.
+/// A legacy wrapped key made with another key, or corrupted, fails both formats on
+/// `privilegedunwrap`; `unwrap` tries AES-GCM only.
 #[tokio::test]
 async fn legacy_rfc5649_wrapped_key_rejected() {
     let app = app().await;
@@ -739,7 +738,7 @@ async fn legacy_rfc5649_wrapped_key_rejected() {
 
     for legacy in [other_kek, b64(&corrupted)] {
         let reply = post_json_raw(&app, unwrap_request(legacy.clone()), "/google_cse/unwrap").await;
-        assert_crypto_failure(reply, true);
+        assert_crypto_failure(reply, false);
         let reply = post_json_raw(
             &app,
             privileged_unwrap_request(legacy, "res-a"),
@@ -760,7 +759,12 @@ async fn legacy_unwrap_needs_length_multiple_of_8() {
         .unwrap();
     legacy.pop();
 
-    let reply = post_json_raw(&app, unwrap_request(b64(&legacy)), "/google_cse/unwrap").await;
+    let reply = post_json_raw(
+        &app,
+        privileged_unwrap_request(b64(&legacy), "res-a"),
+        "/google_cse/privilegedunwrap",
+    )
+    .await;
     assert_crypto_failure(reply, false);
 }
 

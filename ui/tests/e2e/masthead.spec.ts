@@ -21,7 +21,8 @@ const WHITE_LABEL_BRANDING = {
     logoDarkUrl: "/ui/themes/blank/logo-dark.svg",
 };
 
-async function expectHeaderZonesApart(page: Page, viewportWidth: number) {
+/** `shortcutVisible` undefined: the squeezed white-label header may keep or drop the hint, both are valid. */
+async function expectHeaderZonesApart(page: Page, viewportWidth: number, shortcutVisible?: boolean) {
     await expect(page.getByTestId("user-menu-trigger")).toBeVisible({ timeout: UI_READY_TIMEOUT });
     const brand = await page.getByTestId("header-home-link").boundingBox();
     const search = await page.getByTestId("quick-jump-trigger").boundingBox();
@@ -31,7 +32,9 @@ async function expectHeaderZonesApart(page: Page, viewportWidth: number) {
     expect(search.x + search.width).toBeLessThanOrEqual(actions.x);
     expect(actions.x + actions.width).toBeLessThanOrEqual(viewportWidth);
     const shortcut = page.getByTestId("quick-jump-shortcut");
-    if (await shortcut.isVisible()) {
+    if (shortcutVisible === false) await expect(shortcut).toBeHidden();
+    if (shortcutVisible === true) await expect(shortcut).toBeVisible();
+    if (shortcutVisible ?? (await shortcut.isVisible())) {
         const hint = await shortcut.boundingBox();
         if (!hint) throw new Error("quick jump shortcut has no layout box");
         expect(hint.x + hint.width).toBeLessThanOrEqual(search.x + search.width);
@@ -279,7 +282,7 @@ test.describe("Masthead utilities, user menu and footer HSM", () => {
         test(`no header overlap or horizontal overflow at ${vp.name}`, async ({ page }) => {
             await page.setViewportSize({ width: vp.width, height: vp.height });
             await gotoAndWait(page, "/ui/locate");
-            await expectHeaderZonesApart(page, vp.width);
+            await expectHeaderZonesApart(page, vp.width, true);
         });
     }
 
@@ -305,7 +308,8 @@ test.describe("Masthead utilities, user menu and footer HSM", () => {
             const logoBox = await logo.boundingBox();
             if (!logoBox) throw new Error("header logo has no layout box");
             expect(logoBox.width).toBeLessThanOrEqual(192);
-            await expectHeaderZonesApart(page, width);
+            // below `lg` the trigger is an icon button with no room for the hint
+            await expectHeaderZonesApart(page, width, width === 768 && !fontPx ? false : undefined);
         });
     }
 });

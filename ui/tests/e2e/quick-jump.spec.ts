@@ -97,6 +97,20 @@ test.describe("Quick jump dialog", () => {
         await expect(page).toHaveURL(/\/ui\/locate$/);
     });
 
+    test("Escape pressed before the dialog takes the focus still closes it", async ({ page }) => {
+        await expect(trigger(page)).toBeVisible({ timeout: UI_READY_TIMEOUT });
+        // Click and Escape in one task: the key lands on the trigger, before the dialog has moved the focus.
+        await trigger(page).evaluate(async (button) => {
+            button.focus();
+            button.click();
+            button.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+            // Two frames: React renders the click and the key, and antd mounts the dialog if it is still open.
+            await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        });
+        await expect(input(page)).toBeHidden();
+        await expect(trigger(page)).toBeFocused();
+    });
+
     test("a query that matches nothing shows the empty state and Enter does nothing", async ({ page }) => {
         await openFromKeyboard(page);
         await input(page).fill("zzzz-no-such-page");

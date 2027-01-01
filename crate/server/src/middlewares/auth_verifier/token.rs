@@ -109,14 +109,25 @@ pub(super) async fn handle_auth_verifier(
                         .to_owned(),
                 ));
             }
-            return authenticate_auth_verifier_session_cookie(auth_verifier, cookie, realm).await;
+            return authenticate_auth_verifier_session_cookie(
+                auth_verifier,
+                cookie,
+                realm,
+                expected_realms,
+            )
+            .await;
         }
     };
 
     let claims = verify_auth_verifier_jwt(auth_verifier, token, expected_realms).await?;
+    // `verify_auth_verifier_jwt` rejected an empty or reserved subject.
+    let username = realm_user_id(
+        UserId::from(claims.sub),
+        claims.domain.as_deref(),
+        expected_realms,
+    )?;
     Ok(AuthenticatedUser {
-        // `verify_auth_verifier_jwt` rejected an empty or reserved subject.
-        username: UserId::from(claims.sub),
+        username,
         auth_method: AuthMethod::AuthVerifierJwt,
         domain: claims.domain,
         roles: claims.roles,
@@ -128,11 +139,13 @@ pub(super) async fn handle_auth_verifier(
 /// Unlike bearer tokens, a browser cookie is sent ambiently, so the token must have
 /// been issued for `expected_realm`: a session from any other realm of the same
 /// Auth Verifier (another application, the admin realm, ...) is rejected. The session
-/// must still be live on the Auth Verifier.
+/// must still be live on the Auth Verifier. `realms` (`auth_verifier_realm`) names the
+/// user, see [`realm_user_id`].
 pub(crate) async fn authenticate_auth_verifier_session_cookie(
     auth_verifier: &AuthVerifierValidator,
     token: &str,
     expected_realm: &str,
+    realms: &[String],
 ) -> KResult<AuthenticatedUser> {
     let claims = decode_auth_verifier_jwt(&auth_verifier.jwks, token).await?;
     if claims.domain.as_deref() != Some(expected_realm) {
@@ -143,6 +156,7 @@ pub(crate) async fn authenticate_auth_verifier_session_cookie(
     let username = UserId::try_new(claims.sub)
         .map_err(|e| KmsError::Unauthorized(format!("Auth Verifier: {e}")))?;
     reject_reserved_service_identity(&username)?;
+    let username = realm_user_id(username, claims.domain.as_deref(), realms)?;
     auth_verifier.ensure_live_session(token).await?;
     Ok(AuthenticatedUser {
         username,
@@ -188,6 +202,41 @@ pub(crate) async fn verify_auth_verifier_jwt(
     reject_reserved_service_identity(&username)?;
     auth_verifier.ensure_live_session(token).await?;
     Ok(claims)
+}
+
+/// The KMS user of the Auth Verifier subject `sub` of a token issued for `realm`.
+///
+/// Users of the first `auth_verifier_realm` (and of any realm when fewer than two are
+/// listed, or of a realm that is not listed, such as the SAML realm) keep their bare `sub`.
+/// Users of the second and later realms are `sub#<realm>`, the scheme of secondary JWT
+/// issuers, so the administrator of one realm cannot create a user who acts as the
+/// same-named user of another realm (ownership, grants, OPA `is_owner`).
+///
+/// # Errors
+/// When several realms are listed and `sub` contains `#`: it could spell a namespaced user.
+pub(crate) fn realm_user_id(
+    sub: UserId,
+    realm: Option<&str>,
+    realms: &[String],
+) -> KResult<UserId> {
+    let Some(first) = realms.first() else {
+        return Ok(sub);
+    };
+    if realms.iter().all(|listed| listed == first) {
+        return Ok(sub);
+    }
+    if sub.contains('#') {
+        return Err(KmsError::Unauthorized(
+            "Auth Verifier: a subject must not contain `#` when several realms are configured"
+                .to_owned(),
+        ));
+    }
+    Ok(match realm {
+        Some(realm) if realm != first && realms.iter().any(|listed| listed == realm) => {
+            UserId::from(format!("{sub}#{realm}"))
+        }
+        _ => sub,
+    })
 }
 
 /// Test helper: [`verify_auth_verifier_jwt`] with at most one expected realm, returning `sub`.
@@ -343,6 +392,7 @@ pub(crate) mod tests {
         net::TcpListener,
     };
 
+    pub(crate) use super::AuthVerifierClaims;
     use super::{
         AUTH_VERIFIER_SESSION_COOKIE, AuthVerifierValidator,
         authenticate_auth_verifier_session_cookie, decode_auth_verifier_jwt,
@@ -389,6 +439,42 @@ pub(crate) mod tests {
             .await
             .expect("a plain token must be accepted in test builds");
         assert_eq!(sub, "alice");
+    }
+
+    #[test]
+    fn realm_user_id_namespaces_only_secondary_listed_realms() {
+        let realms = |list: &[&str]| list.iter().map(|r| (*r).to_owned()).collect::<Vec<_>>();
+        let user = |sub: &str, realm: Option<&str>, list: &[&str]| {
+            super::realm_user_id(UserId::from(sub), realm, &realms(list)).map(String::from)
+        };
+        // No list, a single realm (even repeated) or an unlisted realm: the bare `sub`.
+        assert_eq!(user("a#b", Some("x"), &[]).ok().as_deref(), Some("a#b"));
+        assert_eq!(
+            user("a#b", Some("kms"), &["kms"]).ok().as_deref(),
+            Some("a#b")
+        );
+        assert_eq!(
+            user("alice", Some("kms"), &["kms", "kms"]).ok().as_deref(),
+            Some("alice")
+        );
+        let two = ["kms", "partner"];
+        assert_eq!(
+            user("alice", Some("kms"), &two).ok().as_deref(),
+            Some("alice")
+        );
+        assert_eq!(
+            user("alice", Some("partner"), &two).ok().as_deref(),
+            Some("alice#partner")
+        );
+        assert_eq!(
+            user("alice", Some("kms-saml"), &two).ok().as_deref(),
+            Some("alice")
+        );
+        assert_eq!(user("alice", None, &two).ok().as_deref(), Some("alice"));
+        assert!(matches!(
+            user("alice#partner", Some("kms"), &two),
+            Err(KmsError::Unauthorized(_))
+        ));
     }
 
     /// An Auth Verifier-shaped JWT; signatures are not checked in test builds.
@@ -457,7 +543,7 @@ pub(crate) mod tests {
     async fn token_of_ended_session_is_rejected() {
         let ended = mock_auth_verifier(Arc::new(AtomicBool::new(false))).await;
         let token = auth_verifier_token("alice@example.com", Some("kms-saml"));
-        let error = authenticate_auth_verifier_session_cookie(&ended, &token, "kms-saml")
+        let error = authenticate_auth_verifier_session_cookie(&ended, &token, "kms-saml", &[])
             .await
             .expect_err("the cookie of an ended session must be rejected");
         assert!(matches!(error, KmsError::Unauthorized(_)), "{error}");
@@ -474,6 +560,7 @@ pub(crate) mod tests {
             &*live_auth_verifier().await,
             &token,
             "kms-saml",
+            &[],
         )
         .await
         .expect("cookie of the configured realm must be accepted");
@@ -488,7 +575,7 @@ pub(crate) mod tests {
         for realm in [Some("other-app"), Some("_"), Some(""), None] {
             let token = auth_verifier_token("alice@example.com", realm);
             let error =
-                authenticate_auth_verifier_session_cookie(&auth_verifier, &token, "kms-saml")
+                authenticate_auth_verifier_session_cookie(&auth_verifier, &token, "kms-saml", &[])
                     .await
                     .expect_err("cookie of another realm must be rejected");
             assert!(
@@ -576,7 +663,7 @@ pub(crate) mod tests {
         for sub in ["", AWS_XKS_SERVICE_USER] {
             let token = auth_verifier_token(sub, Some("kms-saml"));
             let error =
-                authenticate_auth_verifier_session_cookie(&auth_verifier, &token, "kms-saml")
+                authenticate_auth_verifier_session_cookie(&auth_verifier, &token, "kms-saml", &[])
                     .await
                     .expect_err("empty or reserved subject must be rejected");
             assert!(matches!(error, KmsError::Unauthorized(_)), "{sub}: {error}");
@@ -589,6 +676,7 @@ pub(crate) mod tests {
             &*live_auth_verifier().await,
             "not-a-jwt",
             "kms-saml",
+            &[],
         )
         .await
         .expect_err("a malformed cookie must be rejected");

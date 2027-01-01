@@ -431,4 +431,19 @@ mod tests {
         assert!(path.is_dir());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
+
+    /// `ckms login/logout/configure` refuse a symlinked config file and leave its target intact.
+    #[cfg(unix)]
+    #[test]
+    fn test_save_to_refuses_a_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("real.toml");
+        fs::write(&target, "old").unwrap();
+        let link = dir.path().join("ckms.toml");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let err = ClientConfig::default().save_to(&link).unwrap_err();
+        assert!(err.to_string().contains("symbolic link"), "{err}");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "old");
+    }
 }

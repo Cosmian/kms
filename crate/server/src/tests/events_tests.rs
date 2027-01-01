@@ -426,6 +426,49 @@ async fn redirects_are_not_followed() -> KResult<()> {
     Ok(())
 }
 
+/// A stored target that is no longer allowed (stored under `allow_insecure_targets`, which was
+/// then turned off) is refused at delivery: one dead letter, no request.
+#[tokio::test]
+async fn stored_target_is_revalidated_at_delivery() -> KResult<()> {
+    let receiver = MockReceiver::start(|_| 200, Duration::ZERO).await;
+    let mut conf = events_config(None);
+    conf.events.events_allow_insecure_targets = false;
+    let kms = events_kms(conf).await?;
+    let row = EventSubscriptionRow {
+        id: "sub-loopback".to_owned(),
+        owner: "co".to_owned(),
+        definition: serde_json::to_string(&CreateEventSubscription {
+            url: receiver.url.clone(),
+            event_types: Vec::new(),
+            object_types: Vec::new(),
+            tags: Vec::new(),
+        })?,
+        created_at: 0,
+    };
+    kms.database.insert_event_subscription(&row).await?;
+    kms.events.get().expect("events").refresh();
+    create_key(&kms, &UserId::from("revalidate@example.com"), "t").await?;
+
+    let mut letters = Vec::new();
+    for _ in 0..500 {
+        letters = kms.database.list_event_dead_letters(10).await?;
+        if !letters.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(letters.len(), 1);
+    assert_eq!(letters[0].subscription_id, "sub-loopback");
+    assert_eq!(letters[0].attempts, 1, "a forbidden target is not retried");
+    assert!(
+        letters[0].last_error.contains("invalid webhook URL"),
+        "{}",
+        letters[0].last_error
+    );
+    assert_eq!(receiver.count(), 0);
+    Ok(())
+}
+
 /// A stored subscription only receives the events of its filter, signed with its own key.
 #[tokio::test]
 async fn subscription_filters_event_type_and_tags() -> KResult<()> {
@@ -481,6 +524,7 @@ async fn subscription_api_is_reserved_to_crypto_officers() -> KResult<()> {
                     .service(routes::create_subscription)
                     .service(routes::list_subscriptions)
                     .service(routes::delete_subscription)
+                    .service(routes::list_dead_letters)
                     .service(routes::delete_dead_letter),
             )
             .await
@@ -518,13 +562,55 @@ async fn subscription_api_is_reserved_to_crypto_officers() -> KResult<()> {
     let mut conf = events_config(None);
     conf.events.events_allow_insecure_targets = false;
     let kms = events_kms(conf).await?;
+    kms.database
+        .insert_event_subscription(&EventSubscriptionRow {
+            id: "seeded".to_owned(),
+            owner: "co@example.com".to_owned(),
+            definition: serde_json::to_string(&CreateEventSubscription {
+                url: "https://example.com/hook".to_owned(),
+                ..CreateEventSubscription::default()
+            })?,
+            created_at: 1,
+        })
+        .await?;
+    kms.database
+        .insert_event_dead_letter(
+            &EventDeadLetterRow {
+                id: "seeded-dead-letter".to_owned(),
+                subscription_id: "config:0".to_owned(),
+                event: "{}".to_owned(),
+                attempts: 3,
+                last_error: "timeout".to_owned(),
+                failed_at: 1,
+            },
+            0,
+        )
+        .await?;
     let app = app!(kms);
-    let response = actix_web::test::call_service(
-        &app,
-        TestRequest::get().uri("/events/subscriptions").to_request(),
-    )
-    .await;
-    assert_eq!(response.status(), actix_web::http::StatusCode::UNAUTHORIZED);
+    for request in [
+        TestRequest::get().uri("/events/subscriptions"),
+        TestRequest::post()
+            .uri("/events/subscriptions")
+            .set_json(CreateEventSubscription {
+                url: "https://example.com/hook".to_owned(),
+                ..CreateEventSubscription::default()
+            }),
+        TestRequest::delete().uri("/events/subscriptions/seeded"),
+        TestRequest::get().uri("/events/dead_letters"),
+        TestRequest::delete().uri("/events/dead_letters/seeded-dead-letter"),
+    ] {
+        let request = request.to_request();
+        let uri = request.uri().to_string();
+        let response = actix_web::test::call_service(&app, request).await;
+        assert_eq!(
+            response.status(),
+            actix_web::http::StatusCode::UNAUTHORIZED,
+            "{uri}"
+        );
+    }
+    let subscriptions = kms.database.list_event_subscriptions().await?;
+    assert_eq!(subscriptions.len(), 1, "a non-CO must not create or delete");
+    assert_eq!(kms.database.list_event_dead_letters(10).await?.len(), 1);
 
     // Crypto Officer.
     let mut conf = events_config(None);
@@ -546,6 +632,23 @@ async fn subscription_api_is_reserved_to_crypto_officers() -> KResult<()> {
             "{bad}"
         );
     }
+    // An object type that names no KMIP object type would never match: refused.
+    let response = actix_web::test::call_service(
+        &app,
+        TestRequest::post()
+            .uri("/events/subscriptions")
+            .set_json(CreateEventSubscription {
+                url: "https://example.com/hook".to_owned(),
+                object_types: vec!["NotAnObjectType".to_owned()],
+                ..CreateEventSubscription::default()
+            })
+            .to_request(),
+    )
+    .await;
+    assert_eq!(
+        response.status(),
+        actix_web::http::StatusCode::UNPROCESSABLE_ENTITY
+    );
     let created: CreatedEventSubscription =
         actix_web::test::call_and_read_body_json(&app, post("https://example.com/hook")).await;
     assert_eq!(created.signing_secret.len(), 64);
@@ -594,6 +697,18 @@ async fn subscription_api_is_reserved_to_crypto_officers() -> KResult<()> {
             .uri("/events/dead_letters/dead-letter-1")
             .to_request()
     };
+    // Deleting an unknown subscription (a config webhook has no row) keeps its dead letters.
+    assert_eq!(
+        actix_web::test::call_service(
+            &app,
+            TestRequest::delete()
+                .uri("/events/subscriptions/config:0")
+                .to_request()
+        )
+        .await
+        .status(),
+        actix_web::http::StatusCode::UNPROCESSABLE_ENTITY
+    );
     assert!(
         actix_web::test::call_service(&app, delete_dead_letter())
             .await
@@ -863,5 +978,235 @@ async fn rekeyed_pair_events_replace_their_own_keys() -> KResult<()> {
         rotated.get(&rekeyed.public_key_unique_identifier.to_string()),
         Some(&pair.public_key_unique_identifier.to_string())
     );
+    Ok(())
+}
+
+/// Regression: the audit trail names the subscription or dead letter a request created or
+/// deleted.
+#[tokio::test]
+async fn event_api_requests_are_audited_with_their_target() -> KResult<()> {
+    let path = std::env::temp_dir().join(format!("kms_events_audit_{}.jsonl", std::process::id()));
+    std::fs::remove_file(&path).ok();
+    let store = crate::core::audit::AuditStore::start(&path, 128)?;
+    let mut conf = events_config(None);
+    conf.default_username = "co@example.com".to_owned();
+    conf.roles.crypto_officer_users = Some(vec!["co@example.com".to_owned()]);
+    let kms = events_kms(conf).await?;
+    kms.database
+        .insert_event_dead_letter(
+            &EventDeadLetterRow {
+                id: "audited-dead-letter".to_owned(),
+                subscription_id: "config:0".to_owned(),
+                event: "{}".to_owned(),
+                attempts: 3,
+                last_error: "timeout".to_owned(),
+                failed_at: 1,
+            },
+            0,
+        )
+        .await?;
+    let app = actix_web::test::init_service(
+        actix_web::App::new()
+            .wrap(crate::middlewares::AuditMiddleware::new(
+                Some(store.clone()),
+                vec![],
+                crate::config::AuditFailureMode::Continue,
+                false,
+            ))
+            .app_data(Data::from(kms.clone()))
+            .service(routes::create_subscription)
+            .service(routes::delete_subscription)
+            .service(routes::delete_dead_letter),
+    )
+    .await;
+    let created: CreatedEventSubscription = actix_web::test::call_and_read_body_json(
+        &app,
+        TestRequest::post()
+            .uri("/events/subscriptions")
+            .set_json(CreateEventSubscription {
+                url: "https://example.com/hook".to_owned(),
+                ..CreateEventSubscription::default()
+            })
+            .to_request(),
+    )
+    .await;
+    let id = created.subscription.id;
+    for uri in [
+        format!("/events/subscriptions/{id}"),
+        "/events/dead_letters/audited-dead-letter".to_owned(),
+    ] {
+        let response =
+            actix_web::test::call_service(&app, TestRequest::delete().uri(&uri).to_request()).await;
+        assert!(response.status().is_success(), "{uri}");
+    }
+
+    store.flush().await;
+    let file = std::fs::File::open(&path)?;
+    let uids = std::io::BufRead::lines(std::io::BufReader::new(file))
+        .map(|line| {
+            let event: cosmian_kms_access::audit::AuditEvent = serde_json::from_str(&line?)?;
+            Ok(event.object_uid)
+        })
+        .collect::<KResult<Vec<_>>>()?;
+    std::fs::remove_file(&path).ok();
+    assert_eq!(
+        uids,
+        vec![
+            Some(id.clone()),
+            Some(id),
+            Some("audited-dead-letter".to_owned())
+        ]
+    );
+    Ok(())
+}
+
+/// Subscription filters are bounded: 64 values and 2048-byte fields are accepted, one more is
+/// refused, and so is an empty tag.
+#[tokio::test]
+async fn subscription_filters_are_bounded() -> KResult<()> {
+    let mut conf = events_config(None);
+    conf.events.events_allow_insecure_targets = false;
+    conf.default_username = "co@example.com".to_owned();
+    conf.roles.crypto_officer_users = Some(vec!["co@example.com".to_owned()]);
+    let kms = events_kms(conf).await?;
+    let app = actix_web::test::init_service(
+        actix_web::App::new()
+            .app_data(Data::from(kms.clone()))
+            .service(routes::create_subscription),
+    )
+    .await;
+    let tags = |n: usize| (0..n).map(|i| format!("t{i}")).collect::<Vec<_>>();
+    let long_url = |len: usize| {
+        let base = "https://example.com/";
+        format!("{base}{}", "a".repeat(len - base.len()))
+    };
+    let cases = [
+        (tags(64), Vec::new(), long_url(2048), true),
+        (tags(65), Vec::new(), long_url(20), false),
+        (vec![String::new()], Vec::new(), long_url(20), false),
+        (vec!["a".repeat(2048)], Vec::new(), long_url(20), true),
+        (vec!["a".repeat(2049)], Vec::new(), long_url(20), false),
+        (Vec::new(), vec!["a".repeat(2049)], long_url(20), false),
+        (Vec::new(), Vec::new(), long_url(2049), false),
+    ];
+    for (tags, object_types, url, accepted) in cases {
+        let what = format!(
+            "{} tags (first of {} bytes), object type of {} bytes, URL of {} bytes",
+            tags.len(),
+            tags.first().map_or(0, String::len),
+            object_types.first().map_or(0, String::len),
+            url.len()
+        );
+        let response = actix_web::test::call_service(
+            &app,
+            TestRequest::post()
+                .uri("/events/subscriptions")
+                .set_json(CreateEventSubscription {
+                    url,
+                    tags,
+                    object_types,
+                    ..CreateEventSubscription::default()
+                })
+                .to_request(),
+        )
+        .await;
+        if accepted {
+            assert!(response.status().is_success(), "{what}");
+        } else {
+            assert_eq!(
+                response.status(),
+                actix_web::http::StatusCode::UNPROCESSABLE_ENTITY,
+                "{what}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// A cascading Revoke notifies every revoked object, not only the requested one.
+#[tokio::test]
+async fn cascading_revoke_notifies_each_revoked_key() -> KResult<()> {
+    use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::requests::create_rsa_key_pair_request;
+
+    let receiver = MockReceiver::start(|_| 200, Duration::ZERO).await;
+    let kms = events_kms(events_config(Some(&receiver.url))).await?;
+    let owner = UserId::from("cascade_events@example.com");
+    let pair = kms
+        .create_key_pair(
+            create_rsa_key_pair_request(VENDOR_ID_COSMIAN, None, ["cascade"], 2048, false, None)?,
+            &owner,
+        )
+        .await?;
+    kms.revoke(
+        Revoke {
+            unique_identifier: Some(pair.private_key_unique_identifier.clone()),
+            revocation_reason: RevocationReason {
+                revocation_reason_code: RevocationReasonCode::KeyCompromise,
+                revocation_message: None,
+            },
+            compromise_occurrence_date: None,
+            cascade: true,
+        },
+        &owner,
+    )
+    .await?;
+
+    wait_for("2 created and 2 revoked events", || receiver.count() >= 4).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let revoked: BTreeSet<String> = receiver
+        .events()
+        .into_iter()
+        .filter(|(_, e, _)| e["data"]["event"] == "revoked")
+        .map(|(_, e, _)| e["subject"].as_str().expect("subject").to_owned())
+        .collect();
+    assert_eq!(
+        revoked,
+        BTreeSet::from([
+            pair.private_key_unique_identifier.to_string(),
+            pair.public_key_unique_identifier.to_string(),
+        ])
+    );
+    Ok(())
+}
+
+/// A re-key addressed by `name@latest` reports the resolved replaced key, not the handle.
+#[tokio::test]
+async fn rekey_by_keyset_reference_reports_the_replaced_key() -> KResult<()> {
+    let receiver = MockReceiver::start(|_| 200, Duration::ZERO).await;
+    let kms = events_kms(events_config(Some(&receiver.url))).await?;
+    let owner = UserId::from("rekey_keyset_events@example.com");
+    let mut request = symmetric_key_create_request(
+        VENDOR_ID_COSMIAN,
+        None,
+        256,
+        CryptographicAlgorithm::AES,
+        ["keyset"],
+        false,
+        None,
+    )?;
+    request.attributes.unique_identifier = Some("events-keyset".to_owned().into());
+    request.attributes.rotate_name = Some("events-keyset".to_owned().into());
+    let uid = kms.create(request, &owner).await?.unique_identifier;
+    kms.rekey(
+        ReKey {
+            unique_identifier: Some(UniqueIdentifier::TextString(
+                "events-keyset@latest".to_owned(),
+            )),
+            offset: None,
+            attributes: None,
+            protection_storage_masks: None,
+        },
+        &owner,
+    )
+    .await?;
+
+    wait_for("created and rotated events", || receiver.count() >= 2).await;
+    let rotated: Vec<Value> = receiver
+        .events()
+        .into_iter()
+        .filter(|(_, e, _)| e["data"]["event"] == "rotated")
+        .map(|(_, e, _)| e["data"]["replaces"].clone())
+        .collect();
+    assert_eq!(rotated, vec![Value::from(uid.to_string())]);
     Ok(())
 }

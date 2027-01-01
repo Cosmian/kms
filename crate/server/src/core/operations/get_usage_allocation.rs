@@ -5,9 +5,10 @@
 //! Encrypt, Sign and MAC it performs, with the same version-conditional update, so concurrent
 //! allocations and operations can never overrun the Usage Limits Total.
 //!
-//! Authorization: the owner, an active Crypto Officer, or a user granted the protecting
-//! operation of the key (Encrypt or MAC for a symmetric key, Sign for a private key, Encrypt
-//! for a public key; a `Get` grant implies them, as for the cryptographic operations).
+//! Authorization: the protecting operation of the key (Encrypt or MAC for a symmetric key, Sign
+//! for a private key, Encrypt for a public key), decided by `user_has_permission` like the
+//! cryptographic operations: the owner, an active Crypto Officer or a grantee (a `Get` grant
+//! implies them) without OPA; the OPA policy when OPA is active.
 
 use cosmian_kms_server_database::reexport::cosmian_kmip::{
     kmip_0::kmip_types::{CryptographicUsageMask, ErrorReason, State},
@@ -23,8 +24,10 @@ use cosmian_kms_server_database::reexport::cosmian_kmip::{
 use super::disable_key::ensure_enabled;
 use crate::{
     core::{
-        KMS, operations::rekey::reject_hsm_uid,
-        retrieve_object_utils::retrieve_object_for_operation, uid_utils::from_request,
+        KMS,
+        operations::rekey::reject_hsm_uid,
+        retrieve_object_utils::{retrieve_object_for_operation, user_has_permission},
+        uid_utils::from_request,
     },
     error::KmsError,
     middlewares::UserId,
@@ -83,14 +86,12 @@ pub(crate) async fn get_usage_allocation(
             ),
         ));
     }
-    let mut authorized = owm.owner() == user.as_str() || kms.is_crypto_officer(user).await?;
+    let mut authorized = false;
     for operation in protecting_operations {
+        authorized = user_has_permission(user, Some(&owm), operation, kms).await?;
         if authorized {
             break;
         }
-        authorized = kms
-            .is_owm_authorized_with_get_wildcard(&owm, user, *operation)
-            .await?;
     }
     if !authorized {
         return Err(KmsError::Unauthorized(format!(
@@ -169,8 +170,11 @@ mod tests {
 
     use super::get_usage_allocation;
     use crate::{
-        core::KMS, error::KmsError, middlewares::UserId, result::KResult,
-        tests::test_utils::test_kms,
+        core::KMS,
+        error::KmsError,
+        middlewares::UserId,
+        result::KResult,
+        tests::test_utils::{https_clap_config, opa_stub, test_kms, test_kms_with_config},
     };
 
     async fn create_key(
@@ -357,6 +361,40 @@ mod tests {
             .await?;
         get_usage_allocation(&kms, allocate(&uid, 1), &encryptor).await?;
         assert_eq!(remaining(&kms, &uid).await?, Some(999));
+        Ok(())
+    }
+
+    /// With OPA active, the policy decides the protecting operation: ownership does not bypass
+    /// a denial, and an allow of any one protecting operation is enough without a grant.
+    #[tokio::test]
+    async fn opa_decides_the_protecting_operation() -> KResult<()> {
+        for allowed in [false, true] {
+            let allow: fn(&str) -> bool = if allowed {
+                |op| matches!(op, "create" | "get_attributes" | "mac")
+            } else {
+                |op| matches!(op, "create" | "get_attributes")
+            };
+            let mut config = https_clap_config();
+            config.opa.opa_url = Some(opa_stub(allow).await?);
+            config.opa.opa_mode = "exclusive".to_owned();
+            let kms = test_kms_with_config(config).await?;
+            let owner = UserId::from("allocation_opa_owner@example.com");
+            let stranger = UserId::from("allocation_opa_stranger@example.com");
+            let uid = create_key(&kms, &owner, Some(100), encrypt_mask()).await?;
+            for user in [&owner, &stranger] {
+                let result = get_usage_allocation(&kms, allocate(&uid, 1), user).await;
+                if allowed {
+                    result?;
+                } else {
+                    assert!(
+                        matches!(result, Err(KmsError::Unauthorized(_))),
+                        "{user}: {result:?}"
+                    );
+                }
+            }
+            let expected = if allowed { 98 } else { 100 };
+            assert_eq!(remaining(&kms, &uid).await?, Some(expected));
+        }
         Ok(())
     }
 

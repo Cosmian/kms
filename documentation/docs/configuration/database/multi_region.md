@@ -327,10 +327,13 @@ revocation), `repset_add_all_tables` has already run: add the new table on every
 seen by the others. Likewise for the `derivation_reservations` table (HSM key derivation):
 `SELECT spock.repset_add_table('default', 'derivation_reservations', synchronize_data := true);`, before serving
 traffic, otherwise a derivation made in one region can be made again in another. Likewise for the key lifecycle event tables:
-`SELECT spock.repset_add_table('default', 'event_subscriptions');`,
-`SELECT spock.repset_add_table('default', 'event_dead_letters');` and
-`SELECT spock.repset_add_table('default', 'event_expiry_warnings');`, otherwise a subscription made in one region
-does not apply to the others and every region sends its own rotation warnings.
+`SELECT spock.repset_add_table('default', 'event_subscriptions', synchronize_data := true);`,
+`SELECT spock.repset_add_table('default', 'event_dead_letters', synchronize_data := true);` and
+`SELECT spock.repset_add_table('default', 'event_expiry_warnings', synchronize_data := true);`, before the upgraded
+regions serve traffic, otherwise a subscription made in one region does not apply to the others and every region
+sends its own rotation warnings. Rows written before a table joins the replication set are copied only with
+`synchronize_data := true`; for a table already added without it, run
+`SELECT spock.sub_resync_table('<subscription>', '<table>');` on each subscriber node.
 
 ## Leader region failover
 

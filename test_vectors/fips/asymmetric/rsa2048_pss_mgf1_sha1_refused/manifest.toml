@@ -1,0 +1,24 @@
+name = "RSA-2048 RSASSA-PSS Sign with MGF1-SHA-1 refused in FIPS mode"
+description = "A FIPS build signs with RSASSA-PSS (SHA-256) and MGF1-SHA-256, and refuses an explicit Mask Generator Hashing Algorithm SHA-1 instead of substituting the signature hash"
+fips_only = true
+
+[[steps]]
+operation = "CreateKeyPair"
+request = "step1_create_keypair.json"
+assert_success = true
+
+[steps.capture]
+private_key_id = "PrivateKeyUniqueIdentifier"
+public_key_id = "PublicKeyUniqueIdentifier"
+
+[[steps]]
+operation = "Sign"
+request = "step2_sign_mgf1_sha256.json"
+assert_success = true
+
+[[steps]]
+operation = "Sign"
+request = "step3_sign_mgf1_sha1.json"
+assert_success = false
+assert_error_reason = "Unsupported_Cryptographic_Parameters"
+assert_error_contains = "MGF1-SHA-1"

@@ -36,6 +36,7 @@ use crate::{
     config::ClapConfig,
     core::{
         KMS,
+        certificate::find_ca_issued_certificates,
         operations::generate_crl::{CrlRequester, generate_crl},
     },
     error::KmsError,
@@ -43,7 +44,7 @@ use crate::{
     result::KResult,
     routes::ocsp,
     tests::test_utils::{
-        assert_stored_wrapped_by_kek, get_tmp_sqlite_path, https_clap_config, test_kms,
+        assert_stored_wrapped_by_kek, get_tmp_sqlite_path, https_clap_config, opa_stub, test_kms,
         test_kms_with_config, test_kms_with_kek,
     },
 };
@@ -459,5 +460,52 @@ async fn certify_generated_key_pair_is_wrapped_by_the_server_kek() -> KResult<()
         Some((&ca_id, &ca_sk_id)),
     )
     .await?;
+    Ok(())
+}
+
+/// With OPA active, whether a copy's owner could have issued it does not depend on the policy
+/// or on who asks: OPA would answer with the caller's roles, so only ownership of the CA
+/// certificate or key counts. A copy revoked by another user is ignored even under a policy
+/// that allows everything, and an unreachable OPA gives the same answer.
+#[tokio::test]
+async fn opa_does_not_make_a_copy_owner_an_issuer() -> KResult<()> {
+    let sqlite_path = get_tmp_sqlite_path();
+    let kms = test_kms_with_config(config(&sqlite_path, None)).await?;
+    let alice = user("alice@example.com");
+    let mallory = user("mallory@example.com");
+    let (ca_id, ca_sk_id) = make_ca(&kms, &alice).await?;
+    let ca = certificate(&kms, &alice, &ca_id).await?;
+    let leaf_id = certify(
+        &kms,
+        &alice,
+        "C=FR, O=KMS Test, CN=Alice Leaf",
+        Some((&ca_id, &ca_sk_id)),
+    )
+    .await?;
+    let leaf = certificate(&kms, &alice, &leaf_id).await?;
+    let copy_id = import_linked(&kms, &mallory, &leaf, &ca_id).await?;
+    revoke(&kms, &mallory, &copy_id).await?;
+    drop(kms);
+
+    let serial = serial_hex(&leaf)?.to_ascii_uppercase();
+    for opa_url in [opa_stub(|_| true).await?, "http://127.0.0.1:0".to_owned()] {
+        let mut conf = config(&sqlite_path, None);
+        conf.opa.opa_url = Some(opa_url.clone());
+        conf.opa.opa_mode = "exclusive".to_owned();
+        let kms = test_kms_with_config(conf).await?;
+        let ca_object = kms
+            .database
+            .retrieve_object(&ca_id)
+            .await?
+            .ok_or_else(|| KmsError::ItemNotFound(ca_id.clone()))?;
+        let found =
+            find_ca_issued_certificates(&kms, &ca_object, &ca, &HashSet::from([serial.clone()]))
+                .await?;
+        let uids: Vec<&str> = found
+            .get(&serial)
+            .map(|records| records.iter().map(|(uid, _, _)| uid.as_str()).collect())
+            .unwrap_or_default();
+        assert_eq!(uids, vec![leaf_id.as_str()], "{opa_url}");
+    }
     Ok(())
 }

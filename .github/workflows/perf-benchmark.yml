@@ -100,6 +100,9 @@ on:
   schedule:
     - cron: 0 2 * * * # Daily at 02:00 UTC
 
+env:
+  BENCH_REPORT_ARTIFACT: benchmark-report-${{ inputs.server_version || 'src' }}-${{ inputs.variant || 'non-fips' }}-${{ inputs.benchmark || 'software' }}
+
 jobs:
   # ── Job 1: run the selected benchmark(s) ───────────────────────────────────
   benchmark:
@@ -128,6 +131,7 @@ jobs:
       BENCH_MAX_GROUP_TIME: 3600
     outputs:
       run_software: ${{ steps.select.outputs.run_software }}
+      same_session: ${{ steps.select.outputs.same_session }}
       base_version: ${{ steps.base.outputs.version }}
 
     steps:
@@ -194,7 +198,7 @@ jobs:
             echo "pkcs11_mode=${pkcs11_mode}"
             echo "report_dirs=${report_dirs[*]}"
             echo "from_source=$([[ -z "${WF_SERVER_VERSION}" ]] && echo true || echo false)"
-            # Same condition as the compare job: the last release is then measured in this job too.
+            # The compare job runs on this output: the release is then measured in this job too.
             echo "same_session=$([[ -z "${WF_SERVER_VERSION}" && "${WF_VARIANT}" == non-fips && ("${bench}" == all || "${bench}" == software) ]] && echo true || echo false)"
           } | tee -a "${GITHUB_OUTPUT}"
 
@@ -373,7 +377,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           # Artifact names are scoped to the run and cannot contain `/` (branch names do).
-          name: benchmark-report-${{ inputs.server_version || 'src' }}-${{ inputs.variant || 'non-fips' }}-${{ inputs.benchmark || 'software' }}
+          name: ${{ env.BENCH_REPORT_ARTIFACT }}
           path: ${{ runner.temp }}/benchmark-reports
           if-no-files-found: error
           retention-days: 30
@@ -468,7 +472,7 @@ jobs:
       - name: Download benchmark artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: benchmark-report-${{ inputs.server_version || 'src' }}-${{ inputs.variant || 'non-fips' }}-${{ inputs.benchmark || 'software' }}
+          name: ${{ env.BENCH_REPORT_ARTIFACT }}
           path: ${{ runner.temp }}/package-artifacts/report
 
       # Copies the staged report folders (report.md + load/ + criterion/ SVGs + raw JSON).
@@ -496,12 +500,9 @@ jobs:
   # compare it against here) or when the selected benchmark does not produce ckms_bench.
   compare:
     name: Compare against last release
-    needs: [benchmark, publish]
+    needs: benchmark
     # Published paths carry no variant, so only the non-fips report is comparable to the release baseline.
-    if: >-
-      inputs.server_version == ''
-      && (inputs.variant || 'non-fips') == 'non-fips'
-      && needs.benchmark.outputs.run_software == 'true'
+    if: needs.benchmark.outputs.same_session == 'true'
     runs-on: [self-hosted, benchmark]
     timeout-minutes: 15
     permissions:
@@ -521,7 +522,7 @@ jobs:
       - name: Download this run's report
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: benchmark-report-${{ inputs.server_version || 'src' }}-${{ inputs.variant || 'non-fips' }}-${{ inputs.benchmark || 'software' }}
+          name: ${{ env.BENCH_REPORT_ARTIFACT }}
           path: ${{ runner.temp }}/session/kms/${{ github.ref_name }}/benchmarks
 
       - name: Download the same-session release baseline

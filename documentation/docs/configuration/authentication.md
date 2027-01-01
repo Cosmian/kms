@@ -345,6 +345,8 @@ Only the API token or the non-authenticated mode can act as `default_username`. 
 
 Auth Verifier bearer tokens are only accepted when issued for one of the realms listed in `auth_verifier_realm` (when it is set). Tokens of the admin realm (`_`) are always rejected: create a dedicated realm and users for the KMS.
 
+The KMS user is the `sub` claim for the first realm of `auth_verifier_realm`, and `sub#<realm>` for the second and later realms (for example `alice#partner`), whether the user signs in with a bearer token, the Web UI login form or the SAML session cookie. Access rights for these users must use that form. With several realms listed, a `sub` that contains `#` is refused. When `auth_verifier_realm` is unset or lists a single realm, and for an `auth_verifier_saml_realm` that is not listed, the identity is the bare `sub`: a user of any accepted realm is the same KMS user as a same-named user of another accepted realm.
+
 ### Auth Verifier and Vault Token Verifier
 
 The KMS calls the Auth Verifier (`[auth_verifier]` section: `auth_verifier_url`, `auth_verifier_jwks_uri`) to fetch

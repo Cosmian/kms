@@ -1,6 +1,7 @@
 use clap::Parser;
 use cosmian_kms_client::{
-    KmsClient, reexport::cosmian_kms_access::certificates::ListCertificatesQuery,
+    KmsClient,
+    reexport::cosmian_kms_access::certificates::{DEFAULT_PAGE_SIZE, ListCertificatesQuery},
 };
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -34,7 +35,7 @@ pub struct ListExpiringAction {
     pub page: usize,
 
     /// Certificates per page (at most 1000).
-    #[clap(long, default_value = "50")]
+    #[clap(long, default_value_t = DEFAULT_PAGE_SIZE)]
     pub page_size: usize,
 }
 

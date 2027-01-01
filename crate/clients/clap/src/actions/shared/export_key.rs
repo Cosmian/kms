@@ -4,13 +4,9 @@ use base64::Engine;
 use clap::Parser;
 use cosmian_kms_client::{
     ExportObjectParams, KmsClient, export_object,
-    kmip_2_1::{
-        kmip_data_structures::{KeyMaterial, KeyValue},
-        kmip_objects::Object,
-        kmip_types::UniqueIdentifier,
-    },
+    kmip_2_1::kmip_types::UniqueIdentifier,
     reexport::cosmian_kms_client_utils::export_utils::{
-        ExportKeyFormat, WrappingAlgorithm, der_to_pem, openpgp_key_to_binary,
+        ExportKeyFormat, WrappingAlgorithm, der_to_pem, object_bytes, openpgp_key_to_binary,
         prepare_key_export_elements,
     },
     write_kmip_object_to_file, write_private_bytes_to_file,
@@ -19,10 +15,7 @@ use cosmian_kms_client::{
 use super::get_key_uid;
 use crate::{
     actions::{console, labels::KEY_ID},
-    error::{
-        KmsCliError,
-        result::{KmsCliResult, KmsCliResultHelper},
-    },
+    error::result::{KmsCliResult, KmsCliResultHelper},
 };
 
 /// Export a key or secret data from the KMS
@@ -166,18 +159,18 @@ impl ExportSecretDataOrKeyAction {
         } else if self.export_format == ExportKeyFormat::Base64 {
             // export the key bytes in base64
             let base64_key =
-                base64::engine::general_purpose::STANDARD.encode(get_object_bytes(&object)?);
+                base64::engine::general_purpose::STANDARD.encode(object_bytes(&object)?);
             write_private_bytes_to_file(base64_key.as_bytes(), &self.key_file)?;
         } else if matches!(
             &self.export_format,
             ExportKeyFormat::PgpSecretBinary | ExportKeyFormat::PgpPublicBinary
         ) {
-            let bytes = openpgp_key_to_binary(&get_object_bytes(&object)?)?;
+            let bytes = openpgp_key_to_binary(&object_bytes(&object)?)?;
             write_private_bytes_to_file(bytes.as_slice(), &self.key_file)?;
         } else {
             // export the bytes only
             let bytes = {
-                let mut bytes = get_object_bytes(&object)?;
+                let mut bytes = object_bytes(&object)?;
                 if encode_to_pem {
                     bytes = der_to_pem(
                         bytes.as_slice(),
@@ -204,33 +197,5 @@ impl ExportSecretDataOrKeyAction {
         stdout.write()?;
 
         Ok(id)
-    }
-}
-
-fn get_object_bytes(object: &Object) -> KmsCliResult<Vec<u8>> {
-    // OpaqueObject does not have a KeyBlock; return its raw bytes directly
-    if let Object::OpaqueObject(o) = object {
-        return Ok(o.opaque_data_value.clone());
-    }
-    let key_block = object.key_block()?;
-    match key_block
-        .key_value
-        .as_ref()
-        .ok_or_else(|| KmsCliError::Default("Key value is missing".to_owned()))?
-    {
-        // a byte-only file cannot carry Key Wrapping Data: keep an AES-GCM IV in front
-        KeyValue::ByteString(_) => Ok(key_block.wrapped_key_bytes_with_iv()?.to_vec()),
-        KeyValue::Structure { key_material, .. } => match key_material {
-            KeyMaterial::ByteString(v) => Ok(v.to_vec()),
-            KeyMaterial::TransparentSymmetricKey { key } => Ok(key.to_vec()),
-            KeyMaterial::TransparentECPrivateKey { .. }
-            | KeyMaterial::TransparentECPublicKey { .. } => key_block
-                .ec_raw_bytes()
-                .map(|v| v.to_vec())
-                .map_err(Into::into),
-            x => Err(KmsCliError::Default(format!(
-                "Unsupported key material type: {x:?}"
-            ))),
-        },
     }
 }

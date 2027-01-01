@@ -27,10 +27,9 @@ use zeroize::Zeroizing;
 pub use super::scep_cms::{EnvelopeAlgorithms, KeyTransport, MAX_RECIPIENTS};
 use super::{
     cms_ffi::{CMS_BINARY, CMS_NOSMIMECAP, CMS_SignerInfo},
-    ffi::MemBio,
     scep_cms::{
         SIGNER_DIGESTS, add_recipient, check_envelope_algorithms,
-        envelope_algorithms as parse_envelope_algorithms, get_attr, hash_and_mgf1, seal,
+        envelope_algorithms as parse_envelope_algorithms, finalize, get_attr, hash_and_mgf1,
         set_oaep_key_transport, signer_digest, signer_signature_algorithm,
         signer_signature_parameters,
     },
@@ -103,15 +102,7 @@ fn sign_with(
             return Err(openssl::error::ErrorStack::get().into());
         }
     }
-    let content = MemBio::over(data)?;
-    // SAFETY: `cms` is a partial `SignedData` with its signers added; `content` outlives the call.
-    let ok = unsafe {
-        super::cms_ffi::CMS_final(cms.as_ptr(), content.as_ptr(), ptr::null_mut(), CMS_BINARY)
-    };
-    if ok != 1 {
-        return Err(openssl::error::ErrorStack::get().into());
-    }
-    Ok(cms.to_der()?)
+    finalize(&cms, data)
 }
 
 /// The certificate of a verified signer, which OpenSSL located among the message's certificates.
@@ -464,7 +455,7 @@ pub fn envelope(recipients: &[X509], plaintext: &[u8], cipher: Cipher) -> Crypto
     for recipient in recipients {
         add_recipient(&cms, recipient, set_oaep_key_transport)?;
     }
-    seal(&cms, plaintext)
+    finalize(&cms, plaintext)
 }
 
 /// Check that `der` is an `EnvelopedData` using only AES-CBC content encryption and RSA key

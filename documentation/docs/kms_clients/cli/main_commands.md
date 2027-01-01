@@ -268,7 +268,7 @@ Manage the events that could not be delivered
 
 ### Subcommands
 
-**`list`** [[2.4.1]](#241-ckms-events-dead-letters-list)  List the undelivered events, newest first
+**`list`** [[2.4.1]](#241-ckms-events-dead-letters-list)  List the undelivered events, newest first (at most the 1000 most recent)
 
 **`delete`** [[2.4.2]](#242-ckms-events-dead-letters-delete)  Delete one undelivered event
 
@@ -276,7 +276,7 @@ Manage the events that could not be delivered
 
 ## 2.4.1 ckms events dead-letters list
 
-List the undelivered events, newest first
+List the undelivered events, newest first (at most the 1000 most recent)
 
 ### Usage
 `ckms events dead-letters list`
@@ -3368,9 +3368,9 @@ Possible values:  `"true", "false"`
 
 `--initialization-vector [-v] <INITIALIZATION_VECTOR>` Initialization vector for derivation (in hex format): K(0) of NIST800-108-F (empty when absent, else as long as the PRF output), the IV of ENCRYPT in CBC mode (zero when absent)
 
-`--digest-algorithm [-d] <DIGEST_ALGORITHM>` Digest algorithm for derivation: PBKDF2, HKDF, and the HMAC PRF of the NIST800-108 methods
+`--digest-algorithm [-d] <DIGEST_ALGORITHM>` Digest algorithm for derivation: PBKDF2, HKDF, and the HMAC PRF of the NIST800-108 methods (SHA-3 is not supported for derivation)
 
-Possible values:  `"sha1", "sha224", "sha256", "sha384", "sha512", "sha3-224", "sha3-256", "sha3-384", "sha3-512"` [default: `"sha256"`]
+Possible values:  `"sha1", "sha224", "sha256", "sha384", "sha512"` [default: `"sha256"`]
 
 `--cmac <CMAC>` NIST800-108-C, NIST800-108-F and NIST800-108-DPI: use CMAC-AES as the PRF (the base key is a 128, 192 or 256-bit AES key) instead of HMAC with --digest-algorithm
 

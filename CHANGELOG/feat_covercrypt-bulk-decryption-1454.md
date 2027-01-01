@@ -9,9 +9,14 @@
 
 - A single `Encrypt` or `Decrypt` payload that only starts with a valid `BulkData` encoding (`0x8787` prefix) followed by more bytes, or that encodes a count or length with an overlong LEB128, is no longer taken as a `BulkData`: it is processed as one item instead of silently losing bytes.
 
-## Breaking changes
+## Breaking Changes
 
-- The `CoverCryptBulk` cryptographic algorithm (vendor value `0x8880_0005`) is removed; the value is left free. `ckms cover-crypt encrypt` / `decrypt` with several files now send `CoverCrypt` with a `BulkData` payload. **Upgrade action:** use a `ckms` of the same version as the server; a `ckms` and a server of different versions cannot exchange multi-file Covercrypt requests. Nothing is persisted with this algorithm, so no data migration or database change is needed; single-file encryption and ciphertexts produced by earlier versions are unchanged and still decrypt.
+### KMIP
+
+- The `CoverCryptBulk` cryptographic algorithm (vendor value `0x8880_0005`) is removed; the value is left free, and a request that names it is refused. `ckms cover-crypt encrypt` / `decrypt` with several files now send `CoverCrypt` with a `BulkData` payload. **Upgrade action:** use a `ckms` of the same version as the server; a `ckms` and a server of different versions cannot exchange multi-file Covercrypt requests. A KMIP client that sends `CoverCryptBulk` must send `CoverCrypt` with a `BulkData` payload instead. Nothing is persisted with this algorithm, so no data migration or database change is needed; single-file encryption and ciphertexts produced by earlier versions are unchanged and still decrypt.
+
+## Refactor
+
 - `read_bytes_from_files_to_bulk`, `write_bulk_encrypted_data` and `write_bulk_decrypted_data` (`cosmian_kms_client`) now use `BulkData` instead of the bare LEB128 list.
 
 ## Testing

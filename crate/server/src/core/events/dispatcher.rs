@@ -6,17 +6,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use cosmian_kms_access::events::{CreateEventSubscription, EventType};
-use cosmian_kms_server_database::reexport::cosmian_kms_interfaces::EventDeadLetterRow;
-use cosmian_logger::{debug, warn};
+use cosmian_kms_access::events::CreateEventSubscription;
+use cosmian_kms_server_database::reexport::{
+    cosmian_kmip::SensitiveBytes, cosmian_kms_interfaces::EventDeadLetterRow,
+};
+use cosmian_logger::{debug, error, warn};
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use tokio::sync::{Semaphore, mpsc};
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
 use super::{EventDraft, Msg, delivery, derive_subscription_secret, matches};
-use crate::{config::EventsParams, core::KMS, result::KResult};
+use crate::{config::EventsParams, core::KMS, kms_error, result::KResult};
 
 /// Deliveries running at the same time to one webhook. An event for a webhook that already has
 /// this many in flight (a slow or hanging receiver) is dead-lettered at once, so one webhook
@@ -36,14 +37,12 @@ struct Target {
     /// Subscription id, or `config:<n>` for a webhook of the configuration file.
     id: String,
     filter: CreateEventSubscription,
-    key: Arc<Zeroizing<Vec<u8>>>,
+    key: Arc<SensitiveBytes>,
     /// Deliveries in flight to this webhook; kept across subscription reloads.
     in_flight: Arc<Semaphore>,
 }
 
-pub(super) async fn run(kms: Weak<KMS>, params: EventsParams, mut rx: mpsc::Receiver<Msg>) {
-    // Shared by the deliveries: the signing secret is not copied into every one.
-    let params = Arc::new(params);
+pub(super) async fn run(kms: Weak<KMS>, params: Arc<EventsParams>, mut rx: mpsc::Receiver<Msg>) {
     let mut stored: Vec<Target> = Vec::new();
     let mut loaded_at: Option<Instant> = None;
     let mut stale = true;
@@ -72,19 +71,36 @@ pub(super) async fn run(kms: Weak<KMS>, params: EventsParams, mut rx: mpsc::Rece
                     loaded_at = Some(Instant::now());
                     stale = false;
                 }
-                // Keep the previous subscriptions rather than losing events.
-                Err(e) => warn!("[events] cannot load the subscriptions: {e}"),
+                // Keep the previously loaded subscriptions (none before a first successful
+                // load): this event reaches only them and the configured webhooks.
+                Err(e) => warn!(
+                    uid = draft.uid,
+                    "[events] cannot load the subscriptions, the {} event of {} reaches only \
+                     the {} previously loaded subscription(s): {e}",
+                    draft.event_type.as_str(),
+                    draft.uid,
+                    stored.len()
+                ),
             }
         }
-        let (object_type, tags, event) = match build_event(&kms, draft).await {
+        let (event_type, draft_uid) = (draft.event_type, draft.uid.clone());
+        let BuiltEvent {
+            object_type,
+            tags,
+            id,
+            body,
+        } = match build_event(&kms, draft).await {
             Ok(r) => r,
             Err(e) => {
-                warn!("[events] cannot build an event: {e}");
+                warn!(
+                    uid = draft_uid,
+                    "[events] cannot build the {} event of {draft_uid}: {e}",
+                    event_type.as_str()
+                );
                 continue;
             }
         };
-        let (event_type, id) = (event.0, event.1.clone());
-        let body: Arc<Vec<u8>> = Arc::new(event.2);
+        let body = Arc::new(body);
         for target in config_targets.iter().chain(&stored) {
             if !matches(&target.filter, event_type, object_type.as_deref(), &tags) {
                 continue;
@@ -122,7 +138,7 @@ fn config_targets(params: &EventsParams) -> KResult<Vec<Target>> {
         .map(|(n, url)| {
             let id = format!("config:{n}");
             Ok(Target {
-                key: Arc::new(derive_subscription_secret(&params.signing_secret, &id)?),
+                key: Arc::new(derive_subscription_secret(&params.signing_secret, &id)?.into()),
                 filter: CreateEventSubscription {
                     url: url.clone(),
                     ..CreateEventSubscription::default()
@@ -158,7 +174,7 @@ async fn load_subscriptions(
             }
         };
         targets.push(Target {
-            key: Arc::new(derive_subscription_secret(&params.signing_secret, &row.id)?),
+            key: Arc::new(derive_subscription_secret(&params.signing_secret, &row.id)?.into()),
             in_flight: in_flight.get(row.id.as_str()).map_or_else(
                 || Arc::new(Semaphore::new(MAX_CONCURRENT_DELIVERIES_PER_TARGET)),
                 |s| Arc::clone(s),
@@ -170,16 +186,30 @@ async fn load_subscriptions(
     Ok(targets)
 }
 
+/// A `CloudEvents` document ready to deliver, with what the filters match on.
+struct BuiltEvent {
+    object_type: Option<String>,
+    /// User tags only.
+    tags: Vec<String>,
+    /// `CloudEvents` `id`.
+    id: String,
+    body: Vec<u8>,
+}
+
 /// Complete the draft from the database and build the `CloudEvents` JSON document.
-/// Returns the object type, the user tags, and `(type, id, body)`.
-async fn build_event(
-    kms: &KMS,
-    draft: EventDraft,
-) -> KResult<(Option<String>, Vec<String>, (EventType, String, Vec<u8>))> {
+async fn build_event(kms: &KMS, draft: EventDraft) -> KResult<BuiltEvent> {
     let (mut object_type, mut algorithm, mut tags) =
         (draft.object_type, draft.algorithm, draft.tags);
+    // The enrichment is optional: a failed read leaves the fields out rather than drop the event.
     if (object_type.is_none() || algorithm.is_none())
-        && let Some((_state, attributes)) = kms.database.retrieve_state(&draft.uid).await?
+        && let Some((_state, attributes)) = kms
+            .database
+            .retrieve_state(&draft.uid)
+            .await
+            .unwrap_or_else(|e| {
+                warn!(uid = draft.uid, "[events] cannot read the state: {e}");
+                None
+            })
     {
         object_type = object_type.or_else(|| attributes.object_type.map(|t| format!("{t:?}")));
         algorithm =
@@ -190,7 +220,11 @@ async fn build_event(
         None => kms
             .database
             .retrieve_tags(&draft.uid)
-            .await?
+            .await
+            .unwrap_or_else(|e| {
+                warn!(uid = draft.uid, "[events] cannot read the tags: {e}");
+                std::collections::HashSet::default()
+            })
             .into_iter()
             .collect(),
     }
@@ -200,29 +234,31 @@ async fn build_event(
     .collect();
     let now = OffsetDateTime::now_utc();
     let id = Uuid::new_v4().to_string();
-    let mut data = serde_json::Map::new();
+    // The details first: a detail named like a reserved member never overwrites it.
+    let mut data = draft.details;
     data.insert("uid".to_owned(), draft.uid.clone().into());
     data.insert("event".to_owned(), draft.event_type.as_str().into());
     data.insert("object_type".to_owned(), json!(object_type));
     data.insert("algorithm".to_owned(), json!(algorithm));
     data.insert("tags".to_owned(), json!(tags));
     data.insert("actor".to_owned(), json!(draft.actor));
-    data.extend(draft.details);
     let event: Value = json!({
         "specversion": "1.0",
         "id": id,
         "source": SOURCE,
         "type": draft.event_type.cloudevents_type(),
         "subject": draft.uid,
-        "time": now.format(&Rfc3339).map_err(|e| crate::error::KmsError::Default(e.to_string()))?,
+        "time": now.format(&Rfc3339).map_err(|e| kms_error!("cannot format the event time: {e}"))?,
         "datacontenttype": "application/json",
         "data": data,
     });
-    Ok((
+    Ok(BuiltEvent {
         object_type,
         tags,
-        (draft.event_type, id, serde_json::to_vec(&event)?),
-    ))
+        id,
+        body: serde_json::to_vec(&event)
+            .map_err(|e| kms_error!("cannot serialize the event: {e}"))?,
+    })
 }
 
 /// One event to one webhook.
@@ -231,7 +267,7 @@ struct Job {
     params: Arc<EventsParams>,
     subscription_id: String,
     url: String,
-    key: Arc<Zeroizing<Vec<u8>>>,
+    key: Arc<SensitiveBytes>,
     event_id: String,
     body: Arc<Vec<u8>>,
 }
@@ -269,21 +305,18 @@ impl Job {
     }
 
     async fn attempt(&self) -> Result<(), delivery::DeliveryError> {
-        let permanent = |message: String| delivery::DeliveryError {
-            retryable: false,
-            message,
-        };
         // Validated again: the target may have been stored by an older configuration.
         let url = delivery::validate_webhook_url(&self.url, self.params.allow_insecure_targets)
-            .map_err(|e| permanent(e.to_string()))?;
+            .map_err(|e| delivery::DeliveryError::permanent(e.to_string()))?;
         let timestamp = OffsetDateTime::now_utc().unix_timestamp();
         let signature = delivery::sign(&self.key, timestamp, &self.body)
-            .map_err(|e| permanent(e.to_string()))?;
+            .map_err(|e| delivery::DeliveryError::permanent(e.to_string()))?;
+        let (signature, timestamp) = (format!("sha256={signature}"), timestamp.to_string());
         let headers = [
-            ("X-KMS-Signature", format!("sha256={signature}")),
-            ("X-KMS-Timestamp", timestamp.to_string()),
-            ("X-KMS-Event-Id", self.event_id.clone()),
-            ("X-KMS-Subscription-Id", self.subscription_id.clone()),
+            ("X-KMS-Signature", signature.as_str()),
+            ("X-KMS-Timestamp", timestamp.as_str()),
+            ("X-KMS-Event-Id", self.event_id.as_str()),
+            ("X-KMS-Subscription-Id", self.subscription_id.as_str()),
         ];
         delivery::post(
             &url,
@@ -313,7 +346,16 @@ impl Job {
             .insert_event_dead_letter(&row, now.saturating_sub(retention))
             .await
         {
-            warn!("[events] cannot store a dead letter: {e}");
+            error!(
+                event_id = self.event_id,
+                subscription_id = self.subscription_id,
+                "[events] event {} to {} lost after {} attempt(s) ({}): cannot store its dead \
+                 letter: {e}",
+                self.event_id,
+                self.subscription_id,
+                row.attempts,
+                row.last_error
+            );
         }
     }
 }

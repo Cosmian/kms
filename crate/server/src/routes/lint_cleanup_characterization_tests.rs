@@ -100,6 +100,7 @@ crypto_officer_require_ceremony = false
 aws_xks_enable = false
 
 [opa]
+opa_allow_cleartext_http = false
 opa_mode = "disabled"
 
 [kmip]

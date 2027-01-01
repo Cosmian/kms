@@ -35,8 +35,8 @@ use super::{
 };
 use crate::{crypto_bail, crypto_error, error::result::CryptoResult};
 
-/// Most `RecipientInfo`s of an `EnvelopedData` built or opened (SCEP `pkcsPKIEnvelope` and CMS
-/// `EnvelopedData` open): bounds the work of one request (OpenSSL tries every one when opening).
+/// Most `RecipientInfo`s of an `EnvelopedData` built or opened (SCEP `pkcsPKIEnvelope`, CMS
+/// `EnvelopedData` envelope and open): bounds the work of one request (OpenSSL tries every one when opening).
 pub const MAX_RECIPIENTS: usize = 64;
 
 /// Content-encryption algorithms accepted in a SCEP `pkcsPKIEnvelope` and a CMS `EnvelopedData`
@@ -174,7 +174,7 @@ fn seal_envelope(
     plaintext: &[u8],
 ) -> CryptoResult<Vec<u8>> {
     add_recipient(cms, recipient, set_response_key_transport)?;
-    seal(cms, plaintext)
+    finalize(cms, plaintext)
 }
 
 /// Add `recipient` to the partial `EnvelopedData` `cms`. For an RSA recipient, `key_transport`
@@ -208,11 +208,12 @@ pub(super) fn add_recipient(
     Ok(())
 }
 
-/// Encrypt `plaintext` into the partial `EnvelopedData` `cms`, whose recipients are all added.
+/// Finalize the partial `SignedData` or `EnvelopedData` `cms` (signers or recipients all added)
+/// over `content`, and return its DER.
 #[expect(unsafe_code, reason = "OpenSSL CMS FFI for SCEP PKCS#7 handling")] // SAFETY: OpenSSL FFI; justified at each unsafe block
-pub(super) fn seal(cms: &CmsContentInfo, plaintext: &[u8]) -> CryptoResult<Vec<u8>> {
-    let data = MemBio::over(plaintext)?;
-    // SAFETY: `cms` is a partial structure with its recipients added; `data` outlives the call.
+pub(super) fn finalize(cms: &CmsContentInfo, content: &[u8]) -> CryptoResult<Vec<u8>> {
+    let data = MemBio::over(content)?;
+    // SAFETY: `cms` is a partial structure with its signers or recipients added; `data` outlives the call.
     let ok = unsafe {
         super::cms_ffi::CMS_final(cms.as_ptr(), data.as_ptr(), ptr::null_mut(), CMS_BINARY)
     };
@@ -573,15 +574,7 @@ pub fn build_signed_pkimessage(
         add_attr(si, OID_RECIPIENT_NONCE, openssl_sys::V_ASN1_OCTET_STRING, n)?;
     }
 
-    let data = MemBio::over(inner_der)?;
-    // SAFETY: `cms` is a partial structure with its signer added; `data` outlives the call.
-    let ok = unsafe {
-        super::cms_ffi::CMS_final(cms.as_ptr(), data.as_ptr(), ptr::null_mut(), CMS_BINARY)
-    };
-    if ok != 1 {
-        return Err(openssl::error::ErrorStack::get().into());
-    }
-    Ok(cms.to_der()?)
+    finalize(&cms, inner_der)
 }
 
 /// Read one string-typed signed attribute from a `SignerInfo`.

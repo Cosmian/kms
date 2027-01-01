@@ -789,7 +789,7 @@ Crate path: `crate/server`
 | `trace` | `{} vault transit encrypt/{name}` | `src/routes/spire/transit_encryption.rs` | `name` | - |
 | `trace` | `{} vault transit keys/{name}/rotate` | `src/routes/spire/transit_encryption.rs` | `name` | - |
 | `warn` | `OPA_DENIED: request denied by the OPA policy, or OPA was unavailable (fail-closed)` | `src/core/retrieve_object_utils.rs` | Structured fields: `user`, `roles`, `user_domain`, `operation`, `object_id`, `object_domain`, `mode` | Audit event on the `audit` log target, emitted only when `RUST_LOG` enables it (for example `audit=warn`). Also raised when OPA is unreachable (fail-closed). Identity and domain fields use `Debug` formatting, so control characters are escaped. |
-| `warn` | `` SECURITY: `--opa-url` uses cleartext http:// to a non-loopback host. Authorization decisions travel unauthenticated and unencrypted: keep OPA on the KMS host's loopback or a trusted private network, or put it behind a TLS-terminating proxy and use https://. `` | `src/config/params/server_params.rs` | - | Logged once at startup. Cleartext HTTP is acceptable only on a trusted private network such as the Compose network of `deploy/rbac_rego`: the KMS has no OPA-specific authentication and cannot authenticate its answers. |
+| `warn` | `` SECURITY: `--opa-url` uses cleartext http:// to a non-loopback host. Authorization decisions travel unauthenticated and unencrypted: keep OPA on the KMS host's loopback or a trusted private network, or put it behind a TLS-terminating proxy and use https://. `` | `src/config/params/server_params.rs` | - | Logged once at startup, only when `opa_allow_cleartext_http` is set: without it the server refuses to start. Cleartext HTTP is acceptable only on a trusted private network such as the Compose network of `deploy/rbac_rego`: the KMS has no OPA-specific authentication and cannot authenticate its answers. |
 | `debug` | `JWT Access granted to {email:?}!` | `src/middlewares/jwt/jwt_token_auth.rs` | `email`: email claim used as the authenticated username | Escaped with `Debug` formatting; emitted on successful OIDC JWT authentication. |
 | `warn` | `[metrics] Failed to sync kms.keys.active.count: {e}` | `src/core/otel_metrics.rs` | `e` | - |
 | `warn` | `[metrics] Failed to sync kms.keys.expiring_soon.count: {e}` | `src/core/otel_metrics.rs` | `e` | - |
@@ -827,14 +827,10 @@ Crate path: `crate/server`
 | `info` | `bound {bound} stored objects to their row ({failed} failed)` | `src/core/wrapping/wrap.rs` | `bound`, `failed` | - |
 | `info` | `stored objects already bound for KEK {kek}: skipping the scan` | `src/core/wrapping/wrap.rs` | `kek` | - |
 | `debug` | `Azure EKM: key '{key_name}' resolved to '{}' for user {user}` | `src/routes/azure_ekm/handlers.rs` | `key_name`, `user` | - |
-| `warn` | `[events] cannot build an event: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
 | `warn` | `[events] cannot build the runtime, events are NOT delivered: {e}` | `src/core/events/mod.rs` | `e` | - |
 | `warn` | `[events] cannot derive the signing keys, events are NOT delivered: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
-| `warn` | `[events] cannot load the subscriptions: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
-| `warn` | `[events] cannot store a dead letter: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
 | `warn` | `[events] event {} not delivered to {} after {attempts} attempt(s): {last_error}` | `src/core/events/dispatcher.rs` | `attempts`, `last_error` | - |
 | `warn` | `[events] ignoring subscription {}: bad definition: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
-| `warn` | `[events] queue full or closed: {} event(s) dropped so far` | `src/core/events/mod.rs` | - | - |
 | `info` | `DELETE /events/subscriptions` | `src/routes/events.rs` | - | - |
 | `info` | `POST /events/subscriptions` | `src/routes/events.rs` | - | - |
 | `debug` | `[events] {} delivered to {}` | `src/core/events/dispatcher.rs` | - | - |
@@ -842,7 +838,6 @@ Crate path: `crate/server`
 | `warn` | `[certificate-expiry] scan failed: {e}` | `src/core/operations/certificate_expiry.rs` | `e` | - |
 | `info` | `GET /certificates` | `src/routes/certificates.rs` | - | - |
 | `debug` | `[certificate-expiry] Shutdown signal received; stopping` | `src/cron.rs` | - | - |
-| `debug` | `[certificate-expiry] skipping '{uid}': not a parsable X.509 certificate` | `src/core/operations/certificate_expiry.rs` | `uid` | - |
 | `debug` | `[certificate-expiry] Skipping the scan on follower region` | `src/cron.rs` | - | - |
 | `info` | `certificate.expiry.warning: {} expires within {threshold_days} day(s)` | `src/core/operations/certificate_expiry.rs` | `threshold_days` | - |
 | `info` | `GET /support/bundle {user}` | `src/routes/support_bundle.rs` | `user` | - |
@@ -959,6 +954,21 @@ Crate path: `crate/server`
 | `warn` | `{action}: key {id} not {action}d: {e}` | `src/core/operations/disable_key.rs` | `action`, `id`, `e` | - |
 | `warn` | `CBOM: the public key of certificate {} cannot be read, classified unknown: {e}` | `src/core/inventory/mod.rs` | `e` | - |
 | `warn` | `HSM configuration reload {outcome} ({}): {e}` | `src/core/kms/hsm_reload.rs` | `outcome`, `e` | - |
+| `error` | `[events] dispatcher not running: {} event(s) dropped so far` | `src/core/events/mod.rs` | - | - |
+| `warn` | `[events] queue full: {} event(s) dropped so far` | `src/core/events/mod.rs` | - | - |
+| `warn` | `[events] cannot build the {} event of {draft_uid}: {e}` | `src/core/events/dispatcher.rs` | `draft_uid`, `e` | - |
+| `warn` | `[events] cannot read the state: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
+| `warn` | `[events] cannot read the tags: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
+| `warn` | `[events] cannot read the replaced key of {new_uid}: {e}` | `src/core/events/mod.rs` | `new_uid`, `e` | - |
+| `warn` | `[events] cannot read the state of {uid}: {e}` | `src/core/events/mod.rs` | `uid`, `e` | - |
+| `warn` | `[events] cannot read the tags of {uid}: {e}` | `src/core/events/mod.rs` | `uid`, `e` | - |
+| `warn` | `[events] cannot load the subscriptions, the {} event of {} reaches only the {} previously loaded subscription(s): {e}` | `src/core/events/dispatcher.rs` | `e` | - |
+| `error` | `[events] event {} to {} lost after {} attempt(s) ({}): cannot store its dead letter: {e}` | `src/core/events/dispatcher.rs` | `e` | - |
+| `warn` | `[certificate-expiry] skipping '{uid}': cannot format notAfter: {e}` | `src/core/operations/certificate_expiry.rs` | `uid`, `e` | - |
+| `warn` | `[certificate-expiry] skipping '{uid}': not a parsable X.509 certificate: {e}` | `src/core/operations/certificate_expiry.rs` | `uid`, `e` | - |
+| `warn` | `` [certificate-expiry] skipping '{uid}': notAfter `{}` is out of range `` | `src/core/operations/certificate_expiry.rs` | `uid` | - |
+| `warn` | `` [certificate-expiry] unparsable {LAST_SCAN_PARAM} `{t}` ({e}): scanning as a first scan `` | `src/core/operations/certificate_expiry.rs` | `LAST_SCAN_PARAM`, `t`, `e` | - |
+| `debug` | `[certificate-expiry] skipping '{uid}': gone or not a certificate` | `src/core/operations/certificate_expiry.rs` | `uid` | ×2 in this file |
 | `error` | `` [creation-conflict] the UID `{}` was created in two regions with different content; replication kept one of them. The discarded one is kept as the Deactivated object `{}`: decrypt the data it protects with this UID, re-encrypt it, then destroy that object (see multi_region.md) `` | `src/core/creation_conflicts.rs` | - | - |
 | `warn` | `[creation-conflict] failed to list the staged creation conflicts: {e}` | `src/core/creation_conflicts.rs` | `e` | - |
 | `warn` | `` [creation-conflict] failed to publish the copy `{}` of `{}`: {e} `` | `src/core/creation_conflicts.rs` | `e` | - |
@@ -1029,7 +1039,6 @@ Crate path: `crate/server_database`
 | `error` | `ceremony record verification failed (tampered record, or ceremony_keys mismatch across regions); treating as inactive` | `src/core/database_permissions.rs` | `role`, `user`, `error` | Security: audit event on every check of the user. Tampered record, or `ceremony_secret`/`ceremony_key_id` differing between regions. |
 | `debug` | `[metrics] skipping unparsable DeactivationDate {json}: {e}` | `src/stores/sql/mod.rs` | `json`, `e` | - |
 | `warn` | `Failed to purge expired UI session revocations: {e}` | `src/stores/sql/mysql.rs` | `e` (error) | Housekeeping after a logout failed; the revocation itself was recorded. Expired rows are purged by the next logout. |
-| `warn` | `Failed to purge expired UI session revocations: {e}` | `src/stores/sql/pgsql.rs` | `e` (error) | Housekeeping after a logout failed; the revocation itself was recorded. Expired rows are purged by the next logout. |
 | `warn` | `find: object store '{prefix}' failed: {e}` | `src/core/database_objects.rs` | `prefix`, `e` | ×2 in this file |
 | `error` | `ceremony record was sealed for another user (record moved between rows); treating as inactive` | `src/core/database_permissions.rs` | - | - |
 | `warn` | `state sync: skipping object that failed to parse` | `src/stores/migrate.rs` | `uid` (object uid), `error` (JSON parse error) | One-time 5.30.0 startup state sync; the row keeps its stored JSON unchanged. |
@@ -1039,7 +1048,7 @@ Crate path: `crate/server_database`
 | `warn` | `Failed to purge an old event dead letter: {e}` | `src/stores/redis/redis_with_findex.rs` | `e` | - |
 | `warn` | `Failed to purge old event dead letters: {e}` | `src/stores/redis/redis_with_findex.rs` | `e` | - |
 | `warn` | `Failed to purge old event dead letters: {e}` | `src/stores/sql/mysql.rs` | `e` | - |
-| `warn` | `Failed to purge old event dead letters: {e}` | `src/stores/sql/pgsql.rs` | `e` | - |
+| `warn` | `Failed to purge old event dead letters: {e}` | `src/stores/sql/sqlite.rs` | `e` | - |
 | `warn` | `attribute index: object '{uid_for_log}' not indexed: {e}` | `src/stores/sql/sqlite.rs` | `uid_for_log`, `e` | The startup reconciliation could not rewrite the `object_attributes` rows of this object; Locate by attribute may miss it until the next startup. |
 | `warn` | `attribute index: object '{uid}' not indexed: {e}` | `src/stores/sql/mysql.rs` | `uid`, `e` | The startup reconciliation could not rewrite the `object_attributes` rows of this object; Locate by attribute may miss it until the next startup. |
 | `warn` | `attribute index: object '{uid}' not indexed: {e}` | `src/stores/sql/pgsql.rs` | `uid`, `e` | The startup reconciliation could not rewrite the `object_attributes` rows of this object; Locate by attribute may miss it until the next startup. |
@@ -1059,7 +1068,7 @@ Crate path: `crate/server_database`
 | `info` | `PostgreSQL startup step done` | `src/stores/sql/pgsql.rs` | `step`, `elapsed` | Duration of one startup step whose cost grows with the data (orphan purges, state backfill, index creation): use it to see where a slow start goes. |
 | `warn` | `Failed to purge an old expiry warning: {e}` | `src/stores/redis/redis_with_findex.rs` | `e`: Redis error | Records of sent `expiring` warnings older than 31 days stay until a later purge succeeds; no event is lost or duplicated. |
 | `warn` | `Failed to purge old expiry warnings: {e}` | `src/stores/sql/mysql.rs` | `e`: database error | Same as above, table `event_expiry_warnings`. |
-| `warn` | `Failed to purge old expiry warnings: {e}` | `src/stores/sql/pgsql.rs` | `e`: database error | Same as above, table `event_expiry_warnings`. |
+| `warn` | `Failed to purge old expiry warnings: {e}` | `src/stores/sql/sqlite.rs` | `e`: database error | Same as above, table `event_expiry_warnings`. |
 | `warn` | `Skipping unreadable entry {field} of {key}: {e}` | `src/stores/redis/redis_with_findex.rs` | `field`: entry id; `key`: hash (`events:subscriptions`, `events:dead_letters`, `events:expiry_warnings`); `e`: decryption or JSON error | The entry cannot be decrypted with the database key (written with another key, or altered) and is left out of the listing. Security: investigate an unexpected occurrence. |
 | `warn` | `attribute index: reconciled {total} objects in {:?}, {failed} not indexed (Locate misses them until the next start)` | `src/stores/sql/mysql.rs` | `total`, `failed` | - |
 | `warn` | `attribute index: reconciled {total} objects in {:?}, {failed} not indexed (Locate misses them until the next start)` | `src/stores/sql/pgsql.rs` | `total`, `failed` | - |
@@ -1069,6 +1078,10 @@ Crate path: `crate/server_database`
 | `info` | `attribute index: {count} objects checked ({total} so far)` | `src/stores/sql/mysql.rs` | `count`, `total` | - |
 | `info` | `attribute index: {count} objects checked ({total} so far)` | `src/stores/sql/pgsql.rs` | `count`, `total` | - |
 | `info` | `attribute index: {count} objects checked ({total} so far)` | `src/stores/sql/sqlite.rs` | `count`, `total` | - |
+| `warn` | `Failed to purge expired UI session revocations: {}` | `src/stores/sql/pgsql.rs` | - | - |
+| `warn` | `Failed to purge old event dead letters: {}` | `src/stores/sql/pgsql.rs` | - | - |
+| `warn` | `Failed to purge old expiry warnings: {}` | `src/stores/sql/pgsql.rs` | - | - |
+| `warn` | `Skipping unparsable entry {field} of {key}: {e}` | `src/stores/redis/redis_with_findex.rs` | `field`, `key`, `e` | - |
 | `warn` | `[creation-conflict] staged creation skipped: a column cannot be decoded` | `src/stores/sql/pgsql.rs` | - | - |
 
 ### `cosmian_kms_crypto`

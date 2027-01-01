@@ -7,7 +7,8 @@
 - Every CMS operation is checked by the KMIP algorithm policy like a KMIP `Sign`, `Encrypt` or `Decrypt`: signature scheme and hash, key-transport scheme with its OAEP/MGF1 hashes and content cipher (AES-CBC, with its key size checked against `aes_key_sizes`), read from the message being verified or opened as well as chosen when signing or enveloping; the keys of recipients and signers are checked as well; refused algorithms answer `422`.
 
 ### Clients
-- `ckms cms sign|verify|envelope|open`.
+- `ckms cms sign|verify|envelope|open`. Like the other decrypt commands, `ckms cms open` writes the decrypted content
+  readable by its owner only (mode 0600 on Linux/macOS; an existing file is reset to 0600).
 - Web UI: Certificates > CMS, with the hash and content encryption algorithm choices of `ckms`, translated in English, French, Simplified Chinese and Japanese.
 
 ## Testing

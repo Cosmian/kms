@@ -694,7 +694,13 @@ impl KmsClient {
         .map_err(to_py)?;
         let client = Arc::clone(&self.0);
         run(py, async move {
-            Ok(KmsEncryptResponse(client.encrypt(request).await?))
+            let response = client.encrypt(request).await?;
+            if response.data.is_none() {
+                return Err(KmsClientError::Default(
+                    "the server returned no ciphertext".to_owned(),
+                ));
+            }
+            Ok(KmsEncryptResponse(response))
         })
     }
 

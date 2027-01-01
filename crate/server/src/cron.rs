@@ -275,12 +275,17 @@ pub fn spawn_auto_rotation_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
 /// (`--events-certificate-expiry-scan-hours`). A scan runs on one node of a cluster and in the
 /// leader region only: it publishes events and records the scan time in the database.
 ///
-/// Returns a `oneshot::Sender<()>` that cleanly stops the thread when sent.
+/// Returns a `oneshot::Sender<()>` that cleanly stops the thread when sent. Not spawned when
+/// `interval` is zero.
 pub fn spawn_certificate_expiry_cron(
     kms: Arc<KMS>,
     interval: std::time::Duration,
 ) -> oneshot::Sender<()> {
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    // `tokio::time::interval` panics on a zero period.
+    if interval.is_zero() {
+        return shutdown_tx;
+    }
 
     std::thread::spawn(move || {
         let rt = match tokio::runtime::Builder::new_current_thread()
@@ -349,12 +354,12 @@ pub fn spawn_audit_checkpoint_cron(kms: Arc<KMS>) -> oneshot::Sender<()> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CrlRefreshSchedule {
     /// Delay between startup and the first run.
-    pub(crate) first_run: std::time::Duration,
+    first_run: std::time::Duration,
     /// Interval between two runs.
-    pub(crate) period: std::time::Duration,
+    period: std::time::Duration,
     /// Every `full_check_every`-th run, starting with the first, also regenerates the CRLs near
     /// their `nextUpdate`; the other runs only republish CRLs whose revoked set changed.
-    pub(crate) full_check_every: u64,
+    full_check_every: u64,
 }
 
 impl CrlRefreshSchedule {

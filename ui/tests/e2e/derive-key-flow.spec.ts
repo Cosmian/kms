@@ -184,8 +184,8 @@ test.describe("Derive Key – NIST SP 800-108 (HSM)", () => {
 const NIST_DATA_HEX = "6c6162656c00636f6e74657874";
 
 test.describe("Derive Key – software NIST SP 800-108, ENCRYPT, AWS Signature V4", () => {
-    const deriveFrom = async (page: Page, method: string, data: string) => {
-        const baseKeyId = await createDerivableSymKey();
+    const deriveFrom = async (page: Page, method: string, data: string, usageMask?: number) => {
+        const baseKeyId = await createDerivableSymKey(usageMask);
         await gotoAndWait(page, "/ui/derive-key");
         await page.getByTestId(method).click();
         await page.fill('input[placeholder="Enter source key ID"]', baseKeyId);
@@ -221,7 +221,8 @@ test.describe("Derive Key – software NIST SP 800-108, ENCRYPT, AWS Signature V
 
     test("ENCRYPT in ECB mode of two AES blocks", async ({ page }) => {
         test.skip(FIPS_MODE, "ENCRYPT derivation is non-FIPS only");
-        await deriveFrom(page, "derivation-method-encrypt", "00112233445566778899aabbccddeeff".repeat(2));
+        // ENCRYPT encrypts under the base key: it needs the Encrypt usage (4) besides DeriveKey (512)
+        await deriveFrom(page, "derivation-method-encrypt", "00112233445566778899aabbccddeeff".repeat(2), 516);
         await selectOption(page, "block-cipher-mode-select", "ECB");
         await expect(page.getByTestId("iv-input")).toHaveCount(0);
 

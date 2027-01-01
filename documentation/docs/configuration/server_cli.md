@@ -825,9 +825,14 @@ Options:
           [env: KMS_AWS_XKS_SIGV4_SECRET_ACCESS_KEY=]
 
       --opa-url <OPA_URL>
-          OPA sidecar base URL (`http://` or `https://`). Requires `--opa-mode exclusive` or `--opa-mode enforcing`: a URL combined with the default `disabled` mode is refused at startup. The KMS has no OPA-specific authentication (no bearer token, no client certificate) and trusts the answers it gets, so keep OPA on the loopback interface or a trusted private network, or reach it through a TLS-terminating proxy that authenticates callers. Example: `http://localhost:8181`
+          OPA sidecar base URL (`http://` or `https://`). Requires `--opa-mode exclusive` or `--opa-mode enforcing`: a URL combined with the default `disabled` mode is refused at startup. The KMS has no OPA-specific authentication (no bearer token, no client certificate) and trusts the answers it gets, so keep OPA on the loopback interface or a trusted private network, or reach it through a TLS-terminating proxy that authenticates callers. A cleartext `http://` URL to a host other than the loopback interface is refused unless `--opa-allow-cleartext-http` is set. Example: `http://localhost:8181`
 
           [env: KMS_OPA_URL=]
+
+      --opa-allow-cleartext-http
+          Accept a cleartext `http://` `--opa-url` to a host other than the loopback interface, such as a Compose service name. Authorization decisions then travel unencrypted and unauthenticated: set it only when the network between the KMS and OPA is private and trusted
+
+          [env: KMS_OPA_ALLOW_CLEARTEXT_HTTP=]
 
       --opa-mode <OPA_MODE>
           OPA evaluation mode: `"disabled"` (default; OPA is not consulted), `"exclusive"` (OPA only) or `"enforcing"` (OPA is authoritative: an OPA allow is sufficient, with no ownership or DB grant check, and an OPA denial, error or timeout is final). In `"enforcing"` mode the KMS permission logic still applies to native Crypto Officers (and the candidates listed in `[roles] crypto_officer_users`) on non-HSM objects, who skip OPA, and to HSM-backed objects, which must also pass it after OPA allows. `"exclusive"` and `"enforcing"` require `--opa-url`
@@ -1241,12 +1246,14 @@ Options:
           Webhook URLs that receive every event, in addition to the subscriptions created
           through the API. The `n`-th URL (from 0) is signed with the key derived from the signing
           secret by NIST SP 800-108r1 counter mode (HMAC-SHA256, label `cosmian-kms-events-v1`,
-          context `config:<n>`, 256 bits).
+          context `config:<n>`, 256 bits). The flag and the environment variable split on `,`:
+          set a URL containing `,` in the TOML `webhook_urls` array instead.
 
           [env: KMS_EVENTS_WEBHOOK_URL=]
 
       --events-allow-insecure-targets
-          Allow `http://` webhooks and webhooks on private, loopback or link-local addresses.
+          Allow `http://` webhooks and webhooks on private, loopback, link-local or internal host
+          names (also checked at delivery time).
           Off by default: a webhook is a server-side request and must not reach internal services.
 
           [env: KMS_EVENTS_ALLOW_INSECURE_TARGETS=]
@@ -1276,8 +1283,8 @@ Options:
           [default: 30]
 
       --events-certificate-expiry-warning-days <EVENTS_CERTIFICATE_EXPIRY_WARNING_DAYS>
-          Warn this many days (comma-separated, each a threshold) before an active certificate
-          expires: one `expiring` event per certificate and threshold, published by the
+          Warn this many days (comma-separated, each a threshold) before an active or pre-active
+          certificate expires: one `expiring` event per certificate and threshold, published by the
           certificate expiry scan.
 
           [env: KMS_EVENTS_CERTIFICATE_EXPIRY_WARNING_DAYS=]
@@ -1363,9 +1370,10 @@ Options:
           `crl_refresh_check_hours`) or on a `follower` region.
 
           Valid range: 0–1440 when set via the CLI flag.
-          Default when unset: 5 in a multi-region deployment (`region_role = "follower"`
-          or `region_id` set), 0 otherwise, so a single-region server keeps its
-          startup run and hourly schedule.
+          Default when unset: 5 when `region_id` is set or on a `follower` region (ready if
+          it is promoted), 0 otherwise, so a single-region server keeps its startup run and
+          hourly schedule. The check runs on the leader only: a multi-region leader without
+          `region_id` gets 0 and must set the value explicitly.
 
       --ocsp-enabled
           Enable the OCSP responder endpoint at `GET /ocsp/{encoded_request}` and `POST /ocsp/`.

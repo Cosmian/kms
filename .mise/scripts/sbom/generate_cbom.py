@@ -1317,6 +1317,130 @@ ALGORITHMS.extend(
     for name, arc, level in _PQC_SIGNATURE_SETS
 )
 
+# Non-FIPS block ciphers run by OpenSSL: Camellia (RFC 3713), ARIA (RFC 5794), SM4 (GB/T 32907).
+# The source pattern is the SymCipher variant (Camellia128Cbc, Aria128Gcm, Sm4Cbc).
+_NON_FIPS_BLOCK_CIPHERS = [
+    ('Camellia-128-CBC', 128, '1.2.392.200011.61.1.1.1.2'),
+    ('Camellia-192-CBC', 192, '1.2.392.200011.61.1.1.1.3'),
+    ('Camellia-256-CBC', 256, '1.2.392.200011.61.1.1.1.4'),
+    ('ARIA-128-CBC', 128, '1.2.410.200046.1.1.2'),
+    ('ARIA-192-CBC', 192, '1.2.410.200046.1.1.7'),
+    ('ARIA-256-CBC', 256, '1.2.410.200046.1.1.12'),
+    ('ARIA-128-GCM', 128, '1.2.410.200046.1.1.34'),
+    ('ARIA-192-GCM', 192, '1.2.410.200046.1.1.35'),
+    ('ARIA-256-GCM', 256, '1.2.410.200046.1.1.36'),
+    ('SM4-CBC', 128, '1.2.156.10197.1.104.2'),
+]
+ALGORITHMS.extend(
+    {
+        'bom_ref': f"algo-{name.lower()}",
+        'name': name,
+        'primitive': 'ae' if name.endswith('GCM') else 'block-cipher',
+        'mode': name.rsplit('-', 1)[1].lower(),
+        'key_size': bits,
+        'classical_security': bits,
+        'nist_pqc_level': 0,
+        'fips': False,
+        'functions': ['encrypt', 'decrypt'],
+        'implementing_libs': ['openssl'],
+        'usage': 'KMIP Encrypt/Decrypt (non-FIPS only)',
+        'oid': oid,
+        'patterns': [''.join(part.capitalize() for part in name.split('-'))],
+    }
+    for name, bits, oid in _NON_FIPS_BLOCK_CIPHERS
+)
+
+# Brainpool r1 curves (RFC 5639): ECDSA only (DeriveKey agrees on X25519 and DH). The OID is the curve's.
+_BRAINPOOL_CURVES = [
+    ('brainpoolP256r1', 256, 128, '1.3.36.3.3.2.8.1.1.7'),
+    ('brainpoolP384r1', 384, 192, '1.3.36.3.3.2.8.1.1.11'),
+    ('brainpoolP512r1', 512, 256, '1.3.36.3.3.2.8.1.1.13'),
+]
+ALGORITHMS.extend(
+    {
+        'bom_ref': f"algo-ecdsa-{curve.lower()}",
+        'name': f"ECDSA-{curve}",
+        'primitive': 'signature',
+        'key_size': bits,
+        'classical_security': security,
+        'nist_pqc_level': 0,
+        'fips': False,
+        'functions': ['sign', 'verify'],
+        'implementing_libs': ['openssl'],
+        'usage': f"KMIP Create Key Pair, Sign and Signature Verify on {curve} (RFC 5639; non-FIPS only)",
+        'oid': oid,
+        'patterns': [rf'BRAINPOOL_?P{bits}R1'],
+    }
+    for curve, bits, security, oid in _BRAINPOOL_CURVES
+)
+
+# Finite-field cryptography (crate/crypto ffc.rs, non-FIPS only): DSA (FIPS 186-4) within the server's
+# 2048/3072-bit allow-list, and Diffie-Hellman on the RFC 3526 MODP groups 14-16 (security strengths
+# from NIST SP 800-56A Rev. 3 Appendix D).
+ALGORITHMS.extend(
+    {
+        'bom_ref': f"algo-dsa-{bits}",
+        'name': f"DSA-{bits}",
+        'primitive': 'signature',
+        'key_size': bits,
+        'classical_security': security,
+        'nist_pqc_level': 0,
+        'fips': False,
+        'functions': ['sign', 'verify'],
+        'implementing_libs': ['openssl'],
+        'usage': 'KMIP Create Key Pair, Sign and Signature Verify with SHA-224 to SHA-512 (FIPS 186-4; non-FIPS only)',
+        'oid': '1.2.840.10040.4.1',
+        'patterns': [r'create_dsa_key_pair'],
+    }
+    for bits, security in ((2048, 112), (3072, 128))
+)
+ALGORITHMS.extend(
+    {
+        'bom_ref': f"algo-ffdh-modp-{bits}",
+        'name': f"FFDH-MODP-{bits}",
+        'primitive': 'key-agree',
+        'key_size': bits,
+        'classical_security': security,
+        'nist_pqc_level': 0,
+        'fips': False,
+        'functions': ['generate'],
+        'implementing_libs': ['openssl'],
+        'usage': f"KMIP Create Key Pair and DeriveKey Diffie-Hellman agreement on RFC 3526 group {group} (non-FIPS only)",
+        'oid': '1.2.840.113549.1.3.1',
+        'patterns': [rf'get_rfc3526_prime_{bits}'],
+    }
+    for bits, group, security in ((2048, 14, 112), (3072, 15, 128), (4096, 16, 152))
+)
+
+# NIST SP 800-108r1 KBKDF with an HMAC or CMAC-AES PRF (crate/crypto kdf/sp800_108.rs). Counter and
+# feedback modes run in the provider's KBKDF (the FIPS provider in a FIPS build); OpenSSL has no
+# double-pipeline mode, which the KMS writes over the provider's PRFs outside FIPS builds.
+_SP800_108_MODES = [
+    # (mode, KMIP derivation method, SP 800-108r1 section, FIPS approved)
+    ('Counter', 'NIST800-108-C', '4.1', True),
+    ('Feedback', 'NIST800-108-F', '4.2', True),
+    ('DoublePipeline', 'NIST800-108-DPI', '4.3', False),
+]
+ALGORITHMS.extend(
+    {
+        'bom_ref': f"algo-kbkdf-{mode.lower()}",
+        'name': f"SP 800-108 KBKDF {mode}",
+        'primitive': 'kdf',
+        'parameter_set': 'PRF: HMAC or CMAC-AES',
+        'key_size': None,
+        'classical_security': 128,
+        'nist_pqc_level': 0,
+        'fips': fips,
+        'functions': ['keyderive'],
+        'implementing_libs': ['openssl'],
+        'usage': f"KMIP DeriveKey {method} (NIST SP 800-108r1 §{section}"
+        + ('' if fips else '; non-FIPS only')
+        + ')',
+        'patterns': [f'Sp800108Mode::{mode}'],
+    }
+    for mode, method, section, fips in _SP800_108_MODES
+)
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

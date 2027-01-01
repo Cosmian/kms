@@ -1,0 +1,15 @@
+name = "DeriveKey ENCRYPT needs the Encrypt usage"
+description = "Negative: DeriveKey ENCRYPT encrypts the Derivation Data under the base key, so a base key whose usage mask is DeriveKey only (no Encrypt) is refused with Incompatible_Cryptographic_Usage_Mask"
+
+[[steps]]
+operation = "Import"
+request = "step1_import_base_key.json"
+assert_success = true
+[steps.capture]
+base_key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "DeriveKey"
+request = "step2_derive.json"
+assert_success = false
+assert_error_reason = "Incompatible_Cryptographic_Usage_Mask"

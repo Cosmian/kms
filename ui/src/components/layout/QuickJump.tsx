@@ -211,6 +211,9 @@ const QuickJump: React.FC<QuickJumpProps> = (props) => {
 
     useEffect(() => {
         const onKeyDown = (event: KeyboardEvent) => {
+            // antd closes on Escape only once the focus is inside the dialog: an Escape pressed
+            // right after the click that opened it, before the field takes the focus, would be lost.
+            if (event.key === "Escape") return setOpen(false);
             if (!isQuickJumpHotkey(event, apple)) return;
             // Overrides the browser's own Ctrl+K (search bar focus) while the application has focus.
             event.preventDefault();

@@ -228,7 +228,7 @@ impl CreateKeyPairsAction {
     }
 
     /// Resolve or create the RSA key pair and export the wrapped private key.
-    async fn resolve_key_pair(
+    pub(crate) async fn resolve_key_pair(
         &self,
         kms_rest_client: &KmsClient,
         email: &str,

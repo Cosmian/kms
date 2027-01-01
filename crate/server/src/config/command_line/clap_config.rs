@@ -1068,6 +1068,10 @@ impl fmt::Debug for ClapConfig {
             &self.opa.opa_url.as_deref().map(redact_url_credentials),
         );
         let x = x.field("opa_mode", &self.opa.opa_mode);
+        let x = x.field(
+            "opa_allow_cleartext_http",
+            &self.opa.opa_allow_cleartext_http,
+        );
         let x = if self.auth_verifier.is_enabled() {
             x.field("auth_verifier_url", &self.auth_verifier.auth_verifier_url)
         } else {

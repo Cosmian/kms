@@ -49,7 +49,7 @@ pub struct DeriveKeyAction {
     #[cfg(feature = "non-fips")]
     #[clap(
         long,
-        conflicts_with_all = ["key_id", "password"],
+        conflicts_with_all = ["key_id", "password", "counter", "label", "wrapping_key_id"],
         requires_all = ["private_key_id", "peer_public_key_id"]
     )]
     pub x25519: bool,
@@ -94,8 +94,16 @@ pub struct DeriveKeyAction {
     pub initialization_vector: Option<String>,
 
     /// Digest algorithm for derivation: PBKDF2, HKDF, and the HMAC PRF of the NIST800-108
-    /// methods
-    #[clap(long, short = 'd', default_value = "sha256")]
+    /// methods (SHA-3 is not supported for derivation)
+    #[clap(
+        long,
+        short = 'd',
+        default_value = "sha256",
+        value_parser = clap::builder::TypedValueParser::try_map(
+            clap::builder::PossibleValuesParser::new(["sha1", "sha224", "sha256", "sha384", "sha512"]),
+            |s: String| <CHashingAlgorithm as clap::ValueEnum>::from_str(&s, true),
+        )
+    )]
     pub digest_algorithm: CHashingAlgorithm,
 
     /// NIST800-108-C, NIST800-108-F and NIST800-108-DPI: use CMAC-AES as the PRF (the base key
@@ -272,6 +280,7 @@ impl DeriveKeyAction {
     /// sent as `Label || 0x00 || [counter]_32` derivation data; no salt, iteration count
     /// or digest is part of this method, so none of them is sent.
     async fn run_nist800_108c(&self, kms_rest_client: &KmsClient) -> KmsCliResult<()> {
+        self.refuse_software_flags()?;
         let key_id = self.key_id.as_ref().ok_or_else(|| {
             KmsCliError::Default(
                 "--key-id (the HSM master key) is required with NIST800-108-C".to_owned(),
@@ -302,6 +311,25 @@ impl DeriveKeyAction {
             response.unique_identifier
         ))
         .write()?;
+        Ok(())
+    }
+
+    /// The HSM derivation sends only the label and counter: a software derivation flag would be
+    /// silently dropped.
+    fn refuse_software_flags(&self) -> KmsCliResult<()> {
+        if self.password.is_some()
+            || self.info.is_some()
+            || self.salt.is_some()
+            || self.initialization_vector.is_some()
+            || self.cmac
+            || self.block_cipher_mode.is_some()
+        {
+            return Err(KmsCliError::Default(
+                "--password, --derivation-data, --salt, --initialization-vector, --cmac and \
+                 --block-cipher-mode are not used by the HSM NIST800-108-C derivation"
+                    .to_owned(),
+            ));
+        }
         Ok(())
     }
 
@@ -411,5 +439,30 @@ mod default_tests {
             format!("{parsed:?}"),
             format!("{:?}", DeriveKeyAction::default())
         );
+    }
+
+    /// The server refuses SHA-3 for every derivation method.
+    #[test]
+    fn digest_algorithm_refuses_sha3() {
+        DeriveKeyAction::try_parse_from(["derive-key", "-d", "sha3-256"]).unwrap_err();
+        DeriveKeyAction::try_parse_from(["derive-key", "-d", "sha512"]).unwrap();
+    }
+
+    #[test]
+    fn hsm_derivation_refuses_software_flags() {
+        let hsm = ["derive-key", "-m", "NIST800-108-C", "--counter", "1"];
+        let parse =
+            |extra: &[&str]| DeriveKeyAction::try_parse_from(hsm.iter().chain(extra)).unwrap();
+        parse(&[]).refuse_software_flags().unwrap();
+        for extra in [
+            &["--salt", "00"][..],
+            &["--derivation-data", "00"],
+            &["--initialization-vector", "00"],
+            &["--cmac"],
+            &["--block-cipher-mode", "cbc"],
+            &["--password", "pw"],
+        ] {
+            parse(extra).refuse_software_flags().unwrap_err();
+        }
     }
 }

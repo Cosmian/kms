@@ -81,6 +81,23 @@ database, so the coordination above stays **inside a region**:
   jobs in [Scheduled jobs and cluster coordination](../configuration/database/multi_region.md#scheduled-jobs-and-cluster-coordination);
 - `/health` is per region: check each region with its own load balancer.
 
+## State kept on each node
+
+Three KMIP features keep their state in the memory of the node that received the request, not in the database: it is
+lost when that node restarts and the other nodes never see it.
+
+| Feature | What a node keeps | How to check a node |
+| ------- | ----------------- | ------------------- |
+| [Set Defaults](../kmip_support/support.md#archive-adjust-attribute-usage-allocations-and-defaults) | the Object Defaults that fill the attributes a Create or Create Key Pair omits | Query with Query Defaults Information |
+| [Set Constraints](../kmip_support/support.md#login-tickets-and-constraints) | the constraints every new object must satisfy | Get Constraints |
+| [Login](../kmip_support/_login.md) | the tickets it issued | a ticket works on the issuing node only |
+
+Behind a load balancer, send Set Defaults and Set Constraints to **every node** (by its own address) and again after a
+node restarts, then check each node. Otherwise a Create gets the defaults, and a new object the constraints, of
+whichever node answers. Defaults never override an attribute the request sets: a client that needs a given key
+property sets it in its own request. With [audit logging](../configuration/audit-logs.md) enabled, every Set Defaults
+and Set Constraints is an audit event (operation, user, result) of the node that ran it.
+
 ## Supported databases
 
 | Database | Job locks | Heartbeat and `/cluster/status` |

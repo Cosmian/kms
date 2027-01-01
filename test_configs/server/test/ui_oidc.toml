@@ -5,11 +5,11 @@
 # values and the client secret (placeholders here: no secret is committed).
 
 vendor_identification = "test_vendor"
+kms_public_url = "http://127.0.0.1:9998"
 
 [http]
 port = 9998
 hostname = "127.0.0.1"
-kms_public_url = "http://127.0.0.1:9998"
 
 [db]
 database_type = "sqlite"

@@ -23,7 +23,7 @@ The KMS reads these JWT claims for RBAC:
     The KMS reads the domain from **`as_rid`** (Cosmian Authentication Verifier) and accepts **`as_domain`** as a legacy alias. A bare `domain` claim is **not** read: a token that only carries `domain` has no domain, and every domain-scoped role denies it. Third-party IdPs must map their tenant field to `as_rid`.
 
 !!! warning "Identity namespaces"
-    Users of the first `jwt_auth_provider` are identified by their bare `email`; users of the second and later providers are identified as `email#<jwt_issuer_uri>` (see [Authentication](../authentication.md)). The realm is never added to the identity: two Authentication Verifier realms that issue the same `sub` are the same user for the KMS (same ownership, same native grants). The `roles` and `as_rid` claims of every configured provider reach OPA unchanged, so only configure issuers whose role and domain assignments you control, and do not let users choose their own `email`.
+    Users of the first `jwt_auth_provider` are identified by their bare `email`; users of the second and later providers are identified as `email#<jwt_issuer_uri>` (see [Authentication](../authentication.md)). Likewise, users of the first `auth_verifier_realm` are identified by their bare `sub`, and users of the second and later listed realms as `sub#<realm>` (for example `alice#partner`), so the administrator of one realm cannot create a user who owns the objects of the same-named user of another realm. With several realms listed, a `sub` that contains `#` is refused. When `auth_verifier_realm` is unset or lists one realm, every accepted realm (including `auth_verifier_saml_realm`) keeps the bare `sub`: two such realms that issue the same `sub` are the same user for the KMS. The `roles` and `as_rid` claims of every configured provider reach OPA unchanged, so only configure issuers whose role and domain assignments you control, and do not let users choose their own `email`.
 
 ### Cosmian Authentication Verifier (recommended)
 
@@ -108,6 +108,8 @@ echo "$JWT" | cut -d. -f2 | base64 -d 2>/dev/null | python3 -m json.tool
 # The KMS gets the signing keys from <auth_verifier_url>/.well-known/jwks.json and checks that
 # the session of every token is still live with GET <auth_verifier_url>/whoami.
 auth_verifier_url = "https://localhost:8443"
+# Required with OPA: only tokens of these realms are accepted.
+auth_verifier_realm = ["acme"]
 
 [opa]
 opa_url  = "http://127.0.0.1:8181"
@@ -116,7 +118,7 @@ opa_mode = "enforcing"
 
 The tokens of the Authentication Verifier carry no `iss`, `aud` or `email` claim and no `kid` header: the identity of the user is the `sub` claim. They are validated by the `[auth_verifier]` table, not by `jwt_auth_provider`, which is meant for third-party OpenID Connect providers and answers HTTP `401` to a token without `kid` header or `iss` claim.
 
-`[auth_verifier]` is set in the configuration file only: it has no command-line flag and no environment variable. Add `auth_verifier_realm = ["acme"]` to enable the login form of the Web UI; bearer-token validation does not need it.
+`[auth_verifier]` is set in the configuration file only: it has no command-line flag and no environment variable. `auth_verifier_realm` lists the realms whose tokens the KMS accepts, and enables the login form of the Web UI. It is required when OPA is enabled: otherwise the KMS would accept the tokens of every realm of the Authentication Verifier, and the administrator of any of them could give its users OPA roles. The server refuses to start with OPA and without `auth_verifier_realm`.
 
 The KMS verifies the TLS certificate of the Authentication Verifier when it fetches the signing keys and when it calls `whoami`, so the certificate must chain to a CA that the KMS trusts. `auth_verifier_accept_invalid_certs = true` turns this check off: use it for a throw-away test only. While the KMS cannot reach `auth_verifier_url`, it refuses every Authentication Verifier token, and a session that was revoked on the Authentication Verifier is refused within 30 seconds: see the last note of the SAML section of [the KMS User Interface page](../ui.md).
 
@@ -213,7 +215,8 @@ database_type = "sqlite"
 sqlite_path   = "/var/lib/kms/data"
 
 [auth_verifier]
-auth_verifier_url = "https://localhost:8443"
+auth_verifier_url   = "https://localhost:8443"
+auth_verifier_realm = ["acme"]
 
 [opa]
 opa_url  = "http://127.0.0.1:8181"
@@ -229,6 +232,7 @@ To trust a third-party OpenID Connect provider instead of the Authentication Ver
 | `KMS_JWT_AUTH_PROVIDER` | `https://auth.acme.com` | Third-party OpenID Connect provider (issuer, optional JWKS URI and audiences). Not used for the Authentication Verifier |
 | `KMS_OPA_URL` | `http://127.0.0.1:8181` | OPA base URL. Setting it requires `KMS_OPA_MODE` to be `exclusive` or `enforcing`: the server refuses to start with a URL and the default mode `disabled` |
 | `KMS_OPA_MODE` | `enforcing` | `exclusive` or `enforcing` (default `disabled`) |
+| `KMS_OPA_ALLOW_CLEARTEXT_HTTP` | `true` | Accept an `http://` `KMS_OPA_URL` to a host other than `localhost` or a loopback IP (default `false`: the server refuses to start). Set it only on a private network that you trust |
 
 The `[auth_verifier]` table has no environment variable and no command-line flag: it is set in `kms.toml` only.
 
@@ -344,6 +348,7 @@ Look for `ensure_auth` (JWT parsing), `retrieve_object_utils` (OPA input), and
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | The server refuses to start: "`--opa-url` is set but `--opa-mode` is `disabled`" | An OPA URL without a mode: OPA would never be consulted | Set `--opa-mode` to `exclusive` or `enforcing`, or remove `--opa-url` |
+| The server refuses to start: "`auth_verifier_realm` must list the realms whose tokens the KMS accepts when OPA is enabled" | OPA is enabled and `[auth_verifier]` has no `auth_verifier_realm` | List the realms of the KMS users in `auth_verifier_realm` |
 | HTTP `401 Unauthorized` | Token missing, expired or with an invalid signature. With an Authentication Verifier: the session has ended, the KMS cannot reach `auth_verifier_url`, or it does not trust the certificate of the Authentication Verifier. With `jwt_auth_provider`: the `iss` or `aud` claim does not match the entry, the token has no `kid` header, or it has neither a usable `email` nor a `sub` | Check `auth_verifier_url`, or the issuer, JWKS URI and audience of the `jwt_auth_provider` entry. Authentication Verifier tokens do not work with `jwt_auth_provider`: they carry no `iss` |
 | A KMIP `Object_Not_Found` error on an existing object: HTTP `422` on the single-operation JSON route `/kmip/2_1`, an `OperationFailed` batch item in a KMIP message | OPA denied the operation, or OPA is unreachable (fail-closed). A denial looks the same as a missing object | Find the `OPA_DENIED` log line; check the `roles` claim and that `as_rid` equals the object domain |
 | `Create` fails with "User does not have create access-right." | OPA denied `create` for the role or the domain of the caller, or OPA is unreachable | Same as above |

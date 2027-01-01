@@ -501,7 +501,7 @@ echo "Phase 2 results: ${PASS} passed, ${FAIL} failed"
 # Requires the Cosmian Authentication Verifier binary to be built.
 # Build with: cargo build -p auth_verifier --manifest-path authentication/Cargo.toml
 #
-# If the binary is not available, Phase 3 is skipped (with a prominent warning).
+# If the binary is not available, Phase 3 fails in CI and is skipped locally (with a prominent warning).
 echo ""
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo "Phase 3: Rust vector_runner.rs integration tests (real auth server)"
@@ -527,6 +527,8 @@ if [[ -z "${AUTH_VERIFIER_BIN}" ]]; then
     --manifest-path "${REPO_ROOT}/authentication/Cargo.toml" 2>&1; then
     AUTH_VERIFIER_BIN="${REPO_ROOT}/authentication/target/debug/auth_verifier"
   else
+    # Phase 3 is the only runner of the ignored test_vec_opa_* tests: a green CI leg must prove it ran.
+    [[ "${CI:-}" != "true" ]] || print_error "auth_verifier is not available: Phase 3 (test_vec_opa_*) must run in CI"
     echo "WARNING: Could not build auth_verifier. Phase 3 SKIPPED."
     echo "         To enable: cargo build -p auth_verifier --manifest-path authentication/Cargo.toml"
     PHASE3_SKIPPED=true

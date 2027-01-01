@@ -116,6 +116,17 @@ export async function submitAndWaitForDownload(
 }
 
 /**
+ * Open the Ant Design `<Select>` with this `data-testid` and return its rendered options
+ * (not the hidden a11y options of the virtual list), once the first one is visible.
+ */
+export async function visibleSelectOptions(page: Page, selectTestId: string): Promise<Locator> {
+    await page.locator(`[data-testid="${selectTestId}"] .ant-select-selector`).click({ force: true });
+    const options = page.locator(".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option");
+    await expect(options.first()).toBeVisible();
+    return options;
+}
+
+/**
  * Open an Ant Design `<Select>` identified by a `data-testid` attribute and
  * choose the option whose visible label matches `optionText`.
  *
@@ -655,10 +666,11 @@ export async function createHmacKey(_page: Page, algorithm = "HMACSHA256"): Prom
  * The UI key-creation form does not expose the DeriveKey mask, so this helper
  * bypasses the UI.
  *
- * @param _page  Playwright Page object (unused but kept for API consistency).
+ * @param usageMask  Cryptographic Usage Mask, DeriveKey (512) by default; a base key for the
+ *                   ENCRYPT method also needs Encrypt (4), i.e. 516.
  * @returns The UUID of the newly created key.
  */
-export async function createDerivableSymKey(): Promise<string> {
+export async function createDerivableSymKey(usageMask = 512): Promise<string> {
     const request = {
         tag: "Create",
         type: "Structure",
@@ -670,8 +682,7 @@ export async function createDerivableSymKey(): Promise<string> {
                 value: [
                     { tag: "CryptographicAlgorithm", type: "Enumeration", value: "AES" },
                     { tag: "CryptographicLength", type: "Integer", value: 256 },
-                    // DeriveKey = 0x0000_0200 = 512
-                    { tag: "CryptographicUsageMask", type: "Integer", value: 512 },
+                    { tag: "CryptographicUsageMask", type: "Integer", value: usageMask },
                     // DeriveKey requires an Active base key
                     { tag: "ActivationDate", type: "DateTime", value: "2024-01-01T00:00:00Z" },
                 ],

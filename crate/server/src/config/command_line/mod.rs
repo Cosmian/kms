@@ -57,6 +57,7 @@ pub use kv_config::KvConfig;
 pub use logging::{LoggingConfig, create_rolling_log_dir, get_default_rolling_log_dir};
 pub use ocsp_config::{NoncePolicyConfig, OcspConfig};
 pub use opa_config::OpaConfig;
+pub(crate) use opa_config::is_cleartext_non_loopback;
 pub use proxy_config::ProxyConfig;
 pub use roles_config::RolesConfig;
 pub use scep_config::ScepConfig;

@@ -492,7 +492,9 @@ const AppContent: React.FC<AppContentProps> = ({ isDarkMode, setIsDarkMode, wasm
                                 <Route path="crypto-officer" element={<CryptoOfficerRole />} />
                             </Route>
                         </Route>
-                        <Route path="events" element={<EventSubscriptions />} />
+                        <Route element={<FeatureRoute feature="crypto_officer" />}>
+                            <Route path="events" element={<EventSubscriptions />} />
+                        </Route>
                         <Route element={<FeatureRoute feature="hsm" />}>
                             <Route path="hsm-status" element={<HsmStatus />} />
                         </Route>

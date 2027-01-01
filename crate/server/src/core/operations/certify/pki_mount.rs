@@ -240,6 +240,8 @@ impl PkiMountPolicy {
         ttl: Option<&str>,
         requested: Option<i32>,
     ) -> Result<Option<i32>, String> {
+        // Vault treats a blank ttl as absent
+        let ttl = ttl.filter(|t| !t.trim().is_empty());
         if let (Some(ttl), None) = (ttl, requested) {
             return Err(format!("invalid ttl `{ttl}`"));
         }
@@ -337,6 +339,7 @@ mod tests {
             Err("invalid ttl `bad`".to_owned())
         );
         assert_eq!(legacy.effective_ttl_days(None, None), Ok(None));
+        assert_eq!(legacy.effective_ttl_days(Some(""), None), Ok(None));
         assert!(legacy.name_constraints_extension().is_none());
     }
 
@@ -403,6 +406,7 @@ mod tests {
         assert!(policy.check_uri_sans(&[]).is_err());
 
         assert_eq!(policy.effective_ttl_days(None, None), Ok(Some(30)));
+        assert_eq!(policy.effective_ttl_days(Some(" "), None), Ok(Some(30)));
         assert_eq!(policy.effective_ttl_days(Some("48h"), Some(2)), Ok(Some(2)));
         policy
             .effective_ttl_days(Some("31d"), Some(31))

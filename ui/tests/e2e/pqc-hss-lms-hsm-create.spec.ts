@@ -6,7 +6,7 @@
  */
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { gotoAndWait, selectOptionById, submitAndWaitForResponse } from "./helpers";
+import { gotoAndWait, selectOptionById, submitAndWaitForResponse, visibleSelectOptions } from "./helpers";
 
 const FIPS_MODE = process.env.PLAYWRIGHT_FIPS_MODE === "true";
 const PARAMS = "LMS_SHA256_M32_H10/LMOTS_SHA256_N32_W4,LMS_SHA256_M32_H5/LMOTS_SHA256_N32_W8";
@@ -50,10 +50,7 @@ test.describe("HSS/LMS in FIPS builds", () => {
 
     test("hss-lms is not offered", async ({ page }) => {
         await gotoAndWait(page, "/ui/pqc/keys/create");
-        await page.locator('[data-testid="pqc-algorithm-select"]').click();
-        const options = page.locator(".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option");
-        // the dropdown is open and rendered before the absence is asserted
-        await expect(options.first()).toBeVisible();
+        const options = await visibleSelectOptions(page, "pqc-algorithm-select");
         await expect(options.filter({ hasText: "HSS/LMS" })).toHaveCount(0);
     });
 });

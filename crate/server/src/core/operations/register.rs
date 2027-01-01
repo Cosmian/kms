@@ -169,7 +169,10 @@ mod tests {
         error::KmsError,
         middlewares::UserId,
         result::KResult,
-        tests::{test_utils::test_kms, x509_fixtures::p256_key},
+        tests::{
+            test_utils::test_kms,
+            x509_fixtures::{kmip_key, p256_key},
+        },
     };
 
     /// KMIP 2.1 §4.27-§4.28 (TC-MDO-*): a key registered without its Key Value gets Key Value
@@ -1170,19 +1173,13 @@ mod tests {
     /// The Key Material of `key` in `format`, for a private (`private`) or a public key.
     fn ec_material(
         key: &openssl::pkey::PKey<openssl::pkey::Private>,
-        private: bool,
+        object_type: ObjectType,
         format: KeyFormatType,
     ) -> KResult<KeyMaterial> {
-        use cosmian_kms_server_database::reexport::cosmian_kms_crypto::openssl::{
-            openssl_private_key_to_kmip, openssl_public_key_to_kmip,
-        };
-        let object = if private {
-            openssl_private_key_to_kmip(key, format, None)?
-        } else {
-            let public = openssl::pkey::PKey::public_key_from_der(&key.public_key_to_der()?)?;
-            openssl_public_key_to_kmip(&public, format, None)?
-        };
-        Ok(object.key_block()?.key_material()?.clone())
+        Ok(kmip_key(key, object_type, format)?
+            .key_block()?
+            .key_material()?
+            .clone())
     }
 
     /// Registers an active EC key, with `algorithms` (Attributes, Key Block) as its Cryptographic
@@ -1278,14 +1275,14 @@ mod tests {
             cases.push((
                 ObjectType::PrivateKey,
                 format,
-                ec_material(&key, true, format)?,
+                ec_material(&key, ObjectType::PrivateKey, format)?,
             ));
         }
         for format in [KeyFormatType::PKCS8, KeyFormatType::TransparentECPublicKey] {
             cases.push((
                 ObjectType::PublicKey,
                 format,
-                ec_material(&key, false, format)?,
+                ec_material(&key, ObjectType::PublicKey, format)?,
             ));
         }
         cases.push((
@@ -1339,7 +1336,7 @@ mod tests {
             &owner,
             ObjectType::PrivateKey,
             KeyFormatType::PKCS8,
-            ec_material(&key, true, KeyFormatType::PKCS8)?,
+            ec_material(&key, ObjectType::PrivateKey, KeyFormatType::PKCS8)?,
             (ecdsa, ecdsa),
         )
         .await?;
@@ -1348,7 +1345,7 @@ mod tests {
             &owner,
             ObjectType::PublicKey,
             KeyFormatType::PKCS8,
-            ec_material(&key, false, KeyFormatType::PKCS8)?,
+            ec_material(&key, ObjectType::PublicKey, KeyFormatType::PKCS8)?,
             (ecdsa, ecdsa),
         )
         .await?;
@@ -1404,7 +1401,7 @@ mod tests {
             &owner,
             ObjectType::PrivateKey,
             KeyFormatType::PKCS8,
-            ec_material(&p256_key(), true, KeyFormatType::PKCS8)?,
+            ec_material(&p256_key(), ObjectType::PrivateKey, KeyFormatType::PKCS8)?,
             (rsa, rsa),
         )
         .await?;
@@ -1431,7 +1428,7 @@ mod tests {
             &owner,
             ObjectType::PrivateKey,
             KeyFormatType::PKCS8,
-            ec_material(&p256_key(), true, KeyFormatType::PKCS8)?,
+            ec_material(&p256_key(), ObjectType::PrivateKey, KeyFormatType::PKCS8)?,
             (ecdsa, ecdsa),
         )
         .await?;
@@ -1492,7 +1489,7 @@ mod tests {
                 &owner,
                 ObjectType::PrivateKey,
                 KeyFormatType::PKCS8,
-                ec_material(&key, true, KeyFormatType::PKCS8)?,
+                ec_material(&key, ObjectType::PrivateKey, KeyFormatType::PKCS8)?,
                 algorithms,
             )
             .await?;
@@ -1546,7 +1543,7 @@ mod tests {
             &owner,
             ObjectType::PrivateKey,
             KeyFormatType::PKCS8,
-            ec_material(&p256_key(), true, KeyFormatType::PKCS8)?,
+            ec_material(&p256_key(), ObjectType::PrivateKey, KeyFormatType::PKCS8)?,
             (None, ec),
         )
         .await?;
@@ -1583,7 +1580,7 @@ mod tests {
             &owner,
             ObjectType::PrivateKey,
             KeyFormatType::PKCS8,
-            ec_material(&p256_key(), true, KeyFormatType::PKCS8)?,
+            ec_material(&p256_key(), ObjectType::PrivateKey, KeyFormatType::PKCS8)?,
             (None, None),
         )
         .await?;
@@ -1628,7 +1625,7 @@ mod tests {
                 &owner,
                 ObjectType::PrivateKey,
                 KeyFormatType::PKCS8,
-                ec_material(&key, true, KeyFormatType::PKCS8)?,
+                ec_material(&key, ObjectType::PrivateKey, KeyFormatType::PKCS8)?,
                 (Some(supplied), Some(supplied)),
             )
             .await?;

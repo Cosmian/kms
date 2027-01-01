@@ -12,6 +12,7 @@ use cosmian_kms_server_database::{
     CeremonyKeys, MainDbParams,
     reexport::{
         cosmian_kmip::{
+            SensitiveBytes,
             kmip_0::kmip_types::{BlockCipherMode, HashingAlgorithm, PaddingMethod},
             kmip_2_1::{
                 extra::tagging::SYSTEM_TAG_PUBLIC_KEY,
@@ -31,7 +32,8 @@ use super::{KmipPolicyParams, TlsParams};
 use crate::{
     config::{
         AuditConfig, AuditFailureMode, AuthVerifierConfig, AzureEkmConfig, ClapConfig,
-        GoogleCseConfig, IdpConfig, JwksEndpointConfig, OidcConfig, RegionRole, WorkspaceConfig,
+        GoogleCseConfig, IdpConfig, JwksEndpointConfig, OidcConfig, OpaConfig, RegionRole,
+        WorkspaceConfig, is_cleartext_non_loopback,
         params::{
             OpenTelemetryConfig, kmip_policy_params::KmipAllowlistsParams,
             proxy_params::ProxyParams,
@@ -561,7 +563,7 @@ pub struct ServerParams {
     pub audit_checkpoint: Option<AuditCheckpointParams>,
 
     /// Key lifecycle event notifications; `None` when `--events-enable` is not set.
-    pub events: Option<EventsParams>,
+    pub events: Option<Arc<EventsParams>>,
 
     // ── CRL lifecycle ─────────────────────────────────────────────────────────
     /// Default CRL validity period in days.
@@ -623,10 +625,9 @@ pub struct AuditCheckpointParams {
 }
 
 /// Resolved settings of the event notifications (validated by `core::events::resolve_params`).
-#[derive(Clone)]
 pub struct EventsParams {
     /// Key of the webhook signatures (see `--events-signing-secret`).
-    pub signing_secret: zeroize::Zeroizing<Vec<u8>>,
+    pub signing_secret: SensitiveBytes,
     /// Webhooks of the configuration file, receiving every event.
     pub webhook_urls: Vec<String>,
     /// `http://` and private-address webhooks are allowed.
@@ -1023,7 +1024,7 @@ impl ServerParams {
         let audit_backend =
             Self::resolve_audit_backend(&conf.audit, &conf.workspace, main_db_params.as_ref())?;
         let audit_checkpoint = Self::resolve_audit_checkpoint(&conf.audit)?;
-        let events = crate::core::events::resolve_params(&conf.events)?;
+        let events = crate::core::events::resolve_params(&conf.events)?.map(Arc::new);
         let kv_mount = resolve_kv_mount(
             conf.kv.enabled,
             &conf.kv.mount,
@@ -1315,7 +1316,7 @@ impl ServerParams {
                 None
             },
             non_revocable_key_id: conf.non_revocable_key_id,
-            opa_params: resolve_opa_params(conf.opa.opa_url, &conf.opa.opa_mode)?,
+            opa_params: resolve_opa_params(conf.opa)?,
             crypto_officer: {
                 // Backward compat: if the deprecated `privileged_users` field is set and
                 // `[roles] crypto_officer_users` is not configured, promote those users to
@@ -1691,13 +1692,11 @@ fn parse_default_unwrap_types(types: Option<Vec<String>>) -> KResult<Option<Vec<
         .transpose()
 }
 
-/// Resolve the KV mount name. An empty value (what a TOML generated from `Default` contains)
-/// means the documented default `kv`. Collisions are only an error when KV is enabled.
 /// Value of `crl_revocation_check_minutes` when the configuration leaves it unset.
 ///
 /// The check only matters when another region can write revocations or CRLs to the same
-/// database, so it is on (5 minutes) for a `follower` region or a region with a `region_id`, and
-/// off otherwise: a single-region server keeps its CRL run at startup and its hourly schedule.
+/// database, so it is on (5 minutes) for a region with a `region_id` or a `follower` region (ready
+/// if it is promoted), and off otherwise: a single-region server keeps its CRL run at startup and its hourly schedule.
 /// A leader of a multi-region deployment without `region_id` must set the value explicitly.
 const fn default_crl_revocation_check_minutes(role: RegionRole, has_region_id: bool) -> u32 {
     if has_region_id || matches!(role, RegionRole::Follower) {
@@ -1707,6 +1706,8 @@ const fn default_crl_revocation_check_minutes(role: RegionRole, has_region_id: b
     }
 }
 
+/// Resolve the KV mount name. An empty value (what a TOML generated from `Default` contains)
+/// means the documented default `kv`. Collisions are only an error when KV is enabled.
 fn resolve_kv_mount(
     kv_enabled: bool,
     kv_mount: &str,
@@ -1909,8 +1910,13 @@ fn ensure_providers_have_distinct_issuers(providers: Option<&[IdpConfig]>) -> KR
 /// `--opa-mode` defaults to `disabled`, so a URL given without a mode would start a server
 /// that never consults OPA and authorizes with the native KMS permission logic alone: a silent
 /// fail-open misconfiguration. It is rejected instead of ignored.
-fn resolve_opa_params(url: Option<String>, mode: &str) -> KResult<Option<OpaParams>> {
-    let mode = mode.parse::<OpaMode>().map_err(|_e| {
+fn resolve_opa_params(opa: OpaConfig) -> KResult<Option<OpaParams>> {
+    let OpaConfig {
+        opa_url: url,
+        opa_allow_cleartext_http,
+        opa_mode,
+    } = opa;
+    let mode = opa_mode.parse::<OpaMode>().map_err(|_e| {
         KmsError::InvalidRequest(
             "invalid `opa_mode` value; expected one of: disabled, exclusive, enforcing".to_owned(),
         )
@@ -1928,19 +1934,19 @@ fn resolve_opa_params(url: Option<String>, mode: &str) -> KResult<Option<OpaPara
                 .to_owned(),
         )),
         (Some(url), mode) => {
-            validate_opa_url(&url)?;
+            validate_opa_url(&url, opa_allow_cleartext_http)?;
             Ok(Some(OpaParams { url, mode }))
         }
     }
 }
 
-/// Check that the OPA URL is an `http(s)` URL and warn when authorization decisions would
-/// travel in clear text beyond the local host.
+/// Check that the OPA URL is an `http(s)` URL, and refuse cleartext `http://` beyond the local
+/// host unless `allow_cleartext_http` is set (then only warn).
 ///
 /// The OPA client has no authentication of its own beyond credentials embedded in the URL
 /// (`reqwest` sends them as HTTP Basic), so unless the network or a proxy protects the
 /// endpoint, whoever can reach or impersonate it decides who is authorized.
-fn validate_opa_url(url: &str) -> KResult<()> {
+fn validate_opa_url(url: &str, allow_cleartext_http: bool) -> KResult<()> {
     // The URL is deliberately not echoed back: it may embed credentials.
     let parsed = url::Url::parse(url)
         .map_err(|e| KmsError::InvalidRequest(format!("invalid `--opa-url`: {e}")))?;
@@ -1950,13 +1956,16 @@ fn validate_opa_url(url: &str) -> KResult<()> {
             parsed.scheme()
         )));
     }
-    let is_loopback = match parsed.host() {
-        Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
-        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-        None => false,
-    };
-    if parsed.scheme() == "http" && !is_loopback {
+    if is_cleartext_non_loopback(&parsed) {
+        if !allow_cleartext_http {
+            return Err(KmsError::InvalidRequest(
+                "`--opa-url` uses cleartext http:// to a non-loopback host: authorization \
+                 decisions would travel unauthenticated and unencrypted. Use https://, keep OPA \
+                 on the loopback interface, or set `--opa-allow-cleartext-http` for a trusted \
+                 private network"
+                    .to_owned(),
+            ));
+        }
         warn!(
             "SECURITY: `--opa-url` uses cleartext http:// to a non-loopback host. Authorization \
              decisions travel unauthenticated and unencrypted: keep OPA on the KMS host's \
@@ -2358,7 +2367,9 @@ mod tests {
         parse_kek_wrapping_algorithm, parse_previous_kek, resolve_kv_mount, resolve_opa_params,
     };
     use crate::{
-        config::{ClapConfig, HttpConfig, IdpAuthConfig, IdpConfig, command_line::MainDBConfig},
+        config::{
+            ClapConfig, HttpConfig, IdpAuthConfig, IdpConfig, OpaConfig, command_line::MainDBConfig,
+        },
         tests::test_utils::https_clap_config,
     };
 
@@ -3071,7 +3082,7 @@ mod tests {
     /// mode defaults to `disabled`, so this is the exact shape of a forgotten `opa_mode`.
     #[test]
     fn opa_url_with_disabled_mode_is_rejected() {
-        let error = resolve_opa_params(Some("http://127.0.0.1:8181".to_owned()), "disabled")
+        let error = resolve_opa_params(opa(Some("http://127.0.0.1:8181"), "disabled", false))
             .expect_err("`opa_url` with `opa_mode = disabled` must be refused");
         let message = error.to_string();
         assert!(message.contains("--opa-url"), "{message}");
@@ -3090,12 +3101,13 @@ mod tests {
     #[test]
     fn opa_params_resolve_valid_combinations_only() {
         assert!(
-            resolve_opa_params(None, "disabled")
+            resolve_opa_params(opa(None, "disabled", false))
                 .expect("no URL and disabled is the default")
                 .is_none()
         );
-        resolve_opa_params(None, "enforcing").expect_err("an active mode requires a URL");
-        resolve_opa_params(Some("http://127.0.0.1:8181".to_owned()), "permissive")
+        resolve_opa_params(opa(None, "enforcing", false))
+            .expect_err("an active mode requires a URL");
+        resolve_opa_params(opa(Some("http://127.0.0.1:8181"), "permissive", false))
             .expect_err("an unknown mode is refused");
 
         for (raw_mode, mode) in [
@@ -3103,7 +3115,7 @@ mod tests {
             ("Enforcing", OpaMode::Enforcing),
         ] {
             let params =
-                resolve_opa_params(Some("https://opa.example.org:8181".to_owned()), raw_mode)
+                resolve_opa_params(opa(Some("https://opa.example.org:8181"), raw_mode, false))
                     .expect("an active mode with a URL is valid")
                     .expect("an active mode yields parameters");
             assert_eq!(params.mode, mode);
@@ -3121,18 +3133,62 @@ mod tests {
             "ftp://opa.example.org",
             "opa.example.org",
         ] {
-            resolve_opa_params(Some(bad.to_owned()), "enforcing")
+            resolve_opa_params(opa(Some(bad), "enforcing", true))
                 .expect_err("a non-http(s) OPA URL must be refused");
         }
-        let error = resolve_opa_params(
-            Some("ftp://user:hunter2@opa.example.org".to_owned()),
+        let error = resolve_opa_params(opa(
+            Some("ftp://user:hunter2@opa.example.org"),
             "enforcing",
-        )
+            false,
+        ))
         .expect_err("a non-http(s) OPA URL must be refused");
         assert!(
             !error.to_string().contains("hunter2"),
             "the error must not echo the URL credentials: {error}"
         );
+    }
+
+    fn opa(url: Option<&str>, mode: &str, allow_cleartext_http: bool) -> OpaConfig {
+        OpaConfig {
+            opa_url: url.map(str::to_owned),
+            opa_allow_cleartext_http: allow_cleartext_http,
+            opa_mode: mode.to_owned(),
+        }
+    }
+
+    /// TM-S2-03: in `exclusive`/`enforcing` mode the OPA answer is the authorization decision,
+    /// so cleartext `http://` beyond the loopback interface is refused unless explicitly
+    /// allowed; loopback `http://` and any `https://` URL need no opt-in. The refusal never
+    /// echoes URL credentials.
+    #[test]
+    fn opa_cleartext_url_beyond_loopback_needs_the_opt_in() {
+        for remote in [
+            "http://opa:8181",
+            "http://10.0.0.5:8181",
+            "http://[fd00::1]:8181",
+            "http://kms:hunter2@opa.internal:8181",
+        ] {
+            let error = resolve_opa_params(opa(Some(remote), "enforcing", false))
+                .expect_err("cleartext OPA beyond loopback must be refused");
+            assert!(
+                error.to_string().contains("--opa-allow-cleartext-http"),
+                "{error}"
+            );
+            assert!(!error.to_string().contains("hunter2"), "{error}");
+            resolve_opa_params(opa(Some(remote), "exclusive", true))
+                .expect("the opt-in accepts a private-network OPA");
+        }
+        for local in [
+            "http://localhost:8181",
+            "http://LOCALHOST:8181",
+            "http://127.0.0.1:8181",
+            "http://127.1.2.3:8181",
+            "http://[::1]:8181",
+            "https://opa.example.org:8181",
+        ] {
+            resolve_opa_params(opa(Some(local), "enforcing", false))
+                .expect("loopback http and https need no opt-in");
+        }
     }
 
     /// `ceremony_key_id` is resolved from the object store after the database is initialised,

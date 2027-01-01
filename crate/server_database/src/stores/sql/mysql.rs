@@ -1946,16 +1946,18 @@ impl PermissionsStore for MySqlPool {
             .start_transaction(mysql_async::TxOpts::default())
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
-        tx.exec_drop(
-            mysql_query("delete-event-dead-letters-of-subscription")?,
-            (id,),
-        )
-        .await
-        .map_err(|e| InterfaceError::from(DbError::from(e)))?;
         tx.exec_drop(mysql_query("delete-event-subscription")?, (id,))
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
         let deleted = tx.affected_rows() > 0;
+        if deleted {
+            tx.exec_drop(
+                mysql_query("delete-event-dead-letters-of-subscription")?,
+                (id,),
+            )
+            .await
+            .map_err(|e| InterfaceError::from(DbError::from(e)))?;
+        }
         tx.commit()
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
@@ -1997,7 +1999,7 @@ impl PermissionsStore for MySqlPool {
 
     async fn list_event_dead_letters(
         &self,
-        limit: i64,
+        limit: u32,
     ) -> InterfaceResult<Vec<EventDeadLetterRow>> {
         let mut conn = self
             .pool
@@ -2005,7 +2007,7 @@ impl PermissionsStore for MySqlPool {
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
         let rows: Vec<(String, String, String, i64, String, i64)> = conn
-            .exec(mysql_query("list-event-dead-letters")?, (limit,))
+            .exec(mysql_query("list-event-dead-letters")?, (i64::from(limit),))
             .await
             .map_err(|e| InterfaceError::from(DbError::from(e)))?;
         Ok(rows
@@ -2067,9 +2069,11 @@ impl PermissionsStore for MySqlPool {
             };
             match claimed {
                 Ok(claimed) => return Ok(claimed),
-                // Galera: the other node certified the same row first; the retry sees it.
-                Err(mysql_async::Error::Server(e))
-                    if e.code == 1213 && attempt + 1 < MYSQL_DEADLOCK_MAX_RETRIES =>
+                // Galera: the other node certified the same row first (1213, or error 149 at
+                // COMMIT); the retry sees it.
+                Err(e)
+                    if is_mysql_deadlock(&e.to_string())
+                        && attempt + 1 < MYSQL_DEADLOCK_MAX_RETRIES =>
                 {
                     tokio::time::sleep(Duration::from_millis(mysql_deadlock_backoff_ms(attempt)))
                         .await;

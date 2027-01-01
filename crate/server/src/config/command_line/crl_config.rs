@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 /// crl_default_validity_days = 7
 /// crl_refresh_check_hours   = 1
 /// crl_refresh_overlap_hours = 24
-/// # crl_revocation_check_minutes = 5   # unset: 5 in multi-region, 0 otherwise
+/// # crl_revocation_check_minutes = 5   # unset: 5 with region_id or on a follower, 0 otherwise
 /// ```
 #[derive(Args, Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
@@ -94,9 +94,10 @@ pub struct CrlConfig {
     /// `crl_refresh_check_hours`) or on a `follower` region.
     ///
     /// Valid range: 0–1440 when set via the CLI flag.
-    /// Default when unset: 5 in a multi-region deployment (`region_role = "follower"`
-    /// or `region_id` set), 0 otherwise, so a single-region server keeps its
-    /// startup run and hourly schedule.
+    /// Default when unset: 5 when `region_id` is set or on a `follower` region (ready if
+    /// it is promoted), 0 otherwise, so a single-region server keeps its startup run and
+    /// hourly schedule. The check runs on the leader only: a multi-region leader without
+    /// `region_id` gets 0 and must set the value explicitly.
     #[clap(
         long,
         value_parser = clap::value_parser!(u32).range(0..=1440),

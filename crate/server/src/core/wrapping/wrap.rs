@@ -42,7 +42,7 @@ use crate::{
             authorize_unwrap_with, bind_to_row,
             ecdh_kek::{ecdh_kek_wrap, is_ecdh_kek, probe_ecdh_kek},
             is_wrapped_by_server_kek, refuse_distribution_kek, take_row_binding,
-            unwrap::unwrap,
+            unwrap::{UnwrapPurpose, unwrap},
             unwrap_stored_object,
         },
     },
@@ -73,7 +73,7 @@ pub(crate) async fn wrap_and_cache(
         }
         // Wrapped by the server KEK, but not bound to this row: unwrap (the user may decrypt
         // with the KEK, see above) and wrap again below.
-        unwrap(object, kms, owner, true).await?;
+        unwrap(object, kms, owner, UnwrapPurpose::StoredObject).await?;
         take_row_binding(object);
     }
 
@@ -580,7 +580,7 @@ async fn bind_stored_object(kms: &KMS, uid: &str) -> KResult<BindOutcome> {
     {
         return Ok(BindOutcome::Unchanged);
     }
-    Box::pin(unwrap(&mut object, kms, &user, true)).await?;
+    Box::pin(unwrap(&mut object, kms, &user, UnwrapPurpose::StoredObject)).await?;
     match take_row_binding(&mut object) {
         Some(bound_uid) if bound_uid == uid => return Ok(BindOutcome::Unchanged),
         Some(bound_uid) => return Ok(BindOutcome::Moved(bound_uid)),
@@ -615,7 +615,7 @@ async fn rewrap_stored_object(kms: &KMS, uid: &str) -> KResult<BindOutcome> {
     if stored_padding == Some(PaddingMethod::None) {
         return Ok(BindOutcome::Unchanged);
     }
-    Box::pin(unwrap(&mut object, kms, &user, true)).await?;
+    Box::pin(unwrap(&mut object, kms, &user, UnwrapPurpose::StoredObject)).await?;
     match take_row_binding(&mut object) {
         Some(bound_uid) if bound_uid == uid => {}
         Some(bound_uid) => return Ok(BindOutcome::Moved(bound_uid)),
@@ -645,7 +645,7 @@ async fn migrate_stored_object(
         return Ok(BindOutcome::Unchanged);
     }
     let user = UserId::from(kms.params.default_username.as_str());
-    Box::pin(unwrap(&mut object, kms, &user, true)).await?;
+    Box::pin(unwrap(&mut object, kms, &user, UnwrapPurpose::StoredObject)).await?;
     match take_row_binding(&mut object) {
         Some(bound_uid) if bound_uid == uid => {}
         Some(bound_uid) => return Ok(BindOutcome::Moved(bound_uid)),
@@ -1034,7 +1034,9 @@ pub(crate) fn ensure_wrapping_method_supported(spec: &KeyWrappingSpecification) 
 }
 
 /// Fetch the software wrapping key `wrapping_key_uid` (the public key of a private one) and check
-/// that `user` may wrap with it and that it is active.
+/// that `user` may wrap with it and that it is active. The permission is that of an `Encrypt`
+/// with the key: owner or `Encrypt`/`Get` grant without OPA; the OPA policy when OPA is active.
+/// The server KEK is usable by every user.
 async fn authorized_local_wrapping_key(
     kms: &KMS,
     user: &UserId,
@@ -1090,17 +1092,12 @@ async fn authorized_local_wrapping_key(
         .is_some_and(|kek| kek == wrapping_key_uid);
     // Permission comes before any check on the key itself (state, usage mask): those errors
     // would otherwise reveal the state of another user's key.
-    if !is_server_kek && wrapping_key.owner() != user {
-        let ops = kms
-            .database
-            .list_user_operations_on_object(wrapping_key.id(), user, false)
-            .await?;
-        if !ops
-            .iter()
-            .any(|p| [KmipOperation::Encrypt, KmipOperation::Get].contains(p))
-        {
-            return Err(not_accessible());
-        }
+    if !is_server_kek
+        && !kms
+            .is_owm_authorized_with_get_wildcard(&wrapping_key, user, KmipOperation::Encrypt)
+            .await?
+    {
+        return Err(not_accessible());
     }
     ensure_enabled(&wrapping_key)?;
     if wrapping_key.state() != State::Active {

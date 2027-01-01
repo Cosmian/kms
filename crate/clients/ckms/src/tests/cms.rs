@@ -26,6 +26,19 @@ use crate::{
     },
 };
 
+#[cfg(unix)]
+fn assert_owner_only(path: &str) -> CosmianResult<()> {
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(path)?.permissions().mode() & 0o777, 0o600);
+    Ok(())
+}
+
+#[cfg(not(unix))]
+#[expect(clippy::unnecessary_wraps, reason = "same signature as the Unix check")]
+const fn assert_owner_only(_path: &str) -> CosmianResult<()> {
+    Ok(())
+}
+
 /// A self-signed RSA certificate that can sign and be enveloped to. Returns its id and the
 /// id of its private key.
 fn create_signer(conf: &str, dir: &TempDir) -> CosmianResult<(String, String)> {
@@ -218,6 +231,14 @@ async fn test_cms_envelope_and_open() -> CosmianResult<()> {
         &["cms", "open", "-k", &key_id, "-i", &p7m, "-o", &back],
     )?;
     assert_eq!(std::fs::read(&back)?, b"the secret");
+    // The decrypted content is private, like every other decrypt output.
+    assert_owner_only(&back)?;
+    // Edge: opening over an existing file keeps it owner-only.
+    run_ckms(
+        &conf,
+        &["cms", "open", "-k", &key_id, "-i", &p7m, "-o", &back],
+    )?;
+    assert_owner_only(&back)?;
 
     // Another key cannot open it, and nothing is written.
     let stranger = path("stranger.bin");

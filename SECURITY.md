@@ -258,7 +258,7 @@ We take the security of Cosmian KMS seriously. If you discover a security vulner
 
 **Impact:** Only a caller holding the `certify` access right on the PKI CA key can call the route. Such a caller could obtain an intermediate CA certificate carrying a requester-chosen `basicConstraints` extension in addition to the server's one.
 
-**Mitigation:** The fix is not released yet ([PR #1596](https://github.com/Cosmian/kms/pull/1596)): the route accepts exactly one PEM `CERTIFICATE REQUEST` block and signs the DER it checked. Until a release ships it, grant `certify` on the PKI CA key only to trusted SPIRE servers, and inspect certificates issued by `sign-intermediate` for more than one `basicConstraints` extension.
+**Mitigation:** Upgrade to 5.32.0 ([PR #1596](https://github.com/Cosmian/kms/pull/1596)): the route accepts exactly one PEM `CERTIFICATE REQUEST` block and signs the DER it checked. Before upgrading, grant `certify` on the PKI CA key only to trusted SPIRE servers, and inspect certificates issued by `sign-intermediate` for more than one `basicConstraints` extension.
 
 ---
 
@@ -2004,7 +2004,7 @@ This is a separate code path from COSMIAN-2026-009 (Google CSE `original_kacls_u
 
 **Impact:** RSA private key recovery or signature forgery via timing analysis.
 
-**Mitigation:** Upgrade to 5.15.0. RSA private-key operations use OpenSSL constant-time implementations. The `rsa` crate is still compiled, through `jsonwebtoken` (JWT `RS*` verification) and, in non-FIPS builds from 5.29.0, `pgp`, but the server only uses it for public-key operations and key parsing, which the Marvin Attack does not affect; every RSA private-key operation of the server (OpenPGP decryption, signing, key generation, and, from 6.0.0, the signature of the Google CSE KACLS migration tokens) uses OpenSSL. The `ckms` client signs Gmail service-account JWTs with `rsa` locally, which exposes no remote timing oracle.
+**Mitigation:** Upgrade to 5.15.0. RSA private-key operations use OpenSSL constant-time implementations. The `rsa` crate is still compiled, through `jsonwebtoken` (JWT `RS*` verification) and, in non-FIPS builds from 5.29.0, `pgp`, but the server only uses it for public-key operations and key parsing, which the Marvin Attack does not affect; every RSA private-key operation of the server (OpenPGP decryption, signing, key generation, and, from 5.30.0, the signature of the Google CSE KACLS migration tokens) uses OpenSSL. The `ckms` client signs Gmail service-account JWTs with `rsa` locally, which exposes no remote timing oracle.
 
 ---
 

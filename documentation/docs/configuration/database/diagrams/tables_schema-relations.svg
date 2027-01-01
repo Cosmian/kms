@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="820" height="784" viewBox="0 0 820 784" role="img" aria-labelledby="t d" class="d">
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="1008" viewBox="0 0 820 1008" role="img" aria-labelledby="t d" class="d">
   <!-- Source of truth: hand-authored, see .github/instructions/diagrams.instructions.md -->
   <title id="t">Database tables and the relations between them</title>
-  <desc id="d">The objects table is the parent of read_access, tags, crls, gcm_invocations and object_attributes, each linked by a column equal to objects.id, and of itself through wrapping_key_id. The parameters, crypto_officer_activations, cluster_nodes and ui_session_revocations tables have no relation to other tables.</desc>
+  <desc id="d">The objects table is the parent of read_access, tags, crls, gcm_invocations and object_attributes, each linked by a column equal to objects.id, and of itself through wrapping_key_id. The event_expiry_warnings table is linked to objects by uid equal to objects.id, and event_dead_letters to event_subscriptions by subscription_id equal to event_subscriptions.id; both links are logical. The parameters, crypto_officer_activations, cluster_nodes and ui_session_revocations tables have no relation to other tables.</desc>
   <defs>
     <style>
       .d{font-family:Inter,"Segoe UI","Helvetica Neue",Arial,sans-serif;fill:#1a1a1a}
@@ -56,6 +56,15 @@
     <clipPath id="c9">
       <rect x="290" y="560" width="240" height="160" rx="10"/>
     </clipPath>
+    <clipPath id="c10">
+      <rect x="16" y="800" width="232" height="112" rx="10"/>
+    </clipPath>
+    <clipPath id="c11">
+      <rect x="290" y="800" width="220" height="136" rx="10"/>
+    </clipPath>
+    <clipPath id="c12">
+      <rect x="552" y="800" width="252" height="184" rx="10"/>
+    </clipPath>
   </defs>
   <g id="zones">
   </g>
@@ -89,6 +98,16 @@
     <path class="mk" d="M251 206H265"/>
     <path class="mk" d="M278 612L290 605M278 612L290 619M278 612H290"/>
     <circle class="mk" cx="272" cy="612" r="4" fill="#fff"/>
+    <path class="edge" d="M16 72Q6 72 6 82V842Q6 852 16 852"/>
+    <path class="mk" d="M0 88H12"/>
+    <path class="mk" d="M0 94H12"/>
+    <path class="mk" d="M0 836H12"/>
+    <circle class="mk" cx="6" cy="826" r="4" fill="#fff"/>
+    <path class="edge" d="M510 852H520Q528 852 528 860V868Q528 876 536 876H552"/>
+    <path class="mk" d="M514 845V859"/>
+    <path class="mk" d="M518 845V859"/>
+    <path class="mk" d="M538 876L552 869M538 876L552 883M538 876H552"/>
+    <circle class="mk" cx="528" cy="864" r="4" fill="#fff"/>
   </g>
   <g id="nodes">
     <rect x="16" y="24" width="232" height="208" rx="10" fill="#fff" stroke="#f14611" stroke-width="1.5" filter="url(#sh)"/>
@@ -151,6 +170,24 @@
     <rect x="300" y="648" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
     <rect x="300" y="672" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
     <rect x="291" y="692" width="238" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c9)"/>
+    <rect x="16" y="800" width="232" height="112" rx="10" fill="#fff" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="16" y="800" width="232" height="36" fill="#2b8a94" clip-path="url(#c10)"/>
+    <rect x="17" y="836" width="230" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c10)"/>
+    <rect x="26" y="840" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="56" y="840" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="17" y="884" width="230" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c10)"/>
+    <rect x="290" y="800" width="220" height="136" rx="10" fill="#fff" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="290" y="800" width="220" height="36" fill="#2b8a94" clip-path="url(#c11)"/>
+    <rect x="291" y="836" width="218" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c11)"/>
+    <rect x="300" y="840" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="291" y="884" width="218" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c11)"/>
+    <rect x="552" y="800" width="252" height="184" rx="10" fill="#fff" stroke="#2b8a94" stroke-width="1.5" filter="url(#sh)"/>
+    <rect x="552" y="800" width="252" height="36" fill="#2b8a94" clip-path="url(#c12)"/>
+    <rect x="553" y="836" width="250" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c12)"/>
+    <rect x="562" y="840" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="562" y="864" width="26" height="16" rx="8" fill="#fff" stroke="#8c959f"/>
+    <rect x="553" y="884" width="250" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c12)"/>
+    <rect x="553" y="932" width="250" height="24" fill="#e6f3f5" fill-opacity=".55" clip-path="url(#c12)"/>
   </g>
   <g id="labels">
     <text class="th" x="28" y="47">OBJECTS</text>
@@ -276,5 +313,39 @@
     <rect class="pill" x="292" y="736" width="236" height="38" rx="9"/>
     <text class="lbl" x="410" y="752" text-anchor="middle">indexed</text>
     <text class="nt" x="410" y="768" text-anchor="middle">object_attributes.id = objects.id</text>
+    <text class="th" x="28" y="823">EVENT_EXPIRY_WARNINGS</text>
+    <text class="kp" x="39" y="852" text-anchor="middle">PK</text>
+    <text class="kp" x="69" y="852" text-anchor="middle">FK</text>
+    <text class="col" x="92" y="852">uid</text>
+    <text class="ty" x="238" y="852" text-anchor="end">string</text>
+    <text class="col" x="92" y="876">threshold_days</text>
+    <text class="ty" x="238" y="876" text-anchor="end">bigint</text>
+    <text class="col" x="92" y="900">warned_at</text>
+    <text class="ty" x="238" y="900" text-anchor="end">bigint</text>
+    <text class="th" x="302" y="823">EVENT_SUBSCRIPTIONS</text>
+    <text class="kp" x="313" y="852" text-anchor="middle">PK</text>
+    <text class="col" x="366" y="852">id</text>
+    <text class="ty" x="500" y="852" text-anchor="end">string</text>
+    <text class="col" x="366" y="876">owner</text>
+    <text class="ty" x="500" y="876" text-anchor="end">string</text>
+    <text class="col" x="366" y="900">definition</text>
+    <text class="ty" x="500" y="900" text-anchor="end">string</text>
+    <text class="col" x="366" y="924">created_at</text>
+    <text class="ty" x="500" y="924" text-anchor="end">bigint</text>
+    <text class="th" x="564" y="823">EVENT_DEAD_LETTERS</text>
+    <text class="kp" x="575" y="852" text-anchor="middle">PK</text>
+    <text class="col" x="628" y="852">id</text>
+    <text class="ty" x="794" y="852" text-anchor="end">string</text>
+    <text class="kp" x="575" y="876" text-anchor="middle">FK</text>
+    <text class="col" x="628" y="876">subscription_id</text>
+    <text class="ty" x="794" y="876" text-anchor="end">string</text>
+    <text class="col" x="628" y="900">payload</text>
+    <text class="ty" x="794" y="900" text-anchor="end">string</text>
+    <text class="col" x="628" y="924">attempts</text>
+    <text class="ty" x="794" y="924" text-anchor="end">bigint</text>
+    <text class="col" x="628" y="948">last_error</text>
+    <text class="ty" x="794" y="948" text-anchor="end">string</text>
+    <text class="col" x="628" y="972">failed_at</text>
+    <text class="ty" x="794" y="972" text-anchor="end">bigint</text>
   </g>
 </svg>

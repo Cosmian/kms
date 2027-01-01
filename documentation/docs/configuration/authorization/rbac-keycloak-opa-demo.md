@@ -91,6 +91,8 @@ jwt_trust_authorization_claims = ["https://keycloak.localhost:8443/realms/kms"]
 [opa]
 opa_url  = "http://opa:8181"
 opa_mode = "exclusive"
+# Cleartext to a non-loopback host (the Compose service `opa`) is refused without this opt-in.
+opa_allow_cleartext_http = true
 ```
 
 The second field of `jwt_auth_provider` is the JWKS URI of the realm, `<issuer>/protocol/openid-connect/certs` for Keycloak. The KMS rejects a token that lacks the standard `exp`, `iss` or `sub` claim, or the `aud` claim when the provider declares an audience, and it reads no claim other than the ones listed above, so another identity provider works if its access tokens carry them all.

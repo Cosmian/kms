@@ -26,6 +26,7 @@ use openssl::{
 use crate::{
     core::{
         KMS,
+        opa::OpaMode,
         retrieve_object_utils::{retrieve_object_for_operation, user_has_permission},
         uid_utils::ObjectHandle,
     },
@@ -48,9 +49,10 @@ pub(crate) type CertificateRecord = (String, State, Attributes);
 /// then revoke it or keep it active. A linked certificate therefore only counts when:
 /// - it names the CA as issuer and its signature verifies with the CA public key, and
 /// - its owner owns the CA certificate or may `Certify` with the CA private key (i.e. could have
-///   issued it), when at least one record of the serial has such an owner. Otherwise (e.g. the
-///   issuer's grant was removed since) every verified record counts, so that no revocation
-///   silently disappears.
+///   issued it; with OPA active, owns the CA private key: the policy cannot be asked about a user
+///   other than the caller, whose roles it would apply), when at least one record of the serial
+///   has such an owner. Otherwise (e.g. the issuer's grant was removed since) every verified
+///   record counts, so that no revocation silently disappears.
 pub(crate) async fn find_ca_issued_certificates(
     kms: &KMS,
     ca: &ObjectWithMetadata,
@@ -122,6 +124,9 @@ pub(crate) async fn find_ca_issued_certificates(
         } else {
             let authorized = owm.owner_id() == ca.owner_id()
                 || match &ca_private_key {
+                    Some(key) if kms.opa_mode() != OpaMode::Disabled => {
+                        owm.owner_id() == key.owner_id()
+                    }
                     Some(key) => {
                         user_has_permission(
                             owm.owner_id(),
