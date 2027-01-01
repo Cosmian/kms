@@ -135,6 +135,10 @@ identification `cosmian`.
 - **Set Attribute, Add Attribute, Modify Attribute, Delete Attribute** refuse server-owned vendor
   attributes. Edits of `tag` keep the `_` system tags. Add Attribute refuses a second instance of
   the same `(vendor, name)`, except under the vendor identification `KMIP1`.
+- **Delete Attribute of every vendor attribute** (attribute reference `VendorExtension`) removes the
+  client vendor attributes and keeps the server-owned ones and `tag`. It succeeds when only those
+  are left, and fails with `Attribute_Not_Found` only when the object carries no vendor attribute
+  other than its `_` system tags.
 - **Get Attributes** returns every vendor attribute except `tag`, which is returned only when it is
   requested explicitly.
 - **Locate** filters on the vendor attributes of the request, with at most 32 tags per request.
