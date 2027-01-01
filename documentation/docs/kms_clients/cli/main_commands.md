@@ -2002,7 +2002,7 @@ Possible values:  `"true", "false"` [default: `"false"`]
 
 `--hss-parameters <LEVELS>` HSS/LMS parameter set, required with `hss-lms`: the levels from top to bottom, comma-separated, each `<LMS type>/<LM-OTS type>` (IANA names), e.g. `LMS_SHA256_M32_H10/LMOTS_SHA256_N32_W4,LMS_SHA256_M32_H5/LMOTS_SHA256_N32_W8`
 
-` <PRIVATE_KEY_ID>` The HSM private key id `hsm::<slot>::<key id>`, required with `hss-lms` (HSS/LMS keys are only created on an HSM)
+` <PRIVATE_KEY_ID>` The HSM private key id `hsm::[<model>::]<slot>::<key id>`, required with `hss-lms` (HSS/LMS keys are only created on an HSM)
 
 `--enroll-keyset [-n] <ENROLL_KEYSET>` Enroll this key in a keyset so it can be addressed via `name@latest`,
 `name@first`, `name@N` syntax. The keyset name is set automatically to
@@ -3360,7 +3360,7 @@ Possible values:  `"true", "false"`
 
 `--peer-public-key-id <PEER_PUBLIC_KEY_ID>` The unique identifier of the peer's X25519 public key. Required (and only used) with --x25519
 
-`--derivation-method [-m] <DERIVATION_METHOD>` The derivation method to use: PBKDF2, HKDF, NIST800-108-C, NIST800-108-F (NIST SP 800-108 counter and feedback modes), and outside FIPS mode NIST800-108-DPI (double-pipeline iteration mode), ENCRYPT and AWS-SIGV4 (AWS Signature Version 4 signing key). Ignored with --x25519. NIST800-108-C with an HSM master key (`hsm::<model>::<slot>::<id>`), --counter, --label or --wrapping-key-id runs inside the HSM: --counter and --wrapping-key-id are required, and the derived key is returned wrapped by the distribution key and cannot be used in the KMS. Otherwise the KMS derives from the key with the --derivation-data
+`--derivation-method [-m] <DERIVATION_METHOD>` The derivation method to use: PBKDF2, HKDF, NIST800-108-C, NIST800-108-F (NIST SP 800-108 counter and feedback modes), and outside FIPS mode NIST800-108-DPI (double-pipeline iteration mode), ENCRYPT and AWS-SIGV4 (AWS Signature Version 4 signing key). Ignored with --x25519. NIST800-108-C with an HSM master key (`hsm::[<model>::]<slot>::<id>`), --counter, --label or --wrapping-key-id runs inside the HSM: --counter and --wrapping-key-id are required, and the derived key is returned wrapped by the distribution key and cannot be used in the KMS. Otherwise the KMS derives from the key with the --derivation-data
 
 `--salt [-s] <SALT>` Salt for key derivation (in hex format). Required for PBKDF2 and HKDF (not used by the other methods or --x25519)
 
@@ -3394,7 +3394,7 @@ Possible values:  `"chacha20", "aes", "sha3", "shake", "camellia", "aria", "sm4"
 
 `--label <LABEL>` HSM NIST800-108-C only (selects the HSM path): the label of the derived key, UTF-8, at most 64 bytes, no NUL byte. Empty by default. For a software derivation, put the label in --derivation-data instead
 
-`--wrapping-key-id <WRAPPING_KEY_ID>` HSM NIST800-108-C only (selects the HSM path): the distribution key that wraps the derived key, on the same HSM slot as the master key (`hsm::<model>::<slot>::<id>`)
+`--wrapping-key-id <WRAPPING_KEY_ID>` HSM NIST800-108-C only (selects the HSM path): the distribution key that wraps the derived key, on the same HSM slot as the master key (`hsm::[<model>::]<slot>::<id>`)
 
 
 
