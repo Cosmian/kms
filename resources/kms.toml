@@ -88,6 +88,12 @@ default_username = "admin"
 # client certificates; fail-closed. Requires `clients_ca_cert_file`.
 # clients_crl_dir = "/etc/cosmian/client-crls"
 
+# ── CRL publication ──────────────────────────────────────────────────────────
+# [crl]
+# Minutes between checks for revocations not yet in the published CRL (0 disables).
+# Unset: 5 in a multi-region deployment, 0 otherwise. Valid range 0–1440.
+# crl_revocation_check_minutes = 5
+
 # ── Logging ──────────────────────────────────────────────────────────────────
 # [logging]
 # Directory of the daily rolling logs (<rolling_log_name>.YYYY-MM-DD). File logging is

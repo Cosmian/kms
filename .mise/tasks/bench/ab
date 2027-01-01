@@ -130,7 +130,7 @@ merge_chunks() {
     version="${DEB}" # the label ckms --version-label put in the Criterion ids, stripped by the report
   fi
   [ -n "${version}" ] || print_error "no workspace version in ${tree}/Cargo.toml"
-  tmp="$(mktemp -d)"
+  tmp="$(mktemp -d "${AB}/chunks/merge-XXXXXX")" # under ${AB}/chunks: wiped at the next start
   mkdir -p "${tmp}/${version}"
   for f in "${src}"/*/criterion.json "${src}"/*/load_*.json; do
     if [ -f "${f}" ]; then cat "${f}" >>"${tmp}/${version}/$(basename "${f}")"; fi
@@ -138,11 +138,11 @@ merge_chunks() {
   envs=("${src}"/*/env.json)
   cp "${envs[0]}" "${tmp}/${version}/env.json"
   python3 "${ROOT}/.mise/scripts/bench/plot_version_compare.py" "${tmp}" "${version}"
-  rm -rf "${dest}" "${tree}/documentation/docs/benchmarks/ckms_bench"
+  rm -rf -- "${dest:?}" "${tree:?}/documentation/docs/benchmarks/ckms_bench"
   mkdir -p "${dest}" "${tree}/documentation/docs/benchmarks/ckms_bench"
   cp -r "${tmp}/${version}/." "${dest}/"
   cp -r "${tmp}/${version}/." "${tree}/documentation/docs/benchmarks/ckms_bench/"
-  rm -rf "${tmp}"
+  rm -rf -- "${tmp:?}"
 }
 
 for ((r = 1; r <= ROUNDS; r++)); do
