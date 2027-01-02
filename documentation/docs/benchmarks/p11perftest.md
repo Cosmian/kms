@@ -198,8 +198,8 @@ p11perftest \
 ### SmartCard-HSM
 
 **Library path**: `<result>`
-**Slot convention**: <result>
-**Credentials**: <result>
+**Slot convention**: `<result>`
+**Credentials**: `<result>`
 
 *Note: SmartCard-HSM support is documented in Eviden KMS but p11perftest command sourcing is unverified. Consult OpenSC project for SmartCard-HSM PKCS#11 library paths and initialization.*
 
