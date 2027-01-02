@@ -3,6 +3,18 @@
 
 DROP TRIGGER IF EXISTS trg_objects_state_monotonic ON objects;
 DROP FUNCTION IF EXISTS objects_state_monotonic_guard();
+-- Signatures of releases before events carried their creation (#1956).
+DROP FUNCTION IF EXISTS kms_effective_state(varchar);
+DROP FUNCTION IF EXISTS kms_merged_attributes(varchar, text, jsonb);
+
+-- Whether an event counts for a row: events carry the creation that held the row when they were
+-- written (#1956). NULL on either side (an event or a row written by an older release) keeps the
+-- event, as before the column existed.
+CREATE OR REPLACE FUNCTION kms_event_of_creation(event_creation varchar, row_creation varchar)
+RETURNS boolean
+LANGUAGE sql IMMUTABLE AS $f$
+  SELECT event_creation IS NULL OR row_creation IS NULL OR event_creation = row_creation
+$f$;
 
 -- Lifecycle phase of a state: the join keeps the highest one (0 for an unknown state).
 CREATE OR REPLACE FUNCTION kms_state_phase(s text) RETURNS int
@@ -34,7 +46,8 @@ BEGIN
 END;
 $f$;
 
-CREATE OR REPLACE FUNCTION kms_effective_state(p_object_id varchar) RETURNS text
+CREATE OR REPLACE FUNCTION kms_effective_state(p_object_id varchar, p_creation_id varchar)
+RETURNS text
 LANGUAGE plpgsql STABLE AS $f$
 DECLARE
   acc text;
@@ -42,7 +55,7 @@ DECLARE
 BEGIN
   FOR ev IN
     SELECT e.state FROM object_state_events e
-    WHERE e.object_id = p_object_id
+    WHERE e.object_id = p_object_id AND kms_event_of_creation(e.creation_id, p_creation_id)
       AND NOT EXISTS (SELECT 1 FROM object_state_event_tombstones t WHERE t.event_id = e.event_id)
   LOOP
     acc := kms_state_join(acc, ev);
@@ -74,8 +87,10 @@ $f$;
 -- attributes (a later write wins over an older snapshot), then the attributes the deciding operation
 -- owns (its state date; for a revocation its reason), then (compromised state) the compromise attributes of the latest Compromised snapshot,
 -- then `State`. So a merged Destroyed_Compromised keeps the destroy date and the compromise reason.
+-- Only the events of the row's creation count (`p_creation_id`, #1956).
 -- Inputs are replicated rows only, so every region computes the same value.
-CREATE OR REPLACE FUNCTION kms_merged_attributes(p_object_id varchar, eff text, cur jsonb)
+CREATE OR REPLACE FUNCTION kms_merged_attributes(p_object_id varchar, p_creation_id varchar,
+                                                 eff text, cur jsonb)
 RETURNS jsonb
 LANGUAGE plpgsql STABLE AS $f$
 DECLARE
@@ -94,6 +109,7 @@ BEGIN
     SELECT e.event_id, e.state, e.attributes INTO main_id, main_state, main_attrs
     FROM object_state_events e
     WHERE e.object_id = p_object_id AND e.object IS NOT NULL
+      AND kms_event_of_creation(e.creation_id, p_creation_id)
       AND NOT EXISTS (SELECT 1 FROM object_state_event_tombstones t WHERE t.event_id = e.event_id)
     ORDER BY e.recorded_at, e.event_id
     LIMIT 1;
@@ -101,6 +117,7 @@ BEGIN
     SELECT e.event_id, e.state, e.attributes INTO main_id, main_state, main_attrs
     FROM object_state_events e
     WHERE e.object_id = p_object_id AND e.state = eff
+      AND kms_event_of_creation(e.creation_id, p_creation_id)
       AND NOT EXISTS (SELECT 1 FROM object_state_event_tombstones t WHERE t.event_id = e.event_id)
     ORDER BY e.recorded_at DESC, e.event_id DESC
     LIMIT 1;
@@ -115,6 +132,7 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM object_state_events e
     WHERE e.object_id = p_object_id AND e.event_id <> main_id AND kms_state_phase(e.state) >= 3
+      AND kms_event_of_creation(e.creation_id, p_creation_id)
       AND e.attributes ->> 'State' = e.state
       AND e.attributes -> kms_state_date_attribute(e.state) IS NOT NULL
       AND e.attributes -> kms_state_date_attribute(e.state)
@@ -126,6 +144,7 @@ BEGIN
   FOR snapshot IN
     SELECT e.attributes FROM object_state_events e
     WHERE e.object_id = p_object_id AND e.attributes IS NOT NULL AND e.event_id <> main_id
+      AND kms_event_of_creation(e.creation_id, p_creation_id)
       AND NOT EXISTS (SELECT 1 FROM object_state_event_tombstones t WHERE t.event_id = e.event_id)
     ORDER BY e.recorded_at, e.event_id
   LOOP
@@ -148,6 +167,7 @@ BEGIN
       INTO compromise
     FROM object_state_events e
     WHERE e.object_id = p_object_id AND e.state IN ('Compromised', 'Destroyed_Compromised')
+      AND kms_event_of_creation(e.creation_id, p_creation_id)
       AND e.attributes ->> 'State' = e.state
       AND NOT EXISTS (SELECT 1 FROM object_state_event_tombstones t WHERE t.event_id = e.event_id)
     ORDER BY e.recorded_at DESC, e.event_id DESC
@@ -186,6 +206,11 @@ DROP FUNCTION IF EXISTS kms_attributes_need_merge(jsonb, text);
 -- firing triggers). The staging table is node-local (out of the replication set) and the server
 -- deletes a row when it publishes its copy. A NULL creation_id (row written before the column,
 -- or by an older release) disables the check.
+--
+-- Events carry the creation that held the row when they were written, and only those events
+-- (plus the NULL ones of older releases) are derived onto a row (#1956): a Revoke or Destroy of
+-- a discarded creation never reaches the kept row. Its staged row already holds the state that
+-- its own events derived, which the published copy keeps.
 CREATE OR REPLACE FUNCTION objects_state_derive() RETURNS trigger
 LANGUAGE plpgsql AS $f$
 DECLARE
@@ -235,7 +260,7 @@ BEGIN
       ON CONFLICT DO NOTHING;
     END IF;
   END IF;
-  eff := kms_effective_state(NEW.id);
+  eff := kms_effective_state(NEW.id, NEW.creation_id);
   IF eff IS NULL THEN
     RETURN NEW;
   END IF;
@@ -244,6 +269,7 @@ BEGIN
     SELECT e.object, e.wrapping_key_id INTO destroyed
     FROM object_state_events e
     WHERE e.object_id = NEW.id AND e.object IS NOT NULL
+      AND kms_event_of_creation(e.creation_id, NEW.creation_id)
       AND NOT EXISTS (SELECT 1 FROM object_state_event_tombstones t WHERE t.event_id = e.event_id)
     ORDER BY e.recorded_at, e.event_id
     LIMIT 1;
@@ -256,7 +282,7 @@ BEGIN
   -- present: a local transaction writes `attributes` before the state event that matches them.
   -- `attributes` is `json` on databases created by old releases: compare and merge as `jsonb`.
   IF current_setting('kms.rederive', true) = 'on' THEN
-    merged := kms_merged_attributes(NEW.id, eff, NEW.attributes::jsonb);
+    merged := kms_merged_attributes(NEW.id, NEW.creation_id, eff, NEW.attributes::jsonb);
     IF merged IS NOT NULL THEN
       NEW.attributes := merged;
       -- `object_attributes` is derived by the KMS: mark it stale so that the next start re-indexes.
@@ -302,13 +328,16 @@ ALTER TABLE object_state_events ENABLE ALWAYS TRIGGER trg_object_state_events_ap
 CREATE OR REPLACE FUNCTION kms_rederive_object(p_object_id varchar) RETURNS void
 LANGUAGE plpgsql AS $f$
 DECLARE
-  eff text := kms_effective_state(p_object_id);
+  cid varchar;
+  eff text;
 BEGIN
+  SELECT creation_id INTO cid FROM objects WHERE id = p_object_id;
+  eff := kms_effective_state(p_object_id, cid);
   PERFORM set_config('kms.rederive', 'on', true);
   UPDATE objects SET state = state
   WHERE id = p_object_id AND eff IS NOT NULL
     AND (state IS DISTINCT FROM eff OR eff IN ('Destroyed', 'Destroyed_Compromised')
-         OR kms_merged_attributes(id, eff, attributes::jsonb) IS NOT NULL);
+         OR kms_merged_attributes(id, creation_id, eff, attributes::jsonb) IS NOT NULL);
   PERFORM set_config('kms.rederive', 'off', true);
 END;
 $f$;
@@ -337,14 +366,18 @@ ALTER TABLE object_state_events ENABLE ALWAYS TRIGGER trg_object_state_events_re
 CREATE OR REPLACE FUNCTION kms_remerge_attributes(p_object_id varchar) RETURNS void
 LANGUAGE plpgsql AS $f$
 DECLARE
-  eff text := kms_effective_state(p_object_id);
+  cid varchar;
+  eff text;
 BEGIN
+  SELECT creation_id INTO cid FROM objects WHERE id = p_object_id;
+  eff := kms_effective_state(p_object_id, cid);
   IF eff IS NULL THEN
     RETURN;
   END IF;
   PERFORM set_config('kms.rederive', 'on', true);
   UPDATE objects SET state = state
-  WHERE id = p_object_id AND kms_merged_attributes(id, eff, attributes::jsonb) IS NOT NULL;
+  WHERE id = p_object_id
+    AND kms_merged_attributes(id, creation_id, eff, attributes::jsonb) IS NOT NULL;
   PERFORM set_config('kms.rederive', 'off', true);
 END;
 $f$;

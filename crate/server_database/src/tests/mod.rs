@@ -879,6 +879,12 @@ pub(crate) async fn test_db_postgresql_creation_conflicts() -> DbResult<()> {
     if object_attribute_rows(&pg, &cid).await?.is_empty() {
         return Err(fail("the copy has no attribute index".to_owned()));
     }
+    // The copy's lifecycle event belongs to the copy's creation (#1956).
+    if event_creations(&pg, &cid).await? != vec![Some(cid.clone())] {
+        return Err(fail(
+            "the copy's event does not carry the copy's creation_id".to_owned(),
+        ));
+    }
     let left: Vec<String> = pg
         .list_unpublished_creation_conflicts(100)
         .await?
@@ -917,7 +923,181 @@ pub(crate) async fn test_db_postgresql_creation_conflicts() -> DbResult<()> {
     if !pg.list_unpublished_creation_conflicts(0).await?.is_empty() {
         return Err(fail("a zero limit listed staged creations".to_owned()));
     }
+
+    // Lifecycle events belong to the creation that held the row when they were written, and
+    // only those (plus the NULL ones of older releases) are derived onto it (#1956).
+    let replica_event =
+        |uid: String, state: &'static str, object: Option<String>, creation: Option<String>| {
+            let pg = &pg;
+            async move {
+                exec_as_replica(
+                    pg,
+                    "INSERT INTO object_state_events (event_id, object_id, state, object, \
+                 creation_id) VALUES (gen_random_uuid(), $1, $2, $3, $4)",
+                    &[&uid, &state, &object, &creation],
+                )
+                .await
+            }
+        };
+    let stored = |uid: String| {
+        let pg = &pg;
+        async move {
+            let owm = pg
+                .retrieve(&uid)
+                .await?
+                .ok_or_else(|| DbError::ServerError(format!("{uid}: object missing")))?;
+            Ok::<_, DbError>((owm.state(), serde_json::to_string(owm.object())?))
+        }
+    };
+    // Every local event carries the row's creation_id.
+    let scoped = pg
+        .create(None, &owner, &key_obj, &attrs, &HashSet::new(), "")
+        .await?;
+    let scoped_cid = creation_id(scoped.clone()).await?;
+    pg.update_state(&scoped, State::Active).await?;
+    let events = event_creations(&pg, &scoped).await?;
+    if events.len() < 2 || events.iter().any(|c| c.as_ref() != Some(&scoped_cid)) {
+        return Err(fail(
+            "a local event does not carry the row's creation_id".to_owned(),
+        ));
+    }
+    // Events of another creation (a discarded one) change neither the state nor the object.
+    let foreign = Some(Uuid::new_v4().to_string());
+    replica_event(scoped.clone(), "Compromised", None, foreign.clone()).await?;
+    replica_event(
+        scoped.clone(),
+        "Destroyed",
+        Some(other_json.clone()),
+        foreign.clone(),
+    )
+    .await?;
+    if stored(scoped.clone()).await? != (State::Active, key_json.clone()) {
+        return Err(fail(
+            "an event of another creation changed the row".to_owned(),
+        ));
+    }
+    // An event without creation_id (an older release) still applies, payload included.
+    replica_event(scoped.clone(), "Destroyed", Some(other_json.clone()), None).await?;
+    if stored(scoped.clone()).await? != (State::Destroyed, other_json.clone()) {
+        return Err(fail(
+            "an event without creation_id did not apply".to_owned(),
+        ));
+    }
+    // A row without creation_id (written before the column) joins the events of every creation.
+    let legacy = pg
+        .create(None, &owner, &key_obj, &attrs, &HashSet::new(), "")
+        .await?;
+    pg.raw_pool()
+        .get()
+        .await
+        .map_err(DbError::from)?
+        .execute(
+            "UPDATE objects SET creation_id = NULL WHERE id = $1",
+            &[&legacy],
+        )
+        .await
+        .map_err(DbError::from)?;
+    replica_event(legacy.clone(), "Compromised", None, foreign.clone()).await?;
+    if state_on(&pg, &legacy).await? != Some(State::Compromised) {
+        return Err(fail(
+            "a row without creation_id ignored an event of a creation".to_owned(),
+        ));
+    }
+    // The attribute merge ignores the end-of-life snapshot of another creation: with the row's
+    // creation there is no deciding Compromised event, with NULL (legacy) there is one.
+    let merge_uid = pg
+        .create(None, &owner, &key_obj, &attrs, &HashSet::new(), "")
+        .await?;
+    let merge_cid = Some(creation_id(merge_uid.clone()).await?);
+    for (state, date, creation) in [
+        ("Deactivated", "DeactivationDate", &merge_cid),
+        ("Compromised", "CompromiseDate", &foreign),
+    ] {
+        exec_as_replica(
+            &pg,
+            "INSERT INTO object_state_events (event_id, object_id, state, attributes, \
+             creation_id) VALUES (gen_random_uuid(), $1, $2::text, \
+             jsonb_build_object('State', $2::text, $3::text, '2026-01-01T00:00:00Z'), $4)",
+            &[&merge_uid, &state, &date, creation],
+        )
+        .await?;
+    }
+    let merges = |creation: Option<String>| {
+        let (pg, merge_uid) = (&pg, &merge_uid);
+        async move {
+            Ok::<bool, DbError>(
+                pg.raw_pool()
+                    .get()
+                    .await
+                    .map_err(DbError::from)?
+                    .query_one(
+                        "SELECT kms_merged_attributes($1, $2, 'Compromised', \
+                         '{\"State\": \"Deactivated\"}'::jsonb) IS NOT NULL;",
+                        &[merge_uid, &creation],
+                    )
+                    .await
+                    .map_err(DbError::from)?
+                    .get(0),
+            )
+        }
+    };
+    if merges(merge_cid.clone()).await? || !merges(None).await? {
+        return Err(fail(
+            "the attribute merge did not keep to the row's creation".to_owned(),
+        ));
+    }
+    // The startup backfill gives a row whose live events all belong to another creation a
+    // baseline event of its own creation.
+    let orphan = pg
+        .create(None, &owner, &key_obj, &attrs, &HashSet::new(), "")
+        .await?;
+    let orphan_cid = creation_id(orphan.clone()).await?;
+    pg.raw_pool()
+        .get()
+        .await
+        .map_err(DbError::from)?
+        .execute(
+            "INSERT INTO object_state_event_tombstones (event_id) \
+             SELECT event_id FROM object_state_events WHERE object_id = $1",
+            &[&orphan],
+        )
+        .await
+        .map_err(DbError::from)?;
+    replica_event(orphan.clone(), "Active", None, foreign).await?;
+    drop(PgPool::instantiate(pgsql_url(), false, None).await?);
+    let own_events = event_creations(&pg, &orphan).await?;
+    if own_events
+        .iter()
+        .filter(|c| c.as_ref() == Some(&orphan_cid))
+        .count()
+        != 1
+    {
+        return Err(fail(
+            "the backfill did not add a baseline event of the row's creation".to_owned(),
+        ));
+    }
     Ok(())
+}
+
+/// `object_state_events.creation_id` of every live (not tombstoned) event of `uid`, oldest first.
+async fn event_creations(pg: &PgPool, uid: &str) -> DbResult<Vec<Option<String>>> {
+    Ok(pg
+        .raw_pool()
+        .get()
+        .await
+        .map_err(DbError::from)?
+        .query(
+            "SELECT e.creation_id FROM object_state_events e WHERE e.object_id = $1 \
+             AND NOT EXISTS (SELECT 1 FROM object_state_event_tombstones t \
+                             WHERE t.event_id = e.event_id) \
+             ORDER BY e.recorded_at, e.event_id;",
+            &[&uid],
+        )
+        .await
+        .map_err(DbError::from)?
+        .iter()
+        .map(|row| row.get(0))
+        .collect())
 }
 
 #[ignore = "Requires a running PostgreSQL instance"]
@@ -1516,7 +1696,7 @@ pub(crate) async fn test_db_postgresql_attribute_merge_rules() -> DbResult<()> {
         async move {
             let merged: Option<String> = client
                 .query_one(
-                    "SELECT kms_merged_attributes($1, $2, $3::text::jsonb)::text;",
+                    "SELECT kms_merged_attributes($1, NULL, $2, $3::text::jsonb)::text;",
                     &[&uid, &eff, &cur.to_string()],
                 )
                 .await
@@ -2881,8 +3061,9 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
     // S14: as S13, but a region writes the UID again before replication settles (#1799):
     // a) the earlier region updates it, b) the earlier region destroys it, c) the later region
     // updates it, d) the earlier region activates then updates it. The rows must be identical,
-    // holding the later create's object (its zeroized copy once destroyed). (d) needs the
-    // `written_at` check: the Activate event rewrites the later region's row in the apply session.
+    // holding the later create's object: the earlier region's Destroy (b, e) belongs to the
+    // discarded creation and no longer reaches it (#1956). (d) needs the `written_at` check: the
+    // Activate event rewrites the later region's row in the apply session.
     // e) the earlier region activates then destroys it: Destroy updates the row twice in one
     // transaction.
     let other_json = serde_json::to_string(&other_key)?;
@@ -2983,12 +3164,8 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
                 .retrieve(&uid)
                 .await?
                 .ok_or_else(|| DbError::ServerError(format!("S14 {case}: object missing")))?;
-            let kept = if case == "b" || case == "e" {
-                stored.state() == State::Destroyed
-                    && serde_json::to_string(stored.object())? == zeroized_json
-            } else {
-                serde_json::to_string(stored.object())? == other_json
-            };
+            let kept = stored.state() != State::Destroyed
+                && serde_json::to_string(stored.object())? == other_json;
             if !kept {
                 s14_failures.push(format!("{case} ({order}): later create's object not kept"));
             }
@@ -3292,6 +3469,107 @@ ALTER TABLE gcm_invocations ALTER COLUMN count SET (log_old_value = true, delta_
             for (case, uid) in [("replicated update", &uid), ("NULL creation_id", &null_uid)] {
                 if !staged_conflicts(pg, uid).await?.is_empty() {
                     return Err(s20(format!("{name}: {case} was staged")));
+                }
+            }
+        }
+    }
+
+    // S21: as S20, but the region whose creation is discarded revokes or destroys it while
+    // partitioned, before the other region writes its own creation again (#1956). That lifecycle
+    // event belongs to the discarded creation: on both nodes the kept row keeps its creation,
+    // state and key material, and the published copy keeps the state the discarded creation
+    // reached.
+    {
+        use cosmian_kmip::kmip_2_1::{kmip_data_structures::KeyBlock, kmip_objects::Object};
+
+        let s21 = |msg: String| DbError::ServerError(format!("S21: {msg}"));
+        let key_bytes = |object: &Object| {
+            object
+                .key_block()
+                .and_then(KeyBlock::key_bytes)
+                .map_err(|e| s21(e.to_string()))
+        };
+        let kept_key = key_bytes(&other_key)?;
+        for state in [State::Destroyed, State::Compromised, State::Deactivated] {
+            for (order, ender, keeper) in [("pg1 ends", &pg1, &pg2), ("pg2 ends", &pg2, &pg1)] {
+                let label = format!("{state:?} {order}");
+                let uid = Uuid::new_v4().to_string();
+                set_replication(&pg1, &pg2, false).await?;
+                for (pg, object) in [(ender, &key_obj), (keeper, &other_key)] {
+                    pg.create(
+                        Some(uid.clone()),
+                        &owner,
+                        object,
+                        &attrs,
+                        &HashSet::new(),
+                        "",
+                    )
+                    .await?;
+                }
+                // The shape of destroy.rs / revoke.rs: one transaction, object then state.
+                let (object, attributes) = lifecycle_write(state, 0)?;
+                ender
+                    .atomic(
+                        &owner,
+                        &[
+                            AtomicOperation::UpdateObject((uid.clone(), object, attributes, None)),
+                            AtomicOperation::UpdateState((uid.clone(), state)),
+                        ],
+                    )
+                    .await?;
+                // The last write: last-update-wins keeps the keeper's creation.
+                keeper
+                    .update_object(&uid, &other_key, &updated_attrs, None)
+                    .await?;
+                let (kept_state, kept_cid) = (
+                    state_on(keeper, &uid).await?,
+                    creation_id_of(keeper, &uid).await?,
+                );
+                set_replication(&pg1, &pg2, true).await?;
+                sync_both(&pg1, &pg2).await?;
+                expect_identical_objects_row(&format!("S21 {label}"), &pg1, &pg2, &uid).await?;
+                for (name, pg) in [("pg1", &pg1), ("pg2", &pg2)] {
+                    let stored = pg
+                        .retrieve(&uid)
+                        .await?
+                        .ok_or_else(|| s21(format!("{label}: {name} lost the row")))?;
+                    // The row holds key material: report only which check failed.
+                    if creation_id_of(pg, &uid).await? != kept_cid
+                        || Some(stored.state()) != kept_state
+                        || key_bytes(stored.object())? != kept_key
+                    {
+                        return Err(s21(format!(
+                            "{label}: {name} kept row changed by the discarded creation's event"
+                        )));
+                    }
+                }
+                let conflict = ender
+                    .list_unpublished_creation_conflicts(1000)
+                    .await?
+                    .into_iter()
+                    .find(|c| c.object_id == uid)
+                    .ok_or_else(|| s21(format!("{label}: the discarded creation is not staged")))?;
+                let (object, attributes, copy_state) = conflict.copy(VENDOR_ID_COSMIAN)?;
+                if !ender
+                    .publish_creation_conflict_copy(&conflict, &object, &attributes, copy_state)
+                    .await?
+                {
+                    return Err(s21(format!("{label}: the copy was not published")));
+                }
+                sync_both(&pg1, &pg2).await?;
+                expect_identical_objects_row(
+                    &format!("S21 {label} copy"),
+                    &pg1,
+                    &pg2,
+                    &conflict.copy_uid,
+                )
+                .await?;
+                for (name, pg) in [("pg1", &pg1), ("pg2", &pg2)] {
+                    expect(
+                        &format!("S21 {label} {name} copy"),
+                        state_on(pg, &conflict.copy_uid).await?,
+                        state,
+                    )?;
                 }
             }
         }
