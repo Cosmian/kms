@@ -18,7 +18,7 @@ import {
 import { Avatar, Button, Dropdown, Popover, Segmented, Tag, Tooltip, type MenuProps } from "antd";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { SUPPORTED_LOCALES, type SupportedLocale } from "../../i18n";
+import { SUPPORTED_LOCALES, changeAppLocale, getActiveLocale } from "../../i18n";
 import { LOCALE_REGISTRY } from "../../i18n/localeRegistry";
 import {
     isCryptoOfficerStatus,
@@ -300,7 +300,7 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
             : []),
     ];
 
-    const currentLocale = SUPPORTED_LOCALES.includes(i18n.language as SupportedLocale) ? (i18n.language as SupportedLocale) : "en";
+    const currentLocale = getActiveLocale(i18n.language);
 
     const overflowItems: NonNullable<MenuProps["items"]> = [
         ...(downloadTarget
@@ -333,7 +333,7 @@ const HeaderActions: React.FC<HeaderActionsProps> = ({
                     </span>
                 ),
                 onClick: () => {
-                    void i18n.changeLanguage(locale);
+                    void changeAppLocale(locale);
                 },
             })),
         },

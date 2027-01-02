@@ -1,8 +1,8 @@
 import { Select } from "antd";
-import React from "react";
+import React, { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { SUPPORTED_LOCALES, SupportedLocale } from "../../i18n";
+import { SUPPORTED_LOCALES, SupportedLocale, changeAppLocale, getActiveLocale, isLocaleLoaded } from "../../i18n";
 import { LOCALE_REGISTRY } from "../../i18n/localeRegistry";
 
 const localeOptions: { value: SupportedLocale; label: string }[] = SUPPORTED_LOCALES.map((value) => ({
@@ -11,21 +11,35 @@ const localeOptions: { value: SupportedLocale; label: string }[] = SUPPORTED_LOC
 }));
 
 /**
- * Preferences popover language switcher. Persists the selection via i18next-browser-
- * languagedetector (localStorage key "locale").
+ * Preferences popover language switcher. Loads lazy locale chunks on demand and persists
+ * the selection via i18next-browser-languagedetector (localStorage key "locale").
  */
 const LanguageSwitcher: React.FC = () => {
     const { t, i18n } = useTranslation("layout");
-    const current = SUPPORTED_LOCALES.includes(i18n.language as SupportedLocale) ? (i18n.language as SupportedLocale) : "en";
+    const [loading, setLoading] = useState(false);
+    const pendingLoads = useRef(0);
+    const current = getActiveLocale(i18n.language);
 
     const handleChange = (value: SupportedLocale) => {
-        void i18n.changeLanguage(value);
+        if (isLocaleLoaded(value)) {
+            void changeAppLocale(value);
+            return;
+        }
+        pendingLoads.current += 1;
+        setLoading(true);
+        void changeAppLocale(value).finally(() => {
+            pendingLoads.current -= 1;
+            if (pendingLoads.current === 0) {
+                setLoading(false);
+            }
+        });
     };
 
     return (
         <Select
             value={current}
-            onChange={handleChange}
+            loading={loading}
+            onSelect={handleChange}
             options={localeOptions}
             size="middle"
             variant="outlined"

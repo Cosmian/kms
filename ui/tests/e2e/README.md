@@ -1037,16 +1037,16 @@ graph LR
 
 ### locale-switch
 
-Tests the Japanese (`ja`) locale. Expected menu labels are read from the locale bundles.
+Tests lazy locale chunk loading, in-place switching without page reload, `ja-JP` browser detection, and stored-choice precedence. Expected menu labels are read from the locale bundles.
 
 ```mermaid
 graph LR
-    A["en-US browser"] --> B["Locate menu in English,<br/>html lang=en"]
-    B --> C["Open Preferences,<br/>pick 日本語 in the<br/>language switcher"]
-    C --> D["Menu in Japanese,<br/>html lang=ja"]
-    D --> E["Empty search: antd<br/>empty state in Japanese"]
-    E --> F["Reload keeps Japanese"]
-    G["ja-JP browser"] --> H["Opens in Japanese"]
+    A["en-US browser"] --> B["No lazy locale chunk,<br/>Locate in English"]
+    B --> C["Open Preferences,<br/>pick 日本語"]
+    C --> D["Fetches ja chunk,<br/>updates in place"]
+    D --> E["Empty search: antd<br/>empty state in ja"]
+    E --> F["Reload keeps ja"]
+    G["ja-JP browser"] --> H["Preloads ja chunk<br/>before first paint"]
     I["ja-JP browser,<br/>stored locale=en"] --> J["Stays in English"]
 ```
 
