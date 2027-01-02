@@ -1037,7 +1037,7 @@ graph LR
 
 ### locale-switch
 
-Tests lazy locale chunk loading, in-place switching without page reload, `ja-JP` browser detection, and stored-choice precedence. Expected menu labels are read from the locale bundles.
+Tests lazy locale chunk loading, in-place switching without page reload, `ja-JP` and `de-DE` browser detection, Ant Design locale strings, and stored-choice precedence. Expected menu labels are read from the locale bundles.
 
 ```mermaid
 graph LR
@@ -1046,7 +1046,7 @@ graph LR
     C --> D["Fetches ja chunk,<br/>updates in place"]
     D --> E["Empty search: antd<br/>empty state in ja"]
     E --> F["Reload keeps ja"]
-    G["ja-JP browser"] --> H["Preloads ja chunk<br/>before first paint"]
+    G["ja-JP / de-DE browser"] --> H["Preloads locale chunk<br/>before first paint"]
     I["ja-JP browser,<br/>stored locale=en"] --> J["Stays in English"]
 ```
 

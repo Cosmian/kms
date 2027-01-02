@@ -1,0 +1,76 @@
+{
+    "footer": {
+        "version": "KMS-Serverversion: {{version}}",
+        "apiDocumentation": "API-Dokumentation",
+        "hsmSummary_one": "HSM: {{instances}} ({{count}} Slot)",
+        "hsmSummary_other": "HSM: {{instances}} ({{count}} Slots)"
+    },
+    "header": {
+        "hsmSlot": "Slot",
+        "shortTitle": "KMS",
+        "homeLink": "{{name}} — zur Objektsuche wechseln",
+        "preferences": "Einstellungen",
+        "theme": "Darstellung",
+        "themeLight": "Hell",
+        "themeDark": "Dunkel",
+        "language": "Sprache",
+        "help": "Hilfe",
+        "documentation": "Dokumentation",
+        "userMenu": "Benutzermenü",
+        "authNone": "Keine Authentifizierung",
+        "moreActions": "Weitere Aktionen",
+        "switchToLight": "Zum hellen Modus wechseln",
+        "switchToDark": "Zum dunklen Modus wechseln"
+    },
+    "main": {
+        "devUnrestricted": "Uneingeschränkter DEV-Modus aktiv",
+        "devUiConfigUnavailable": "Server-Funktionseinstellungen (/ui/config) nicht verfügbar: Das Standardmenü wird angezeigt. Der Server ist möglicherweise älter als diese Web-Oberfläche.",
+        "downloadCli": "CLI herunterladen",
+        "logout": "Abmelden",
+        "authDisabledTitle": "Die Authentifizierung ist auf diesem KMS-Server deaktiviert",
+        "authDisabledDescription": "Dieser KMS-Server wurde ohne konfigurierte Authentifizierungsmethode gestartet.",
+        "wasmUnavailableTitle": "WebAssembly ist nicht verfügbar. Es wird möglicherweise durch eine Browser-Erweiterung blockiert, wurde manuell deaktiviert oder ist durch eine Sicherheitsrichtlinie eingeschränkt.",
+        "wasmUnavailableDescription": "Bitte aktivieren Sie WASM in Ihrem Browser und laden Sie diese Seite neu, um die KMS-Oberfläche zu nutzen. In Firefox aktivieren Sie dies über <code>javascript.options.wasm</code> = true unter <code>about:config</code>.",
+        "health": "Zustand: {{status}}",
+        "healthWithLatency": "Zustand: {{status}} ({{latency}} ms)",
+        "unavailable": "Nicht verfügbar"
+    },
+    "notFound": {
+        "title": "404 - Seite nicht gefunden",
+        "message": "Die gesuchte Seite existiert leider nicht.",
+        "goHome": "Zur Startseite"
+    },
+    "login": {
+        "signUp": "Kostenlos registrieren und die Delegation von Rechten an mehrere Benutzer ausprobieren",
+        "certFailed": "Identitätsprüfung per Zertifikat fehlgeschlagen",
+        "authFailed": "Authentifizierung fehlgeschlagen",
+        "totpPlaceholder": "Einmalcode (TOTP)",
+        "usernamePlaceholder": "Benutzername",
+        "passwordPlaceholder": "Passwort",
+        "verifyCode": "CODE PRÜFEN",
+        "login": "ANMELDEN",
+        "oidc": "OIDC",
+        "certificate": "Client-Zertifikat",
+        "authVerifier": "Benutzername & Passwort",
+        "saml": "Single Sign-On (SSO)",
+        "spiffe": "SPIFFE JWT-SVID",
+        "spiffeGatewayNotice": "Dieser Server authentifiziert Browsersitzungen über SPIFFE-JWT-SVIDs. Die Sitzung wird vom vorgeschalteten Ingress-Gateway aufgebaut; öffnen Sie die Web-Oberfläche über dieses Gateway.",
+        "accessKms": "ZUM KMS",
+        "realmPlaceholder": "Realm auswählen",
+        "noBrowserAuth": "Authentifizierung erforderlich",
+        "noBrowserAuthDescription": "Dieser KMS-Server erfordert ein API-Token oder ein Client-Zertifikat, das außerhalb des Browsers konfiguriert wird. Weitere Hinweise finden Sie in der Serverdokumentation.",
+        "certErrorDescription": "Es wurde kein Client-Zertifikat übermittelt oder das Zertifikat ist ungültig. Besteht das Problem weiterhin, schließen Sie alle Browserfenster und starten Sie den Browser mit geladenem Client-Zertifikat neu."
+    },
+    "quickJump": {
+        "triggerLabel": "Schnellzugriff auf Seiten und Werkzeuge…",
+        "dialogTitle": "Schnellzugriff",
+        "inputLabel": "Seiten und Werkzeuge durchsuchen",
+        "inputPlaceholder": "Aktion oder Werkzeug eingeben, z. B. verschlüsseln, rekey oder csr",
+        "resultsLabel": "Passende Seiten und Werkzeuge",
+        "resultsCount_one": "{{count}} Treffer",
+        "resultsCount_other": "{{count}} Treffer",
+        "noResults": "Keine passende Seite oder kein passendes Werkzeug gefunden.",
+        "truncated": "Es werden die ersten {{count}} Treffer angezeigt. Verfeinern Sie die Suche für weitere Ergebnisse.",
+        "hint": "↑ ↓ zum Navigieren · Eingabe zum Öffnen · Esc zum Schließen"
+    }
+}
