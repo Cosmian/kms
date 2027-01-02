@@ -2,7 +2,7 @@
 
 The Eviden KMS protects keys in layers: an HSM key can wrap the keys stored in the KMS, and a KMS key wraps the data keys that encrypt your files.
 
-![Key hierarchy: HSM key, KMS keys, data encryption keys, data](diagrams/key_hierarchy_layers.svg)
+![Key hierarchy: HSM key, KMS keys, data encryption keys, data](diagrams/key_hierarchy_overview.svg)
 
 ## Layers
 

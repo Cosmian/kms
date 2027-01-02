@@ -103,7 +103,6 @@ Fully open source and built on open standards, Eviden KMS helps organizations si
 <a class="card" href="configuration/server_configuration_file.html"><strong>Configuration</strong><span>The KMS server can be configured using a TOML file.</span></a>
 <a class="card" href="hsm_support/introduction/index.html"><strong>HSM Support</strong><span>The Eviden KMS can be configured to use HSMs to store and manage keys and…</span></a>
 <a class="card" href="kmip_support/introduction/index.html"><strong>KMIP Support</strong><span>The Eviden KMS server implements both KMIP 1.x and 2.x interfaces.</span></a>
-<a class="card" href="use_cases/pki.html"><strong>PKI Support</strong><span>The Eviden KMS is a full-featured X.509 certificate authority capable of…</span></a>
 </div>
 
 ## Technical overview
