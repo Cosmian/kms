@@ -16,7 +16,7 @@ smart-punctuation = false
 sidebar-header-nav = false
 hash-files = false
 additional-css = ["theme/css/eviden-tokens.css", "theme/css/eviden-typography.css", "theme/css/eviden.css", "theme/css/mdbook-admonish.css", "theme/css/tabs.css"]
-additional-js = ["theme/js/tabs.js", "theme/js/theme-invert.js", "theme/js/old-versions-link.js"]
+additional-js = ["theme/js/tabs.js", "theme/js/theme-invert.js", "theme/js/old-versions-link.js", "theme/js/eviden-anim-scenarios.js", "theme/js/eviden-anim.js"]
 mathjax-support = true
 
 [output.html.search]
