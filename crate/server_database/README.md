@@ -134,11 +134,11 @@ flowchart TB
     classDef code fill:#e1d5e7,stroke:#9673a6,stroke-width:2px,color:#000
 
     api["update_state<br/>update_state_allow_downgrade<br/>create, Upsert, delete"]:::code
-    events[("object_state_events<br/>event_id, object_id, state,<br/>object, wrapping_key_id")]:::table
+    events[("object_state_events<br/>event_id, object_id, state,<br/>object, wrapping_key_id,<br/>creation_id")]:::table
     tombs[("object_state_event_tombstones<br/>event_id")]:::table
     apply["AFTER INSERT triggers<br/>touch the objects row,<br/>version + 1"]:::trigger
     derive["BEFORE INSERT OR UPDATE trigger<br/>objects_state_derive"]:::trigger
-    eff["kms_effective_state<br/>joins the events<br/>that have no tombstone"]:::trigger
+    eff["kms_effective_state<br/>joins the events<br/>of the row's creation<br/>that have no tombstone"]:::trigger
     objects[("objects<br/>state, object,<br/>wrapping_key_id, version")]:::table
 
     api -->|"insert an event"| events

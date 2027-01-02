@@ -65,6 +65,11 @@ ALTER TABLE objects ADD COLUMN IF NOT EXISTS creation_id VARCHAR(36);
 -- name: add-column-object_state_events-attributes
 ALTER TABLE object_state_events ADD COLUMN IF NOT EXISTS attributes jsonb;
 
+-- `objects.creation_id` of the row when the event was written: only the events of the row's
+-- creation are derived onto it (#1956). NULL on events written before it existed.
+-- name: add-column-object_state_events-creation-id
+ALTER TABLE object_state_events ADD COLUMN IF NOT EXISTS creation_id VARCHAR(36);
+
 -- name: has-table-objects
 SELECT to_regclass('objects') IS NOT NULL;
 
@@ -688,13 +693,16 @@ DELETE FROM object_creation_conflicts;
 CREATE INDEX IF NOT EXISTS idx_object_state_events_object_id ON object_state_events (object_id);
 
 -- `attributes` keeps the end-of-life attributes the merge trigger rebuilds a conflicting row from.
+-- `creation_id` ties the event to the creation that holds the row now (#1956).
 -- name: insert-object-state-event
-INSERT INTO object_state_events (event_id, object_id, state, object, wrapping_key_id, attributes)
+INSERT INTO object_state_events
+    (event_id, object_id, state, object, wrapping_key_id, attributes, creation_id)
 SELECT gen_random_uuid(), id, $2::varchar,
        CASE WHEN $2::varchar IN ('Destroyed', 'Destroyed_Compromised') THEN object END,
        CASE WHEN $2::varchar IN ('Destroyed', 'Destroyed_Compromised') THEN wrapping_key_id END,
        CASE WHEN $2::varchar IN ('Deactivated', 'Compromised', 'Destroyed', 'Destroyed_Compromised')
-            THEN attributes END
+            THEN attributes END,
+       creation_id
 FROM objects WHERE id = $1;
 
 -- name: tombstone-object-state-events
@@ -705,25 +713,29 @@ WHERE e.object_id = $1
 
 -- Reconcile state information written by an older KMS without the derive trigger: append missing
 -- phases or compromise status, including a baseline when no live event remains.
--- Set-based form of `kms_state_join(kms_effective_state(id), state) IS DISTINCT FROM
--- kms_effective_state(id)`: the join keeps the highest phase and ORs the compromise status.
+-- Set-based form of `kms_state_join(kms_effective_state(id, creation_id), state) IS DISTINCT FROM
+-- kms_effective_state(id, creation_id)`: the join keeps the highest phase and ORs the compromise
+-- status. Only the events of the row's creation count (#1956).
 -- name: backfill-object-state-events
 WITH live AS (
-    SELECT e.object_id,
+    SELECT o.id,
            max(kms_state_phase(e.state)) AS phase,
            bool_or(e.state IN ('Compromised', 'Destroyed_Compromised')) AS compromised
     FROM object_state_events e
-    WHERE NOT EXISTS (SELECT 1 FROM object_state_event_tombstones t WHERE t.event_id = e.event_id)
-    GROUP BY e.object_id
+    JOIN objects o ON o.id = e.object_id
+    WHERE kms_event_of_creation(e.creation_id, o.creation_id)
+      AND NOT EXISTS (SELECT 1 FROM object_state_event_tombstones t WHERE t.event_id = e.event_id)
+    GROUP BY o.id
 )
-INSERT INTO object_state_events (event_id, object_id, state, object, wrapping_key_id)
+INSERT INTO object_state_events (event_id, object_id, state, object, wrapping_key_id, creation_id)
 SELECT gen_random_uuid(), o.id, o.state,
        CASE WHEN o.state IN ('Destroyed', 'Destroyed_Compromised') THEN o.object END,
-       CASE WHEN o.state IN ('Destroyed', 'Destroyed_Compromised') THEN o.wrapping_key_id END
+       CASE WHEN o.state IN ('Destroyed', 'Destroyed_Compromised') THEN o.wrapping_key_id END,
+       o.creation_id
 FROM objects o
-LEFT JOIN live l ON l.object_id = o.id
+LEFT JOIN live l ON l.id = o.id
 WHERE o.state IS NOT NULL
-  AND (l.object_id IS NULL
+  AND (l.id IS NULL
        OR kms_state_phase(o.state) > l.phase
        OR (o.state IN ('Compromised', 'Destroyed_Compromised') AND NOT l.compromised));
 
@@ -743,7 +755,8 @@ SELECT coalesce(
          OR (t.tgrelid = to_regclass('objects') AND t.tgname = 'trg_objects_attributes_remerge'))) = 4
     AND to_regprocedure('kms_state_phase(text)') IS NOT NULL
     AND to_regprocedure('kms_state_join(text,text)') IS NOT NULL
-    AND to_regprocedure('kms_effective_state(varchar)') IS NOT NULL
+    AND to_regprocedure('kms_effective_state(varchar,varchar)') IS NOT NULL
+    AND to_regprocedure('kms_event_of_creation(varchar,varchar)') IS NOT NULL
     AND to_regprocedure('objects_state_monotonic_guard()') IS NULL
     AND (SELECT obj_description(t.oid, 'pg_trigger') FROM pg_trigger t
          WHERE t.tgrelid = to_regclass('objects') AND t.tgname = 'trg_objects_state_derive')

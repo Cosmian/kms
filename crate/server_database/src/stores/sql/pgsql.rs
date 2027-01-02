@@ -2170,6 +2170,11 @@ impl Migrate for PgPool {
             .batch_execute(self.get_query("add-column-object_state_events-attributes")?)
             .await
             .map_err(DbError::from)?;
+        // Creation of each lifecycle event, read by the derive trigger and the backfill (idempotent).
+        client
+            .batch_execute(self.get_query("add-column-object_state_events-creation-id")?)
+            .await
+            .map_err(DbError::from)?;
         // Add activated_by column to crypto_officer_activations (idempotent).
         // PostgreSQL supports ADD COLUMN IF NOT EXISTS since 9.6.
         client

@@ -80,7 +80,7 @@ row *before* any UPDATE or trigger runs, so a state stored on `objects` cannot c
 against Spock v5.0.13 `spock_handle_conflict_and_apply`). On PostgreSQL every lifecycle write is
 therefore appended to `object_state_events` (UUID primary key, never updated, so never in
 conflict). `objects.state` is derived by `ENABLE ALWAYS` triggers: `kms_effective_state` folds
-the live events with a join (phase `PreActive < Active < Deactivated/Compromised < Destroyed`,
+the live events of the row's creation with a join (phase `PreActive < Active < Deactivated/Compromised < Destroyed`,
 plus a sticky *compromised* flag, so `Compromised` joined with `Destroyed` is
 `Destroyed_Compromised`); `objects_state_derive` (BEFORE INSERT OR UPDATE on `objects`) writes
 that state, and for a destroyed object also restores the zeroized payload snapshotted in the
@@ -281,6 +281,17 @@ leader region and leaves it on a follower.
   region runs an older release, are not protected. Like `written_at`, adding the column needs an operator `ALTER TABLE`
   on every node before the first region upgrades. A per-key rotation claim was rejected: it narrows the window but
   cannot close it during a partition.
+- **NEG-013**: Lifecycle events are scoped to a creation (#1956): each event carries the `objects.creation_id` of
+  the row it was written for (`object_state_events.creation_id`), and the derivation, the Destroyed payload, the
+  attribute merge and the startup backfill only read the events of the row's creation, or events without one. A
+  Revoke or Destroy of a creation that same-UID convergence discards therefore no longer reaches the kept row; the
+  copy keeps the state its own events derived (Compromised, Destroyed). Rejected: a `BEFORE INSERT` trigger filling
+  the column, which would also cover events written by an older release sharing the database, but adds a fifth
+  trigger to the fingerprint, guards, downgrade procedure and docs while mixed-version operation is already
+  unsupported; and copying the discarded creation's events to the copy, which writes more rows to a replicated table
+  at publication and gives the copy events whose `object_id` is not its UID. Events written by an older release
+  (NULL) still apply to every creation of their UID. Adding the column needs an operator `ALTER TABLE` on every node
+  before the first region upgrades.
 
 ## Alternatives Considered
 

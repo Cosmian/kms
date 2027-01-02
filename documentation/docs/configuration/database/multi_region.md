@@ -107,13 +107,14 @@ ALTER TABLE object_state_events ADD COLUMN IF NOT EXISTS attributes jsonb;
 
 The previous release keeps working with these columns. `mr_guard_state_event_triggers` fails on a node without any of them.
 
-**`objects.creation_id` column.** Release 5.32.0 adds the `creation_id` column to `objects` at startup (see [Database tables](tables.md#objects)), for the same reason as `written_at` above: before starting 5.32.0 in any region, run on every node:
+**`objects.creation_id` and `object_state_events.creation_id` columns.** Release 5.32.0 adds the `creation_id` column to `objects` and to `object_state_events` at startup (see [Database tables](tables.md#objects)), for the same reason as `written_at` above: before starting 5.32.0 in any region, run on every node:
 
 ```sql
 ALTER TABLE objects ADD COLUMN IF NOT EXISTS creation_id VARCHAR(36);
+ALTER TABLE object_state_events ADD COLUMN IF NOT EXISTS creation_id VARCHAR(36);
 ```
 
-The previous release keeps working with the column. `mr_guard_state_event_triggers` fails on a node without it.
+The previous release keeps working with the columns. `mr_guard_state_event_triggers` fails on a node without either.
 
 `kms_migration_lock` and `kms_cron_locks` exist on MySQL only. The full list and the purpose of each table is in
 [Database tables](tables.md).
@@ -432,12 +433,18 @@ one as well, so that the data encrypted with it stays decryptable (PostgreSQL wi
 2. Every minute, each KMS node publishes the staged rows of its region as new objects, and deletes each staged row in
    the transaction that writes its copy: the key material is then held by the copy only. The UID of the copy is the
    discarded creation identifier (a UUID), the key material, owner and domain are the discarded ones, and the copy is
-   Deactivated (it decrypts and verifies, it never encrypts or signs), has no Name, no rotation attributes and no
-   tags, and has a `ReplacementObjectLink` to the contested UID. Keyset lookups and the rotation scheduler never
+   Deactivated (it decrypts and verifies, it never encrypts or signs), or Compromised or Destroyed when the discarded
+   creation reached that state (item 4; a Destroyed copy has no key material), has no Name, no rotation attributes
+   and no tags, and has a `ReplacementObjectLink` to the contested UID. Keyset lookups and the rotation scheduler never
    select it. Access rights granted on the contested UID are not copied.
 3. The node logs a `[creation-conflict]` message at ERROR level that names the contested UID and the copy UID (no
    key material), and increments the OpenTelemetry counter `kms.region.creation_conflicts.total`. Alert on any
    increase.
+4. Lifecycle operations stay with the creation they were made on. Each lifecycle event records the creation of the
+   row it was written for (`object_state_events.creation_id`), and only the events of the kept creation apply to the
+   kept row. A Revoke or Destroy that the losing region made on its own creation while partitioned therefore leaves
+   the kept row's state and key material as they are, and the copy shows the state that creation reached
+   (Compromised, Destroyed).
 
 When it happens:
 
@@ -456,7 +463,8 @@ Limits: the protection needs every region on 5.32.0 or later. A row written befo
 database has not run 5.32.0 yet (NULL `creation_id`), is converged as before. An older release started on a database
 that 5.32.0 already wrote leaves its schema and triggers untouched (newer compatible writer): the staging continues,
 but only the nodes running 5.32.0 or later publish the copies; until then the staged rows keep the discarded key
-material on the node that staged them. The copy keeps the discarded row as it was when
+material on the node that staged them. A lifecycle event written by a release before 5.32.0 carries no creation and
+still applies to every creation of its UID. The copy keeps the discarded row as it was when
 replication overwrote it; a write made in the losing region after that is not in the copy. A node of the losing region
 can keep serving the discarded key material under the contested UID from its object cache after replication overwrote
 the row (the cache revalidates the state, not the key material, and an entry stays while it is used): data that region

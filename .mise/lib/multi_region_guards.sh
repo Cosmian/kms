@@ -23,7 +23,7 @@
 #   mr_self_test_config_guards             — prove the config-guard detectors fire correctly
 #   mr_guard_pg_container_ready            — wait until a pgEdge container accepts connections
 #   mr_guard_primary_keys                  — real PRIMARY KEYs / REPLICA IDENTITY on replicated tables
-#   mr_guard_state_event_triggers          — lifecycle event-log triggers installed ENABLE ALWAYS and replicated, objects.written_at, objects.domain, objects.creation_id and object_state_events.attributes present
+#   mr_guard_state_event_triggers          — lifecycle event-log triggers installed ENABLE ALWAYS and replicated, objects.written_at, objects.domain, objects.creation_id and object_state_events.attributes/creation_id present
 #   mr_guard_cluster_tables                — cluster_nodes and object_creation_conflicts not replicated, gcm_invocations counter uses delta-apply
 #   mr_guard_replication_set_complete      — every public table except the node-local ones is in a Spock replication set
 #   mr_guard_spock_wiring                  — Spock extension, node, and subscription present
@@ -605,7 +605,7 @@ mr_guard_state_event_triggers() {
   fi
   # Spock discards a replicated row carrying a column the node lacks (#1799).
   local spec tbl col ddl
-  for spec in "objects:written_at:TIMESTAMPTZ" "objects:domain:VARCHAR(255) NOT NULL DEFAULT ''" "objects:creation_id:VARCHAR(36)" "object_state_events:attributes:jsonb"; do
+  for spec in "objects:written_at:TIMESTAMPTZ" "objects:domain:VARCHAR(255) NOT NULL DEFAULT ''" "objects:creation_id:VARCHAR(36)" "object_state_events:attributes:jsonb" "object_state_events:creation_id:VARCHAR(36)"; do
     tbl="${spec%%:*}"
     spec="${spec#*:}"
     col="${spec%%:*}"
