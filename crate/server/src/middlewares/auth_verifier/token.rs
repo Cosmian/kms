@@ -33,7 +33,8 @@ use crate::{
     error::KmsError,
     middlewares::{
         AuthMethod, AuthenticatedUser, JwksManager, JwtTokenHeaders, UserId, extract_bearer_token,
-        is_not_forgeable_cross_origin, reject_reserved_service_identity, request_cookie,
+        is_not_forgeable_cross_origin, names_reserved_identity, reject_reserved_service_identity,
+        request_cookie, spire_token::SPIRE_ENTITY_PREFIX,
     },
     result::KResult,
 };
@@ -213,23 +214,25 @@ pub(crate) async fn verify_auth_verifier_jwt(
 /// same-named user of another realm (ownership, grants, OPA `is_owner`).
 ///
 /// # Errors
-/// When several realms are listed and `sub` contains `#`: it could spell a namespaced user.
+/// When `sub` contains `#` or starts with `spire:` (ASCII case-insensitive), whatever the
+/// realm list: it could spell a user of another realm, of a secondary JWT issuer
+/// (`id#<issuer>`) or a SPIRE entity (`spire:<entity>`).
 pub(crate) fn realm_user_id(
     sub: UserId,
     realm: Option<&str>,
     realms: &[String],
 ) -> KResult<UserId> {
+    if sub.contains('#') || names_spire_entity(&sub) {
+        return Err(KmsError::Unauthorized(format!(
+            "Auth Verifier: a subject must not contain `#` or start with `{SPIRE_ENTITY_PREFIX}`: \
+             it would name a user of another identity source"
+        )));
+    }
     let Some(first) = realms.first() else {
         return Ok(sub);
     };
     if realms.iter().all(|listed| listed == first) {
         return Ok(sub);
-    }
-    if sub.contains('#') {
-        return Err(KmsError::Unauthorized(
-            "Auth Verifier: a subject must not contain `#` when several realms are configured"
-                .to_owned(),
-        ));
     }
     Ok(match realm {
         Some(realm) if realm != first && realms.iter().any(|listed| listed == realm) => {
@@ -237,6 +240,38 @@ pub(crate) fn realm_user_id(
         }
         _ => sub,
     })
+}
+
+/// Why `name`, the user of an identity source other than the Auth Verifier and SPIRE (a JWT, a
+/// client certificate, the Web UI OIDC or JWT-SVID login), is refused, if it is: it spells a
+/// SPIRE entity (`spire:<entity>`) or the user of a secondary Auth Verifier realm
+/// (`<sub>#<realm>`, see [`realm_user_id`]), and would act as that user.
+pub(crate) fn foreign_identity_collision(name: &str, realms: &[String]) -> Option<&'static str> {
+    if names_spire_entity(name) {
+        Some("external identity collides with a SPIRE entity")
+    } else if names_secondary_realm_user(name, realms) {
+        Some("external identity collides with an Auth Verifier realm user")
+    } else {
+        None
+    }
+}
+
+/// Whether `name` starts with the SPIRE entity prefix, ignoring ASCII case as the database
+/// compares user names.
+fn names_spire_entity(name: &str) -> bool {
+    name.get(..SPIRE_ENTITY_PREFIX.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(SPIRE_ENTITY_PREFIX))
+}
+
+/// Whether `name` spells the KMS user of a secondary Auth Verifier realm: `<sub>#<realm>` for a
+/// listed realm other than the first, matched as the database compares user names.
+fn names_secondary_realm_user(name: &str, realms: &[String]) -> bool {
+    let (Some((_, tail)), Some(first)) = (name.rsplit_once('#'), realms.first()) else {
+        return false;
+    };
+    realms
+        .iter()
+        .any(|realm| realm != first && names_reserved_identity(tail, realm))
 }
 
 /// Test helper: [`verify_auth_verifier_jwt`] with at most one expected realm, returning `sub`.
@@ -448,10 +483,10 @@ pub(crate) mod tests {
             super::realm_user_id(UserId::from(sub), realm, &realms(list)).map(String::from)
         };
         // No list, a single realm (even repeated) or an unlisted realm: the bare `sub`.
-        assert_eq!(user("a#b", Some("x"), &[]).ok().as_deref(), Some("a#b"));
+        assert_eq!(user("alice", Some("x"), &[]).ok().as_deref(), Some("alice"));
         assert_eq!(
-            user("a#b", Some("kms"), &["kms"]).ok().as_deref(),
-            Some("a#b")
+            user("alice", Some("kms"), &["kms"]).ok().as_deref(),
+            Some("alice")
         );
         assert_eq!(
             user("alice", Some("kms"), &["kms", "kms"]).ok().as_deref(),
@@ -474,6 +509,62 @@ pub(crate) mod tests {
         assert!(matches!(
             user("alice#partner", Some("kms"), &two),
             Err(KmsError::Unauthorized(_))
+        ));
+    }
+
+    /// SEC-PM-03: whatever the realm list, a subject that spells a secondary JWT issuer user
+    /// (`id#<issuer>`), a secondary realm user or a SPIRE entity is refused.
+    #[test]
+    fn realm_user_id_refuses_other_identity_namespaces_whatever_the_realm_count() {
+        let realms = |list: &[&str]| list.iter().map(|r| (*r).to_owned()).collect::<Vec<_>>();
+        for list in [&[][..], &["kms"][..], &["kms", "partner"][..]] {
+            for sub in [
+                "alice#https://issuer.example",
+                "alice#partner",
+                "#",
+                "alice#",
+                "spire:payments",
+                "SPIRE:payments",
+                "Spire:",
+            ] {
+                let refused = super::realm_user_id(UserId::from(sub), Some("kms"), &realms(list));
+                assert!(
+                    matches!(&refused, Err(KmsError::Unauthorized(m)) if m.contains("another identity source")),
+                    "{sub:?} with realms {list:?}: {refused:?}"
+                );
+            }
+            // Near misses stay accepted: `spire` without the colon, a colon elsewhere.
+            for sub in ["spire", "spirealice", "alice:spire:", "xspire:a"] {
+                assert_eq!(
+                    super::realm_user_id(UserId::from(sub), Some("kms"), &realms(list))
+                        .ok()
+                        .map(String::from)
+                        .as_deref(),
+                    Some(sub),
+                    "{sub:?} with realms {list:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn names_secondary_realm_user_matches_listed_secondary_realms_only() {
+        let realms = |list: &[&str]| list.iter().map(|r| (*r).to_owned()).collect::<Vec<_>>();
+        let two = realms(&["kms", "partner"]);
+        assert!(super::names_secondary_realm_user("alice#partner", &two));
+        // the database compares user names ignoring ASCII case and trailing spaces
+        assert!(super::names_secondary_realm_user("alice#PARTNER", &two));
+        assert!(super::names_secondary_realm_user("alice#partner  ", &two));
+        assert!(super::names_secondary_realm_user("a#b#partner", &two));
+        // first realm, unlisted realm, no `#`, no or a single realm: not a realm user
+        assert!(!super::names_secondary_realm_user("alice#kms", &two));
+        assert!(!super::names_secondary_realm_user("alice#other", &two));
+        assert!(!super::names_secondary_realm_user("alice", &two));
+        assert!(!super::names_secondary_realm_user("alice#partner-x", &two));
+        assert!(!super::names_secondary_realm_user("alice#partner", &[]));
+        assert!(!super::names_secondary_realm_user(
+            "alice#partner",
+            &realms(&["partner"])
         ));
     }
 

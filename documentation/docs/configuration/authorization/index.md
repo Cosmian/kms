@@ -137,7 +137,7 @@ For every dispatchable KMIP operation (in Modes 2 and 3), the KMS sends:
 
 | Field | Source | Default |
 | ----- | ------ | ------- |
-| `user` | JWT verified `email` (`email#issuer` for the second and later JWT providers; `sub` for Authentication Verifier tokens and SPIFFE JWT-SVIDs) / TLS CN / `default_username` for API-token callers | — |
+| `user` | JWT verified `email` (`email#issuer` for the second and later JWT providers; `sub` for Authentication Verifier tokens of the first realm, `sub#realm` for the second and later `auth_verifier_realm` realms; `sub` for SPIFFE JWT-SVIDs) / TLS CN / `default_username` for API-token callers | — |
 | `user_domain` | JWT `as_rid` (legacy alias `as_domain`) of a trusted issuer (see below) | `""` |
 | `roles` | JWT `roles` (RFC 9068) of a trusted issuer (see below) | `[]` |
 | `operation` | KMIP operation name (snake_case) | — |

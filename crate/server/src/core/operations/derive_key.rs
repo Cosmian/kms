@@ -62,6 +62,7 @@ use crate::{
         opa::request_domain,
         operations::{
             disable_key::ensure_enabled,
+            export_get::check_extractable_and_sensitive,
             key_ops::crypto_op::ObjectLifecycleExt,
             mac::{compute_hmac, hmac_algorithm_to_hashing},
             work_budget::run_cpu_heavy,
@@ -292,23 +293,46 @@ async fn derive_key_symmetric(
             "DeriveKey: base object does not have DeriveKey usage mask".to_owned()
         ));
     }
-    // ENCRYPT returns the encryption of caller-chosen data under the base key: on top of Derive
-    // Key it needs what an Encrypt with that key needs, the Encrypt permission and usage.
-    if request.derivation_method == DerivationMethod::ENCRYPT {
-        if !user_has_permission(user, Some(&base_key_owm), &KmipOperation::Encrypt, kms).await? {
-            kms_bail!(KmsError::Unauthorized(format!(
-                "DeriveKey: ENCRYPT needs the Encrypt permission on {base_key_handle}"
-            )));
+    // Some methods return what another operation with the base key returns: ENCRYPT the
+    // encryption of caller-chosen data; on a MAC key (its MACs are generated or verified), HMAC
+    // its MAC of caller-chosen data, as does PBKDF2 with a single iteration (HMAC(K, salt ‖
+    // INT(1))), and HASH its digest, which is the HMAC key itself for a key longer than the hash
+    // block. On top of Derive Key they need that operation's permission; HASH also the export
+    // rules of a Get.
+    let mac_key = base_key_owm.has_usage_mask(CryptographicUsageMask::MACGenerate, false)
+        || base_key_owm.has_usage_mask(CryptographicUsageMask::MACVerify, false);
+    let equivalent = match request.derivation_method {
+        DerivationMethod::ENCRYPT => Some((KmipOperation::Encrypt, "Encrypt")),
+        DerivationMethod::HMAC if mac_key => Some((KmipOperation::MAC, "MAC")),
+        DerivationMethod::PBKDF2
+            if mac_key && request.derivation_parameters.iteration_count == Some(1) =>
+        {
+            Some((KmipOperation::MAC, "MAC"))
         }
-        if !base_key_owm
+        DerivationMethod::HASH if mac_key => Some((KmipOperation::Get, "Get")),
+        _ => None,
+    };
+    if let Some((operation, name)) = equivalent
+        && !user_has_permission(user, Some(&base_key_owm), &operation, kms).await?
+    {
+        kms_bail!(KmsError::Unauthorized(format!(
+            "DeriveKey: {:?} needs the {name} permission on {base_key_handle}",
+            request.derivation_method
+        )));
+    }
+    if request.derivation_method == DerivationMethod::HASH && mac_key {
+        check_extractable_and_sensitive(&base_key_owm, &None, false)?;
+    }
+    // ENCRYPT also needs what an Encrypt with the key needs: the Encrypt usage.
+    if request.derivation_method == DerivationMethod::ENCRYPT
+        && !base_key_owm
             .attributes()
             .is_usage_authorized_for(CryptographicUsageMask::Encrypt)?
-        {
-            kms_bail!(KmsError::Kmip21Error(
-                ErrorReason::Incompatible_Cryptographic_Usage_Mask,
-                "DeriveKey: ENCRYPT needs a base object with the Encrypt usage mask".to_owned()
-            ));
-        }
+    {
+        kms_bail!(KmsError::Kmip21Error(
+            ErrorReason::Incompatible_Cryptographic_Usage_Mask,
+            "DeriveKey: ENCRYPT needs a base object with the Encrypt usage mask".to_owned()
+        ));
     }
 
     // Extract the key material from the base object (supports both SymmetricKey and SecretData)

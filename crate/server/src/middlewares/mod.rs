@@ -20,8 +20,8 @@ mod auth_verifier;
 pub(crate) use auth_verifier::test_helpers as auth_verifier_test_helpers;
 pub(crate) use auth_verifier::{
     AUTH_VERIFIER_SESSION_COOKIE, AuthVerifier, AuthVerifierValidator,
-    authenticate_auth_verifier_session_cookie, hardened_client_builder, read_body_capped,
-    realm_user_id, require_https_or_loopback, verify_auth_verifier_jwt,
+    authenticate_auth_verifier_session_cookie, foreign_identity_collision, hardened_client_builder,
+    read_body_capped, realm_user_id, require_https_or_loopback, verify_auth_verifier_jwt,
 };
 
 mod ensure_auth;

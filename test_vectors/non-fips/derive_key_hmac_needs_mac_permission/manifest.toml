@@ -1,0 +1,55 @@
+name = "DeriveKey HMAC on a MAC key needs the MAC permission"
+description = "Negative then positive: on a key with DeriveKey and MACGenerate usage, DeriveKey HMAC returns HMAC(K, chosen data), the MAC operation's output, so a user granted only DeriveKey is refused and succeeds once granted MAC (SEC-PM-02)"
+server_config = "test_configs/server/auth/cert.toml"
+non_fips = true
+
+[identities.owner]
+client_cert = "test_data/certificates/client_server/owner/owner.client.acme.com.crt"
+client_key = "test_data/certificates/client_server/owner/owner.client.acme.com.key"
+
+[identities.user]
+client_cert = "test_data/certificates/client_server/user/user.client.acme.com.crt"
+client_key = "test_data/certificates/client_server/user/user.client.acme.com.key"
+
+[[steps]]
+operation = "Create"
+request = "step1_create_hmac_key.json"
+assert_success = true
+
+[steps.capture]
+key_id = "UniqueIdentifier"
+
+[[steps]]
+operation = "GrantAccess"
+request = "step2_grant_derive_key.json"
+assert_success = true
+
+# A DeriveKey grant alone no longer yields the MAC of chosen data
+[[steps]]
+operation = "DeriveKey"
+request = "step3_user_derive_hmac.json"
+identity = "user"
+assert_success = false
+assert_error_reason = "Permission_Denied"
+assert_error_contains = "HMAC needs the MAC permission"
+
+[[steps]]
+operation = "GrantAccess"
+request = "step4_grant_mac.json"
+assert_success = true
+
+[[steps]]
+operation = "DeriveKey"
+request = "step3_user_derive_hmac.json"
+identity = "user"
+assert_success = true
+
+[[steps]]
+operation = "Revoke"
+request = "step6_owner_revoke.json"
+assert_success = true
+
+[[steps]]
+operation = "Destroy"
+request = "step7_owner_destroy.json"
+assert_success = true

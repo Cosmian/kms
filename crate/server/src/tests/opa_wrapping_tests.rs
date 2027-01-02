@@ -1,7 +1,10 @@
-//! With OPA active, wrapping and unwrapping with a database key is an `Encrypt` / `Decrypt` with
-//! that key, decided by the OPA policy: ownership, grants and the default user do not bypass it.
+//! Wrapping and unwrapping with a database key is an `Encrypt` / `Decrypt` with that key: with
+//! OPA active the policy decides, and ownership, grants and the default user do not bypass it;
+//! without OPA ownership or a grant decides, and the default user has no exemption either.
 
+use cosmian_kms_access::access::Access;
 use cosmian_kms_server_database::reexport::cosmian_kmip::kmip_2_1::{
+    KmipOperation,
     extra::tagging::{EMPTY_TAGS, VENDOR_ID_COSMIAN},
     kmip_data_structures::KeyWrappingSpecification,
     kmip_objects::Object,
@@ -16,7 +19,7 @@ use crate::{
     config::ClapConfig,
     core::{
         KMS,
-        wrapping::{authorize_unwrap_with, wrap_object},
+        wrapping::{authorize_unwrap_with, unwrap_object, wrap_object},
     },
     error::KmsError,
     middlewares::UserId,
@@ -62,6 +65,18 @@ async fn stored_object(kms: &KMS, uid: &str) -> KResult<Object> {
 
 /// Wrap the stored object `target` with `wrapping_key`, as `user`.
 async fn wrap_with(kms: &KMS, user: &UserId, target: &str, wrapping_key: &str) -> KResult<()> {
+    wrapped_with(kms, user, target, wrapping_key)
+        .await
+        .map(drop)
+}
+
+/// The stored object `target` wrapped with `wrapping_key` by `user`: what a wrapped Export gives.
+async fn wrapped_with(
+    kms: &KMS,
+    user: &UserId,
+    target: &str,
+    wrapping_key: &str,
+) -> KResult<Object> {
     let mut object = stored_object(kms, target).await?;
     let specification = KeyWrappingSpecification {
         wrapping_method: WrappingMethod::Encrypt,
@@ -72,7 +87,8 @@ async fn wrap_with(kms: &KMS, user: &UserId, target: &str, wrapping_key: &str) -
         encoding_option: Some(EncodingOption::NoEncoding),
         ..KeyWrappingSpecification::default()
     };
-    wrap_object(&mut object, &specification, kms, user).await
+    wrap_object(&mut object, &specification, kms, user).await?;
+    Ok(object)
 }
 
 fn assert_refused(result: &KResult<()>, what: &str) {
@@ -130,6 +146,75 @@ async fn server_kek_stays_exempt_for_stored_objects() -> KResult<()> {
     );
     assert_refused(
         &authorize_unwrap_with(&kms, &owner, &kek_id).await,
+        "caller data",
+    );
+    Ok(())
+}
+
+/// SEC-PM-01: without OPA, the default user (no-auth mode, every API-token caller) unwrapped
+/// with any user's key, so an Import with unwrap recovered key material wrapped under a key it
+/// may neither decrypt with nor get. It now needs the `Decrypt` (or `Get`) grant like any user.
+#[tokio::test]
+async fn default_user_needs_a_grant_to_unwrap_with_another_users_key() -> KResult<()> {
+    let kms = test_kms_with_config(https_clap_config()).await?;
+    let owner = UserId::from("sec_pm_01_owner@example.com");
+    let default_user = UserId::from(kms.params.default_username.as_str());
+    let kek = create_aes_key(&kms, &owner).await?;
+    let target = create_aes_key(&kms, &owner).await?;
+    let wrapped = wrapped_with(&kms, &owner, &target, &kek).await?;
+
+    assert_refused(
+        &authorize_unwrap_with(&kms, &default_user, &kek).await,
+        "authorize",
+    );
+    let mut object = wrapped.clone();
+    assert_refused(
+        &unwrap_object(&mut object, &kms, &default_user).await,
+        "unwrap",
+    );
+    assert!(object.is_wrapped(), "nothing unwrapped on refusal");
+
+    // the owner, and the default user once granted Decrypt, unwrap it
+    let mut object = wrapped.clone();
+    unwrap_object(&mut object, &kms, &owner).await?;
+    assert!(!object.is_wrapped());
+    let grant = |operation| Access {
+        unique_identifier: Some(UniqueIdentifier::TextString(kek.clone())),
+        user_id: default_user.to_string(),
+        operation_types: vec![operation],
+    };
+    // an unrelated grant is not enough
+    kms.grant_access(&grant(KmipOperation::Encrypt), &owner)
+        .await?;
+    let mut object = wrapped.clone();
+    assert_refused(
+        &unwrap_object(&mut object, &kms, &default_user).await,
+        "Encrypt grant",
+    );
+    kms.grant_access(&grant(KmipOperation::Decrypt), &owner)
+        .await?;
+    let mut object = wrapped;
+    unwrap_object(&mut object, &kms, &default_user).await?;
+    assert!(!object.is_wrapped());
+    Ok(())
+}
+
+/// Without OPA the server KEK stays usable by the default user for the objects it wrapped at
+/// rest (the startup re-binding and KEK migration run as the default user), not for caller data.
+#[tokio::test]
+async fn server_kek_stays_exempt_for_the_default_user_without_opa() -> KResult<()> {
+    let owner = UserId::from("sec_pm_01_kek_owner@example.com");
+    let (kms, kek_id) = test_kms_with_kek(owner.as_str(), https_clap_config).await?;
+    let default_user = UserId::from(kms.params.default_username.as_str());
+    let stored = create_aes_key(&kms, &owner).await?;
+    assert_eq!(
+        unwrapped_key_bytes(&kms, &stored, &default_user)
+            .await?
+            .len(),
+        32
+    );
+    assert_refused(
+        &authorize_unwrap_with(&kms, &default_user, &kek_id).await,
         "caller data",
     );
     Ok(())

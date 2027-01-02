@@ -16,12 +16,41 @@ use actix_web::{
 use cosmian_logger::{debug, error, warn};
 
 use crate::{
+    config::AuthVerifierConfig,
     core::{
         KMS,
         opa::{OPA_USER_CONTEXT, OpaUserContext},
     },
-    middlewares::{AuthMethod, AuthenticatedUser, UserId, names_reserved_identity},
+    middlewares::{
+        AuthMethod, AuthenticatedUser, UserId, foreign_identity_collision, names_reserved_identity,
+    },
 };
+
+/// Why the already authenticated `user` is refused, if it is: an identity from outside the KMS
+/// that spells `default_username`, or a JWT / client-certificate name that spells a SPIRE entity
+/// or the user of a secondary Auth Verifier realm, which it would act as.
+fn colliding_identity(kms_server: &KMS, user: &AuthenticatedUser) -> Option<&'static str> {
+    if !matches!(
+        user.auth_method,
+        AuthMethod::DefaultUser | AuthMethod::ApiToken
+    ) && names_reserved_identity(user.username.as_str(), &kms_server.params.default_username)
+    {
+        return Some("external identity collides with the KMS default_username");
+    }
+    let realms = kms_server
+        .params
+        .auth_verifier_config
+        .as_ref()
+        .map_or(&[][..], AuthVerifierConfig::realms);
+    if matches!(
+        user.auth_method,
+        AuthMethod::OidcJwt | AuthMethod::JwtSvid | AuthMethod::JwtSubject | AuthMethod::Mtls
+    ) {
+        foreign_identity_collision(user.username.as_str(), realms)
+    } else {
+        None
+    }
+}
 
 /// OPA context (roles and domain) of the request's authenticated user. Empty when the server
 /// forces `default_username`, since the request is then not acting as that user.
@@ -40,7 +69,8 @@ fn opa_user_context(kms_server: &KMS, req: &ServiceRequest) -> OpaUserContext {
 /// Creates the authentication fallback middleware.
 ///
 /// Ensures that every request reaching this middleware carries an [`AuthenticatedUser`]:
-/// - Rejects external identities colliding with `default_username`; otherwise passes them through.
+/// - Rejects external identities colliding with `default_username` or with a secondary Auth
+///   Verifier realm user; otherwise passes them through.
 /// - Returns 401 Unauthorized if authentication is required but was not provided.
 /// - Injects the server's `default_username` if no authentication is configured at all.
 ///
@@ -60,25 +90,14 @@ where
         async move {
             // Already authenticated by an earlier middleware — pass through.
             if req.extensions().contains::<AuthenticatedUser>() {
-                let collides = req
+                let collision = req
                     .extensions()
                     .get::<AuthenticatedUser>()
-                    .is_some_and(|user| {
-                        !matches!(
-                            user.auth_method,
-                            AuthMethod::DefaultUser | AuthMethod::ApiToken
-                        ) && names_reserved_identity(
-                            user.username.as_str(),
-                            &kms_server.params.default_username,
-                        )
-                    });
-                if collides {
-                    warn!("External identity collides with the KMS default_username");
+                    .and_then(|user| colliding_identity(&kms_server, user));
+                if let Some(reason) = collision {
+                    warn!("{reason}");
                     return Ok(req
-                        .into_response(
-                            HttpResponse::Unauthorized()
-                                .body("external identity collides with the KMS default_username"),
-                        )
+                        .into_response(HttpResponse::Unauthorized().body(reason))
                         .map_into_boxed_body());
                 }
                 debug!("Request already authenticated, skipping Ensure Auth middleware");
@@ -237,6 +256,64 @@ mod tests {
     async fn external_identity_distinct_from_default_username_is_accepted() {
         let (status, body) = call_as(&admin_kms().await, "alice", AuthMethod::OidcJwt).await;
         assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    /// SEC-PM-03: with the Auth Verifier realms `kms` and `partner`, the user `alice` of
+    /// `partner` is `alice#partner`; a JWT or client-certificate name spelling it, or a SPIRE
+    /// entity (`spire:<entity>`), is refused; the Auth Verifier and SPIRE users themselves and
+    /// other names are not.
+    #[actix_web::test]
+    async fn external_identity_spelling_a_secondary_realm_user_is_rejected() {
+        let mut config = https_clap_config();
+        config.auth_verifier.auth_verifier_url = Some("https://auth.example.com".to_owned());
+        config.auth_verifier.auth_verifier_realm =
+            Some(vec!["kms".to_owned(), "partner".to_owned()]);
+        let kms = test_kms_with_config(config).await.unwrap();
+        for auth_method in [
+            AuthMethod::Mtls,
+            AuthMethod::OidcJwt,
+            AuthMethod::JwtSvid,
+            AuthMethod::JwtSubject,
+        ] {
+            for username in ["alice#partner", "alice#Partner", "alice#partner "] {
+                let (status, body) = call_as(&kms, username, auth_method).await;
+                assert_eq!(
+                    status,
+                    StatusCode::UNAUTHORIZED,
+                    "{auth_method:?} {username:?}: {body}"
+                );
+                assert!(
+                    body.contains("collides with an Auth Verifier realm user"),
+                    "{auth_method:?} {username:?}: {body}"
+                );
+            }
+            for username in ["spire:payments", "SPIRE:payments", "Spire:"] {
+                let (status, body) = call_as(&kms, username, auth_method).await;
+                assert_eq!(
+                    status,
+                    StatusCode::UNAUTHORIZED,
+                    "{auth_method:?} {username:?}: {body}"
+                );
+                assert!(
+                    body.contains("collides with a SPIRE entity"),
+                    "{auth_method:?} {username:?}: {body}"
+                );
+            }
+            for username in ["alice#kms", "alice#other", "alice", "spire", "x-spire:a"] {
+                let (status, body) = call_as(&kms, username, auth_method).await;
+                assert_eq!(
+                    status,
+                    StatusCode::OK,
+                    "{auth_method:?} {username:?}: {body}"
+                );
+            }
+        }
+        for auth_method in [AuthMethod::AuthVerifierJwt, AuthMethod::AuthVerifierSession] {
+            let (status, body) = call_as(&kms, "alice#partner", auth_method).await;
+            assert_eq!(status, StatusCode::OK, "{auth_method:?}: {body}");
+        }
+        let (status, body) = call_as(&kms, "spire:payments", AuthMethod::SpireToken).await;
+        assert_eq!(status, StatusCode::OK, "SPIRE user: {body}");
     }
 
     /// `roles|domain` seen through `get_opa_user_context()` by a handler behind

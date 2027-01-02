@@ -9,8 +9,8 @@ pub(crate) use session::AuthVerifierValidator;
 #[cfg(test)]
 pub(crate) use token::tests as test_helpers;
 pub(crate) use token::{
-    AUTH_VERIFIER_SESSION_COOKIE, authenticate_auth_verifier_session_cookie, realm_user_id,
-    verify_auth_verifier_jwt,
+    AUTH_VERIFIER_SESSION_COOKIE, authenticate_auth_verifier_session_cookie,
+    foreign_identity_collision, realm_user_id, verify_auth_verifier_jwt,
 };
 use url::{Host, Url};
 
