@@ -1,0 +1,76 @@
+{
+    "footer": {
+        "version": "Versión del servidor KMS: {{version}}",
+        "apiDocumentation": "Documentación de la API",
+        "hsmSummary_one": "HSM: {{instances}} ({{count}} ranura)",
+        "hsmSummary_other": "HSM: {{instances}} ({{count}} ranuras)"
+    },
+    "header": {
+        "hsmSlot": "ranura",
+        "shortTitle": "KMS",
+        "homeLink": "{{name}} — ir a Localizar",
+        "preferences": "Preferencias",
+        "theme": "Tema",
+        "themeLight": "Claro",
+        "themeDark": "Oscuro",
+        "language": "Idioma",
+        "help": "Ayuda",
+        "documentation": "Documentación",
+        "userMenu": "Menú de usuario",
+        "authNone": "Sin autenticación",
+        "moreActions": "Más acciones",
+        "switchToLight": "Cambiar a modo claro",
+        "switchToDark": "Cambiar a modo oscuro"
+    },
+    "main": {
+        "devUnrestricted": "Modo DEV sin restricciones activo",
+        "devUiConfigUnavailable": "Ajustes de funcionalidades del servidor (/ui/config) no disponibles: se muestra el menú predeterminado. Es posible que el servidor sea anterior a esta interfaz.",
+        "downloadCli": "Descargar CLI",
+        "logout": "Cerrar sesión",
+        "authDisabledTitle": "La autenticación está deshabilitada en este servidor KMS",
+        "authDisabledDescription": "Este servidor KMS se inició sin ningún método de autenticación configurado.",
+        "wasmUnavailableTitle": "WebAssembly no está disponible. Puede estar bloqueado por una extensión, deshabilitado manualmente o restringido por una directiva de seguridad.",
+        "wasmUnavailableDescription": "Habilite WASM en su navegador y actualice esta página para utilizar la interfaz del KMS. En Firefox puede habilitarlo estableciendo <code>javascript.options.wasm</code> = true en <code>about:config</code>.",
+        "health": "Estado: {{status}}",
+        "healthWithLatency": "Estado: {{status}} ({{latency}} ms)",
+        "unavailable": "No disponible"
+    },
+    "notFound": {
+        "title": "404 - Página no encontrada",
+        "message": "La página que busca no existe.",
+        "goHome": "Volver al inicio"
+    },
+    "login": {
+        "signUp": "Regístrese gratis y explore la delegación de permisos entre múltiples usuarios",
+        "certFailed": "Falló la verificación de identidad por certificado",
+        "authFailed": "Falló la autenticación",
+        "totpPlaceholder": "Código de un solo uso (TOTP)",
+        "usernamePlaceholder": "Nombre de usuario",
+        "passwordPlaceholder": "Contraseña",
+        "verifyCode": "VERIFICAR CÓDIGO",
+        "login": "INICIAR SESIÓN",
+        "oidc": "OIDC",
+        "certificate": "Certificado de cliente",
+        "authVerifier": "Usuario y contraseña",
+        "saml": "Inicio de sesión único (SSO)",
+        "spiffe": "SPIFFE JWT-SVID",
+        "spiffeGatewayNotice": "Este servidor autentica las sesiones del navegador mediante JWT-SVID de SPIFFE. La sesión la establece la pasarela de entrada situada delante del KMS; abra la interfaz web a través de dicha pasarela.",
+        "accessKms": "ACCEDER AL KMS",
+        "realmPlaceholder": "Seleccionar dominio (realm)",
+        "noBrowserAuth": "Autenticación obligatoria",
+        "noBrowserAuthDescription": "Este servidor KMS requiere un token de API o un certificado de cliente configurado fuera del navegador. Consulte la documentación del servidor.",
+        "certErrorDescription": "No se proporcionó ningún certificado de cliente o el certificado no es válido. Si el problema persiste, cierre todas las ventanas del navegador y vuelva a abrirlo con el certificado de cliente correcto cargado previamente."
+    },
+    "quickJump": {
+        "triggerLabel": "Acceso rápido a cualquier página o herramienta…",
+        "dialogTitle": "Acceso rápido",
+        "inputLabel": "Buscar páginas y herramientas",
+        "inputPlaceholder": "Escriba una acción o herramienta, por ejemplo cifrar, rekey o csr",
+        "resultsLabel": "Páginas y herramientas coincidentes",
+        "resultsCount_one": "{{count}} resultado",
+        "resultsCount_other": "{{count}} resultados",
+        "noResults": "No hay páginas ni herramientas coincidentes.",
+        "truncated": "Mostrando los primeros {{count}} resultados. Refine la búsqueda para ver más.",
+        "hint": "↑ ↓ para navegar · Intro para abrir · Esc para cerrar"
+    }
+}

@@ -106,6 +106,12 @@ export const LOCALE_REGISTRY = {
         matches: (lng) => matchesPrimarySubtag(lng, "de"),
         load: () => import("./locales/de/bundle").then((m) => m.localeBundle),
     },
+    es: {
+        label: "🇪🇸 Español",
+        eager: false,
+        matches: (lng) => matchesPrimarySubtag(lng, "es"),
+        load: () => import("./locales/es/bundle").then((m) => m.localeBundle),
+    },
 } as const satisfies Record<string, LocaleDefinition>;
 
 export const SUPPORTED_LOCALES = Object.keys(LOCALE_REGISTRY) as SupportedLocale[];
