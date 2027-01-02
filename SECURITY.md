@@ -5,6 +5,9 @@
   - [Severity Rating](#severity-rating)
   - [Known Vulnerabilities](#known-vulnerabilities)
     - [2026](#2026)
+      - [COSMIAN-2026-097 — The default user and API-token callers could unwrap with any user's key](#cosmian-2026-097--the-default-user-and-api-token-callers-could-unwrap-with-any-users-key)
+      - [COSMIAN-2026-096 — DeriveKey HMAC, single-iteration PBKDF2 and HASH gave a MAC oracle to users granted only DeriveKey](#cosmian-2026-096--derivekey-hmac-single-iteration-pbkdf2-and-hash-gave-a-mac-oracle-to-users-granted-only-derivekey)
+      - [COSMIAN-2026-095 — Auth Verifier subjects could spell secondary JWT issuer, realm or SPIRE users](#cosmian-2026-095--auth-verifier-subjects-could-spell-secondary-jwt-issuer-realm-or-spire-users)
       - [COSMIAN-2026-094 — A failed signature or certificate verification left errors on the OpenSSL error queue](#cosmian-2026-094--a-failed-signature-or-certificate-verification-left-errors-on-the-openssl-error-queue)
       - [COSMIAN-2026-093 — JOSE `MLDSA44` keys were Ed25519 keys and `alg` was not bound to the signing key](#cosmian-2026-093--jose-mldsa44-keys-were-ed25519-keys-and-alg-was-not-bound-to-the-signing-key)
       - [COSMIAN-2026-092 — `ckms` wrote outputs in place: symbolic links followed, partial plaintext left by a failed decryption](#cosmian-2026-092--ckms-wrote-outputs-in-place-symbolic-links-followed-partial-plaintext-left-by-a-failed-decryption)
@@ -153,6 +156,57 @@ We take the security of Cosmian KMS seriously. If you discover a security vulner
 ## Known Vulnerabilities
 
 ### 2026
+
+#### COSMIAN-2026-097 — The default user and API-token callers could unwrap with any user's key
+
+| Field      | Value |
+| ---------- | ----- |
+| Severity   | High |
+| Published  | Pending |
+| Affected   | from 5.11.2 before 5.32.0 |
+| Fixed in   | 5.32.0 |
+| Found by   | Post-merge review of #1965, January 2027 |
+| References | [Branch changelog](CHANGELOG/fix_sec-pm-authz-gaps.md) |
+
+**Summary:** The check that a caller may unwrap with a database key (a `Decrypt` with that key: owner, `Decrypt` or `Get` grant) exempted `default_username`, the user of the non-authenticated mode and of every API-token caller, whether OPA was active or not. Import with the `NotWrapped` key wrap type, and the other paths that open caller-supplied wrapped objects, therefore unwrapped with any user's key for that caller, although it was refused `Decrypt` and `Get` on that key.
+
+**Impact:** On a server with several users (client certificates, OIDC or Auth Verifier) and an API token, any holder of the API token who obtained an object wrapped under another user's key (for example a wrapped Export shared with a third party) recovered its plaintext key material (CWE-863). Servers in the non-authenticated mode, where every request is the default user, were not affected.
+
+**Mitigation:** Upgrade to 5.32.0: the default user needs the same `Decrypt` or `Get` grant as any other user (the OPA policy decides when OPA is active); the server `key_encryption_key` stays usable for the objects it wrapped at rest. Until then, do not configure an API token on a server shared by several users. **Upgrade action:** an API-token client that unwraps with another user's key needs a `Decrypt` grant on that key.
+
+#### COSMIAN-2026-096 — DeriveKey HMAC, single-iteration PBKDF2 and HASH gave a MAC oracle to users granted only DeriveKey
+
+| Field      | Value |
+| ---------- | ----- |
+| Severity   | Moderate |
+| Published  | Pending |
+| Affected   | from 5.10.0 before 5.32.0 |
+| Fixed in   | 5.32.0 |
+| Found by   | Post-merge review of #1965, January 2027 |
+| References | [Branch changelog](CHANGELOG/fix_sec-pm-authz-gaps.md) |
+
+**Summary:** DeriveKey with the `HMAC` derivation method returns HMAC(K, Derivation Data), `PBKDF2` with a single iteration returns HMAC(K, Salt ‖ INT(1)), and `HASH` returns the digest of K. On a key that also has the `MACGenerate` usage, the first two are what the MAC operation computes for chosen data (and, with `MACVerify`, tags its verification accepts), and the third is the HMAC key itself when K is longer than the hash block. They only required the DeriveKey permission, also under OPA (the policy was asked for `derivekey` only), and `HASH` ignored the `Sensitive` and `Extractable` attributes.
+
+**Impact:** A user granted only DeriveKey on a MAC key could forge its MACs on chosen data, and for a long HMAC key recover the effective key, even of a non-extractable key (CWE-863). `HMAC` and `HASH` exist in non-FIPS builds from 5.30.0. Single-iteration `PBKDF2` was accepted by every build from 5.10.0, and by non-FIPS builds only from 5.30.0 (FIPS builds require at least 1,000 iterations). SP 800-108 derivations, whose PRF input is framed by a counter and the output length, are unchanged.
+
+**Mitigation:** Upgrade to 5.32.0: on a base key with the `MACGenerate` or `MACVerify` usage, `HMAC` and single-iteration `PBKDF2` also need the MAC permission, and `HASH` needs the Get permission and follows the export rules of a Get (asked of OPA when it is active). Keys whose usage allows no MAC (none of `MACGenerate`, `MACVerify`, `Unrestricted`) are unchanged. Until then, do not grant DeriveKey on keys that carry the DeriveKey usage with `MACGenerate`, `MACVerify` or `Unrestricted`.
+
+#### COSMIAN-2026-095 — Auth Verifier subjects could spell secondary JWT issuer, realm or SPIRE users
+
+| Field      | Value |
+| ---------- | ----- |
+| Severity   | Moderate |
+| Published  | Pending |
+| Affected   | from 5.26.0 before 5.32.0 |
+| Fixed in   | 5.32.0 |
+| Found by   | Post-merge review of #1965, January 2027 |
+| References | [Branch changelog](CHANGELOG/fix_sec-pm-authz-gaps.md) |
+
+**Summary:** The KMS names the users of secondary JWT issuers `<id>#<issuer>`, those of the second and later Auth Verifier realms `<sub>#<realm>`, and SPIRE entities `spire:<entity>`. An Auth Verifier subject was used verbatim when fewer than two realms were listed, for users of the first realm and for the SAML realm, so it could contain `#` or start with `spire:`. A JWT subject or e-mail (bearer token or Web UI login) or a client-certificate name could also start with `spire:` or end with `#<realm>`.
+
+**Impact:** The administrator of an Auth Verifier realm could create a user that acts as a secondary-issuer, secondary-realm or SPIRE user of the KMS, with its ownership and grants; the administrator of the primary identity provider or the client certificate authority could likewise act as a SPIRE or secondary-realm user (CWE-706).
+
+**Mitigation:** Upgrade to 5.32.0: an Auth Verifier subject that contains `#` or starts with `spire:` (any case) is refused whatever the realm list, and a JWT, Web UI OIDC or JWT-SVID login, or client-certificate identity that starts with `spire:` or ends with `#<realm>` for a listed secondary realm is refused. A primary-provider or client-certificate identity that ends with `#<issuer>` of a secondary JWT provider is not covered: only configure primary providers and client certificate authorities whose user names you control. **Upgrade action:** Auth Verifier users whose subject contains `#` or starts with `spire:` must be renamed.
 
 #### COSMIAN-2026-094 — A failed signature or certificate verification left errors on the OpenSSL error queue
 
@@ -2183,6 +2237,9 @@ This is a separate code path from COSMIAN-2026-009 (Google CSE `original_kacls_u
 
 | ID                  | Severity | Affected                                                                | Fixed in | Title                                                                                               |
 | ------------------- | -------- | ----------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------- |
+| COSMIAN-2026-097    | High | from 5.11.2 before 5.32.0 | 5.32.0 | The default user and API-token callers could unwrap with any user's key |
+| COSMIAN-2026-096    | Moderate | from 5.10.0 before 5.32.0 | 5.32.0 | DeriveKey HMAC, single-iteration PBKDF2 and HASH gave a MAC oracle to users granted only DeriveKey |
+| COSMIAN-2026-095    | Moderate | from 5.26.0 before 5.32.0 | 5.32.0 | Auth Verifier subjects could spell secondary JWT issuer, realm or SPIRE users |
 | COSMIAN-2026-094    | Low | from 4.17.0 before 5.32.0 | 5.32.0 | A failed signature or certificate verification left errors on the OpenSSL error queue |
 | COSMIAN-2026-093    | Low | from 5.23.0 before 5.32.0 | 5.32.0 | JOSE `MLDSA44` keys were Ed25519 keys and `alg` was not bound to the signing key |
 | COSMIAN-2026-092    | Low | before 5.32.0 | 5.32.0 | `ckms` wrote outputs in place: symbolic links followed, partial plaintext left by a failed decryption |

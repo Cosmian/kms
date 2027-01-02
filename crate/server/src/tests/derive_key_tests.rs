@@ -2930,7 +2930,8 @@ const ENCRYPT_BASE: CryptographicUsageMask =
     CryptographicUsageMask::DeriveKey.union(CryptographicUsageMask::Encrypt);
 
 /// `ENCRYPT` returns the encryption of caller-chosen data under the base key, so it needs the
-/// Encrypt permission and the Encrypt usage on top of Derive Key; the other methods do not.
+/// Encrypt permission and the Encrypt usage on top of Derive Key; the other methods do not on a
+/// base key without `MACGenerate` usage (see the HMAC/HASH test below).
 #[cfg(feature = "non-fips")]
 #[tokio::test]
 async fn test_derive_key_encrypt_needs_encrypt_permission_and_usage() -> KResult<()> {
@@ -3006,6 +3007,167 @@ async fn test_derive_key_encrypt_needs_encrypt_permission_and_usage() -> KResult
             ErrorReason::Incompatible_Cryptographic_Usage_Mask,
         );
     }
+    Ok(())
+}
+
+/// SEC-PM-02: on a key the MAC operation accepts (`MACGenerate` usage), `HMAC` returns the MAC
+/// of caller-chosen data and `HASH` the digest of the key (the HMAC key itself for a long key),
+/// so they need the MAC and Get permissions on top of Derive Key. Without `MACGenerate`, a Derive
+/// Key grant keeps sufficing.
+#[cfg(feature = "non-fips")]
+#[tokio::test]
+async fn test_derive_key_hmac_hash_on_a_mac_key_need_mac_and_get_permissions() -> KResult<()> {
+    fn refused<T: std::fmt::Debug>(result: KResult<T>, expected: &str) -> KResult<()> {
+        match result {
+            Err(KmsError::Unauthorized(message)) if message.contains(expected) => Ok(()),
+            other => Err(KmsError::Default(format!(
+                "expected Unauthorized `{expected}`, got {other:?}"
+            ))),
+        }
+    }
+    let kms = test_kms().await?;
+    let owner = UserId::from("hmac_authz_owner");
+    let grantee = UserId::from("hmac_authz_grantee");
+    let hmac = |base: &UniqueIdentifier| {
+        derive_aes(
+            base,
+            DerivationMethod::HMAC,
+            data_parameters(b"chosen"),
+            128,
+        )
+    };
+    let hash = |base: &UniqueIdentifier| {
+        derive_aes(
+            base,
+            DerivationMethod::HASH,
+            DerivationParameters {
+                cryptographic_parameters: Some(CryptographicParameters {
+                    hashing_algorithm: Some(HashingAlgorithm::SHA256),
+                    ..CryptographicParameters::default()
+                }),
+                ..DerivationParameters::default()
+            },
+            128,
+        )
+    };
+    let grant = |base: &UniqueIdentifier, operation: KmipOperation| Access {
+        unique_identifier: Some(base.clone()),
+        user_id: grantee.to_string(),
+        operation_types: vec![operation],
+    };
+    let import = |usage| {
+        import_derivation_base_with_usage(
+            &kms,
+            &owner,
+            &[0x6b; 32],
+            CryptographicAlgorithm::HMACSHA256,
+            usage,
+        )
+    };
+
+    let mac_key =
+        import(CryptographicUsageMask::DeriveKey | CryptographicUsageMask::MACGenerate).await?;
+    let by_owner = derived_bytes(&kms, &owner, hmac(&mac_key)).await?;
+    derived_bytes(&kms, &owner, hash(&mac_key)).await?;
+    kms.grant_access(&grant(&mac_key, KmipOperation::DeriveKey), &owner)
+        .await?;
+    // Regression: a Derive Key grant alone gave HMAC(K, chosen data) and the digest of K.
+    refused(
+        kms.derive_key(hmac(&mac_key), &grantee).await,
+        "HMAC needs the MAC permission",
+    )?;
+    refused(
+        kms.derive_key(hash(&mac_key), &grantee).await,
+        "HASH needs the Get permission",
+    )?;
+    // A single PBKDF2 iteration is HMAC(K, salt ‖ INT(1)); two iterations are not a MAC.
+    let pbkdf2 = |base: &UniqueIdentifier, iterations| {
+        derive_aes(
+            base,
+            DerivationMethod::PBKDF2,
+            DerivationParameters {
+                salt: Some(b"chosen message".to_vec().into()),
+                iteration_count: Some(iterations),
+                ..DerivationParameters::default()
+            },
+            128,
+        )
+    };
+    refused(
+        kms.derive_key(pbkdf2(&mac_key, 1), &grantee).await,
+        "PBKDF2 needs the MAC permission",
+    )?;
+    derived_bytes(&kms, &grantee, pbkdf2(&mac_key, 2)).await?;
+    // The MAC permission opens HMAC (same output as the owner's), not HASH; Get opens HASH.
+    kms.grant_access(&grant(&mac_key, KmipOperation::MAC), &owner)
+        .await?;
+    assert_eq!(
+        derived_bytes(&kms, &grantee, hmac(&mac_key)).await?,
+        by_owner
+    );
+    refused(
+        kms.derive_key(hash(&mac_key), &grantee).await,
+        "HASH needs the Get permission",
+    )?;
+    kms.grant_access(&grant(&mac_key, KmipOperation::Get), &owner)
+        .await?;
+    derived_bytes(&kms, &grantee, hash(&mac_key)).await?;
+
+    // `Unrestricted` authorizes the MAC operation in non-FIPS builds, and the MACs of a
+    // `MACVerify` key are accepted by its verification: gated the same way.
+    for usage in [
+        CryptographicUsageMask::Unrestricted,
+        CryptographicUsageMask::MACVerify,
+    ] {
+        let key = import(CryptographicUsageMask::DeriveKey | usage).await?;
+        kms.grant_access(&grant(&key, KmipOperation::DeriveKey), &owner)
+            .await?;
+        refused(
+            kms.derive_key(hmac(&key), &grantee).await,
+            "HMAC needs the MAC permission",
+        )?;
+    }
+
+    // Without MACGenerate the MAC operation refuses the key: a Derive Key grant suffices.
+    let derive_only = import(CryptographicUsageMask::DeriveKey).await?;
+    kms.grant_access(&grant(&derive_only, KmipOperation::DeriveKey), &owner)
+        .await?;
+    derived_bytes(&kms, &grantee, hmac(&derive_only)).await?;
+    derived_bytes(&kms, &grantee, hash(&derive_only)).await?;
+    derived_bytes(&kms, &grantee, pbkdf2(&derive_only, 1)).await?;
+
+    // HASH also follows the export rules of a Get: the digest of a non-extractable MAC key is
+    // refused even to its owner, its MAC is not.
+    let non_extractable = kms
+        .create(
+            Create {
+                object_type: ObjectType::SymmetricKey,
+                attributes: Attributes {
+                    cryptographic_algorithm: Some(CryptographicAlgorithm::HMACSHA256),
+                    cryptographic_length: Some(256),
+                    cryptographic_usage_mask: Some(
+                        CryptographicUsageMask::DeriveKey | CryptographicUsageMask::MACGenerate,
+                    ),
+                    extractable: Some(false),
+                    // Whole seconds: a sub-second "now" is still in the future for the state check.
+                    activation_date: Some(
+                        cosmian_kms_server_database::reexport::cosmian_kmip::time_normalize()?,
+                    ),
+                    key_format_type: Some(KeyFormatType::TransparentSymmetricKey),
+                    object_type: Some(ObjectType::SymmetricKey),
+                    ..Attributes::default()
+                },
+                protection_storage_masks: None,
+            },
+            &owner,
+        )
+        .await?
+        .unique_identifier;
+    assert_reason(
+        kms.derive_key(hash(&non_extractable), &owner).await,
+        ErrorReason::Not_Extractable,
+    );
+    kms.derive_key(hmac(&non_extractable), &owner).await?;
     Ok(())
 }
 

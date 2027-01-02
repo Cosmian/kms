@@ -333,7 +333,7 @@ API Token authentication uses a symmetric key stored in the KMS as the authentic
 
 ![API token setup: a KMS symmetric key becomes the authentication token](diagrams/authentication_api-token-setup.svg)
 
-When using API token authentication, the authenticated user will be the default username.
+When using API token authentication, the authenticated user will be the default username. The default user has no special rights on other users' objects: like any user, it needs a `Decrypt` (or `Get`) grant on another user's key to unwrap with it, for example in an Import of a wrapped key.
 
 If the KMS cannot read the API token key from its database (for example during a database outage), it answers `503 Service Unavailable` with the body `Service unavailable` instead of `401`, so that clients and load balancers fail over rather than treat the outage as bad credentials. A missing or wrong token still gets `401`.
 
@@ -345,7 +345,7 @@ Only the API token or the non-authenticated mode can act as `default_username`. 
 
 Auth Verifier bearer tokens are only accepted when issued for one of the realms listed in `auth_verifier_realm` (when it is set). Tokens of the admin realm (`_`) are always rejected: create a dedicated realm and users for the KMS.
 
-The KMS user is the `sub` claim for the first realm of `auth_verifier_realm`, and `sub#<realm>` for the second and later realms (for example `alice#partner`), whether the user signs in with a bearer token, the Web UI login form or the SAML session cookie. Access rights for these users must use that form. With several realms listed, a `sub` that contains `#` is refused. When `auth_verifier_realm` is unset or lists a single realm, and for an `auth_verifier_saml_realm` that is not listed, the identity is the bare `sub`: a user of any accepted realm is the same KMS user as a same-named user of another accepted realm.
+The KMS user is the `sub` claim for the first realm of `auth_verifier_realm`, and `sub#<realm>` for the second and later realms (for example `alice#partner`), whether the user signs in with a bearer token, the Web UI login form or the SAML session cookie. Access rights for these users must use that form. A `sub` that contains `#` or starts with `spire:` (any case) is refused whatever the realm list, since it would name a user of a secondary JWT issuer, of another realm or a SPIRE entity; a JWT (bearer token, Web UI OIDC or JWT-SVID login) or client-certificate identity that starts with `spire:` or ends with `#<realm>` for the second or a later listed realm is refused too. When `auth_verifier_realm` is unset or lists a single realm, and for an `auth_verifier_saml_realm` that is not listed, the identity is the bare `sub`: a user of any accepted realm is the same KMS user as a same-named user of another accepted realm.
 
 ### Auth Verifier and Vault Token Verifier
 

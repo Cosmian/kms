@@ -22,7 +22,6 @@ use cosmian_logger::{debug, warn};
 use crate::{
     core::{
         KMS,
-        opa::OpaMode,
         operations::disable_key::ensure_enabled,
         otel_metrics::outcome_label,
         retrieve_object_utils::ensure_not_reserved_for_tsa,
@@ -263,9 +262,10 @@ fn is_exempt_server_kek(kms: &KMS, purpose: UnwrapPurpose, uid: &str) -> bool {
 
 /// Fetch the database key `unwrapping_key_uid` (the private key for a public key or
 /// certificate) and check `user` may unwrap with it, then that it is active with `UnwrapKey`
-/// usage. The permission is that of a `Decrypt` with the key: owner, default user, or
-/// `Decrypt`/`Get` grant without OPA; the OPA policy when OPA is active. The server KEK is
-/// exempt for stored objects.
+/// usage. The permission is that of a `Decrypt` with the key: owner or `Decrypt`/`Get` grant
+/// without OPA; the OPA policy when OPA is active. The server KEK is exempt for stored objects.
+/// The default user (no-auth mode, every API-token caller) is not: it is refused Decrypt and Get
+/// on another user's key, so unwrapping with it would recover what the key protects.
 async fn authorized_kms_unwrapping_key(
     kms: &KMS,
     user: &UserId,
@@ -319,9 +319,7 @@ async fn authorized_kms_unwrapping_key(
     // check user permissions on the resolved key first: state and usage errors would otherwise
     // reveal another user's key; the server KEK wrapped stored objects on behalf of every user
     // (mirrors `wrap_using_kms`)
-    let exempt = is_exempt_server_kek(kms, purpose, unwrapping_key_uid)
-        || (kms.opa_mode() == OpaMode::Disabled && user == kms.params.default_username.as_str());
-    if !exempt
+    if !is_exempt_server_kek(kms, purpose, unwrapping_key_uid)
         && !kms
             .is_owm_authorized_with_get_wildcard(&unwrapping_key, user, KmipOperation::Decrypt)
             .await?

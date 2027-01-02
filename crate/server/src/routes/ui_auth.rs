@@ -21,8 +21,9 @@ use crate::{
     middlewares::{
         AUTH_VERIFIER_SESSION_COOKIE, AuthMethod, AuthenticatedUser, JwtConfig, JwtTokenHeaders,
         LoginAsLimiter, UiSession, UiSessionCookie, UserId,
-        authenticate_auth_verifier_session_cookie, hardened_client_builder, realm_user_id,
-        reject_reserved_service_identity, request_cookie, validate_jwt_svid,
+        authenticate_auth_verifier_session_cookie, foreign_identity_collision,
+        hardened_client_builder, realm_user_id, reject_reserved_service_identity, request_cookie,
+        validate_jwt_svid,
     },
     result::KResult,
     routes::enrollment::secrets_equal,
@@ -112,6 +113,7 @@ pub(crate) async fn callback(
     req: HttpRequest,
     session_cookie: web::Data<UiSessionCookie>,
     oidc_runtime: web::Data<OidcRuntimeConfig>,
+    auth_verifier_runtime: web::Data<AuthVerifierRuntimeConfig>,
     kms_url: web::Data<String>,
 ) -> HttpResponse {
     let Some(ref discovered) = oidc_runtime.discovered else {
@@ -344,6 +346,12 @@ pub(crate) async fn callback(
     if let Err(error) = reject_reserved_service_identity(&user_id) {
         return HttpResponse::Unauthorized()
             .json(serde_json::json!({ "error": format!("Forbidden user identity: {error}") }));
+    }
+    // the session user would act as this SPIRE entity or Auth Verifier realm user (SEC-PM-03)
+    if let Some(reason) =
+        foreign_identity_collision(user_id.as_str(), auth_verifier_runtime.config.realms())
+    {
+        return HttpResponse::Unauthorized().json(serde_json::json!({ "error": reason }));
     }
 
     // A brand-new cookie: the one-time PKCE verifier, state and nonce are not carried over.
@@ -653,6 +661,7 @@ pub(crate) async fn login_svid(
     session_cookie: web::Data<UiSessionCookie>,
     body: web::Json<JwtSvidLoginRequest>,
     jwt_configurations: web::Data<Arc<Vec<JwtConfig>>>,
+    auth_verifier_runtime: web::Data<AuthVerifierRuntimeConfig>,
 ) -> HttpResponse {
     if !jwt_configurations.iter().any(|c| c.accept_spiffe_subject) {
         return HttpResponse::InternalServerError().json(
@@ -667,6 +676,13 @@ pub(crate) async fn login_svid(
                 .json(serde_json::json!({ "error": format!("{e}") }));
         }
     };
+    // the session user would act as this Auth Verifier realm user (SEC-PM-03)
+    if let Some(reason) = foreign_identity_collision(
+        authenticated.username.as_str(),
+        auth_verifier_runtime.config.realms(),
+    ) {
+        return HttpResponse::Unauthorized().json(serde_json::json!({ "error": reason }));
+    }
 
     // Every login issues a brand-new sealed cookie and keeps nothing from a cookie presented
     // before authentication, so session fixation is impossible.
@@ -2147,6 +2163,9 @@ mod tests {
             ("sub", serde_json::Value::Null),
             ("email", serde_json::Value::Null),
             ("email", serde_json::json!("")),
+            // SEC-PM-03: the session user would act as a SPIRE entity
+            ("email", serde_json::json!("spire:payments")),
+            ("email", serde_json::json!("SPIRE:payments")),
             ("email_verified", serde_json::json!(false)),
             ("email_verified", serde_json::json!("false")),
             ("email_verified", serde_json::Value::Null),
@@ -2288,6 +2307,67 @@ mod tests {
         let resp = test::call_service(&app, get("/whoami", Some(&session_cookie))).await;
         let body: serde_json::Value = test::read_body_json(resp).await;
         assert_eq!(body["user_id"], SPIFFE_ID);
+    }
+
+    /// SEC-PM-03: with the Auth Verifier realms `kms` and `partner`, a JWT-SVID whose SPIFFE ID
+    /// ends with `#partner` would log in as the `partner` realm user: refused, no session.
+    #[actix_web::test]
+    async fn svid_login_refuses_a_subject_spelling_a_secondary_realm_user() {
+        let jwt_configs = Arc::new(vec![JwtConfig {
+            jwt_issuer_uri: "https://issuer.example.com".to_owned(),
+            jwt_audience: Some(vec!["cosmian-kms".to_owned()]),
+            issuer_namespace: None,
+            jwks: Arc::new(JwksManager::new(vec![], None).await.expect("jwks manager")),
+            accept_spiffe_subject: true,
+            trust_authorization_claims: false,
+            accept_any_subject: false,
+        }]);
+        let app = test::init_service(
+            App::new()
+                .app_data(web::Data::new(jwt_configs))
+                .app_data(web::Data::new(AuthVerifierRuntimeConfig {
+                    config: AuthVerifierConfig {
+                        auth_verifier_url: Some("https://127.0.0.1:9".to_owned()),
+                        auth_verifier_realm: Some(vec!["kms".to_owned(), "partner".to_owned()]),
+                        ..AuthVerifierConfig::default()
+                    },
+                    auth_verifier: None,
+                }))
+                .app_data(web::Data::new(test_ui_session_cookie()))
+                .service(login_svid),
+        )
+        .await;
+        let mut header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256);
+        header.kid = Some("test-kid".to_owned());
+        for (sub, expected) in [
+            (
+                "spiffe://example.org/alice#partner",
+                StatusCode::UNAUTHORIZED,
+            ),
+            ("spiffe://example.org/alice#kms", StatusCode::OK),
+        ] {
+            // Test builds decode tokens without checking the signature (see `jwt_token_auth`).
+            let svid = jsonwebtoken::encode(
+                &header,
+                &serde_json::json!({ "sub": sub, "aud": ["cosmian-kms"] }),
+                &jsonwebtoken::EncodingKey::from_secret(b"test-secret"),
+            )
+            .expect("sign svid");
+            let resp = test::call_service(
+                &app,
+                test::TestRequest::post()
+                    .uri("/login_svid")
+                    .set_json(serde_json::json!({ "jwt_svid": svid }))
+                    .to_request(),
+            )
+            .await;
+            assert_eq!(resp.status(), expected, "{sub}");
+            assert_eq!(
+                set_cookies(&resp).is_empty(),
+                expected == StatusCode::UNAUTHORIZED,
+                "{sub}: a refused login sets no session"
+            );
+        }
     }
 
     #[actix_web::test]
