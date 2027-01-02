@@ -433,8 +433,9 @@ one as well, so that the data encrypted with it stays decryptable (PostgreSQL wi
 2. Every minute, each KMS node publishes the staged rows of its region as new objects, and deletes each staged row in
    the transaction that writes its copy: the key material is then held by the copy only. The UID of the copy is the
    discarded creation identifier (a UUID), the key material, owner and domain are the discarded ones, and the copy is
-   Deactivated (it decrypts and verifies, it never encrypts or signs), has no Name, no rotation attributes and no
-   tags, and has a `ReplacementObjectLink` to the contested UID. Keyset lookups and the rotation scheduler never
+   Deactivated (it decrypts and verifies, it never encrypts or signs), or Compromised or Destroyed when the discarded
+   creation reached that state (item 4; a Destroyed copy has no key material), has no Name, no rotation attributes
+   and no tags, and has a `ReplacementObjectLink` to the contested UID. Keyset lookups and the rotation scheduler never
    select it. Access rights granted on the contested UID are not copied.
 3. The node logs a `[creation-conflict]` message at ERROR level that names the contested UID and the copy UID (no
    key material), and increments the OpenTelemetry counter `kms.region.creation_conflicts.total`. Alert on any
