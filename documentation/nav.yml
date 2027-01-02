@@ -2,6 +2,9 @@
 nav:
   - Overview: index.md
   - Quick start: quick_start.md
+  - Concepts:
+      - Key hierarchy and envelope encryption: concepts/key_hierarchy.md
+      - Choosing where keys are protected: concepts/choosing_key_protection.md
   - Installation:
       - Getting started: installation/installation_getting_started.md
       - Deploying in a Cosmian Confidential VM: installation/marketplace_guide.md
